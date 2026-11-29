@@ -13,7 +13,7 @@ use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CleanupError,
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
-    SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
+    SynapseExport, SynapseKey, SynapseType, cleanup_creature, compact_creature, compile_creature,
     prune_zero_weight_synapses,
 };
 use serde::Deserialize;
@@ -496,6 +496,66 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
 }
 
 #[test]
+fn an_untyped_constant_feeding_an_if_condition_source_keeps_the_original_output_in_safe_mode() {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    // `const-a` -> `hidden-h` is untyped, so the f64 constant fold may move its
+    // product into `hidden-h`'s bias. The selector `hidden-h` - `const-c` is exactly
+    // zero in f32 today, and a fold that changes `hidden-h` by one f32 ulp flips it.
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-c", 0.35999999),
+            neuron("hidden", "hidden-h", 0.35, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h", 0.1),
+            typed("hidden-h", "if-0", 1.0, "condition"),
+            typed("const-c", "if-0", -1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    // Negative branch: 2.0 * x + 0.1.
+    assert!(
+        (at(&input, 0.5) - 1.1).abs() <= 1e-6,
+        "the oracle takes the negative branch at 0.5"
+    );
+    assert!(
+        (at(&input, 2.0) - 4.1).abs() <= 1e-6,
+        "the oracle takes the negative branch at 2.0"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert!((at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
+#[test]
 fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode() {
     let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
         from_uuid: from.to_string(),
@@ -828,4 +888,126 @@ fn a_synapse_to_an_unknown_neuron_is_refused_by_cleanup_in_every_mode() {
     // Positive control: the same creature without the stray edge compacts.
     let valid = case("nonlinear_noop").before;
     assert!(compact_creature(&valid, &safe_options(true)).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// The role-typed IF exactness probe (Issue #814).
+// ---------------------------------------------------------------------------
+
+/// The forward pass of `x` through a creature, as f64.
+fn output_at(creature: &CreatureExport, x: f32) -> f64 {
+    let mut network = compile_creature(creature).expect("the creature compiles");
+    f64::from(network.activate(&[x], creature.output)[0])
+}
+
+/// Two chained `IF`s. `if-1` selects `const-a * positive_weight + if_one_bias`
+/// (the positive arm) or `x` (the negative arm). In exact arithmetic the
+/// positive arm is zero, so `if-1` is a zero selector for `if-0`, which takes
+/// its negative arm `2x + 0.1`: `1.1` at `x = 0.5` and `4.1` at `x = 2.0`.
+fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> CreatureExport {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            NeuronExport {
+                id: None,
+                neuron_type: "constant".to_string(),
+                uuid: "const-a".to_string(),
+                bias: const_bias,
+                squash: None,
+            },
+            neuron("hidden", "if-1", if_one_bias, "IF"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-1", 1.0, "condition"),
+            typed("const-a", "if-1", positive_weight, "positive"),
+            typed("input-0", "if-1", 1.0, "negative"),
+            typed("if-1", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// The f32 residual of `if-1`'s positive arm is `f32(0.1) * f32(0.9) + f32(-0.09)`,
+/// which is not exactly zero. A constant rescale that computes `1 * f32(0.9 * 0.1)`
+/// instead moves that term by one ulp, so the residual turns positive and `if-0`
+/// takes its positive arm `x + 0.1`: `0.6` at `x = 0.5`.
+#[test]
+fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
+    let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+    assert!(
+        (output_at(&input, 0.5) - 1.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 0.5"
+    );
+    assert!(
+        (output_at(&input, 2.0) - 4.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 2.0"
+    );
+
+    // Documented, unguarded behaviour of the cleanup primitive (Issue #814):
+    // its constant rescale flips the arm on its own. The exactness probe in
+    // `compact_creature` is what catches that, so the safe mode below must not
+    // inherit it.
+    let cleaned = cleanup_creature(&input)
+        .expect("cleanup accepts the fixture")
+        .creature;
+    assert!(
+        (output_at(&cleaned, 0.5) - 0.6).abs() <= 1e-6,
+        "cleanup alone moves the x = 0.5 output to 0.6"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert!((output_at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((output_at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert_eq!(report.creature, input);
+}
+
+/// The control for the probe: the same shape, with weights and biases exact in
+/// f32, so the safe rewrite is exact and the probe keeps it.
+#[test]
+fn a_role_typed_if_creature_whose_safe_rewrite_is_exact_is_still_compacted() {
+    let mut input = rescale_fixture(0.5, -0.25, 0.5);
+    // Outputs are the last neurons in list order, so the dead neuron goes
+    // before `output-0`.
+    input
+        .neurons
+        .insert(3, neuron("hidden", "dead-0", 0.0, "IDENTITY"));
+    input.synapses.push(edge("input-0", "dead-0", 1.0));
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert!(
+        !report.creature.neurons.iter().any(|n| n.uuid == "dead-0"),
+        "the dead neuron is removed"
+    );
+    for x in [0.5_f32, 2.0] {
+        assert!(
+            (output_at(&report.creature, x) - output_at(&input, x)).abs() <= 1e-6,
+            "the output at x = {x} is unchanged"
+        );
+    }
+}
+
+#[test]
+fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
+    let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+
+    let report = compact(&input, &aggressive(1e-9, vec![]));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
 }
