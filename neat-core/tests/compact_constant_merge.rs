@@ -536,3 +536,102 @@ fn a_condition_sum_that_is_clearly_non_zero_merges_into_one_condition_edge() {
     assert_eq!(conditions[0].from_uuid, "constant-0");
     assert!((conditions[0].weight - 0.1).abs() <= 1e-12);
 }
+
+// ---------------------------------------------------------------------------
+// The guard covers every summed group, not only `IF` conditions: a group that
+// feeds an `IF` condition one hop downstream must not turn a zero term non-zero.
+// ---------------------------------------------------------------------------
+
+/// `if-1`'s positive arm is fed by `const-a` (bias 0.1) and `const-b` (bias 0.3)
+/// at weights `weight_a` and `-1.0`; `if-1` in turn is the condition of `if-0`.
+///
+/// With `weight_a = 3.0` the f32 forward pass sums the positive arm to
+/// `0.3f32 - 0.3f32 = 0`, so `if-0`'s selector is 0 and it takes its negative
+/// arm: `output = 0.1 + 2.0 * x`, which is 1.1 at `x = 0.5`. An f64 merge would
+/// give `3.0 * 0.1 - 0.3 = 5.55e-17`, a positive selector, and the positive arm
+/// `0.1 + x = 0.6`.
+fn if_feeding_if_condition(weight_a: f64) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "const-a", 0.1, None),
+            neuron("constant", "const-b", 0.3, None),
+            neuron("hidden", "if-1", 0.0, Some("IF")),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("input-0", "if-1", 1.0, Some("condition")),
+            edge("const-a", "if-1", weight_a, Some("positive")),
+            edge("const-b", "if-1", -1.0, Some("positive")),
+            edge("input-0", "if-1", 1.0, Some("negative")),
+            edge("if-1", "if-0", 1.0, Some("condition")),
+            edge("input-0", "if-0", 1.0, Some("positive")),
+            edge("input-0", "if-0", 2.0, Some("negative")),
+            edge("if-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+fn first_output(creature: &CreatureExport, x: f32) -> f32 {
+    outputs(creature, &[x])[0]
+}
+
+#[test]
+fn an_if_arm_that_sums_to_zero_in_f32_is_left_unmerged() {
+    let input = if_feeding_if_condition(3.0);
+    assert!(
+        (first_output(&input, 0.5) - 1.1).abs() <= OUTPUT_TOL,
+        "the oracle takes if-0's negative arm"
+    );
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+    assert!((first_output(&merged.creature, 0.5) - 1.1).abs() <= OUTPUT_TOL);
+}
+
+#[test]
+fn an_if_arm_with_a_clearly_non_zero_sum_still_merges() {
+    // Control: 4.0 * 0.1 - 0.3 = 0.1, positive in f64 and f32, so the two arm
+    // edges merge onto constant-0 at weight 0.1 and the output is unchanged.
+    let input = if_feeding_if_condition(4.0);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.rewired_synapses, 1);
+    assert!((weight_of(&merged.creature, "constant-0", "if-1") - 0.1).abs() <= 1e-12);
+    for x in [0.5_f32, 2.0] {
+        assert!(
+            (first_output(&merged.creature, x) - first_output(&input, x)).abs() <= OUTPUT_TOL,
+            "output at {x}"
+        );
+    }
+}
+
+#[test]
+fn an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged() {
+    // Typed same-role edges into an IDENTITY hidden that feeds an IF condition:
+    // the same 0 vs 5.55e-17 split, one hop downstream of the merged group.
+    let mut input = if_feeding_if_condition(3.0);
+    input.neurons[2] = neuron("hidden", "if-1", 0.0, Some("IDENTITY"));
+    input.synapses = vec![
+        edge("const-a", "if-1", 3.0, Some("positive")),
+        edge("const-b", "if-1", -1.0, Some("positive")),
+        edge("if-1", "if-0", 1.0, Some("condition")),
+        edge("input-0", "if-0", 1.0, Some("positive")),
+        edge("input-0", "if-0", 2.0, Some("negative")),
+        edge("if-0", "output-0", 1.0, None),
+    ];
+    assert!((first_output(&input, 0.5) - 1.1).abs() <= OUTPUT_TOL);
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}

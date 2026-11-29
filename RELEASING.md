@@ -260,19 +260,23 @@ Two breaking counts, both consequences of the same port:
    average. A caller that reads the structure, or counts `steps` and synapses,
    sees a different creature.
 
-   **Second deviation: an `IF` condition guard.** TypeScript merges an `IF`
-   `condition` group unconditionally. Here it is merged only when the forward
-   pass's `f32` sum of the original terms and the merged edge's term in `f32`
-   are both finite and select the same branch (`> 0` for the positive arm,
-   otherwise the negative one). A one-ulp difference that keeps the branch is
-   allowed. Otherwise the constants are left in place, because a merged
-   condition term that selects the other branch (two terms summing to exactly
-   `0` in `f32` but to `5.55e-17` in `f64`, which reads positive) would flip the
-   branch. The guard compares the group's own contribution, not the whole
-   selector, so it cannot see an `f32` reordering against other condition
-   sources; that residual is the same sign boundary the forward pass itself
-   has. The same caller caveat applies: the structure, and the `steps` and
-   synapse counts, can differ from TypeScript.
+   **Second deviation: a contribution guard.** TypeScript merges every group
+   unconditionally, and discards a result that moves a role-typed `IF`
+   creature's output through `verifyExactBehaviour`, which is not ported. Here
+   a group is merged only when the forward pass's `f32` sum of the original
+   terms and the merged edge's term in `f32` agree. For an `IF` `condition`
+   group both must be finite and select the same branch (`> 0` for the positive
+   arm, otherwise the negative one). For any other group, such as an `IF` arm or
+   an additive consumer's same-role edges, neither may be `NaN` and they must
+   agree in zero-ness and sign, because that group may feed an `IF` condition
+   one hop downstream. A one-ulp difference that keeps the branch or the sign is
+   allowed. Otherwise the constants are left in place, because a merged term
+   that reads non-zero (two terms summing to exactly `0` in `f32` but to
+   `5.55e-17` in `f64`) would flip the branch. The guard compares the group's
+   own contribution, not the whole selector, so it cannot see an `f32`
+   reordering against other condition sources; that residual is the same sign
+   boundary the forward pass itself has. The same caller caveat applies: the
+   structure, and the `steps` and synapse counts, can differ from TypeScript.
 
 **Migration** — name the new rule where you match on it:
 

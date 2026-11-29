@@ -6,24 +6,27 @@
 //! own bias. This pass re-points those producers at at most three canonical
 //! bias-1 constants, `constant-0`, `constant-1` and `constant-2`.
 //!
-//! # Condition guard (not in TypeScript)
+//! # Contribution guard (not in TypeScript)
 //!
 //! The forward pass decides an `IF` branch from the sign of its condition
 //! selector, `> 0` for the positive arm and anything else for the negative one,
-//! and it sums the selector in `f32`. Two constant condition edges can sum to
-//! exactly `0` in `f32` while their `f64` sum is a tiny positive number, such as
-//! `3.0 * 0.1 - 1.0 * 0.3 = 5.55e-17`. Merging them into one edge would flip the
-//! branch. So a condition group is re-pointed only when its `f32` contribution
-//! selects the same branch as the merged edge, and otherwise it is left alone and
-//! does not use up a slot. Other roles and consumers have no such guard, because
-//! a one-ulp change in a sum that feeds a weighted sum cannot flip a branch.
+//! and it sums every group in `f32`. Two constant edges can sum to exactly `0` in
+//! `f32` while their `f64` sum is a tiny non-zero number, such as
+//! `3.0 * 0.1 - 1.0 * 0.3 = 5.55e-17`. Merging them into one edge would turn a
+//! zero term into a non-zero one. For an `IF` `condition` group that flips the
+//! branch directly. For any other group, such as an `IF` arm or an additive
+//! consumer's same-role edges, it flips the branch of an `IF` that the consumer
+//! feeds, one hop downstream. So every group is re-pointed only when its `f32`
+//! contribution agrees with the merged edge's (the same branch for a condition
+//! group; the same zero-ness and sign for any other group), and otherwise it is
+//! left alone and does not use up a slot.
 //!
-//! The guard compares the branch the group's own `f32` contribution selects with
-//! the branch the merged edge selects, through `branch_of_selector`, so a
-//! one-ulp rounding difference that keeps the sign is not refused. It compares
-//! the group's contribution, not the whole selector, so it cannot see an `f32`
-//! reordering against other condition sources. That residual is the same sign
-//! boundary the forward pass itself has.
+//! The guard compares the group's own `f32` contribution with the merged edge's,
+//! so a one-ulp rounding difference that keeps the sign is not refused. It does
+//! not compare the whole selector, so it cannot see an `f32` reordering against
+//! other condition sources. That residual is the same sign boundary the forward
+//! pass itself has. TypeScript instead discards such a result through
+//! `verifyExactBehaviour`, which is not ported.
 //!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The
@@ -48,8 +51,8 @@
 //! from an existing canonical constant is not free. Each group takes the first
 //! free slot. Once none is left, the surplus groups keep their original
 //! constants, so a partial merge is still exact. A group whose combined weight is
-//! not finite, or whose `IF` condition contribution would change (see the
-//! condition guard above), is skipped and does not use up a slot.
+//! not finite, or whose `f32` contribution would change (see the contribution
+//! guard above), is skipped and does not use up a slot.
 //!
 //! # Departures from the TypeScript (stricter only)
 //!
@@ -61,12 +64,12 @@
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.
-//! 3. A `condition` group feeding an `IF` consumer is merged only when its `f32`
-//!    contribution selects the same branch as the merged edge would. See
-//!    `condition_contribution_preserved`. TypeScript has no such guard. It is a
-//!    deliberate, tested improvement, because a sum that rounds to zero in `f32`
-//!    takes the negative branch, and a merged edge of the same `f64` sum can read
-//!    positive.
+//! 3. A group is merged only when its `f32` contribution survives: the same
+//!    branch for an `IF` `condition` group, the same zero-ness and sign for any
+//!    other group. See `contribution_preserved`. TypeScript has no such guard. It
+//!    is a deliberate, tested improvement, because a sum that rounds to zero in
+//!    `f32` can be rewired onto a merged edge of the same `f64` sum that reads
+//!    non-zero, and flip an `IF` branch at or downstream of the group.
 //!
 //! No capture exercises departures 1 or 2. Both only split a group that would
 //! otherwise merge. Departure 3 is pinned by `compact_constant_merge.rs`.
@@ -186,7 +189,7 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             let Some(weight) = combined_weight(creature, &group.members, &candidates) else {
                 continue;
             };
-            if !condition_contribution_preserved(creature, &group, &candidates, consumer, weight) {
+            if !contribution_preserved(creature, &group, &candidates, consumer, weight) {
                 continue;
             }
 
@@ -352,24 +355,30 @@ fn merge_groups(
     groups
 }
 
-/// Whether a merged edge selects the same `IF` branch as the group it replaces,
+/// Whether a merged edge contributes what the group it replaces contributes,
 /// judged in `f32` as the forward pass computes it.
 ///
-/// This is a guard, not a port: TypeScript merges without it. Only a `condition`
-/// group feeding an `IF` consumer is checked. The forward pass takes the
-/// original `Σ activation_i · weight_i` in `f32`, where each activation is
-/// `apply_limit_range(IDENTITY, bias)`, the value a constant neuron emits. The
-/// merged edge contributes `activation(canonical) · (combined as f32)`. The
-/// group is merged only when both sums are finite and `branch_of_selector` picks
-/// the same branch for each, so a sum that rounds to `0` in `f32` (negative
-/// branch) can never be rewired onto a value that reads positive.
+/// This is a guard, not a port: TypeScript merges without it, and discards a
+/// result that moves a role-typed `IF` creature's output through
+/// `verifyExactBehaviour`, a probe that is not ported here. The forward pass
+/// takes the original `Σ activation_i · weight_i` in `f32`, where each
+/// activation is `apply_limit_range(IDENTITY, bias)`, the value a constant neuron
+/// emits. The merged edge contributes `activation(canonical) · (combined as f32)`.
+/// Every group is checked, for any role and consumer, and is merged only when
+/// neither sum is `NaN` and:
 ///
-/// The test is the branch, not the bit pattern. A one-ulp rounding difference
-/// that keeps the sign flips no branch, and refusing it would block the ordinary
-/// case of two condition edges that merge correctly.
+/// - for an `IF` `condition` group, both sums are finite and `branch_of_selector`
+///   picks the same branch for each, so a sum that rounds to `0` in `f32` (negative branch) can never
+///   be rewired onto a value that reads positive;
+/// - for every other group, the two sums agree in zero-ness and sign. The
+///   consumer's own sum may feed an `IF` condition downstream, and a term that is
+///   exactly `0` in `f32` but `5.55e-17` after the merge flips that branch one
+///   hop away.
 ///
-/// Every other role and consumer returns `true`, so it keeps no guard.
-fn condition_contribution_preserved(
+/// The test is the sign, not the bit pattern. A one-ulp rounding difference
+/// that keeps the sign changes no branch, and refusing it would block the
+/// ordinary case of constant edges that merge correctly.
+fn contribution_preserved(
     creature: &CreatureExport,
     group: &MergeGroup,
     candidates: &HashMap<&str, f64>,
@@ -380,9 +389,7 @@ fn condition_contribution_preserved(
         consumer.squash.as_deref().map(parse_squash_name),
         Some(Ok(SquashType::If))
     );
-    if !is_if || parse_synapse_type(group.role.as_deref()) != SynapseType::Condition {
-        return true;
-    }
+    let is_condition = is_if && parse_synapse_type(group.role.as_deref()) == SynapseType::Condition;
 
     let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
     let mut original = 0.0_f32;
@@ -391,9 +398,18 @@ fn condition_contribution_preserved(
         original += activation(candidates[synapse.from_uuid.as_str()]) * synapse.weight as f32;
     }
     let merged = activation(CANONICAL_CONSTANT_BIAS) * combined as f32;
-    original.is_finite()
-        && merged.is_finite()
-        && branch_of_selector(original) == branch_of_selector(merged)
+    if original.is_nan() || merged.is_nan() {
+        return false;
+    }
+    if is_condition {
+        original.is_finite()
+            && merged.is_finite()
+            && branch_of_selector(original) == branch_of_selector(merged)
+    } else {
+        // An infinite contribution keeps its sign, so it is not refused here:
+        // only the zero-ness and sign can move a branch.
+        (original == 0.0) == (merged == 0.0) && (original > 0.0) == (merged > 0.0)
+    }
 }
 
 /// The combined weight `Σ weight_i · bias_i` of a group, in synapse order, or
