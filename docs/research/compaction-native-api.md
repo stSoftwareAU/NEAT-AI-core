@@ -22,7 +22,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 2. IDENTITY chain fold loop | not ported |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
-| 5. `mergeRedundantConstants` | not ported |
+| 5. `mergeRedundantConstants` | `merge_redundant_constants` |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
 | 7. `removeBackwardSynapses` when not in a feedback loop | not ported |
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
@@ -58,19 +58,59 @@ so `INVALID_THRESHOLD` cannot arrive over the wire.
 WASM export: `compact_creature(request: string) -> string`, a rename over
 `compact_creature_json`.
 
-## NOT_PORTED captures
+## Known divergences from the TypeScript captures
 
 `neat-core/tests/compact_creature.rs` compares each frozen capture's structure
-with the TypeScript `after`. The set of mismatches must equal the `NOT_PORTED`
-table exactly, so porting a rule turns the test red and forces the table to
-shrink. Structure matches on 20 of the 25 captures. The five below are all
-constant merge (step 5).
+with the TypeScript `after`. The set of mismatches must equal the
+`KNOWN_DIVERGENCES` table exactly, so closing a divergence turns the test red
+and forces the table to shrink. Structure matches on 24 of the 25 captures.
+Before constant merge (step 5) was ported, five captures differed
+(`if_varying`, `constant_fold_partial_if`, `constant_merge_forest`,
+`constant_merge_if_roles`, `constant_merge_surplus`). The port brings all but
+`constant_merge_surplus` into line.
 
-| Capture | Unported rule |
-|---|---|
-| `if_varying` | constant merge (step 5); TypeScript names the surviving constant `constant-0` |
-| `constant_fold_partial_if` | constant merge (step 5); the canonical `constant-0` slot |
-| `constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus` | constant merge (step 5); canonical `constant-N` slots, and surplus constants kept for `MAXIMUM` |
+`constant_merge_surplus` is the one known divergence, and it is not in the
+merge. The merge itself gives the TypeScript result: the direct-merge capture
+`maximum_slots` in `neat-core/tests/golden/compact_legacy_constants.json`
+matches. Afterwards the existing Rust `cleanup_creature` (step 10) rewrites the
+surplus constant `const-d` (bias `0.25` at weight `0.9` into a `MAXIMUM`) with
+its own exact rewrites: a constant of value `b` becomes a bias-1 constant, and
+two edges from one constant into a `MAXIMUM` keep the larger weight. TypeScript's
+cleanup does not make those rewrites. Outputs still match the TypeScript probes.
+
+The two main deliberate deviations from TypeScript are both in that merge. First, a
+`MEAN` consumer, and an unparsable squash, keep one edge per synapse.
+TypeScript's aggregate list does not include `MEAN`, and summing two edges into
+a `MEAN` would change its average. Second, a group is merged only when the value the forward pass forms at its
+consumer survives the merge. That value is read in `f32` from the consumer's
+constant-sourced terms and its own bias, including existing canonical constants:
+for an `IF`, the condition and each arm plus the `IF`'s bias; for any other
+non-aggregate consumer, a sum that starts at its bias and adds every role
+group's terms in compiled order, as the forward pass does (with four or more
+inbound synapses a vector kernel sums in a target-specific order, so a merge is
+accepted only when the sign holds under every `f32` summation order). Every
+value must be finite before and after. The condition must select the same branch (`> 0` for
+the positive arm, otherwise the negative one). An arm or an additive sum must
+keep its zero-ness and sign, because it can feed an `IF` condition one hop
+downstream, so a step or synapse count can differ from TypeScript on an arm. A
+one-ulp difference that keeps the branch or the sign is allowed. Otherwise the
+constants are left in place, because a merged term that reads non-zero (two terms
+that sum to exactly `0` in `f32` but to `5.55e-17` in `f64`, or a sum that
+cancels the consumer's bias exactly but is one ulp off after the merge) would
+flip the branch. A record-dependent term is not part of the value, so the guard
+cannot see an `f32` reordering against it; that residual is the same sign
+boundary the forward pass itself has. The guard judges one consumer, so an `IF`
+two or more hops downstream is left to the `IF` exactness probe (Issue #814),
+which `compact_creature` runs after the safe pass; `merge_redundant_constants`
+on its own is exact to that one hop only. TypeScript has no such guard, and
+reaches the same end through `verifyExactBehaviour`.
+
+A third, smaller difference: an existing canonical constant (`constant-0`..
+`constant-2`) is reused only when it is a `constant` with bias exactly `1`,
+because the rewrite moves the bias onto the weight and so assumes the target
+emits 1. TypeScript assumes it without checking. A slot held by any other
+neuron counts as taken, so the group uses the next free slot or keeps its
+constants.
 
 Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 `fold_constants` evaluates the squash at f32, the way the forward pass reads
@@ -126,7 +166,7 @@ Scoring and choosing between safe and aggressive results; tags;
 ```mermaid
 flowchart LR
     R["creature and options"] --> V["validate width, refuse NaN threshold"]
-    V --> S["safe pass: rules 1, 4, 6, 8, 9, 10"]
+    V --> S["safe pass: rules 1, 3, 4, 5, 6, 8, 9, 10"]
     S -->|"no step recorded"| N["NoOp: input unchanged"]
     S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
     S -->|"safe changed"| C["Changed: memetic dropped"]

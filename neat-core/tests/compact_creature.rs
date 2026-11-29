@@ -14,7 +14,7 @@ use neat_core::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
     SynapseExport, SynapseKey, SynapseType, cleanup_creature, compact_creature, compile_creature,
-    fold_constants, prune_zero_weight_synapses,
+    fold_constants, merge_redundant_constants, prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -27,18 +27,6 @@ use serde::Deserialize;
 /// structural slip this comparison exists to catch. `compact_constant_fold.rs`
 /// grades the same capture at the same `1e-6`.
 const STRUCTURE_TOL: f64 = 1e-6;
-
-/// Captures whose structure does not match the TypeScript `after`, each with the
-/// unported TypeScript rule that explains the difference (IDENTITY chain fold,
-/// constant merge, backward-synapse removal). Listed in capture order. Porting a
-/// rule turns this table red, which is the point.
-const NOT_PORTED: &[(&str, &str)] = &[
-    ("if_varying", "constant merge"),
-    ("constant_fold_partial_if", "constant merge"),
-    ("constant_merge_forest", "constant merge"),
-    ("constant_merge_if_roles", "constant merge"),
-    ("constant_merge_surplus", "constant merge"),
-];
 
 #[derive(Deserialize)]
 struct Capture {
@@ -196,8 +184,20 @@ fn every_capture_answers_the_probes_the_typescript_recorded() {
     }
 }
 
+/// Captures whose structure differs from the TypeScript `after`, each with the
+/// stated exact reason. These are not unported rules. The Rust pass applies one
+/// more exact rewrite than TypeScript does, and the probe outputs still match, so
+/// the divergence is pinned here rather than hidden.
+const KNOWN_DIVERGENCES: &[(&str, &str)] = &[(
+    "constant_merge_surplus",
+    "the Rust Cleanup step removes the surplus constant `const-d` (0.9 * 0.25 = 0.225 \
+     into a MAXIMUM), which the TypeScript `after` keeps. `constant-2` contributes 2.4 \
+     to the same MAXIMUM, which always exceeds 0.225, so the removal is exact. The \
+     ConstantMerge step alone matches the TypeScript `after`.",
+)];
+
 #[test]
-fn structure_matches_typescript_except_for_the_unported_rules() {
+fn structure_matches_typescript_except_for_the_known_divergences() {
     let all = captures();
     let mismatches: Vec<&str> = all
         .iter()
@@ -206,8 +206,41 @@ fn structure_matches_typescript_except_for_the_unported_rules() {
             (!matches_typescript(&report, case)).then_some(case.name.as_str())
         })
         .collect();
-    let expected: Vec<&str> = NOT_PORTED.iter().map(|(name, _)| *name).collect();
-    assert_eq!(mismatches, expected);
+    let expected: Vec<&str> = KNOWN_DIVERGENCES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        mismatches, expected,
+        "captures whose structure differs from the TypeScript `after`, other than the known divergences"
+    );
+}
+
+#[test]
+fn constant_merge_surplus_diverges_only_through_the_cleanup_removal() {
+    let case = case("constant_merge_surplus");
+    let after = case
+        .after
+        .as_ref()
+        .expect("the capture carries its TypeScript after");
+
+    let merged = merge_redundant_constants(&case.before);
+    assert!(
+        same_structure(&merged.creature, after),
+        "the ConstantMerge pass alone matches the TypeScript after"
+    );
+
+    let report = compact(&case.before, &safe_options(case.feedback_loop));
+    assert!(
+        report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the safe pass runs ConstantMerge"
+    );
+    let cleanup = report
+        .steps
+        .iter()
+        .find(|step| step.rule == CompactRule::Cleanup)
+        .expect("the safe pass runs Cleanup, which removes the surplus constant");
+    assert_eq!(cleanup.removed_neurons, vec!["const-d".to_string()]);
 }
 
 #[test]
@@ -370,6 +403,67 @@ fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant
     assert_eq!(report.creature.memetic, None);
 }
 
+/// `c-pos` (bias 0.5) feeds the positive role at weight 0.6 and `c-neg` (bias 2.0)
+/// the negative role at weight 0.3, into an `IF` whose condition is a live input,
+/// so the collapse cannot fire. The fold leaves typed edges alone, so the merge is
+/// the rule that rewires both constants.
+fn constants_feeding_an_if_roles() -> CreatureExport {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("c-pos", 0.5),
+            constant("c-neg", 2.0),
+            neuron("hidden", "if-0", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-0", 1.0, "condition"),
+            typed("c-pos", "if-0", 0.6, "positive"),
+            typed("c-neg", "if-0", 0.3, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode() {
+    let input = constants_feeding_an_if_roles();
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+
+    let merge = report
+        .steps
+        .iter()
+        .find(|step| step.rule == CompactRule::ConstantMerge)
+        .expect("a constant merge step is recorded");
+    let mut removed = merge.removed_neurons.clone();
+    removed.sort();
+    assert_eq!(removed, vec!["c-neg".to_string(), "c-pos".to_string()]);
+
+    let uuids = sorted_uuids(&report.creature);
+    assert!(uuids.contains(&"constant-0".to_string()));
+    assert!(uuids.contains(&"constant-1".to_string()));
+    assert!(!uuids.contains(&"c-pos".to_string()));
+    assert!(!uuids.contains(&"c-neg".to_string()));
+}
+
 /// Condition edges `const-a` (bias 0.1) x 3.0 and `const-b` (bias 0.3) x -1.0.
 /// In f64 the selector is `5.55e-17 > 0`; in f32 `0.1f32 * 3.0` rounds to the
 /// same float as `0.3f32`, so the forward pass sees exactly `0` and takes the
@@ -428,6 +522,245 @@ fn a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode(
         "the collapse must not fire when the two widths disagree"
     );
     assert!((at(&report.creature) - 1.1).abs() <= 1e-6);
+}
+
+#[test]
+fn an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode() {
+    // `if-1`'s positive arm sums 3.0 * 0.1 - 1.0 * 0.3 to exactly 0 in f32, so
+    // `if-0`'s selector is 0 and it takes the negative arm: 0.1 + 2.0 * x. At
+    // x = 0.5 that is 1.1, at x = 2.0 it is 4.1. Merging the two arm edges in f64
+    // would leave 5.55e-17, a positive selector, and give 0.6 and 2.1.
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.3),
+            neuron("hidden", "if-1", 0.0, "IF"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-1", 1.0, "condition"),
+            typed("const-a", "if-1", 3.0, "positive"),
+            typed("const-b", "if-1", -1.0, "positive"),
+            typed("input-0", "if-1", 1.0, "negative"),
+            typed("if-1", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&input, 2.0) - 4.1).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the arm group must not merge"
+    );
+    assert!((at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
+#[test]
+fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode() {
+    // `if-1`'s positive arm is 0.1f32 + f32(0.1 * 1.3) = 0.22999998927 and its
+    // bias is the same value negated, so the arm plus bias is exactly 0 in f32.
+    // `if-0`'s selector is then 0 and it takes the negative arm: 1.1 at x = 0.5,
+    // 4.1 at x = 2.0. The f64 merged weight reads back as 0.23000000417, whose
+    // sum with the bias is 1.49e-8: a positive selector, giving 0.6 and 2.1.
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.1),
+            neuron("hidden", "if-1", -0.229_999_989_271_163_94, "IF"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-1", 1.0, "condition"),
+            typed("const-a", "if-1", 1.0, "positive"),
+            typed("const-b", "if-1", 1.3, "positive"),
+            typed("input-0", "if-1", 1.0, "negative"),
+            typed("if-1", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&input, 2.0) - 4.1).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the arm group must not merge"
+    );
+    assert!((at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
+#[test]
+fn an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_safe_mode() {
+    // `constant-0` already exists with bias 2.0 and feeds the MAXIMUM `m2`, which
+    // `fold_constants` cannot absorb; `c1` (bias 0.5) feeds the MAXIMUM `m`.
+    // Re-pointing c1 at constant-0 with weight 0.5 would make `m` read
+    // 2.0 * 0.5 = 1.0, and the outputs (m + m2) would move from 2.5 at x = 0 and
+    // 2.75 at x = 0.75 to 3.0 at both. Nothing here is an IF, so the exactness
+    // probe does not run and only the merge itself can keep the outputs.
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("constant-0", 2.0),
+            constant("c1", 0.5),
+            neuron("hidden", "m", 0.0, "MAXIMUM"),
+            neuron("hidden", "m2", 0.0, "MAXIMUM"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("c1", "m", 1.0),
+            edge("input-0", "m", 1.0),
+            edge("m", "output-0", 1.0),
+            edge("constant-0", "m2", 1.0),
+            edge("input-0", "m2", 1.0),
+            edge("m2", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((at(&input, 0.75) - 2.75).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+
+    assert!((at(&report.creature, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((at(&report.creature, 0.75) - 2.75).abs() <= 1e-6);
+}
+
+#[test]
+fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
+    // `h` is (-0.5 + f32(0.1 * 2.3)) + f32(0.3 * 0.9) = +2.98e-8 in the forward
+    // pass, which starts its sum at the bias, so `if-0` takes its positive arm:
+    // 0.6 at x = 0.5 and 2.1 at x = 2.0. The merged weight 0.5 would give an
+    // exact 0 with the bias, and the negative arm (1.1 / 4.1).
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.3),
+            neuron("hidden", "h", -0.5, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("const-a", "h", 2.3, "positive"),
+            typed("const-b", "h", 0.9, "positive"),
+            typed("h", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.5) - 0.6).abs() <= 1e-6);
+    assert!((at(&input, 2.0) - 2.1).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the additive group must not merge"
+    );
+    assert!((at(&report.creature, 0.5) - 0.6).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 2.1).abs() <= 1e-6);
 }
 
 #[test]
@@ -766,6 +1099,7 @@ fn provenance_names_this_crate_and_the_frozen_typescript_revision() {
 fn each_rule_has_its_camel_case_wire_name() {
     assert_eq!(CompactRule::ComplementBypass.name(), "complementBypass");
     assert_eq!(CompactRule::ConstantIfCollapse.name(), "constantIfCollapse");
+    assert_eq!(CompactRule::ConstantMerge.name(), "constantMerge");
     assert_eq!(CompactRule::ConstantFold.name(), "constantFold");
     assert_eq!(
         CompactRule::ParallelBridgeMerge.name(),

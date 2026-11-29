@@ -23,7 +23,7 @@
 //! | 2. IDENTITY chain fold loop | **not ported** |
 //! | 3. `collapseConstantIf` | [`collapse_constant_if`] |
 //! | 4. `foldConstants` | [`fold_constants`] |
-//! | 5. `mergeRedundantConstants` | **not ported** |
+//! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`] |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
 //! | 7. `removeBackwardSynapses` when not in a feedback loop | **not ported** |
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
@@ -62,6 +62,7 @@ use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
 use crate::compact_behaviour_guard::{exact_behaviour_preserved, has_role_typed_if_structure};
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
+use crate::compact_constant_merge::merge_redundant_constants;
 use crate::compact_if_collapse::collapse_constant_if;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
 use crate::compact_simplify_large_weights::simplify_large_weights;
@@ -120,6 +121,8 @@ pub enum CompactRule {
     ConstantIfCollapse,
     /// [`fold_constants`].
     ConstantFold,
+    /// [`merge_redundant_constants`].
+    ConstantMerge,
     /// [`merge_parallel_bridges`].
     ParallelBridgeMerge,
     /// [`simplify_large_weights`].
@@ -140,6 +143,7 @@ impl CompactRule {
             Self::ComplementBypass => "complementBypass",
             Self::ConstantIfCollapse => "constantIfCollapse",
             Self::ConstantFold => "constantFold",
+            Self::ConstantMerge => "constantMerge",
             Self::ParallelBridgeMerge => "parallelBridgeMerge",
             Self::SimplifyLargeWeights => "simplifyLargeWeights",
             Self::ZeroWeightPrune => "zeroWeightPrune",
@@ -384,6 +388,17 @@ fn safe_pass(
             CompactRule::ConstantFold,
             &mut current,
             folded.creature,
+            0,
+        );
+    }
+
+    let merged_constants = merge_redundant_constants(&current);
+    if merged_constants.changed() {
+        advance(
+            steps,
+            CompactRule::ConstantMerge,
+            &mut current,
+            merged_constants.creature,
             0,
         );
     }

@@ -140,10 +140,10 @@ mutation was reverted.
 
 No existing test was edited. The only removed test line is the merged
 `use neat_core::{…}` list in `compact_creature.rs`, which now also imports
-`fold_constants`. The branch's own earlier MAXIMUM refusal test was replaced by
+`fold_constants` beside the base's `merge_redundant_constants`. The branch's own earlier MAXIMUM refusal test was replaced by
 the two tests above, because MAXIMUM is repaired exactly rather than refused.
 
-Run on the working tree after the review fixes: `./quality.sh < /dev/null` exited 0 ("All quality checks passed!"), including fmt, clippy, the workspace tests, doctests and docs. Targeted runs of `prune_cleanup` (52), `compact_creature` (32), `compact_constant_fold` (14) and `compact_zero_weight` (10) passed.
+Run on the working tree after merging the latest `Develop` (version 0.25.0): `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are clean, and `./scripts/lockfile-freshness.sh --check` passes. Targeted runs of `prune_cleanup` (52), `compact_creature` (38), `compact_constant_fold` (14) and `compact_zero_weight` (10) passed.
 
 Docs updated: the cleanup rule table, the mermaid node and the aggregate
 paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
