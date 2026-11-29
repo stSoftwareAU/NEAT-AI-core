@@ -11,7 +11,7 @@
 
 use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, CompactReport, CreatureExport,
-    compact_creature, compact_creature_json,
+    NeuronExport, SynapseExport, SynapseKey, SynapseType, compact_creature, compact_creature_json,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -240,4 +240,262 @@ fn the_response_creature_equals_the_native_result_for_the_same_request() {
         );
         assert_eq!(answer["oldNeurons"], native.old_neurons, "{name}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Aggressive mode, end to end over the wire.
+//
+// The JSON layer turns `weightThreshold` (defaulting to
+// `AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`) and `frozenSynapses` (`fromUUID`,
+// `toUUID`, `type`) into native options. Each test below drives a successful
+// aggressive request and checks the visible effect of that mapping on the
+// 1e-6 `input-0 -> output-0` edge, then that the response creature equals the
+// native call built from the options the request names.
+// ---------------------------------------------------------------------------
+
+/// The tiny edge the aggressive pass prunes: below the default threshold
+/// (`1e-6 < AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`) and untyped.
+const TINY_WEIGHT: f64 = 1e-6;
+
+/// `nonlinear_noop` plus the tiny `input-0 -> output-0` edge and a hidden
+/// neuron that feeds nothing. The safe pass removes the dead neuron, so the
+/// safe result is `changed` and aggressive mode runs over it.
+fn changed_with_tiny_edge() -> CreatureExport {
+    let mut creature = capture("nonlinear_noop").before;
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "output-0".to_string(),
+        weight: TINY_WEIGHT,
+        synapse_type: None,
+    });
+    creature.neurons.push(NeuronExport {
+        id: None,
+        neuron_type: "hidden".to_string(),
+        uuid: "hidden-dead".to_string(),
+        bias: 0.0,
+        squash: Some("TANH".to_string()),
+    });
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "hidden-dead".to_string(),
+        weight: 0.5,
+        synapse_type: None,
+    });
+    creature
+}
+
+fn has_tiny_edge(creature: &CreatureExport) -> bool {
+    creature
+        .synapses
+        .iter()
+        .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0" && s.weight == TINY_WEIGHT)
+}
+
+fn rules(answer: &Value) -> Vec<String> {
+    answer["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["rule"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Run an aggressive request and its native twin; return the wire answer after
+/// checking the two creatures and step lists agree.
+fn aggressive_answer(
+    extra: Value,
+    weight_threshold: f64,
+    frozen_synapses: Vec<SynapseKey>,
+) -> (Value, CreatureExport) {
+    let input = changed_with_tiny_edge();
+    let mut body = json!({ "mode": "aggressive", "feedbackLoop": true });
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    let answer = answer(&request(&input, body));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "changed", "{answer}");
+    assert_eq!(answer["provenance"]["mode"], "aggressive");
+
+    let native = compact_creature(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::Aggressive {
+                weight_threshold,
+                frozen_synapses,
+            },
+            feedback_loop: true,
+        },
+    )
+    .unwrap();
+    let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+    assert_eq!(creature, native.creature, "wire and native creatures agree");
+    let native_rules: Vec<String> = native
+        .steps
+        .iter()
+        .map(|step| step.rule.name().to_string())
+        .collect();
+    assert_eq!(rules(&answer), native_rules, "wire and native steps agree");
+    (answer, creature)
+}
+
+#[test]
+fn aggressive_without_a_threshold_prunes_the_tiny_edge_at_the_default() {
+    // Precondition: the safe pass keeps the edge, so its removal below is the
+    // aggressive pass and not the safe one.
+    let safe = answer(&request(
+        &changed_with_tiny_edge(),
+        json!({ "feedbackLoop": true }),
+    ));
+    let safe_creature: CreatureExport = serde_json::from_value(safe["creature"].clone()).unwrap();
+    assert!(has_tiny_edge(&safe_creature), "safe keeps the tiny edge");
+    const _: () = assert!(TINY_WEIGHT < AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD);
+
+    let (answer, creature) =
+        aggressive_answer(json!({}), AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]);
+    assert!(
+        rules(&answer).iter().any(|rule| rule == "aggressivePrune"),
+        "{answer}"
+    );
+    assert!(!has_tiny_edge(&creature), "the default threshold prunes it");
+}
+
+#[test]
+fn aggressive_keeps_a_frozen_edge_named_from_to_and_records_no_prune() {
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0" }]);
+    let (answer, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            role: SynapseType::Standard,
+        }],
+    );
+    assert!(has_tiny_edge(&creature), "the frozen edge survives");
+    assert!(
+        !rules(&answer).iter().any(|rule| rule == "aggressivePrune"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn an_explicit_standard_role_freezes_the_untyped_edge() {
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0", "type": "standard" }]);
+    let (_, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            role: SynapseType::Standard,
+        }],
+    );
+    assert!(has_tiny_edge(&creature));
+}
+
+#[test]
+fn a_frozen_key_with_another_role_or_reversed_ends_does_not_freeze_the_edge() {
+    // The key is matched on all three of from, to and role: a `condition` key
+    // and a key with `fromUUID`/`toUUID` swapped name different synapses, so
+    // the tiny edge is still pruned.
+    let frozen = json!([
+        { "fromUUID": "input-0", "toUUID": "output-0", "type": "condition" },
+        { "fromUUID": "output-0", "toUUID": "input-0" }
+    ]);
+    let (answer, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![
+            SynapseKey {
+                from_uuid: "input-0".to_string(),
+                to_uuid: "output-0".to_string(),
+                role: SynapseType::Condition,
+            },
+            SynapseKey {
+                from_uuid: "output-0".to_string(),
+                to_uuid: "input-0".to_string(),
+                role: SynapseType::Standard,
+            },
+        ],
+    );
+    assert!(!has_tiny_edge(&creature), "{answer}");
+    assert!(rules(&answer).iter().any(|rule| rule == "aggressivePrune"));
+}
+
+#[test]
+fn an_explicit_threshold_below_the_tiny_weight_keeps_the_edge() {
+    // 1e-7 < 1e-6, so the edge sits above this threshold and is kept.
+    let threshold = 1e-7;
+    let (answer, creature) =
+        aggressive_answer(json!({ "weightThreshold": threshold }), threshold, vec![]);
+    assert!(has_tiny_edge(&creature), "{answer}");
+    assert!(!rules(&answer).iter().any(|rule| rule == "aggressivePrune"));
+}
+
+#[test]
+fn an_explicit_threshold_above_the_default_prunes_a_heavier_edge() {
+    // Raise the edge to 0.002, above the default (0.001) but below 0.01: only
+    // the explicit threshold prunes it, so ignoring `weightThreshold` fails.
+    let threshold = 0.01;
+    let input = {
+        let mut creature = changed_with_tiny_edge();
+        for synapse in &mut creature.synapses {
+            if synapse.weight == TINY_WEIGHT {
+                synapse.weight = 0.002;
+            }
+        }
+        creature
+    };
+    assert!(0.002 > AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD && 0.002 < threshold);
+    let heavy = |creature: &CreatureExport| {
+        creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0")
+    };
+
+    let defaulted = answer(&request(
+        &input,
+        json!({ "mode": "aggressive", "feedbackLoop": true }),
+    ));
+    let kept: CreatureExport = serde_json::from_value(defaulted["creature"].clone()).unwrap();
+    assert!(heavy(&kept), "the default keeps 0.002: {defaulted}");
+
+    let explicit = answer(&request(
+        &input,
+        json!({ "mode": "aggressive", "feedbackLoop": true, "weightThreshold": threshold }),
+    ));
+    let pruned: CreatureExport = serde_json::from_value(explicit["creature"].clone()).unwrap();
+    assert!(!heavy(&pruned), "0.01 prunes 0.002: {explicit}");
+}
+
+#[test]
+fn the_default_threshold_is_exactly_the_aggressive_prune_constant() {
+    // An edge 10% under `AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD` (1e-3) is pruned
+    // by a request that names no threshold, and one 10% over it is kept, so
+    // the wire default is pinned to the constant, not merely bracketed.
+    let with_weight = |weight: f64| {
+        let mut creature = changed_with_tiny_edge();
+        for synapse in &mut creature.synapses {
+            if synapse.weight == TINY_WEIGHT {
+                synapse.weight = weight;
+            }
+        }
+        creature
+    };
+    let keeps_edge = |weight: f64| {
+        let answer = answer(&request(
+            &with_weight(weight),
+            json!({ "mode": "aggressive", "feedbackLoop": true }),
+        ));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+        creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0")
+    };
+    assert!(!keeps_edge(0.9 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
+    assert!(keeps_edge(1.1 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
 }

@@ -81,6 +81,12 @@ harness = false
 name = "aggregate_frequency"
 harness = false
 
+# Issue #779 - whole-creature `compact_creature` timing (safe and aggressive)
+# at a medium size and the NEAT-AI synthetic baseline's production size class.
+[[bench]]
+name = "compact_creature"
+harness = false
+
 [[example]]
 name = "reachability_mutation_experiment"
 test = true

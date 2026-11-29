@@ -78,6 +78,37 @@ it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `2e-8` from that, which the tolerance absorbs. The same capture is graded at
 `1e-6` in `tests/compact_constant_fold.rs`.
 
+## Large creatures
+
+The frozen captures top out at 37 neurons, so `tests/compact_creature_large.rs`
+runs the entry point on a generated creature
+(`tests/common/compact_scale.rs`). It plants dead neurons, zero-weight edges and
+`1e-6` edges, so the expected result follows from the spec: the safe pass must
+remove exactly the dead neurons, their inbound edges and the zero-weight edges,
+keep every tiny edge, record exactly `zeroWeightPrune` then `cleanup`, keep
+every output within `1e-5` of the original forward pass, and be a no-op on a
+second pass. The aggressive pass must also remove every tiny edge. The suite
+runs that contract at 1,000 hidden neurons and at the production size class of
+the NEAT-AI synthetic baseline: 5,300 neurons including inputs and about 87k
+synapses. It also checks that repeated calls give identical results and that
+the JSON ABI returns the native creature. No wall-clock bound is asserted.
+
+`cargo bench -p neat-core --bench compact_creature` times the same generator.
+Release build, one aarch64 cloud host, 10 samples each, 2026-11-29:
+
+| Creature | Neurons + synapses | Safe (median) | Aggressive (median) |
+|---|---:|---:|---:|
+| `medium` (1,000 hidden) | ~14k | 42 ms | 51 ms |
+| `production` (5,288 hidden) | ~92k | 650 ms | 859 ms |
+
+These numbers describe this run only. They are not a regression threshold.
+They are also **not** a speed-up claim against the TypeScript 9.1 s in
+[compaction-synthetic-performance.md](compaction-synthetic-performance.md).
+That run used a different generator (`productionScaleCreature`, seed `1910`), a
+different host, and runs TS rules this core pass does not port. Time grows
+faster than size (about 6× the elements took about 15× the time), so a profile
+of the rules at production scale is still open work.
+
 ## Left to the caller
 
 Scoring and choosing between safe and aggressive results; tags;
