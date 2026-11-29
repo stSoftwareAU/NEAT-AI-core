@@ -1,4 +1,4 @@
-//! The JSON ABI over [`crate::compact_creature`] (Issue #779).
+//! The JSON ABI over [`crate::compact_creature()`] (Issue #779).
 //!
 //! This module is a **translation layer and nothing else**, the same shape as
 //! [`crate::prune_json`]: it parses a request, calls the native function, and
