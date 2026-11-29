@@ -18,6 +18,7 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::compact_creature_json::compact_creature_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
 use crate::derivative::apply_derivative;
@@ -260,6 +261,14 @@ pub fn wasm_prune_neuron(request: &str) -> String {
 #[wasm_bindgen(js_name = prune_synapse)]
 pub fn wasm_prune_synapse(request: &str) -> String {
     prune_synapse_json(request)
+}
+
+// Issue #779 — the canonical compaction pass, JSON in and JSON out. A translation
+// over `crate::compact_creature`; the rules are the native primitives, not a second copy.
+/// JS `compact_creature(request: string) -> string`.
+#[wasm_bindgen(js_name = compact_creature)]
+pub fn wasm_compact_creature(request: &str) -> String {
+    compact_creature_json(request)
 }
 
 // ---------------------------------------------------------------------------

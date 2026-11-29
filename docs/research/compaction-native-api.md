@@ -1,0 +1,126 @@
+# Compaction native API (Issue #779)
+
+`compact_creature` is the one canonical compaction entry point in `neat-core`.
+It composes the ported primitives in the order of the frozen NEAT-AI
+`buildSafeCompact` (revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`) and
+adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer:
+`neat-core/src/compact_creature_json.rs`.
+
+## Modes
+
+| Mode | TypeScript | Behaviour |
+|---|---|---|
+| `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup |
+| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup. Nothing at all when the safe pass is a no-op |
+| `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone |
+
+## Rule order
+
+| TypeScript step | Core |
+|---|---|
+| 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
+| 2. IDENTITY chain fold loop | not ported |
+| 3. `collapseConstantIf` | not ported |
+| 4. `foldConstants` | `fold_constants` |
+| 5. `mergeRedundantConstants` | not ported |
+| 6. `mergeParallelBridges` | `merge_parallel_bridges` |
+| 7. `removeBackwardSynapses` when not in a feedback loop | not ported |
+| 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
+| 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
+| 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
+| role-typed `IF` exactness probe, which discards the result | not ported |
+
+## Outcome, provenance and report
+
+- A step is recorded only for a rule that changed the creature. Cleanup counts
+  only when its content differs; a reordering alone is not a change.
+- `Changed` when any step was recorded. `Safe` and `Aggressive` drop the memetic
+  record and keep `forward_only`; `PostPrune` leaves memetic to cleanup.
+- `NoOp` returns a clone of the input, memetic record included, with no steps.
+- `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
+  UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
+  (input neurons that are not outputs) and `provenance` (crate version, source
+  revision, mode).
+
+## JSON and WASM
+
+Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune",
+"feedbackLoop", "weightThreshold", "frozenSynapses" }`. `weightThreshold` and
+`frozenSynapses` are read only in `aggressive` mode. Elsewhere they are
+malformed.
+
+Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
+"provenance" }`, or `{ "ok": false, "failure": { "reason", "message",
+"malformed" } }`. Reasons: `MALFORMED_REQUEST`, `INVALID_CREATURE`,
+`NON_FINITE_MERGE`, `INVALID_THRESHOLD`, `CLEANUP_REFUSED`. JSON has no `NaN`,
+so `INVALID_THRESHOLD` cannot arrive over the wire.
+
+WASM export: `compact_creature(request: string) -> string`, a rename over
+`compact_creature_json`.
+
+## NOT_PORTED captures
+
+`neat-core/tests/compact_creature.rs` compares each frozen capture's structure
+with the TypeScript `after`. The set of mismatches must equal the `NOT_PORTED`
+table exactly, so porting a rule turns the test red and forces the table to
+shrink.
+
+| Capture | Unported rule |
+|---|---|
+| `if_positive`, `if_negative`, `if_zero` | constant IF collapse (step 3); TypeScript flattens the `IF` to `IDENTITY` |
+| `if_varying` | constant merge (step 5); TypeScript names the surviving constant `constant-0` |
+| `constant_fold_partial_if` | constant merge (step 5); the canonical `constant-0` slot |
+| `constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus` | constant merge (step 5); canonical `constant-N` slots, and surplus constants kept for `MAXIMUM` |
+
+Structural parity uses a bias and weight tolerance of `1e-6`. The ported
+`fold_constants` evaluates the squash at f32, the way the forward pass reads
+it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
+`2e-8` from that, which the tolerance absorbs. The same capture is graded at
+`1e-6` in `tests/compact_constant_fold.rs`.
+
+## Large creatures
+
+The frozen captures top out at 37 neurons, so `tests/compact_creature_large.rs`
+runs the entry point on a generated creature
+(`tests/common/compact_scale.rs`). It plants dead neurons, zero-weight edges and
+`1e-6` edges, so the expected result follows from the spec: the safe pass must
+remove exactly the dead neurons, their inbound edges and the zero-weight edges,
+keep every tiny edge, record exactly `zeroWeightPrune` then `cleanup`, keep
+every output within `1e-5` of the original forward pass, and be a no-op on a
+second pass. The aggressive pass must also remove every tiny edge. The suite
+runs that contract at 1,000 hidden neurons and at the production size class of
+the NEAT-AI synthetic baseline: 5,300 neurons including inputs and about 87k
+synapses. It also checks that repeated calls give identical results and that
+the JSON ABI returns the native creature. No wall-clock bound is asserted.
+
+`cargo bench -p neat-core --bench compact_creature` times the same generator.
+Release build, one aarch64 cloud host, 10 samples each, 2026-11-29:
+
+| Creature | Neurons + synapses | Safe (median) | Aggressive (median) |
+|---|---:|---:|---:|
+| `medium` (1,000 hidden) | ~14k | 42 ms | 51 ms |
+| `production` (5,288 hidden) | ~92k | 650 ms | 859 ms |
+
+These numbers describe this run only. They are not a regression threshold.
+They are also **not** a speed-up claim against the TypeScript 9.1 s in
+[compaction-synthetic-performance.md](compaction-synthetic-performance.md).
+That run used a different generator (`productionScaleCreature`, seed `1910`), a
+different host, and runs TS rules this core pass does not port. Time grows
+faster than size (about 6× the elements took about 15× the time), so a profile
+of the rules at production scale is still open work.
+
+## Left to the caller
+
+Scoring and choosing between safe and aggressive results; tags;
+`compactUnused`'s trace-dependent neuron choice (`choose_unused_neuron`,
+`remove_neuron_by_bias_fold`); deadlines.
+
+```mermaid
+flowchart LR
+    R["creature and options"] --> V["validate width, refuse NaN threshold"]
+    V --> S["safe pass: rules 1, 4, 6, 8, 9, 10"]
+    S -->|"no step recorded"| N["NoOp: input unchanged"]
+    S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
+    S -->|"safe changed"| C["Changed: memetic dropped"]
+    A --> C
+```

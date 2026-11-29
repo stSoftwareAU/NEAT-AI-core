@@ -1,0 +1,580 @@
+//! The JSON ABI over `compact_creature` (Issue #779).
+//!
+//! The JSON layer is a translation only, so its contract is that a response
+//! carries the same creature the native call produces for the same request.
+//! Malformed input answers `MALFORMED_REQUEST` with `malformed: true` and never
+//! panics.
+//!
+//! `INVALID_THRESHOLD` is not reachable through JSON: a JSON number cannot be
+//! `NaN`, so the native `NanThreshold` refusal has no wire spelling to arrive
+//! by. It is covered natively in `compact_creature.rs`.
+
+use neat_core::{
+    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, CompactReport, CreatureExport,
+    NeuronExport, SynapseExport, SynapseKey, SynapseType, compact_creature, compact_creature_json,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct Capture {
+    name: String,
+    before: CreatureExport,
+}
+
+fn capture(name: &str) -> Capture {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/compact_legacy.json"
+    );
+    let captures: Vec<Capture> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    captures
+        .into_iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("missing capture {name}"))
+}
+
+/// A request for `creature` with `extra` keys merged in at the top level.
+fn request(creature: &CreatureExport, extra: Value) -> String {
+    let mut body = json!({ "creature": serde_json::to_value(creature).unwrap() });
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    body.to_string()
+}
+
+fn answer(request: &str) -> Value {
+    serde_json::from_str(&compact_creature_json(request)).expect("the ABI answers JSON")
+}
+
+fn failure_of(answer: &Value) -> (&str, &str, bool) {
+    assert_eq!(answer["ok"], false, "{answer}");
+    let failure = &answer["failure"];
+    (
+        failure["reason"].as_str().unwrap(),
+        failure["message"].as_str().unwrap(),
+        failure["malformed"].as_bool().unwrap(),
+    )
+}
+
+#[test]
+fn a_changing_creature_answers_changed_with_its_steps() {
+    let case = capture("complement_bypass");
+    let answer = answer(&request(&case.before, json!({ "feedbackLoop": true })));
+
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "changed");
+    let steps = answer["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["rule"], "complementBypass");
+    assert_eq!(steps[0]["removedNeurons"], json!(["hidden-0"]));
+    assert_eq!(steps[0]["synapsesBefore"], 4);
+    assert_eq!(steps[0]["synapsesAfter"], 2);
+    assert_eq!(steps[0]["rescaledNeurons"], 0);
+    assert_eq!(answer["oldNeurons"], 1);
+}
+
+#[test]
+fn a_creature_nothing_applies_to_answers_no_op_with_its_input() {
+    let case = capture("nonlinear_noop");
+    let answer = answer(&request(&case.before, json!({ "feedbackLoop": true })));
+
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "noOp");
+    assert_eq!(answer["steps"], json!([]));
+    let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+    assert_eq!(creature, case.before);
+}
+
+#[test]
+fn each_mode_name_is_accepted_and_reported_in_provenance() {
+    let case = capture("complement_bypass");
+    let cases = [
+        (json!({ "mode": "safe" }), "safe"),
+        (json!({ "mode": "postPrune" }), "postPrune"),
+        (
+            json!({ "mode": "aggressive", "weightThreshold": AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD }),
+            "aggressive",
+        ),
+    ];
+    for (extra, mode) in cases {
+        let answer = answer(&request(&case.before, extra));
+        assert_eq!(answer["ok"], true, "{mode}: {answer}");
+        assert_eq!(answer["provenance"]["mode"], mode);
+        assert_eq!(
+            answer["provenance"]["sourceRevision"],
+            "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
+        );
+        assert_eq!(
+            answer["provenance"]["crateVersion"],
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+}
+
+#[test]
+fn the_default_mode_is_safe() {
+    let case = capture("complement_bypass");
+    let answer = answer(&request(&case.before, json!({})));
+    assert_eq!(answer["provenance"]["mode"], "safe");
+}
+
+#[test]
+fn malformed_json_answers_malformed_request() {
+    let answer = answer("{ not json");
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn an_unknown_top_level_key_is_malformed() {
+    let case = capture("complement_bypass");
+    let answer = answer(&request(&case.before, json!({ "statz": 1 })));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn an_unknown_mode_is_malformed() {
+    let case = capture("complement_bypass");
+    let answer = answer(&request(&case.before, json!({ "mode": "fast" })));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn a_weight_threshold_outside_aggressive_mode_is_malformed() {
+    let case = capture("complement_bypass");
+    let answer = answer(&request(
+        &case.before,
+        json!({ "mode": "safe", "weightThreshold": 0.5 }),
+    ));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn frozen_synapses_outside_aggressive_mode_are_malformed() {
+    let case = capture("complement_bypass");
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0" }]);
+    let answer = answer(&request(
+        &case.before,
+        json!({ "mode": "postPrune", "frozenSynapses": frozen }),
+    ));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn an_unknown_frozen_role_is_malformed() {
+    let case = capture("complement_bypass");
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0", "type": "POSITIVE" }]);
+    let answer = answer(&request(
+        &case.before,
+        json!({ "mode": "aggressive", "frozenSynapses": frozen }),
+    ));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn a_zero_input_width_answers_invalid_creature() {
+    let mut creature = capture("complement_bypass").before;
+    creature.input = 0;
+    let answer = answer(&request(&creature, json!({})));
+    let (reason, message, malformed) = failure_of(&answer);
+    assert_eq!(reason, "INVALID_CREATURE");
+    assert!(!malformed);
+    assert!(message.contains("input"), "{message}");
+}
+
+fn two_identity_bridges(weight: f64) -> CreatureExport {
+    let neuron = |neuron_type: &str, uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some("IDENTITY".to_string()),
+    };
+    let edge = |from: &str, to: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: None,
+    };
+    CreatureExport {
+        input: 2,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "h0", 0.5),
+            neuron("hidden", "h1", 0.25),
+            neuron("output", "output-0", 0.0),
+        ],
+        synapses: vec![
+            edge("input-0", "h0"),
+            edge("h0", "output-0"),
+            edge("input-1", "h1"),
+            edge("h1", "output-0"),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_overflowing_bridge_merge_answers_non_finite_merge() {
+    let creature = two_identity_bridges(1e200);
+    let answer = answer(&request(&creature, json!({ "feedbackLoop": false })));
+    let (reason, message, malformed) = failure_of(&answer);
+    assert_eq!(reason, "NON_FINITE_MERGE");
+    assert!(!malformed);
+    assert!(
+        message.contains("h0") || message.contains("h1"),
+        "{message}"
+    );
+
+    // Positive control: ordinary weights on the same shape compact.
+    let ok = answer_ok(&two_identity_bridges(2.0));
+    assert_eq!(ok["outcome"], "changed");
+}
+
+#[test]
+fn a_synapse_to_an_unknown_neuron_answers_cleanup_refused_in_every_mode() {
+    let mut creature = capture("nonlinear_noop").before;
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "ghost".to_string(),
+        weight: 0.5,
+        synapse_type: None,
+    });
+    for mode in ["safe", "postPrune", "aggressive"] {
+        let answer = answer(&request(&creature, json!({ "mode": mode })));
+        let (reason, message, malformed) = failure_of(&answer);
+        assert_eq!(reason, "CLEANUP_REFUSED", "{mode}");
+        assert!(!malformed, "{mode}");
+        assert!(message.contains("ghost"), "{mode}: {message}");
+    }
+
+    // Positive control: without the stray edge the same request succeeds.
+    let ok = answer_ok(&capture("nonlinear_noop").before);
+    assert_eq!(ok["ok"], true);
+}
+
+fn answer_ok(creature: &CreatureExport) -> Value {
+    let answer = answer(&request(creature, json!({ "feedbackLoop": false })));
+    assert_eq!(answer["ok"], true, "{answer}");
+    answer
+}
+
+#[test]
+fn an_oversized_creature_is_refused_as_malformed_before_any_work() {
+    let mut creature = capture("complement_bypass").before;
+    creature.input = 1_000_000_000;
+    let answer = answer(&request(&creature, json!({})));
+    let (reason, _, malformed) = failure_of(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+}
+
+#[test]
+fn the_response_creature_equals_the_native_result_for_the_same_request() {
+    let cases = [
+        ("complement_bypass", true, CompactMode::Safe),
+        ("nonlinear_noop", true, CompactMode::Safe),
+        ("zero_weight_orphan", false, CompactMode::PostPrune),
+    ];
+    for (name, feedback_loop, mode) in cases {
+        let case = capture(name);
+        let mode_name = match mode {
+            CompactMode::PostPrune => "postPrune",
+            _ => "safe",
+        };
+        let answer = answer(&request(
+            &case.before,
+            json!({ "mode": mode_name, "feedbackLoop": feedback_loop }),
+        ));
+        let native: CompactReport = compact_creature(
+            &case.before,
+            &CompactOptions {
+                mode,
+                feedback_loop,
+            },
+        )
+        .unwrap();
+
+        let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+        assert_eq!(creature, native.creature, "{name}");
+        assert_eq!(
+            answer["steps"].as_array().unwrap().len(),
+            native.steps.len(),
+            "{name}"
+        );
+        assert_eq!(answer["oldNeurons"], native.old_neurons, "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Aggressive mode, end to end over the wire.
+//
+// The JSON layer turns `weightThreshold` (defaulting to
+// `AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`) and `frozenSynapses` (`fromUUID`,
+// `toUUID`, `type`) into native options. Each test below drives a successful
+// aggressive request and checks the visible effect of that mapping on the
+// 1e-6 `input-0 -> output-0` edge, then that the response creature equals the
+// native call built from the options the request names.
+// ---------------------------------------------------------------------------
+
+/// The tiny edge the aggressive pass prunes: below the default threshold
+/// (`1e-6 < AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`) and untyped.
+const TINY_WEIGHT: f64 = 1e-6;
+
+/// `nonlinear_noop` plus the tiny `input-0 -> output-0` edge and a hidden
+/// neuron that feeds nothing. The safe pass removes the dead neuron, so the
+/// safe result is `changed` and aggressive mode runs over it.
+fn changed_with_tiny_edge() -> CreatureExport {
+    let mut creature = capture("nonlinear_noop").before;
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "output-0".to_string(),
+        weight: TINY_WEIGHT,
+        synapse_type: None,
+    });
+    creature.neurons.push(NeuronExport {
+        id: None,
+        neuron_type: "hidden".to_string(),
+        uuid: "hidden-dead".to_string(),
+        bias: 0.0,
+        squash: Some("TANH".to_string()),
+    });
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "hidden-dead".to_string(),
+        weight: 0.5,
+        synapse_type: None,
+    });
+    creature
+}
+
+fn has_tiny_edge(creature: &CreatureExport) -> bool {
+    creature
+        .synapses
+        .iter()
+        .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0" && s.weight == TINY_WEIGHT)
+}
+
+fn rules(answer: &Value) -> Vec<String> {
+    answer["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["rule"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Run an aggressive request and its native twin; return the wire answer after
+/// checking the two creatures and step lists agree.
+fn aggressive_answer(
+    extra: Value,
+    weight_threshold: f64,
+    frozen_synapses: Vec<SynapseKey>,
+) -> (Value, CreatureExport) {
+    let input = changed_with_tiny_edge();
+    let mut body = json!({ "mode": "aggressive", "feedbackLoop": true });
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    let answer = answer(&request(&input, body));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "changed", "{answer}");
+    assert_eq!(answer["provenance"]["mode"], "aggressive");
+
+    let native = compact_creature(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::Aggressive {
+                weight_threshold,
+                frozen_synapses,
+            },
+            feedback_loop: true,
+        },
+    )
+    .unwrap();
+    let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+    assert_eq!(creature, native.creature, "wire and native creatures agree");
+    let native_rules: Vec<String> = native
+        .steps
+        .iter()
+        .map(|step| step.rule.name().to_string())
+        .collect();
+    assert_eq!(rules(&answer), native_rules, "wire and native steps agree");
+    (answer, creature)
+}
+
+#[test]
+fn aggressive_without_a_threshold_prunes_the_tiny_edge_at_the_default() {
+    // Precondition: the safe pass keeps the edge, so its removal below is the
+    // aggressive pass and not the safe one.
+    let safe = answer(&request(
+        &changed_with_tiny_edge(),
+        json!({ "feedbackLoop": true }),
+    ));
+    let safe_creature: CreatureExport = serde_json::from_value(safe["creature"].clone()).unwrap();
+    assert!(has_tiny_edge(&safe_creature), "safe keeps the tiny edge");
+    const _: () = assert!(TINY_WEIGHT < AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD);
+
+    let (answer, creature) =
+        aggressive_answer(json!({}), AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]);
+    assert!(
+        rules(&answer).iter().any(|rule| rule == "aggressivePrune"),
+        "{answer}"
+    );
+    assert!(!has_tiny_edge(&creature), "the default threshold prunes it");
+}
+
+#[test]
+fn aggressive_keeps_a_frozen_edge_named_from_to_and_records_no_prune() {
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0" }]);
+    let (answer, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            role: SynapseType::Standard,
+        }],
+    );
+    assert!(has_tiny_edge(&creature), "the frozen edge survives");
+    assert!(
+        !rules(&answer).iter().any(|rule| rule == "aggressivePrune"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn an_explicit_standard_role_freezes_the_untyped_edge() {
+    let frozen = json!([{ "fromUUID": "input-0", "toUUID": "output-0", "type": "standard" }]);
+    let (_, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            role: SynapseType::Standard,
+        }],
+    );
+    assert!(has_tiny_edge(&creature));
+}
+
+#[test]
+fn a_frozen_key_with_another_role_or_reversed_ends_does_not_freeze_the_edge() {
+    // The key is matched on all three of from, to and role: a `condition` key
+    // and a key with `fromUUID`/`toUUID` swapped name different synapses, so
+    // the tiny edge is still pruned.
+    let frozen = json!([
+        { "fromUUID": "input-0", "toUUID": "output-0", "type": "condition" },
+        { "fromUUID": "output-0", "toUUID": "input-0" }
+    ]);
+    let (answer, creature) = aggressive_answer(
+        json!({ "frozenSynapses": frozen }),
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        vec![
+            SynapseKey {
+                from_uuid: "input-0".to_string(),
+                to_uuid: "output-0".to_string(),
+                role: SynapseType::Condition,
+            },
+            SynapseKey {
+                from_uuid: "output-0".to_string(),
+                to_uuid: "input-0".to_string(),
+                role: SynapseType::Standard,
+            },
+        ],
+    );
+    assert!(!has_tiny_edge(&creature), "{answer}");
+    assert!(rules(&answer).iter().any(|rule| rule == "aggressivePrune"));
+}
+
+#[test]
+fn an_explicit_threshold_below_the_tiny_weight_keeps_the_edge() {
+    // 1e-7 < 1e-6, so the edge sits above this threshold and is kept.
+    let threshold = 1e-7;
+    let (answer, creature) =
+        aggressive_answer(json!({ "weightThreshold": threshold }), threshold, vec![]);
+    assert!(has_tiny_edge(&creature), "{answer}");
+    assert!(!rules(&answer).iter().any(|rule| rule == "aggressivePrune"));
+}
+
+#[test]
+fn an_explicit_threshold_above_the_default_prunes_a_heavier_edge() {
+    // Raise the edge to 0.002, above the default (0.001) but below 0.01: only
+    // the explicit threshold prunes it, so ignoring `weightThreshold` fails.
+    let threshold = 0.01;
+    let input = {
+        let mut creature = changed_with_tiny_edge();
+        for synapse in &mut creature.synapses {
+            if synapse.weight == TINY_WEIGHT {
+                synapse.weight = 0.002;
+            }
+        }
+        creature
+    };
+    assert!(0.002 > AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD && 0.002 < threshold);
+    let heavy = |creature: &CreatureExport| {
+        creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0")
+    };
+
+    let defaulted = answer(&request(
+        &input,
+        json!({ "mode": "aggressive", "feedbackLoop": true }),
+    ));
+    let kept: CreatureExport = serde_json::from_value(defaulted["creature"].clone()).unwrap();
+    assert!(heavy(&kept), "the default keeps 0.002: {defaulted}");
+
+    let explicit = answer(&request(
+        &input,
+        json!({ "mode": "aggressive", "feedbackLoop": true, "weightThreshold": threshold }),
+    ));
+    let pruned: CreatureExport = serde_json::from_value(explicit["creature"].clone()).unwrap();
+    assert!(!heavy(&pruned), "0.01 prunes 0.002: {explicit}");
+}
+
+#[test]
+fn the_default_threshold_is_exactly_the_aggressive_prune_constant() {
+    // An edge 10% under `AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD` (1e-3) is pruned
+    // by a request that names no threshold, and one 10% over it is kept, so
+    // the wire default is pinned to the constant, not merely bracketed.
+    let with_weight = |weight: f64| {
+        let mut creature = changed_with_tiny_edge();
+        for synapse in &mut creature.synapses {
+            if synapse.weight == TINY_WEIGHT {
+                synapse.weight = weight;
+            }
+        }
+        creature
+    };
+    let keeps_edge = |weight: f64| {
+        let answer = answer(&request(
+            &with_weight(weight),
+            json!({ "mode": "aggressive", "feedbackLoop": true }),
+        ));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+        creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0")
+    };
+    assert!(!keeps_edge(0.9 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
+    assert!(keeps_edge(1.1 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
+}

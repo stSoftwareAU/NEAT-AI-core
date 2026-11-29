@@ -5,7 +5,7 @@ Criterion harness for the core hot paths (Issue #152). These benchmarks are
 `neat-core/Cargo.toml` keeps them out of `cargo test` and the `quality.sh`
 gate, so the CI runtime is unaffected.
 
-There are three bench targets:
+There are four bench targets:
 
 - `hot_paths` — the per-record hot paths (always available).
 - `parallel_scoring` — data-parallel record scoring throughput (Issue #179),
@@ -18,6 +18,10 @@ There are three bench targets:
   fixture with aggregate neurons in a production-sized creature. Its `agg0pct`
   point contains no aggregate neuron at all, which makes it a **null control**:
   its session-to-session spread is this host's noise floor.
+- `compact_creature` — whole-creature `compact_creature` timing, safe and
+  aggressive, over the generated creature of `tests/common/compact_scale.rs` at
+  a 1,000-hidden `medium` and the production size class (Issue #779). Results:
+  [`docs/research/compaction-native-api.md`](../../docs/research/compaction-native-api.md#large-creatures).
 
 ## What is measured
 

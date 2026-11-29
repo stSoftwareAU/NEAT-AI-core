@@ -230,7 +230,7 @@ fn role_name(role: SynapseType) -> &'static str {
 /// Deliberately **not** [`crate::creature::parse_synapse_type`], whose unknown
 /// arm is `Standard`: a request naming `"POSITIVE"` must be a boundary fault,
 /// not a silent request to remove the untyped edge instead.
-fn parse_role(spelling: Option<&str>) -> Result<SynapseType, String> {
+pub(crate) fn parse_role(spelling: Option<&str>) -> Result<SynapseType, String> {
     match spelling {
         None | Some("standard") => Ok(SynapseType::Standard),
         Some("condition") => Ok(SynapseType::Condition),

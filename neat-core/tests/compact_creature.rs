@@ -1,0 +1,579 @@
+//! The canonical compaction entry point (Issue #779), graded against the frozen
+//! TypeScript captures in `tests/golden/compact_legacy.json`.
+//!
+//! The oracles are independent of the composed pipeline: outputs are compared
+//! with the TypeScript-recorded probe outputs, and structure with the
+//! TypeScript-recorded `after` creature. Nothing here re-runs a primitive as
+//! its own expectation.
+
+use std::collections::BTreeMap;
+
+use neat_core::creature::{MemeticExport, parse_synapse_type};
+use neat_core::{
+    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CleanupError,
+    CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
+    CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
+    SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
+    prune_zero_weight_synapses,
+};
+use serde::Deserialize;
+
+/// Tolerance for the structural bias and weight comparison.
+///
+/// Derivation: `fold_constants` evaluates the squash at f32, the way the forward
+/// pass reads it, while the TypeScript captures are f64. The observed gap is
+/// about 2.0e-8 on `constant_transitive_fold`. `1e-6` absorbs that precision
+/// gap and stays about four orders of magnitude below the O(1e-3) or larger
+/// structural slip this comparison exists to catch. `compact_constant_fold.rs`
+/// grades the same capture at the same `1e-6`.
+const STRUCTURE_TOL: f64 = 1e-6;
+
+/// Captures whose structure does not match the TypeScript `after`, each with the
+/// unported TypeScript rule that explains the difference (IDENTITY chain fold,
+/// constant IF collapse, constant merge, backward-synapse removal). Listed in
+/// capture order. Porting a rule turns this table red, which is the point.
+const NOT_PORTED: &[(&str, &str)] = &[
+    ("if_positive", "constant IF collapse"),
+    ("if_negative", "constant IF collapse"),
+    ("if_varying", "constant merge"),
+    ("if_zero", "constant IF collapse"),
+    ("constant_fold_partial_if", "constant merge"),
+    ("constant_merge_forest", "constant merge"),
+    ("constant_merge_if_roles", "constant merge"),
+    ("constant_merge_surplus", "constant merge"),
+];
+
+#[derive(Deserialize)]
+struct Capture {
+    name: String,
+    before: CreatureExport,
+    after: Option<CreatureExport>,
+    #[serde(rename = "feedbackLoop")]
+    feedback_loop: bool,
+    probes: Vec<Vec<f32>>,
+    outputs: Vec<Vec<f32>>,
+    #[serde(rename = "activationTolerance")]
+    activation_tolerance: f32,
+}
+
+fn captures() -> Vec<Capture> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/compact_legacy.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn case(name: &str) -> Capture {
+    captures()
+        .into_iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("missing capture {name}"))
+}
+
+fn safe_options(feedback_loop: bool) -> CompactOptions {
+    CompactOptions {
+        mode: CompactMode::Safe,
+        feedback_loop,
+    }
+}
+
+fn compact(creature: &CreatureExport, options: &CompactOptions) -> CompactReport {
+    compact_creature(creature, options).expect("the capture is a valid creature")
+}
+
+fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some(squash.to_string()),
+    }
+}
+
+fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: None,
+    }
+}
+
+fn key(from: &str, to: &str, role: SynapseType) -> SynapseKey {
+    SynapseKey {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        role,
+    }
+}
+
+/// Sorted neuron UUIDs, so two creatures compare regardless of neuron order.
+fn sorted_uuids(creature: &CreatureExport) -> Vec<String> {
+    let mut uuids: Vec<String> = creature.neurons.iter().map(|n| n.uuid.clone()).collect();
+    uuids.sort();
+    uuids
+}
+
+fn bias_by_uuid(creature: &CreatureExport) -> BTreeMap<String, f64> {
+    creature
+        .neurons
+        .iter()
+        .map(|n| (n.uuid.clone(), n.bias))
+        .collect()
+}
+
+/// Synapse rows as `(from, to, role, weight)`, sorted for a multiset compare.
+fn synapse_rows(creature: &CreatureExport) -> Vec<(String, String, SynapseType, f64)> {
+    let mut rows: Vec<_> = creature
+        .synapses
+        .iter()
+        .map(|s| {
+            (
+                s.from_uuid.clone(),
+                s.to_uuid.clone(),
+                parse_synapse_type(s.synapse_type.as_deref()),
+                s.weight,
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        (&a.0, &a.1, a.2 as u8)
+            .cmp(&(&b.0, &b.1, b.2 as u8))
+            .then(a.3.total_cmp(&b.3))
+    });
+    rows
+}
+
+/// Whether `actual` has the same neurons, biases and synapses as `expected`,
+/// within [`STRUCTURE_TOL`].
+fn same_structure(actual: &CreatureExport, expected: &CreatureExport) -> bool {
+    if sorted_uuids(actual) != sorted_uuids(expected) {
+        return false;
+    }
+    let (bias_a, bias_e) = (bias_by_uuid(actual), bias_by_uuid(expected));
+    let biases_match = bias_a
+        .iter()
+        .all(|(uuid, bias)| (bias - bias_e[uuid]).abs() <= STRUCTURE_TOL);
+
+    let (rows_a, rows_e) = (synapse_rows(actual), synapse_rows(expected));
+    let synapses_match = rows_a.len() == rows_e.len()
+        && rows_a.iter().zip(&rows_e).all(|(a, e)| {
+            a.0 == e.0 && a.1 == e.1 && a.2 == e.2 && (a.3 - e.3).abs() <= STRUCTURE_TOL
+        });
+    biases_match && synapses_match
+}
+
+fn matches_typescript(report: &CompactReport, case: &Capture) -> bool {
+    match (&case.after, report.outcome) {
+        (None, CompactOutcome::NoOp) => true,
+        (Some(after), CompactOutcome::Changed) => same_structure(&report.creature, after),
+        _ => false,
+    }
+}
+
+fn assert_outputs(creature: &CreatureExport, case: &Capture) {
+    let mut network = compile_creature(creature).unwrap();
+    for (probe, expected) in case.probes.iter().zip(&case.outputs) {
+        let actual = network.activate(probe, creature.output);
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() <= case.activation_tolerance,
+                "{}: {actual} != {expected}",
+                case.name
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Behaviour against the TypeScript captures.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_capture_answers_the_probes_the_typescript_recorded() {
+    for case in captures() {
+        let report = compact(&case.before, &safe_options(case.feedback_loop));
+        assert_outputs(&report.creature, &case);
+    }
+}
+
+#[test]
+fn structure_matches_typescript_except_for_the_unported_rules() {
+    let all = captures();
+    let mismatches: Vec<&str> = all
+        .iter()
+        .filter_map(|case| {
+            let report = compact(&case.before, &safe_options(case.feedback_loop));
+            (!matches_typescript(&report, case)).then_some(case.name.as_str())
+        })
+        .collect();
+    let expected: Vec<&str> = NOT_PORTED.iter().map(|(name, _)| *name).collect();
+    assert_eq!(mismatches, expected);
+}
+
+#[test]
+fn a_second_safe_pass_over_a_changed_result_is_a_no_op() {
+    for case in captures() {
+        let options = safe_options(case.feedback_loop);
+        let first = compact(&case.before, &options);
+        if first.outcome == CompactOutcome::Changed {
+            let second = compact(&first.creature, &options);
+            assert_eq!(second.outcome, CompactOutcome::NoOp, "{}", case.name);
+            assert_eq!(second.creature, first.creature, "{}", case.name);
+        }
+    }
+}
+
+#[test]
+fn two_calls_on_the_same_input_give_identical_reports() {
+    for case in captures() {
+        let options = safe_options(case.feedback_loop);
+        assert_eq!(
+            compact(&case.before, &options),
+            compact(&case.before, &options),
+            "{}",
+            case.name
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Memetic record, steps, provenance and counts.
+// ---------------------------------------------------------------------------
+
+fn with_memetic(mut creature: CreatureExport) -> CreatureExport {
+    creature.memetic = Some(MemeticExport {
+        biases: BTreeMap::from([("hidden-0".to_string(), 0.5)]),
+        ..Default::default()
+    });
+    creature
+}
+
+#[test]
+fn a_changed_result_drops_the_memetic_record() {
+    let case = case("complement_bypass");
+    let input = with_memetic(case.before);
+    let report = compact(&input, &safe_options(true));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.creature.memetic, None);
+}
+
+#[test]
+fn a_no_op_returns_the_input_with_its_memetic_record_intact() {
+    let case = case("nonlinear_noop");
+    let input = with_memetic(case.before);
+    let report = compact(&input, &safe_options(true));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    assert!(report.creature.memetic.is_some());
+}
+
+#[test]
+fn old_neurons_counts_the_hidden_neurons_of_the_input() {
+    // complement_bypass lists two neurons, hidden-0 and output-0. One is an
+    // output, so 2 - 1 = 1 neuron is old.
+    let case = case("complement_bypass");
+    let report = compact(&case.before, &safe_options(true));
+    assert_eq!(report.old_neurons, 1);
+}
+
+#[test]
+fn the_complement_step_removes_the_neuron_typescript_removed() {
+    let case = case("complement_bypass");
+    let after = case.after.as_ref().expect("the capture bypassed a neuron");
+    let report = compact(&case.before, &safe_options(true));
+
+    let typescript_removed: Vec<String> = sorted_uuids(&case.before)
+        .into_iter()
+        .filter(|uuid| !sorted_uuids(after).contains(uuid))
+        .collect();
+    assert_eq!(typescript_removed, vec!["hidden-0".to_string()]);
+
+    let first = report
+        .steps
+        .first()
+        .expect("a complement step was recorded");
+    assert_eq!(first.rule, CompactRule::ComplementBypass);
+    assert_eq!(first.removed_neurons, typescript_removed);
+    assert_eq!(first.synapses_before, case.before.synapses.len());
+    assert_eq!(first.synapses_after, after.synapses.len());
+    assert_eq!(first.rescaled_neurons, 0);
+}
+
+#[test]
+fn a_no_op_records_no_steps() {
+    let case = case("nonlinear_noop");
+    let report = compact(&case.before, &safe_options(true));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert_eq!(report.steps, Vec::<CompactStep>::new());
+}
+
+#[test]
+fn provenance_names_this_crate_and_the_frozen_typescript_revision() {
+    let case = case("complement_bypass");
+    let report = compact(&case.before, &safe_options(true));
+    assert_eq!(report.provenance.crate_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        report.provenance.source_revision,
+        "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
+    );
+    assert_eq!(report.provenance.source_revision, COMPACT_SOURCE_REVISION);
+    assert_eq!(report.provenance.mode, "safe");
+}
+
+#[test]
+fn each_rule_has_its_camel_case_wire_name() {
+    assert_eq!(CompactRule::ComplementBypass.name(), "complementBypass");
+    assert_eq!(CompactRule::ConstantFold.name(), "constantFold");
+    assert_eq!(
+        CompactRule::ParallelBridgeMerge.name(),
+        "parallelBridgeMerge"
+    );
+    assert_eq!(
+        CompactRule::SimplifyLargeWeights.name(),
+        "simplifyLargeWeights"
+    );
+    assert_eq!(CompactRule::ZeroWeightPrune.name(), "zeroWeightPrune");
+    assert_eq!(CompactRule::AggressivePrune.name(), "aggressivePrune");
+    assert_eq!(CompactRule::Cleanup.name(), "cleanup");
+}
+
+// ---------------------------------------------------------------------------
+// Aggressive mode.
+// ---------------------------------------------------------------------------
+
+fn aggressive(weight_threshold: f64, frozen: Vec<SynapseKey>) -> CompactOptions {
+    CompactOptions {
+        mode: CompactMode::Aggressive {
+            weight_threshold,
+            frozen_synapses: frozen,
+        },
+        feedback_loop: true,
+    }
+}
+
+/// `nonlinear_noop` with one tiny untyped edge from `input-0` to `output-0`.
+/// Nothing in the safe pass changes this creature.
+fn noop_with_tiny_edge() -> CreatureExport {
+    let mut creature = case("nonlinear_noop").before;
+    creature.synapses.push(edge("input-0", "output-0", 1e-6));
+    creature
+}
+
+/// `noop_with_tiny_edge` plus a hidden neuron that feeds nothing. The safe pass
+/// removes it, so the safe result changes and the tiny edge survives it.
+fn changed_with_tiny_edge() -> CreatureExport {
+    let mut creature = noop_with_tiny_edge();
+    creature
+        .neurons
+        .push(neuron("hidden", "hidden-dead", 0.0, "TANH"));
+    creature.synapses.push(edge("input-0", "hidden-dead", 0.5));
+    creature
+}
+
+fn has_tiny_edge(creature: &CreatureExport) -> bool {
+    creature
+        .synapses
+        .iter()
+        .any(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0" && s.weight == 1e-6)
+}
+
+#[test]
+fn aggressive_is_a_no_op_when_the_safe_pass_is_a_no_op() {
+    let input = noop_with_tiny_edge();
+    let safe = compact(&input, &safe_options(true));
+    assert_eq!(safe.outcome, CompactOutcome::NoOp, "precondition");
+
+    let report = compact(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]),
+    );
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+}
+
+#[test]
+fn aggressive_removes_the_tiny_edge_that_safe_keeps() {
+    let input = changed_with_tiny_edge();
+
+    let safe = compact(&input, &safe_options(true));
+    assert_eq!(safe.outcome, CompactOutcome::Changed, "precondition");
+    assert!(has_tiny_edge(&safe.creature), "safe keeps the tiny edge");
+
+    let report = compact(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]),
+    );
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert!(
+        report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::AggressivePrune),
+        "an aggressive step is recorded"
+    );
+    assert!(!has_tiny_edge(&report.creature));
+    assert_eq!(report.provenance.mode, "aggressive");
+}
+
+#[test]
+fn a_frozen_synapse_key_keeps_the_tiny_edge() {
+    let input = changed_with_tiny_edge();
+    let frozen = vec![key("input-0", "output-0", SynapseType::Standard)];
+    let report = compact(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, frozen),
+    );
+
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert!(has_tiny_edge(&report.creature));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::AggressivePrune),
+        "nothing was pruned"
+    );
+}
+
+#[test]
+fn a_nan_threshold_is_refused_and_a_finite_one_succeeds() {
+    let input = changed_with_tiny_edge();
+
+    let refused = compact_creature(&input, &aggressive(f64::NAN, vec![]));
+    assert!(matches!(
+        refused,
+        Err(CompactError::Aggressive(AggressivePruneError::NanThreshold))
+    ));
+
+    let accepted = compact_creature(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]),
+    );
+    assert!(accepted.is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Refusal and the post-prune mode.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_zero_input_width_is_refused_and_restoring_it_succeeds() {
+    let mut creature = case("complement_bypass").before;
+    creature.input = 0;
+    let refused = compact_creature(&creature, &safe_options(true));
+    assert!(matches!(
+        refused,
+        Err(CompactError::Creature(
+            CreatureError::InvalidInputCount { .. }
+        ))
+    ));
+
+    creature.input = 2;
+    assert!(compact_creature(&creature, &safe_options(true)).is_ok());
+}
+
+#[test]
+fn post_prune_only_cleans_up_what_the_zero_weight_pass_stranded() {
+    // The creature the zero-weight pass leaves behind, as `compact_zero_weight`
+    // grades it: hidden-unused has no outward edge once the zero edge is gone.
+    let case = case("zero_weight_orphan");
+    let pruned = prune_zero_weight_synapses(&case.before).creature;
+
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        feedback_loop: false,
+    };
+    let report = compact(&pruned, &options);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(
+        report.steps.iter().map(|s| s.rule).collect::<Vec<_>>(),
+        vec![CompactRule::Cleanup]
+    );
+
+    assert_eq!(report.creature.neurons.len(), 1);
+    assert_eq!(report.creature.neurons[0].uuid, "output-0");
+    assert_eq!(report.creature.neurons[0].bias, 0.1);
+    assert_eq!(report.creature.synapses.len(), 1);
+    assert_eq!(report.creature.synapses[0].from_uuid, "input-0");
+    assert_eq!(report.creature.synapses[0].to_uuid, "output-0");
+    assert_eq!(report.creature.synapses[0].weight, 1.25);
+}
+
+/// Two parallel IDENTITY bridges into one output, each `input-i -> hi -> output-0`.
+/// With `weight` on every edge, the merge folds one bridge into the other and
+/// the kept bridge's inward weight becomes `weight * (1 + weight)`.
+fn two_identity_bridges(weight: f64) -> CreatureExport {
+    CreatureExport {
+        input: 2,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "h0", 0.5, "IDENTITY"),
+            neuron("hidden", "h1", 0.25, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "h0", weight),
+            edge("h0", "output-0", weight),
+            edge("input-1", "h1", weight),
+            edge("h1", "output-0", weight),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_overflowing_bridge_merge_is_refused_and_a_finite_one_succeeds() {
+    // 1e200 * 1e200 overflows f64 to infinity, so the merged weight is not finite.
+    let refused = compact_creature(&two_identity_bridges(1e200), &safe_options(false));
+    assert!(
+        matches!(
+            refused,
+            Err(CompactError::ParallelBridge(
+                ParallelBridgeMergeError::NonFiniteWeight { .. }
+            ))
+        ),
+        "{refused:?}"
+    );
+
+    // Positive control: the same shape with ordinary weights compacts.
+    let merged = compact(&two_identity_bridges(2.0), &safe_options(false));
+    assert_eq!(merged.outcome, CompactOutcome::Changed);
+}
+
+#[test]
+fn a_synapse_to_an_unknown_neuron_is_refused_by_cleanup_in_every_mode() {
+    let mut creature = case("nonlinear_noop").before;
+    creature.synapses.push(edge("input-0", "ghost", 0.5));
+
+    let modes = [
+        CompactMode::Safe,
+        CompactMode::PostPrune,
+        CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: vec![],
+        },
+    ];
+    for mode in modes {
+        let options = CompactOptions {
+            mode,
+            feedback_loop: true,
+        };
+        match compact_creature(&creature, &options) {
+            Err(CompactError::Cleanup(CleanupError::UnknownEndpoint { uuid })) => {
+                assert_eq!(uuid, "ghost");
+            }
+            other => panic!("expected an unknown-endpoint refusal, got {other:?}"),
+        }
+    }
+
+    // Positive control: the same creature without the stray edge compacts.
+    let valid = case("nonlinear_noop").before;
+    assert!(compact_creature(&valid, &safe_options(true)).is_ok());
+}
