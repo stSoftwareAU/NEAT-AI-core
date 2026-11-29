@@ -1,17 +1,17 @@
 ## Summary
 
 Ports TypeScript `mergeRedundantConstants` to `neat-core` as
-`merge_redundant_constants` (`neat-core/src/compact_constant_merge.rs`) and
-runs it as step 5 of `compact_creature`'s safe pass, after `fold_constants` and
+`merge_redundant_constants` (`neat-core/src/compact_constant_merge.rs`) and runs
+it as step 5 of `compact_creature`'s safe pass, after `fold_constants` and
 before `merge_parallel_bridges`, the order the frozen `buildSafeCompact` uses.
 Constants the fold cannot absorb, which are those feeding aggregate consumers,
 are re-pointed at up to three canonical bias-1 constants (`constant-0`,
 `constant-1` and `constant-2`). Each bias moves onto the weight, so `b · w`
 becomes `1 · (w · b)`. Of the 25 frozen TypeScript captures, 24 now match
-TypeScript structurally, up from 20. The remaining one, `constant_merge_surplus`,
-differs for a stated exact reason and is pinned in a test. This builds on #812
-and #813. Several parts of the issue remain (see Acceptance Criteria). Part of
-#779.
+TypeScript structurally, up from 20. The remaining one,
+`constant_merge_surplus`, differs for a stated exact reason and is pinned in a
+test. This builds on #812 and #813. Several parts of the issue remain (see
+Acceptance Criteria). Part of #779.
 
 ## Spec
 
@@ -55,13 +55,13 @@ and #813. Several parts of the issue remain (see Acceptance Criteria). Part of
 ### Undiscoverable Facts
 
 - The frozen source was read from the NEAT-AI checkout at
-  `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`: `src/compact/ConstantMerge.ts`
-  and the step order in `src/compact/CompactCreature.ts`.
+  `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`: `src/compact/ConstantMerge.ts` and
+  the step order in `src/compact/CompactCreature.ts`.
 - `CreatureExport` has no `frozen` or tag fields, so the frozen capture
   (`frozen` in `compact_legacy_constants.json`) cannot be expressed natively and
   is skipped, with that reason in the test.
-- The worker's periodic snapshots (`9d4c294`, `4a8418b`) committed the code.
-  The empty commit after them carries the breaking-change subject and footer,
+- The worker's periodic snapshots (`9d4c294`, `4a8418b`) committed the code. The
+  empty commit after them carries the breaking-change subject and footer,
   because `scripts/detect-breaking.sh` reads commit messages. It returns `true`
   for `e16c55f..HEAD`.
 
@@ -77,9 +77,10 @@ flowchart LR
 - The golden replay is now
   `neat-core/tests/compact_creature.rs::structure_matches_typescript_except_for_the_known_divergences`.
   It requires every capture to match except the single `KNOWN_DIVERGENCES`
-  entry. The test `constant_merge_surplus_diverges_only_through_the_cleanup_removal`
-  pins that entry's reason: the merge pass alone matches, and Cleanup removes
-  exactly `["const-d"]`.
+  entry. The test
+  `constant_merge_surplus_diverges_only_through_the_cleanup_removal` pins that
+  entry's reason: the merge pass alone matches, and Cleanup removes exactly
+  `["const-d"]`.
 - `every_capture_answers_the_probes_the_typescript_recorded` is unchanged, and
   it still passes for all 25 captures.
 
@@ -117,9 +118,9 @@ flowchart LR
     `same_role_sums_one_role_into_one_edge_matching_typescript`,
     `maximum_slots_retains_the_surplus_constant_matching_typescript`,
     `reuse_slot_keeps_the_existing_canonical_constant_matching_typescript`, and
-    `fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical`.
-    Each also compares `compile_creature` + `activate` outputs before and after
-    the merge.
+    `fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical`. Each
+    also compares `compile_creature` + `activate` outputs before and after the
+    merge.
   - Eight focused tests use literal expected values:
     - `a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output`;
     - `a_non_finite_combined_weight_leaves_the_creature_unchanged`, with its
