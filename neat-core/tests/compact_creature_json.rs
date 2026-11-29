@@ -106,7 +106,10 @@ fn each_mode_name_is_accepted_and_reported_in_provenance() {
             answer["provenance"]["sourceRevision"],
             "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
         );
-        assert_eq!(answer["provenance"]["crateVersion"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            answer["provenance"]["crateVersion"],
+            env!("CARGO_PKG_VERSION")
+        );
     }
 }
 

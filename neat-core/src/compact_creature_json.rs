@@ -197,7 +197,11 @@ struct CompactResponse {
 impl CompactResponse {
     /// The answer for a payload that never reached the compaction.
     fn malformed(detail: impl Display) -> Self {
-        Self::failed(REASON_MALFORMED, format!("{MALFORMED_REQUEST} {detail}"), true)
+        Self::failed(
+            REASON_MALFORMED,
+            format!("{MALFORMED_REQUEST} {detail}"),
+            true,
+        )
     }
 
     fn failed(reason: &'static str, message: String, malformed: bool) -> Self {

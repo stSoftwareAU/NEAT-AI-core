@@ -271,13 +271,12 @@ pub fn compact_creature(
     options: &CompactOptions,
 ) -> Result<CompactReport, CompactError> {
     validate_creature_width(creature).map_err(CompactError::Creature)?;
-    if let CompactMode::Aggressive {
-        weight_threshold, ..
-    } = &options.mode
-    {
-        if weight_threshold.is_nan() {
-            return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
-        }
+    let nan_threshold = matches!(
+        &options.mode,
+        CompactMode::Aggressive { weight_threshold, .. } if weight_threshold.is_nan()
+    );
+    if nan_threshold {
+        return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
     }
 
     let input_forward_only = creature.forward_only;
@@ -346,12 +345,24 @@ fn safe_pass(
 
     let bypass = bypass_complement(&current, feedback_loop);
     if bypass.changed() {
-        advance(steps, CompactRule::ComplementBypass, &mut current, bypass.creature, 0);
+        advance(
+            steps,
+            CompactRule::ComplementBypass,
+            &mut current,
+            bypass.creature,
+            0,
+        );
     }
 
     let folded = fold_constants(&current);
     if folded.changed() {
-        advance(steps, CompactRule::ConstantFold, &mut current, folded.creature, 0);
+        advance(
+            steps,
+            CompactRule::ConstantFold,
+            &mut current,
+            folded.creature,
+            0,
+        );
     }
 
     let merged = merge_parallel_bridges(&current).map_err(CompactError::ParallelBridge)?;
@@ -379,7 +390,13 @@ fn safe_pass(
 
     let zero = prune_zero_weight_synapses(&current);
     if zero.changed() {
-        advance(steps, CompactRule::ZeroWeightPrune, &mut current, zero.creature, 0);
+        advance(
+            steps,
+            CompactRule::ZeroWeightPrune,
+            &mut current,
+            zero.creature,
+            0,
+        );
     }
 
     cleanup_step_into(&mut current, steps)?;
@@ -403,7 +420,9 @@ fn aggressive_pass(
         .filter(|(_, synapse)| {
             let role = parse_synapse_type(synapse.synapse_type.as_deref());
             frozen_synapses.iter().any(|key| {
-                key.from_uuid == synapse.from_uuid && key.to_uuid == synapse.to_uuid && key.role == role
+                key.from_uuid == synapse.from_uuid
+                    && key.to_uuid == synapse.to_uuid
+                    && key.role == role
             })
         })
         .map(|(index, _)| index)
@@ -437,16 +456,50 @@ fn cleanup_step(
     Ok(current)
 }
 
-/// Run cleanup on `current`, recording a step when it reports a change.
+/// Run cleanup on `current`, recording a step when it rewrites the content.
+///
+/// Cleanup reports `changed` for any difference, and its canonical form orders
+/// the neuron and synapse lists. A reordering alone is not a rewrite, so it is
+/// not recorded: the creature is taken, but no step and no change is reported.
 fn cleanup_step_into(
     current: &mut CreatureExport,
     steps: &mut Vec<CompactStep>,
 ) -> Result<(), CompactError> {
     let outcome = cleanup_creature(current).map_err(CompactError::Cleanup)?;
-    if outcome.changed {
+    if outcome.changed && !same_content(current, &outcome.creature) {
         advance(steps, CompactRule::Cleanup, current, outcome.creature, 0);
+    } else {
+        *current = outcome.creature;
     }
     Ok(())
+}
+
+/// Whether two creatures hold the same neurons, synapses and memetic record,
+/// ignoring the order the lists are written in.
+fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
+    canonical_order(a) == canonical_order(b)
+}
+
+/// `creature` with its neurons and synapses sorted into one fixed order.
+fn canonical_order(creature: &CreatureExport) -> CreatureExport {
+    let mut sorted = creature.clone();
+    sorted
+        .neurons
+        .sort_by(|x, y| x.uuid.as_str().cmp(y.uuid.as_str()));
+    sorted.synapses.sort_by(|x, y| {
+        (
+            x.from_uuid.as_str(),
+            x.to_uuid.as_str(),
+            x.synapse_type.as_deref(),
+        )
+            .cmp(&(
+                y.from_uuid.as_str(),
+                y.to_uuid.as_str(),
+                y.synapse_type.as_deref(),
+            ))
+            .then(x.weight.total_cmp(&y.weight))
+    });
+    sorted
 }
 
 /// Replace `current` with `next`, recording the step that did it.
