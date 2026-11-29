@@ -29,7 +29,7 @@
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
-//! | role-typed `IF` exactness probe, which discards the whole result | **not ported** |
+//! | role-typed `IF` exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
 //!
 //! The not-ported steps are not implemented here. Each is a rewrite this
 //! crate has not yet proved against its TypeScript tests, and the port
@@ -45,17 +45,21 @@
 //! # Outcome and memetic data
 //!
 //! A pass that records no step is [`CompactOutcome::NoOp`] and returns the
-//! input unchanged, memetic record included. A pass that records a step is
-//! [`CompactOutcome::Changed`]: in `Safe` and `Aggressive` the memetic record
-//! is dropped, because every rewrite invalidates the values tuned for the old
-//! creature, as TypeScript's `delete memetic` does. `forward_only` is kept
-//! when the input carried it. `PostPrune` leaves the memetic record to cleanup,
-//! whose own contract governs it.
+//! input unchanged, memetic record included. A safe result that the exactness
+//! probe discards (Issue #814) is also a `NoOp`: its steps are cleared, so the
+//! input comes back unchanged and `Aggressive` has no safe result to prune.
+//! A pass that records a step is [`CompactOutcome::Changed`]: in `Safe` and
+//! `Aggressive` the memetic record is dropped, because every rewrite
+//! invalidates the values tuned for the old creature, as TypeScript's
+//! `delete memetic` does. `forward_only` is kept when the input carried it.
+//! `PostPrune` leaves the memetic record to cleanup, whose own contract
+//! governs it.
 
 use std::collections::HashSet;
 use std::fmt;
 
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
+use crate::compact_behaviour_guard::{exact_behaviour_preserved, has_role_typed_if_structure};
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
 use crate::compact_constant_merge::merge_redundant_constants;
@@ -291,12 +295,16 @@ pub fn compact_creature(
     let mut steps = Vec::new();
     let pruned = match &options.mode {
         CompactMode::PostPrune => cleanup_step(creature.clone(), &mut steps)?,
-        CompactMode::Safe => safe_pass(creature.clone(), options.feedback_loop, &mut steps)?,
+        CompactMode::Safe => {
+            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps)?;
+            exactness_probe(creature, safe, &mut steps)
+        }
         CompactMode::Aggressive {
             weight_threshold,
             frozen_synapses,
         } => {
             let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps)?;
+            let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
             } else {
@@ -431,6 +439,29 @@ fn safe_pass(
 
     cleanup_step_into(&mut current, steps)?;
     Ok(current)
+}
+
+/// The role-typed `IF` exactness probe (Issue #814), the last check of
+/// `buildSafeCompact`.
+///
+/// When the input carries a role-typed `IF` structure and the safe pass changed
+/// it, a safe result whose probe outputs move is discarded as a whole: the steps
+/// are cleared and the input is returned unchanged, so the pass reports `NoOp`.
+/// Only `Safe` and the safe stage of `Aggressive` run it. `PostPrune` does not,
+/// as in TypeScript.
+fn exactness_probe(
+    input: &CreatureExport,
+    safe: CreatureExport,
+    steps: &mut Vec<CompactStep>,
+) -> CreatureExport {
+    if !steps.is_empty()
+        && has_role_typed_if_structure(input)
+        && !exact_behaviour_preserved(input, &safe)
+    {
+        steps.clear();
+        return input.clone();
+    }
+    safe
 }
 
 /// The aggressive pass: low-weight pruning over the safe result, then cleanup.
