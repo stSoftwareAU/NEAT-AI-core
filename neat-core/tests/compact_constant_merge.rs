@@ -322,14 +322,14 @@ fn a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output() {
     assert!((after - 0.6).abs() <= OUTPUT_TOL, "merged output {after}");
 }
 
-/// `c-big` (bias 1e300) feeds the hidden `h` at `weight`, so its combined weight
-/// is `1e300 * weight`.
-fn big_constant(weight: f64) -> CreatureExport {
+/// `c-big` (bias `bias`) feeds the hidden `h` at `weight`, so its combined weight
+/// is `bias * weight`.
+fn big_constant(bias: f64, weight: f64) -> CreatureExport {
     CreatureExport {
         input: 1,
         output: 1,
         neurons: vec![
-            neuron("constant", "c-big", 1e300, None),
+            neuron("constant", "c-big", bias, None),
             neuron("hidden", "h", 0.0, Some("IDENTITY")),
             neuron("output", "output-0", 0.0, Some("IDENTITY")),
         ],
@@ -347,7 +347,7 @@ fn big_constant(weight: f64) -> CreatureExport {
 #[test]
 fn a_non_finite_combined_weight_leaves_the_creature_unchanged() {
     // 1e300 * 1e300 overflows f64 to +infinity, so the group is skipped.
-    let input = big_constant(1e300);
+    let input = big_constant(1e300, 1e300);
     let merged = merge_redundant_constants(&input);
 
     assert!(!merged.changed());
@@ -358,16 +358,17 @@ fn a_non_finite_combined_weight_leaves_the_creature_unchanged() {
 
 #[test]
 fn a_finite_combined_weight_on_the_same_shape_merges() {
-    // Positive control for the test above: 0.5 * 1e300 = 5e299 is finite, so the
-    // same fixture rewires onto constant-0.
-    let input = big_constant(0.5);
+    // Positive control for the test above, on a bias the `f32` forward pass can
+    // hold (1e30 is below `f32::MAX`, 1e300 is not): 1e30 * 0.5 = 5e29 is finite
+    // in both, so the same fixture rewires onto constant-0.
+    let input = big_constant(1e30, 0.5);
     let merged = merge_redundant_constants(&input);
 
     assert!(merged.changed());
     assert_eq!(merged.removed_neurons, 1);
     let weight = weight_of(&merged.creature, "constant-0", "h");
     assert!(
-        (weight - 5e299).abs() <= 5e299 * 1e-12,
+        (weight - 5e29).abs() <= 5e29 * 1e-12,
         "combined weight {weight}"
     );
 }
@@ -629,6 +630,134 @@ fn an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged() {
         edge("if-0", "output-0", 1.0, None),
     ];
     assert!((first_output(&input, 0.5) - 1.1).abs() <= OUTPUT_TOL);
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
+// ---------------------------------------------------------------------------
+// The guard judges the value the forward pass forms at the consumer, not the
+// merged group alone: an `IF` arm adds the `IF`'s own bias, an additive consumer
+// sums every role group and its bias together, and an infinite term is refused.
+// ---------------------------------------------------------------------------
+
+/// `if_feeding_if_condition` with the arm's bias cancelling it exactly.
+///
+/// `const-a` (bias 0.1, weight 1.0) and `const-b` (bias 0.1, weight 1.3) feed
+/// `if-1`'s positive arm. In `f32` that arm is `0.1 + f32(0.1 * 1.3) =
+/// 0.22999998927`, and `if-1`'s bias is that value negated, so the arm plus bias
+/// is exactly `0` and `if-0` takes its negative arm: `0.1 + 2.0 * x`, which is
+/// 1.1 at `x = 0.5` and 4.1 at `x = 2.0`. The `f64` merged weight
+/// `0.1 * 1.0 + 0.1 * 1.3 = 0.23000000000000004` reads back as `0.23000000417`
+/// in `f32`: the same sign as the group's own sum, but plus the bias it is
+/// `1.49e-8`, `if-0` takes its positive arm, and the output becomes 0.6 / 2.1.
+fn if_arm_cancelled_by_the_consumer_bias() -> CreatureExport {
+    let mut creature = if_feeding_if_condition(1.0);
+    creature.neurons = vec![
+        neuron("constant", "const-a", 0.1, None),
+        neuron("constant", "const-b", 0.1, None),
+        neuron("hidden", "if-1", -0.229_999_989_271_163_94, Some("IF")),
+        neuron("hidden", "if-0", 0.1, Some("IF")),
+        neuron("output", "output-0", 0.0, Some("IDENTITY")),
+    ];
+    creature.synapses[2] = edge("const-b", "if-1", 1.3, Some("positive"));
+    creature
+}
+
+#[test]
+fn an_if_arm_that_cancels_against_the_if_bias_in_f32_is_left_unmerged() {
+    let input = if_arm_cancelled_by_the_consumer_bias();
+    for (x, expected) in [(0.5_f32, 1.1_f32), (2.0, 4.1)] {
+        assert!(
+            (first_output(&input, x) - expected).abs() <= OUTPUT_TOL,
+            "the oracle takes if-0's negative arm at {x}"
+        );
+    }
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn an_if_arm_whose_bias_leaves_a_clearly_non_zero_value_still_merges() {
+    // Control: the same two constants with a bias of 0 leave the arm at 0.23,
+    // positive before and after the merge, so the pair merges.
+    let mut input = if_arm_cancelled_by_the_consumer_bias();
+    input.neurons[2] = neuron("hidden", "if-1", 0.0, Some("IF"));
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.rewired_synapses, 1);
+    assert!((weight_of(&merged.creature, "constant-0", "if-1") - 0.23).abs() <= 1e-9);
+    for x in [0.5_f32, 2.0] {
+        assert!(
+            (first_output(&merged.creature, x) - first_output(&input, x)).abs() <= OUTPUT_TOL,
+            "output at {x}"
+        );
+    }
+}
+
+#[test]
+fn an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged() {
+    // The same cancellation through an IDENTITY hidden: its typed same-role edges
+    // plus its own bias are exactly 0 in f32, so the IF downstream takes its
+    // negative arm. The merged weight is positive and so is the group's own sum,
+    // but with the bias the hidden would read 1.49e-8.
+    let mut input = if_arm_cancelled_by_the_consumer_bias();
+    input.neurons[2] = neuron(
+        "hidden",
+        "if-1",
+        -0.229_999_989_271_163_94,
+        Some("IDENTITY"),
+    );
+    input.synapses = vec![
+        edge("const-a", "if-1", 1.0, Some("positive")),
+        edge("const-b", "if-1", 1.3, Some("positive")),
+        edge("if-1", "if-0", 1.0, Some("condition")),
+        edge("input-0", "if-0", 1.0, Some("positive")),
+        edge("input-0", "if-0", 2.0, Some("negative")),
+        edge("if-0", "output-0", 1.0, None),
+    ];
+    for (x, expected) in [(0.5_f32, 1.1_f32), (2.0, 4.1)] {
+        assert!((first_output(&input, x) - expected).abs() <= OUTPUT_TOL);
+    }
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged() {
+    // c1: 2e19 * 2e19 overflows f32 to +inf, which the forward pass clamps to
+    // f32::MAX, while the f64 combined weight 2e19*2e19 - 1e19*2e19 = 2e38 is
+    // finite and would read back as 2e38. The group is not finite in f32, so it
+    // is refused.
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "c1", 2e19, None),
+            neuron("constant", "c2", -1e19, None),
+            neuron("hidden", "if-1", 0.0, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("input-0", "if-1", 1.0, Some("condition")),
+            edge("c1", "if-1", 2e19, Some("positive")),
+            edge("c2", "if-1", 2e19, Some("positive")),
+            edge("if-1", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
 
     let merged = merge_redundant_constants(&input);
 

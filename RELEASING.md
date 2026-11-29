@@ -252,7 +252,8 @@ Two breaking counts, both consequences of the same port:
    canonical slots and surplus constants are kept. A non-finite product is left
    alone, and a merged-away constant with no outbound edges is removed. The
    memetic record is dropped when the creature changes, and outputs are
-   unchanged.
+   unchanged to `f32` rounding, with the contribution guard below keeping every
+   `IF` branch.
 
    **Deliberate deviation from TypeScript.** A `MEAN` consumer, and an
    unparsable squash, keep one edge per synapse. TypeScript's aggregate list
@@ -262,21 +263,27 @@ Two breaking counts, both consequences of the same port:
 
    **Second deviation: a contribution guard.** TypeScript merges every group
    unconditionally, and discards a result that moves a role-typed `IF`
-   creature's output through `verifyExactBehaviour`, which is not ported. Here
-   a group is merged only when the forward pass's `f32` sum of the original
-   terms and the merged edge's term in `f32` agree. For an `IF` `condition`
-   group both must be finite and select the same branch (`> 0` for the positive
-   arm, otherwise the negative one). For any other group, such as an `IF` arm or
-   an additive consumer's same-role edges, neither may be `NaN` and they must
-   agree in zero-ness and sign, because that group may feed an `IF` condition
-   one hop downstream. A one-ulp difference that keeps the branch or the sign is
-   allowed. Otherwise the constants are left in place, because a merged term
-   that reads non-zero (two terms summing to exactly `0` in `f32` but to
-   `5.55e-17` in `f64`) would flip the branch. The guard compares the group's
-   own contribution, not the whole selector, so it cannot see an `f32`
-   reordering against other condition sources; that residual is the same sign
-   boundary the forward pass itself has. The same caller caveat applies: the
-   structure, and the `steps` and synapse counts, can differ from TypeScript.
+   creature's output through `verifyExactBehaviour`, which is not ported. Here a
+   group is merged only when the value the forward pass forms at its consumer
+   survives the merge. That value is read in `f32` from the consumer's
+   constant-sourced terms and its own bias, including terms from existing
+   canonical constants. For an `IF` it is three values: the condition, and each
+   arm plus the `IF`'s bias. For any other non-aggregate consumer it is one
+   value: its bias and every role group together. Every value must be finite
+   before and after. The condition must select the same branch (`> 0` for the
+   positive arm, otherwise the negative one), and each arm or additive sum must
+   keep its zero-ness and sign, because it may feed an `IF` condition one hop
+   downstream. An aggregate consumer reads each edge on its own, so the group's
+   own term is judged the same way. A one-ulp difference that keeps the branch or
+   the sign is allowed. Otherwise the constants are left in place, because a
+   merged term that reads non-zero (two terms summing to exactly `0` in `f32`
+   but to `5.55e-17` in `f64`, or a sum that cancels the consumer's bias exactly
+   but is one ulp off after the merge) would flip the branch on every record
+   that takes it. A term from a record-dependent source is not part of the
+   value, so the guard cannot see an `f32` reordering against it; that residual
+   is the sign boundary the forward pass itself has. The same caller caveat
+   applies: the structure, and the `steps` and synapse counts, can differ from
+   TypeScript.
 
 **Migration** — name the new rule where you match on it:
 

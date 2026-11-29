@@ -588,6 +588,70 @@ fn an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode()
 }
 
 #[test]
+fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode() {
+    // `if-1`'s positive arm is 0.1f32 + f32(0.1 * 1.3) = 0.22999998927 and its
+    // bias is the same value negated, so the arm plus bias is exactly 0 in f32.
+    // `if-0`'s selector is then 0 and it takes the negative arm: 1.1 at x = 0.5,
+    // 4.1 at x = 2.0. The f64 merged weight reads back as 0.23000000417, whose
+    // sum with the bias is 1.49e-8: a positive selector, giving 0.6 and 2.1.
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.1),
+            neuron("hidden", "if-1", -0.229_999_989_271_163_94, "IF"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-1", 1.0, "condition"),
+            typed("const-a", "if-1", 1.0, "positive"),
+            typed("const-b", "if-1", 1.3, "positive"),
+            typed("input-0", "if-1", 1.0, "negative"),
+            typed("if-1", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&input, 2.0) - 4.1).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the arm group must not merge"
+    );
+    assert!((at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
+#[test]
 fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in_safe_mode() {
     let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
         from_uuid: from.to_string(),

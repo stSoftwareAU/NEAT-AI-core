@@ -10,23 +10,42 @@
 //!
 //! The forward pass decides an `IF` branch from the sign of its condition
 //! selector, `> 0` for the positive arm and anything else for the negative one,
-//! and it sums every group in `f32`. Two constant edges can sum to exactly `0` in
+//! and it sums every term in `f32`. Two constant edges can sum to exactly `0` in
 //! `f32` while their `f64` sum is a tiny non-zero number, such as
 //! `3.0 * 0.1 - 1.0 * 0.3 = 5.55e-17`. Merging them into one edge would turn a
-//! zero term into a non-zero one. For an `IF` `condition` group that flips the
-//! branch directly. For any other group, such as an `IF` arm or an additive
-//! consumer's same-role edges, it flips the branch of an `IF` that the consumer
-//! feeds, one hop downstream. So every group is re-pointed only when its `f32`
-//! contribution agrees with the merged edge's (the same branch for a condition
-//! group; the same zero-ness and sign for any other group), and otherwise it is
-//! left alone and does not use up a slot.
+//! zero term into a non-zero one. For an `IF` `condition` that flips the branch
+//! directly. For any other value, such as an `IF` arm or an additive consumer's
+//! sum, it flips the branch of an `IF` that the consumer feeds, one hop
+//! downstream.
 //!
-//! The guard compares the group's own `f32` contribution with the merged edge's,
-//! so a one-ulp rounding difference that keeps the sign is not refused. It does
-//! not compare the whole selector, so it cannot see an `f32` reordering against
-//! other condition sources. That residual is the same sign boundary the forward
-//! pass itself has. TypeScript instead discards such a result through
-//! `verifyExactBehaviour`, which is not ported.
+//! So the guard judges the value the forward pass forms **at the consumer**, in
+//! `f32`, from its constant-sourced terms and its own bias, and not the merged
+//! group alone. For an `IF` that is three values: the condition (no bias) and
+//! each arm (plus the `IF`'s bias). For any other non-aggregate consumer it is
+//! one value: its bias and every role group together. Terms from existing
+//! canonical constants count. A group is re-pointed only when, with it merged
+//! (and the groups already merged), every value is finite and:
+//!
+//! - the condition selects the same branch as before;
+//! - each arm, or the additive sum, has the same zero-ness and sign as before.
+//!
+//! Otherwise the group is left alone and does not use up a slot. An aggregate
+//! consumer reads each edge on its own, so there the group's own term is judged
+//! the same way. The reason for judging the consumer rather than the group: a
+//! merged term can differ from the original by one ulp while keeping its sign,
+//! yet when the original sum cancels the consumer's bias exactly (`0`), that one
+//! ulp is a non-zero value and an `IF` downstream flips on every record that
+//! takes the arm.
+//!
+//! A value that is not finite in `f32`, on either side, refuses the merge: the
+//! forward pass clamps an overflow to a finite limit that the merged term, whose
+//! `f64` sum may still be finite, would not reach.
+//!
+//! The guard reads only constant-sourced terms. A term from a record-dependent
+//! source varies per record, so no merge can be proved against it, and the guard
+//! cannot see an `f32` reordering against such a term. That residual is the sign
+//! boundary the forward pass itself has. TypeScript instead discards such a
+//! result through `verifyExactBehaviour`, which is not ported.
 //!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The
@@ -64,12 +83,13 @@
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.
-//! 3. A group is merged only when its `f32` contribution survives: the same
-//!    branch for an `IF` `condition` group, the same zero-ness and sign for any
-//!    other group. See `contribution_preserved`. TypeScript has no such guard. It
-//!    is a deliberate, tested improvement, because a sum that rounds to zero in
-//!    `f32` can be rewired onto a merged edge of the same `f64` sum that reads
-//!    non-zero, and flip an `IF` branch at or downstream of the group.
+//! 3. A group is merged only when the consumer's `f32` value survives it: the
+//!    same branch for an `IF` condition, the same zero-ness and sign for an arm
+//!    or an additive sum, all finite. See `ConsumerView::preserved`. TypeScript
+//!    has no such guard. It is a deliberate, tested improvement, because a sum
+//!    that rounds to zero in `f32` can be rewired onto a merged edge of the same
+//!    `f64` sum that reads non-zero, and flip an `IF` branch at or downstream of
+//!    the group.
 //!
 //! No capture exercises departures 1 or 2. Both only split a group that would
 //! otherwise merge. Departure 3 is pinned by `compact_constant_merge.rs`.
@@ -170,6 +190,15 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
     let mut retired: HashSet<usize> = HashSet::new();
     let mut added: Vec<SynapseExport> = Vec::new();
 
+    // The `f32` value of every constant a synapse can read: the finite-bias
+    // `constant` neurons, canonical or not.
+    let constant_bias: HashMap<&str, f64> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| neuron.neuron_type == "constant" && neuron.bias.is_finite())
+        .map(|neuron| (neuron.uuid.as_str(), neuron.bias))
+        .collect();
+
     for consumer_uuid in consumers {
         // A consumer that is not a listed neuron is skipped, as in TypeScript.
         let Some(consumer) = creature.neurons.iter().find(|n| n.uuid == consumer_uuid) else {
@@ -180,6 +209,20 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             .iter()
             .filter_map(|&index| slot_of_uuid(&creature.synapses[index].from_uuid))
             .collect();
+        let view = ConsumerView {
+            creature,
+            consumer,
+            inbound: slots,
+            constant_bias: &constant_bias,
+        };
+        let per_synapse = view.is_per_synapse();
+        let original = if per_synapse {
+            [0.0; LANES]
+        } else {
+            view.values(&[], &[])
+        };
+        let mut gone: Vec<usize> = Vec::new();
+        let mut taken: Vec<SynapseExport> = Vec::new();
 
         for group in merge_groups(creature, slots, &candidates, consumer) {
             let Some(slot) = (0..CANONICAL_CONSTANT_UUIDS.len()).find(|slot| !used.contains(slot))
@@ -189,7 +232,21 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             let Some(weight) = combined_weight(creature, &group.members, &candidates) else {
                 continue;
             };
-            if !contribution_preserved(creature, &group, &candidates, consumer, weight) {
+            let rewired = SynapseExport {
+                from_uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),
+                to_uuid: consumer_uuid.to_string(),
+                weight,
+                synapse_type: group.role.clone(),
+            };
+            let trial_gone: Vec<usize> = gone.iter().chain(&group.members).copied().collect();
+            taken.push(rewired.clone());
+            let preserved = if per_synapse {
+                view.group_preserved(&group, weight)
+            } else {
+                view.preserved(&original, &view.values(&trial_gone, &taken))
+            };
+            if !preserved {
+                taken.pop();
                 continue;
             }
 
@@ -198,12 +255,8 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
                 created.push(slot);
             }
             retired.extend(group.members.iter().copied());
-            added.push(SynapseExport {
-                from_uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),
-                to_uuid: consumer_uuid.to_string(),
-                weight,
-                synapse_type: group.role,
-            });
+            gone = trial_gone;
+            added.push(rewired);
         }
     }
 
@@ -355,60 +408,147 @@ fn merge_groups(
     groups
 }
 
-/// Whether a merged edge contributes what the group it replaces contributes,
-/// judged in `f32` as the forward pass computes it.
+/// The forward pass's view of one consumer, used to judge a merge in `f32`.
 ///
 /// This is a guard, not a port: TypeScript merges without it, and discards a
 /// result that moves a role-typed `IF` creature's output through
-/// `verifyExactBehaviour`, a probe that is not ported here. The forward pass
-/// takes the original `Σ activation_i · weight_i` in `f32`, where each
-/// activation is `apply_limit_range(IDENTITY, bias)`, the value a constant neuron
-/// emits. The merged edge contributes `activation(canonical) · (combined as f32)`.
-/// Every group is checked, for any role and consumer, and is merged only when
-/// neither sum is `NaN` and:
+/// `verifyExactBehaviour`, a probe that is not ported here.
 ///
-/// - for an `IF` `condition` group, both sums are finite and `branch_of_selector`
-///   picks the same branch for each, so a sum that rounds to `0` in `f32` (negative branch) can never
-///   be rewired onto a value that reads positive;
-/// - for every other group, the two sums agree in zero-ness and sign. The
-///   consumer's own sum may feed an `IF` condition downstream, and a term that is
-///   exactly `0` in `f32` but `5.55e-17` after the merge flips that branch one
-///   hop away.
-///
-/// The test is the sign, not the bit pattern. A one-ulp rounding difference
-/// that keeps the sign changes no branch, and refusing it would block the
-/// ordinary case of constant edges that merge correctly.
-fn contribution_preserved(
-    creature: &CreatureExport,
-    group: &MergeGroup,
-    candidates: &HashMap<&str, f64>,
-    consumer: &NeuronExport,
-    combined: f64,
-) -> bool {
-    let is_if = matches!(
-        consumer.squash.as_deref().map(parse_squash_name),
-        Some(Ok(SquashType::If))
-    );
-    let is_condition = is_if && parse_synapse_type(group.role.as_deref()) == SynapseType::Condition;
+/// The view holds only what is fixed for the creature, so the same consumer can
+/// be read before the merge and under any trial set of retired and added
+/// synapses.
+struct ConsumerView<'a> {
+    creature: &'a CreatureExport,
+    consumer: &'a NeuronExport,
+    /// Indices into `creature.synapses` of every synapse into the consumer.
+    inbound: &'a [usize],
+    /// Bias of every finite `constant` neuron, canonical or not.
+    constant_bias: &'a HashMap<&'a str, f64>,
+}
 
-    let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
-    let mut original = 0.0_f32;
-    for &index in &group.members {
-        let synapse = &creature.synapses[index];
-        original += activation(candidates[synapse.from_uuid.as_str()]) * synapse.weight as f32;
+/// An `IF` neuron's three sums: condition, positive arm and negative arm.
+const LANES: usize = 3;
+const CONDITION: usize = 0;
+const POSITIVE: usize = 1;
+const NEGATIVE: usize = 2;
+
+impl ConsumerView<'_> {
+    fn is_if(&self) -> bool {
+        matches!(
+            self.consumer.squash.as_deref().map(parse_squash_name),
+            Some(Ok(SquashType::If))
+        )
     }
-    let merged = activation(CANONICAL_CONSTANT_BIAS) * combined as f32;
-    if original.is_nan() || merged.is_nan() {
-        return false;
+
+    /// Whether the consumer reads each inbound value on its own, so the group is
+    /// the unit that is judged. See `merge_groups`.
+    fn is_per_synapse(&self) -> bool {
+        match self.consumer.squash.as_deref().map(parse_squash_name) {
+            None | Some(Ok(SquashType::If)) => false,
+            Some(Ok(squash)) => squash.is_aggregate(),
+            Some(Err(_)) => true,
+        }
     }
-    if is_condition {
+
+    /// The lane a synapse role feeds. An additive consumer has one lane.
+    fn lane(&self, role: Option<&str>) -> usize {
+        if !self.is_if() {
+            return POSITIVE;
+        }
+        match parse_synapse_type(role) {
+            SynapseType::Condition => CONDITION,
+            SynapseType::Negative => NEGATIVE,
+            SynapseType::Positive | SynapseType::Standard => POSITIVE,
+        }
+    }
+
+    /// The `f32` value the forward pass forms from the consumer's constant-sourced
+    /// terms alone, per lane, with `gone` synapses removed and `added` appended.
+    ///
+    /// Each term is `activation(constant) · weight`, where the activation is
+    /// `apply_limit_range(IDENTITY, bias)`, the value a constant neuron emits. An
+    /// `IF` sums each role on its own and adds its bias to an arm but not to the
+    /// condition; every other consumer sums all roles and its bias together, so
+    /// the additive consumer's value sits in the [`POSITIVE`] lane. Terms from a
+    /// non-constant source vary with the record and are not part of the value.
+    /// Terms from an existing canonical constant count, at that neuron's bias.
+    fn values(&self, gone: &[usize], added: &[SynapseExport]) -> [f32; LANES] {
+        let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
+        let mut sums = [0.0_f32; LANES];
+        for &index in self.inbound {
+            let synapse = &self.creature.synapses[index];
+            if gone.contains(&index) {
+                continue;
+            }
+            if let Some(&bias) = self.constant_bias.get(synapse.from_uuid.as_str()) {
+                sums[self.lane(synapse.synapse_type.as_deref())] +=
+                    activation(bias) * synapse.weight as f32;
+            }
+        }
+        for synapse in added {
+            let bias = self
+                .constant_bias
+                .get(synapse.from_uuid.as_str())
+                .copied()
+                .unwrap_or(CANONICAL_CONSTANT_BIAS);
+            sums[self.lane(synapse.synapse_type.as_deref())] +=
+                activation(bias) * synapse.weight as f32;
+        }
+        let bias = self.consumer.bias as f32;
+        if self.is_if() {
+            sums[POSITIVE] += bias;
+            sums[NEGATIVE] += bias;
+        } else {
+            sums[POSITIVE] += bias;
+        }
+        sums
+    }
+
+    /// Whether the merge that produced `after` leaves what the consumer reads as
+    /// `before` read.
+    ///
+    /// Nothing is merged when a value is `NaN` or infinite on either side, since
+    /// the forward pass clamps an overflow to a finite limit that the merged
+    /// term would not reach. Otherwise:
+    ///
+    /// - an `IF` condition keeps its branch, `branch_of_selector` picking the same
+    ///   one for each, so a sum that rounds to `0` in `f32` (negative branch) is
+    ///   never rewired onto a value that reads positive;
+    /// - every other value keeps its zero-ness and sign, because it may feed an
+    ///   `IF` condition one hop downstream, where a value that is exactly `0` in
+    ///   `f32` but `1.49e-8` after the merge flips the branch.
+    ///
+    /// The value judged is the consumer's own, so an `IF`'s bias, the other role
+    /// groups of an additive consumer and an existing canonical constant's term
+    /// all count. A per-synapse consumer (an aggregate) reads each edge on its
+    /// own, so the `group` is judged alone, for zero-ness and sign.
+    ///
+    /// The test is the sign, not the bit pattern. A one-ulp rounding difference
+    /// that keeps the sign changes no branch, and refusing it would block the
+    /// ordinary case of constant edges that merge correctly.
+    fn preserved(&self, before: &[f32; LANES], after: &[f32; LANES]) -> bool {
+        let same_sign = |a: f32, b: f32| (a == 0.0) == (b == 0.0) && (a > 0.0) == (b > 0.0);
+        before.iter().chain(after).all(|value| value.is_finite())
+            && branch_of_selector(before[CONDITION]) == branch_of_selector(after[CONDITION])
+            && same_sign(before[POSITIVE], after[POSITIVE])
+            && same_sign(before[NEGATIVE], after[NEGATIVE])
+    }
+
+    /// A per-synapse consumer: the group's own `f32` term against the merged
+    /// edge's, both finite and of the same zero-ness and sign.
+    fn group_preserved(&self, group: &MergeGroup, combined: f64) -> bool {
+        let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
+        let mut original = 0.0_f32;
+        for &index in &group.members {
+            let synapse = &self.creature.synapses[index];
+            let bias = self.constant_bias[synapse.from_uuid.as_str()];
+            original += activation(bias) * synapse.weight as f32;
+        }
+        let merged = activation(CANONICAL_CONSTANT_BIAS) * combined as f32;
         original.is_finite()
             && merged.is_finite()
-            && branch_of_selector(original) == branch_of_selector(merged)
-    } else {
-        // An infinite contribution keeps its sign, so it is not refused here:
-        // only the zero-ness and sign can move a branch.
-        (original == 0.0) == (merged == 0.0) && (original > 0.0) == (merged > 0.0)
+            && (original == 0.0) == (merged == 0.0)
+            && (original > 0.0) == (merged > 0.0)
     }
 }
 

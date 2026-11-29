@@ -81,16 +81,22 @@ cleanup does not make those rewrites. Outputs still match the TypeScript probes.
 The deliberate deviations from TypeScript are both in that merge. First, a
 `MEAN` consumer, and an unparsable squash, keep one edge per synapse.
 TypeScript's aggregate list does not include `MEAN`, and summing two edges into
-a `MEAN` would change its average. Second, an `IF` `condition` group is merged
-only when the forward pass's `f32` sum of the original terms and the merged
-edge's term in `f32` are both finite and select the same branch (`> 0` for the
-positive arm, otherwise the negative one). A one-ulp difference that keeps the
-branch is allowed. Otherwise the constants are left in place, because a merged
-condition term that selects the other branch (for example two terms that sum to
-exactly `0` in `f32` but to `5.55e-17` in `f64`, which reads positive) would
-flip the branch. The guard compares the group's own contribution, not the whole
-selector, so it cannot see an `f32` reordering against other condition sources;
-that residual is the same sign boundary the forward pass itself has.
+a `MEAN` would change its average. Second, a group is merged only when the value the forward pass forms at its
+consumer survives the merge. That value is read in `f32` from the consumer's
+constant-sourced terms and its own bias, including existing canonical constants:
+for an `IF`, the condition and each arm plus the `IF`'s bias; for any other
+non-aggregate consumer, its bias and every role group together. Every value must
+be finite before and after. The condition must select the same branch (`> 0` for
+the positive arm, otherwise the negative one). An arm or an additive sum must
+keep its zero-ness and sign, because it can feed an `IF` condition one hop
+downstream, so a step or synapse count can differ from TypeScript on an arm. A
+one-ulp difference that keeps the branch or the sign is allowed. Otherwise the
+constants are left in place, because a merged term that reads non-zero (two terms
+that sum to exactly `0` in `f32` but to `5.55e-17` in `f64`, or a sum that
+cancels the consumer's bias exactly but is one ulp off after the merge) would
+flip the branch. A record-dependent term is not part of the value, so the guard
+cannot see an `f32` reordering against it; that residual is the same sign
+boundary the forward pass itself has.
 TypeScript has no such guard.
 
 Structural parity uses a bias and weight tolerance of `1e-6`. The ported

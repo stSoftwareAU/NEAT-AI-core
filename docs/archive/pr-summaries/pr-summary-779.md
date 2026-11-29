@@ -35,20 +35,25 @@ Acceptance Criteria). Part of #779.
   recorded in the module doc and in the `RELEASING.md` `0.25.0` entry. First, a
   `MEAN` consumer, or one whose squash core cannot parse, takes one edge per
   synapse: TypeScript's aggregate list lacks `MEAN`, and summing two of its
-  edges would change the average. Second, every group is checked against its
-  `f32` forward-pass contribution (`contribution_preserved`). An `IF`
-  `condition` group merges only when its contribution and the merged edge's
-  select the same branch and both are finite. Any other group, such as an `IF`
-  arm or an additive consumer's same-role edges, merges only when the two
-  agree in zero-ness and sign and neither is `NaN`, because that group may feed
-  an `IF` condition one hop downstream. Without that check, two terms that sum
-  to exactly `0` in `f32` but to `5.55e-17` in `f64` flipped the output from
-  1.1 to 0.6, whether the terms sat in a condition or in an arm feeding a
-  condition. The existing test
-  `a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
-  went red until the condition check was added, and review found the arm case
-  (below). TypeScript instead discards such a result through
-  `verifyExactBehaviour`, which is not ported.
+  edges would change the average. Second, a contribution guard judges the `f32`
+  value the forward pass forms at the consumer (`ConsumerView`), not the merged
+  group alone. For an `IF` that is the condition and each arm plus the `IF`'s
+  bias. For any other non-aggregate consumer it is its bias and every role group
+  together. Terms from existing canonical constants count. A group merges only
+  when every value is finite before and after, the condition selects the same
+  branch, and each arm or additive sum keeps its zero-ness and sign, because it
+  may feed an `IF` condition one hop downstream. An aggregate consumer reads each
+  edge on its own, so the group's own term is judged the same way. Without the
+  guard, two terms that sum to exactly `0` in `f32` but to `5.55e-17` in `f64`
+  flipped the output from 1.1 to 0.6, in a condition or in an arm feeding a
+  condition; a group whose sum cancels the consumer's bias exactly, but is one
+  ulp off after the merge, flipped it the same way; and a group that overflows
+  `f32` while its `f64` sum stays finite moved the output off the forward pass's
+  clamp. TypeScript instead discards such a result through
+  `verifyExactBehaviour`, which is not ported. The guard reads only
+  constant-sourced terms, so it cannot see an `f32` reordering against a
+  record-dependent term: that residual is the sign boundary the forward pass
+  itself has.
 - `constant_merge_surplus` is recorded in `KNOWN_DIVERGENCES`, not as an
   unported rule. The merge alone gives the TypeScript `after`. The existing Rust
   `cleanup_creature` (step 10) then also removes `const-d`. That removal is
@@ -118,7 +123,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_constant_merge.rs` (16 tests).
+- Added `neat-core/tests/compact_constant_merge.rs` (20 tests).
   - Five tests replay frozen captures against the TypeScript `after` and its
     reported counts:
     `if_roles_gives_each_role_one_canonical_constant_matching_typescript`,
@@ -128,10 +133,13 @@ flowchart LR
     `fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical`. Each
     also compares `compile_creature` + `activate` outputs before and after the
     merge.
-  - Eight focused tests use literal expected values:
+  - Fifteen focused tests use literal expected values:
     - `a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output`;
     - `a_non_finite_combined_weight_leaves_the_creature_unchanged`, with its
-      allowed control `a_finite_combined_weight_on_the_same_shape_merges`;
+      allowed control `a_finite_combined_weight_on_the_same_shape_merges`. The
+      control's constant moved from bias `1e300` to `1e30`, because `1e300` is
+      not finite in `f32` and the guard now refuses it; `1e30 * 0.5` is finite
+      in both;
     - `a_creature_without_candidate_constants_comes_back_equal_with_its_memetic_record`;
     - `a_rewrite_drops_the_memetic_record`;
     - `a_fourth_constant_into_a_maximum_consumer_is_retained_with_its_bias`;
@@ -142,18 +150,33 @@ flowchart LR
       control `an_if_arm_with_a_clearly_non_zero_sum_still_merges`: an `IF`
       arm feeding another `IF`'s condition, output 1.1 at x = 0.5;
     - `an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged`: the same
-      split through typed same-role edges into an IDENTITY hidden.
+      split through typed same-role edges into an IDENTITY hidden;
+    - `an_if_arm_that_cancels_against_the_if_bias_in_f32_is_left_unmerged`, with
+      its allowed control
+      `an_if_arm_whose_bias_leaves_a_clearly_non_zero_value_still_merges`: the
+      arm is `0.1f32 + f32(0.1 * 1.3)` and the `IF`'s bias negates it, so the
+      value is exactly 0 (output 1.1 at x = 0.5, 4.1 at x = 2.0) and the merged
+      term would leave `1.49e-8` (0.6 and 2.1);
+    - `an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged`:
+      the same cancellation through an IDENTITY hidden;
+    - `an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged`: biases `2e19`
+      and `-1e19` at weight `2e19`, `+inf` in `f32` and `2e38` in `f64`.
 - TDD: the new suites first failed to compile, because nothing they import
   existed yet. `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`
-  failed (`!merged.changed()`) before the guard existed. The review of the
-  first head found the guard covered `condition` groups only; the three arm and
-  additive tests above, and
+  failed (`!merged.changed()`) before the guard existed. Review of the first
+  head found the guard covered `condition` groups only; the arm and additive
+  tests above, and
   `compact_creature.rs::an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
   (output 1.1 at x = 0.5, 4.1 at x = 2.0 through `compact_creature` Safe), were
   written against that head and went red (0.6 and 2.1) before the guard was
-  widened to every group. A first guard that
-  required strict `f32` equality also refused the allowed control, so the guard
-  compares the branch instead.
+  widened to every group. Review of the second head found the guard still judged
+  the group alone and accepted an infinite term. The three tests for the bias
+  cancellation, the additive cancellation and the `f32` overflow, and
+  `compact_creature.rs::an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`,
+  were written against that head. The three `merge_redundant_constants` tests
+  failed on `!merged.changed()` before the guard judged the consumer's value.
+  A first guard that required strict `f32` equality also refused the allowed
+  control, so the guard compares the branch or the sign instead.
 - Edited `neat-core/tests/compact_creature.rs`:
   - The `NOT_PORTED` table, whose five entries were all constant merge, was
     replaced by `KNOWN_DIVERGENCES` with one entry, and the golden test was
@@ -161,6 +184,7 @@ flowchart LR
     the table. The four captures that left the table must now match TypeScript
     exactly.
   - Added `an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`,
+    `an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`,
     `constant_merge_surplus_diverges_only_through_the_cleanup_removal`, a
     `ConstantMerge` wire-name assertion, and
     `two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode`.
@@ -170,14 +194,24 @@ flowchart LR
     guard was added.
 - On the final head,
   `cargo test -p neat-core --test compact_constant_merge --test compact_creature --test compact_creature_json --test compact_creature_large --test compact_if_collapse --test compact_legacy_constants`
-  passed, with 16, 26, 22, 5, 14 and 1 tests.
-- Mutation check for the widened guard: replacing the zero-ness and sign test
-  for non-condition groups with `true` turns
+  passed, with 20, 27, 22, 5, 14 and 1 tests.
+- Mutation check for the guard: making `ConsumerView::preserved` return `true`
+  turns six tests in `compact_constant_merge.rs` red:
+  `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`,
   `an_if_arm_that_sums_to_zero_in_f32_is_left_unmerged`,
-  `an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged` and
+  `an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged`,
+  `an_if_arm_that_cancels_against_the_if_bias_in_f32_is_left_unmerged`,
+  `an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged`
+  and `an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged`. It turns
+  three tests in `compact_creature.rs` red:
+  `a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`,
   `an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
-  red. The mutation was reverted.
-- `./quality.sh < /dev/null` passed (exit 0) on the final tree. Two earlier runs
+  and
+  `an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`.
+  The mutation was reverted. A separate earlier mutation that skipped only the
+  finiteness test and let the branch test pass on either side also turned the
+  same six `compact_constant_merge.rs` tests red.
+- `./quality.sh < /dev/null` passed (exit 0) on the final tree. Earlier runs
   failed and were fixed: codespell flagged a misspelling of "unparsable", and
   rustdoc rejected a link to a private item.
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
