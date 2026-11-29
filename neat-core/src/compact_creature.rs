@@ -21,7 +21,7 @@
 //! |---|---|
 //! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`] |
 //! | 2. IDENTITY chain fold loop | **not ported** |
-//! | 3. `collapseConstantIf` | **not ported** |
+//! | 3. `collapseConstantIf` | [`collapse_constant_if`] |
 //! | 4. `foldConstants` | [`fold_constants`] |
 //! | 5. `mergeRedundantConstants` | **not ported** |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
@@ -58,6 +58,7 @@ use std::fmt;
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
+use crate::compact_if_collapse::collapse_constant_if;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
 use crate::compact_simplify_large_weights::simplify_large_weights;
 use crate::compact_zero_weight::prune_zero_weight_synapses;
@@ -111,6 +112,8 @@ impl Default for CompactOptions {
 pub enum CompactRule {
     /// [`bypass_complement`].
     ComplementBypass,
+    /// [`collapse_constant_if`].
+    ConstantIfCollapse,
     /// [`fold_constants`].
     ConstantFold,
     /// [`merge_parallel_bridges`].
@@ -131,6 +134,7 @@ impl CompactRule {
     pub fn name(self) -> &'static str {
         match self {
             Self::ComplementBypass => "complementBypass",
+            Self::ConstantIfCollapse => "constantIfCollapse",
             Self::ConstantFold => "constantFold",
             Self::ParallelBridgeMerge => "parallelBridgeMerge",
             Self::SimplifyLargeWeights => "simplifyLargeWeights",
@@ -350,6 +354,17 @@ fn safe_pass(
             CompactRule::ComplementBypass,
             &mut current,
             bypass.creature,
+            0,
+        );
+    }
+
+    let collapsed = collapse_constant_if(&current);
+    if collapsed.changed() {
+        advance(
+            steps,
+            CompactRule::ConstantIfCollapse,
+            &mut current,
+            collapsed.creature,
             0,
         );
     }

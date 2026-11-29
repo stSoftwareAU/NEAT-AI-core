@@ -974,35 +974,8 @@ impl Engine {
     /// Turn a statically-decided `IF` into the `IDENTITY` sum of the branch it
     /// always takes, dropping the condition edges and the branch it never does.
     fn flatten_static_if(&mut self, uuid: &str, branch: SynapseType) {
-        for neuron in &mut self.creature.neurons {
-            if neuron.uuid == uuid {
-                neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
-            }
-        }
-
-        let mut kept = Vec::with_capacity(self.creature.synapses.len());
-        for mut synapse in std::mem::take(&mut self.creature.synapses) {
-            if synapse.to_uuid != uuid {
-                kept.push(synapse);
-                continue;
-            }
-            let role = role_of(&synapse);
-            let survives = match branch {
-                SynapseType::Negative => role == SynapseType::Negative,
-                _ => matches!(role, SynapseType::Positive | SynapseType::Standard),
-            };
-            if survives {
-                synapse.synapse_type = None;
-                kept.push(synapse);
-            } else {
-                self.removed_synapses.push(SynapseKey {
-                    from_uuid: synapse.from_uuid,
-                    to_uuid: synapse.to_uuid,
-                    role,
-                });
-            }
-        }
-        self.creature.synapses = kept;
+        let removed = flatten_static_if(&mut self.creature, uuid, branch);
+        self.removed_synapses.extend(removed);
     }
 
     /// Give an `IF` back a branch role, on a zero-weight edge from a support
@@ -1820,6 +1793,88 @@ pub(crate) fn fixed_activation(
     )))
 }
 
+/// Turn the statically-decided `IF` `uuid` into the `IDENTITY` sum of the
+/// `branch` it takes, and return the edges that went.
+///
+/// The taken branch's edges lose their role and become ordinary additive edges
+/// (the neuron's bias is kept); the condition edges and the untaken branch's
+/// edges are dropped. This is the **one** home of that rewrite: the cleanup's
+/// `IF` pass and [`crate::compact_if_collapse::collapse_constant_if`] both call
+/// it, so neither may restate which edges survive.
+pub(crate) fn flatten_static_if(
+    creature: &mut CreatureExport,
+    uuid: &str,
+    branch: SynapseType,
+) -> Vec<SynapseKey> {
+    for neuron in &mut creature.neurons {
+        if neuron.uuid == uuid {
+            neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
+        }
+    }
+
+    let mut removed = Vec::new();
+    let mut kept = Vec::with_capacity(creature.synapses.len());
+    for mut synapse in std::mem::take(&mut creature.synapses) {
+        if synapse.to_uuid != uuid {
+            kept.push(synapse);
+            continue;
+        }
+        let role = role_of(&synapse);
+        let survives = match branch {
+            SynapseType::Negative => role == SynapseType::Negative,
+            _ => matches!(role, SynapseType::Positive | SynapseType::Standard),
+        };
+        if survives {
+            synapse.synapse_type = None;
+            kept.push(synapse);
+        } else {
+            removed.push(SynapseKey {
+                from_uuid: synapse.from_uuid,
+                to_uuid: synapse.to_uuid,
+                role,
+            });
+        }
+    }
+    creature.synapses = kept;
+    removed
+}
+
+/// The `f32` condition selector of the `IF` `uuid`: the sum of
+/// `activation * weight as f32` over its condition edges, in storage order.
+///
+/// `activation` answers what a condition source emits, `None` when it varies
+/// (the whole question is then `None`). The cleanup asks [`fixed_activation`];
+/// the compaction collapse asks the compiled forward activations. Everything
+/// else - the role reading, the `f32` accumulation and its order - lives here.
+pub(crate) fn condition_selector<E>(
+    creature: &CreatureExport,
+    uuid: &str,
+    mut activation: impl FnMut(&str) -> Result<Option<f32>, E>,
+) -> Result<Option<f32>, E> {
+    let mut sum = 0.0f32;
+    for synapse in creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == uuid && role_of(s) == SynapseType::Condition)
+    {
+        let Some(value) = activation(&synapse.from_uuid)? else {
+            return Ok(None);
+        };
+        sum += value * synapse.weight as f32;
+    }
+    Ok(Some(sum))
+}
+
+/// The branch a selector takes: `> 0` is the positive arm, anything else
+/// (zero, negative, `NaN`) the negative one, as the forward pass decides it.
+pub(crate) fn branch_of_selector(selector: f32) -> SynapseType {
+    if selector > 0.0 {
+        SynapseType::Positive
+    } else {
+        SynapseType::Negative
+    }
+}
+
 /// The branch an `IF` always takes, when the creature alone decides it.
 ///
 /// `None` means at least one condition source varies with the record, so the
@@ -1860,22 +1915,10 @@ pub(crate) fn static_condition_branch(
     creature: &CreatureExport,
     uuid: &str,
 ) -> Result<Option<SynapseType>, CleanupError> {
-    let mut sum = 0.0f32;
-    for synapse in creature
-        .synapses
-        .iter()
-        .filter(|s| s.to_uuid == uuid && role_of(s) == SynapseType::Condition)
-    {
-        let Some(activation) = fixed_activation(creature, &synapse.from_uuid)? else {
-            return Ok(None);
-        };
-        sum += activation * synapse.weight as f32;
-    }
-    Ok(Some(if sum > 0.0 {
-        SynapseType::Positive
-    } else {
-        SynapseType::Negative
-    }))
+    Ok(
+        condition_selector(creature, uuid, |source| fixed_activation(creature, source))?
+            .map(branch_of_selector),
+    )
 }
 
 /// Is this the wire UUID of one of the creature's observation neurons?

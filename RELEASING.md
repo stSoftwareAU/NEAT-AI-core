@@ -230,6 +230,39 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.24.0` — `compact_creature` collapses constant-condition `IF` neurons (Issue #779)
+
+Two breaking counts, both consequences of the same port:
+
+1. **New public enum variant.** `CompactRule` gains `ConstantIfCollapse` (wire
+   name `constantIfCollapse`). The enum is not `#[non_exhaustive]`, so a
+   consumer that matches on `CompactRule` exhaustively stops compiling until it
+   names the new arm. No repository in `scripts/downstream-consumers.txt` calls
+   `compact_creature` yet.
+2. **Documented runtime behaviour.** `CompactMode::Safe` now rewrites an `IF`
+   whose every condition input is constant into an `IDENTITY` neuron fed by the
+   taken branch, matching TypeScript `collapseConstantIf`. The condition edges
+   and the untaken branch's edges are removed, and the memetic record is dropped
+   as it is for every other rewrite. Outputs are unchanged, since the collapsed
+   neuron computes the same value as the `IF` did. An `IF` whose selector
+   differs in sign between `f64` and the forward pass's `f32` (the sources'
+   compiled activations) is left in place, as is an `IF` whose condition is
+   reached through a back edge (a source listed at or after it) and a creature
+   that does not compile. A caller that reads the
+   structure, or counts `steps` and synapses, sees a different creature.
+
+**Migration** — name the new rule where you match on it:
+
+```rust
+let label = match step.rule {
+    CompactRule::ComplementBypass => "complementBypass",
+    CompactRule::ConstantIfCollapse => "constantIfCollapse",
+    // ...the existing arms, unchanged...
+};
+```
+
+A caller that only reads `report.creature` or `report.outcome` needs no change.
+
 ### `0.23.0` — neat-core declares `rust-version = "1.99"` (Issue #749)
 
 Raises neat-core's declared MSRV floor to Rust `1.99`, matching the family

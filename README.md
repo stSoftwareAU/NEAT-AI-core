@@ -1623,17 +1623,18 @@ rounding fails loudly.
 `compact_creature(creature, &CompactOptions) -> Result<CompactReport, CompactError>`
 with three modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }` and
 `PostPrune`. It composes the already-ported primitives (`bypass_complement`,
-`fold_constants`, `merge_parallel_bridges`, `simplify_large_weights`,
-`prune_zero_weight_synapses`, `aggressive_prune`, `cleanup_creature`) in the
+`collapse_constant_if`, `fold_constants`, `merge_parallel_bridges`,
+`simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,
+`cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
 its own. The report carries `outcome` (`Changed` or `NoOp`), the per-rule
 `steps`, `old_neurons` and `provenance`. NEAT-AI reaches it over WASM as
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
-Four TypeScript safe steps are not ported yet: the IDENTITY chain fold loop,
-the constant `IF` collapse, the constant merge and the backward-synapse removal.
-The role-typed `IF` exactness probe is not ported either. Until they are, the
+Three TypeScript safe steps are not ported yet: the IDENTITY chain fold loop,
+the constant merge and the backward-synapse removal. The role-typed `IF`
+exactness probe is not ported either. Until they are, the
 safe result is not yet TypeScript-equivalent for every creature, and no
 consumer has switched to it. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
