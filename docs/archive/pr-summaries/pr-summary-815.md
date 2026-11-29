@@ -12,18 +12,18 @@ PR fixes both. Closes #815.
   hidden neuron fed through a back edge as constant, and does not fold along a
   back edge. This covers the issue's own scenario.
 - Cleanup's `fold_zero_inward_hidden` (`neat-core/src/prune_cleanup.rs`) no
-  longer turns a zero-inward hidden neuron that is read through a back edge
-  into a support constant, which canonical ordering would then list first.
-  This is the second instance, reported in the issue comment.
+  longer turns a zero-inward hidden neuron that is read through a back edge into
+  a support constant, which canonical ordering would then list first. This is
+  the second instance, reported in the issue comment.
 
 ## Spec
 
 ### Intent and Rationale
 
-- A fold delivers a value in the same tick, but a back edge delivers it one
-  tick late, so folding along one gives a different function of the record
-  stream. The boundary is drawn by listing position, the rule the forward pass
-  itself follows. `compact_if_collapse` uses the same rule.
+- A fold delivers a value in the same tick, but a back edge delivers it one tick
+  late, so folding along one gives a different function of the record stream.
+  The boundary is drawn by listing position, the rule the forward pass itself
+  follows. `compact_if_collapse` uses the same rule.
 - The comment's suggested fix for cleanup was "do not fold or move" the neuron.
   Doing only that leaves a hidden neuron with no inward edge, which cleanup's
   final validation refuses (`NO_INWARD_CONNECTIONS`). `compact_creature` Safe
@@ -34,9 +34,9 @@ PR fixes both. Closes #815.
 
 - A scalar-squash neuron read late gets one zero-weight untyped edge from a
   support constant. It reuses the first constant if one exists, otherwise it
-  mints one through the new `any_support_constant`, which `restore_if_role`
-  now shares. The pre-activation is `bias + 1 · 0 = bias`, so the activation
-  does not change. The neuron is not listed on `folded_neurons`.
+  mints one through the new `any_support_constant`, which `restore_if_role` now
+  shares. The pre-activation is `bias + 1 · 0 = bias`, so the activation does
+  not change. The neuron is not listed on `folded_neurons`.
 - An aggregate-squash neuron in that position (MINIMUM, MAXIMUM, MEAN, HYPOT,
   HYPOTv2, IF) is left alone. One zero-weight term does not reproduce its
   empty-input rule, so cleanup fails loud through validation rather than
@@ -48,9 +48,9 @@ PR fixes both. Closes #815.
 ### Undiscoverable Facts
 
 - On the base code, `compact_creature` Safe already returns the comment's
-  fixture with output 1.1 (observed, not traced to the step responsible). The wrong output
-  (0.6) shows on the path the comment names: `fold_constants` followed by
-  `cleanup_creature`.
+  fixture with output 1.1 (observed, not traced to the step responsible). The
+  wrong output (0.6) shows on the path the comment names: `fold_constants`
+  followed by `cleanup_creature`.
 - `compile_creature` accepts a constant listed after a hidden neuron, so a
   constant producer can itself be the source of a back edge. A separate test
   covers that case.
@@ -96,13 +96,13 @@ New tests, each with derived literal expectations:
     1.1 on a fresh network, and a match over three stateful records.
   - `a_constant_fed_hidden_read_through_a_back_edge_keeps_the_original_output`
     runs the same fixture through `compact_creature` Safe. It is green on base,
-    as noted above, and pins that Safe now returns `Ok` with the
-    original outputs and no `NO_INWARD_CONNECTIONS` error.
+    as noted above, and pins that Safe now returns `Ok` with the original
+    outputs and no `NO_INWARD_CONNECTIONS` error.
 
-Red before the fix: against the base production files, the first two fold
-tests failed with `folded stateful: 0.75 != 0.25`. The back-edge cleanup test,
-the aggregate test and the fold-then-cleanup test also failed. The controls
-passed both before and after the fix.
+Red before the fix: against the base production files, the first two fold tests
+failed with `folded stateful: 0.75 != 0.25`. The back-edge cleanup test, the
+aggregate test and the fold-then-cleanup test also failed. The controls passed
+both before and after the fix.
 
 No existing test was edited. The only removed test line is the merged
 `use neat_core::{…}` list in `compact_creature.rs`, which now also imports
@@ -114,8 +114,8 @@ checks passed!"). Targeted runs also passed: `prune_cleanup` (51),
 `prune_neuron`, `prune_synapse`, `compact_if_collapse` and the lib tests.
 
 Docs updated: the cleanup rule table, the mermaid node and the aggregate
-paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md`
-and `docs/research/compaction-native-api.md`.
+paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
+`docs/research/compaction-native-api.md`.
 
 Not done: `cargo check --target wasm32-unknown-unknown`, because the change has
 no wasm-specific code; `scripts/check-downstream-consumers.sh`, because no
