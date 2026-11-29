@@ -221,7 +221,7 @@ flowchart LR
     guard was added.
 - On the final head,
   `cargo test -p neat-core --test compact_constant_merge --test compact_creature --test compact_creature_json --test compact_creature_large --test compact_if_collapse --test compact_legacy_constants`
-  passed, with 24, 28, 22, 5, 14 and 1 tests.
+  passed, with 24, 32, 22, 5, 14 and 1 tests.
 - Mutation check for the guard: making `ConsumerView::preserved` return `true`
   turns six tests in `compact_constant_merge.rs` red:
   `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`,
