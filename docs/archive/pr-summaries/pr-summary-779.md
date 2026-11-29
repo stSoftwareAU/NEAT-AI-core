@@ -15,9 +15,8 @@ builds on #812, which added the entry point. Several parts of the issue remain
 ### Intent and Rationale
 
 - #812 left four TypeScript safe steps unported. Constant `IF` collapse is the
-  smallest of them and accounted for three of the eight structural
-  mismatches, so it is ported first. Each port is proved against its own
-  captures.
+  smallest of them and accounted for three of the eight structural mismatches,
+  so it is ported first. Each port is proved against its own captures.
 - Constants are detected by the constant fold's `constant_values`, now
   `pub(crate)`. This mirrors how TS `collapseConstantIf` calls the fold's
   `computeConstantValues`, and it means the two passes cannot disagree about
@@ -45,8 +44,8 @@ builds on #812, which added the entry point. Several parts of the issue remain
   `src/compact/CompactCreature.ts`, both at
   `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`.
 - `gh search code` over `stSoftwareAU` finds `CompactRule` and
-  `compact_creature` only in NEAT-AI-core, so no registered consumer has a
-  match to update.
+  `compact_creature` only in NEAT-AI-core, so no registered consumer has a match
+  to update.
 
 ## Evidence
 
@@ -66,11 +65,10 @@ captures.
 ## Acceptance Criteria
 
 - **missing** — explicit modes/options for existing safe, aggressive,
-  trace-dependent and post-prune contracts — reason: there is no
-  trace-dependent (`compactUnused`) mode yet. The safe mode still lacks the
-  IDENTITY chain fold, the constant merge, the backward-synapse removal and the
-  role-typed `IF` exactness probe, so 5 of the 25 captures still differ from
-  TypeScript.
+  trace-dependent and post-prune contracts — reason: there is no trace-dependent
+  (`compactUnused`) mode yet. The safe mode still lacks the IDENTITY chain fold,
+  the constant merge, the backward-synapse removal and the role-typed `IF`
+  exactness probe, so 5 of the 25 captures still differ from TypeScript.
 - **missing** — preserve all existing TS and Ockham public contracts via thin
   adapters — reason: the adapters belong in NEAT-AI and NEAT-AI-Ockham, which
   this repo's manifests do not declare and this run cannot write to.
@@ -81,8 +79,8 @@ captures.
   MSE or score comparison was run. That needs the frozen scorer checkout that
   `scripts/benchmark_compaction_scorer.py` drives.
 - **missing** — deadlines and large-creature performance — reason: there is
-  still no deadline option. The large-creature tests and the bench from #812
-  are unchanged, and were not re-timed for this step.
+  still no deadline option. The large-creature tests and the bench from #812 are
+  unchanged, and were not re-timed for this step.
 - **missing** — Publish additive core release using standard version/pin
   mechanism; verify package artifacts and latest-compatible family CI before
   consumers switch — reason: the release comes from `release.yml` on merge. The
@@ -108,12 +106,13 @@ captures.
     because the rule is now ported, and the golden test requires those captures
     to match.
   - A `ConstantIfCollapse` wire-name assertion was added.
-  - Added `a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant`,
+  - Added
+    `a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant`,
     which checks the recorded step and the cleanup of the stranded constant.
   - No other assertion was removed.
 - `cargo test -p neat-core --test compact_if_collapse --test compact_creature --test compact_creature_json --test compact_constant_fold`
-  passed: 8, 20, 22 and 6 tests. `cargo clippy -p neat-core --all-targets -- -D warnings`
-  is clean.
+  passed: 8, 20, 22 and 6 tests.
+  `cargo clippy -p neat-core --all-targets -- -D warnings` is clean.
 - `./quality.sh < /dev/null` passed (exit 0) on `981dc73`.
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
   the target is not installed, and `scripts/check-downstream-consumers.sh`,
