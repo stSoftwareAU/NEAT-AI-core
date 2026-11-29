@@ -110,6 +110,15 @@ fn assert_outputs(creature: &CreatureExport, expected: &[(f32, f32)]) {
     }
 }
 
+/// Like [`assert_outputs`], but every probe runs on a freshly compiled network.
+/// A back edge reads the previous record's value on a reused network, so only a
+/// fresh network pins the first-record behaviour the rewrite must preserve.
+fn assert_fresh_outputs(creature: &CreatureExport, expected: &[(f32, f32)]) {
+    for &probe in expected {
+        assert_outputs(creature, &[probe]);
+    }
+}
+
 /// Synapses that end at `to`, as `(from, weight, role)`.
 fn inbound_rows(creature: &CreatureExport, to: &str) -> Vec<(String, f64, Option<String>)> {
     creature
@@ -384,4 +393,117 @@ fn a_nan_selector_leaves_the_if_in_place() {
     let collapsed = collapse_constant_if(&original);
     assert!(!collapsed.changed());
     assert_eq!(collapsed.creature, original);
+}
+
+/// The third review's fixture: the condition source `hidden-h` (fed by `const-a`,
+/// bias 0.5) is listed *after* `if-0`, so the edge into the IF is a back edge. A
+/// fresh network reads `hidden-h`'s slot before it is written, so the selector is
+/// `0` and the original takes the negative branch, although `hidden-h` settles at
+/// `0.5` (a positive selector) once the pass is over.
+fn back_edge_creature() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.5),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("hidden", "hidden-h", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h", 1.0),
+            typed("hidden-h", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// The condition source `hidden-g` is listed before the IF, so the edge into the
+/// IF is ordered, but it sums two back-edge feeds that settle at different
+/// ticks: `hidden-h1` (weight `1.0`, value `0.5` after one record) and
+/// `hidden-h2` (weight `-1.0`, value `0.5` after two). `hidden-g` is therefore
+/// `0` on the first record, `0.5` on the second and `0` from the third on. The
+/// first-record and settled selectors are both `0` (negative branch), which is
+/// all a two-point check can see, yet the second record takes the positive one.
+fn staggered_back_edge_creature() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.5),
+            neuron("hidden", "hidden-g", 0.0, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("hidden", "hidden-h1", 0.0, "IDENTITY"),
+            neuron("hidden", "hidden-h2", 0.0, "IDENTITY"),
+            neuron("hidden", "hidden-k", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h1", 1.0),
+            edge("const-a", "hidden-k", 1.0),
+            edge("hidden-k", "hidden-h2", 1.0),
+            edge("hidden-h1", "hidden-g", 1.0),
+            edge("hidden-h2", "hidden-g", -1.0),
+            typed("hidden-g", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_condition_source_listed_after_the_if_leaves_the_if_in_place() {
+    let original = with_memetic(back_edge_creature());
+    // Fresh network: the IF reads hidden-h's slot as 0, so the selector is 0 and
+    // the negative branch is taken: output = 2.0 * x + 0.1.
+    assert_fresh_outputs(&original, &NEGATIVE_PROBES);
+
+    let collapsed = collapse_constant_if(&original);
+    assert!(!collapsed.changed());
+    assert_eq!(collapsed.creature, original);
+    assert_fresh_outputs(&collapsed.creature, &NEGATIVE_PROBES);
+}
+
+#[test]
+fn a_condition_source_fed_through_a_staggered_back_edge_leaves_the_if_in_place() {
+    let original = staggered_back_edge_creature();
+    // One network, three records at x = 0.5. hidden-g reads 0, 0.5, 0, so the IF
+    // takes the negative branch (2.0 * 0.5 + 0.1 = 1.1), then the positive one
+    // (1.0 * 0.5 + 0.1 = 0.6), then the negative one again.
+    let run = |creature: &CreatureExport| {
+        let mut network = compile_creature(creature).expect("the creature compiles");
+        (0..3)
+            .map(|_| network.activate(&[0.5], creature.output)[0])
+            .collect::<Vec<f32>>()
+    };
+    for (got, want) in run(&original).into_iter().zip([1.1, 0.6, 1.1]) {
+        assert_close(got, want);
+    }
+
+    let collapsed = collapse_constant_if(&original);
+    assert!(!collapsed.changed());
+    assert_eq!(collapsed.creature, original);
+}
+
+#[test]
+fn the_same_creature_with_the_source_listed_before_the_if_collapses() {
+    // Control: moving hidden-h ahead of the IF removes the back edge, and the
+    // settled value 0.5 gives a positive selector: output = 1.0 * x + 0.1.
+    let mut ordered = back_edge_creature();
+    let hidden = ordered.neurons.remove(2);
+    ordered.neurons.insert(1, hidden);
+    assert_fresh_outputs(&ordered, &POSITIVE_PROBES);
+
+    let collapsed = collapse_constant_if(&ordered);
+    assert!(collapsed.changed());
+    assert_fresh_outputs(&collapsed.creature, &POSITIVE_PROBES);
 }

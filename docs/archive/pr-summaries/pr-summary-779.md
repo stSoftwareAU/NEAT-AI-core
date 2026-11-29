@@ -27,7 +27,8 @@ builds on #812, which added the entry point. Several parts of the issue remain
 - The rule follows `IfCollapse.ts` exactly. A condition sum `> 0` takes the
   positive branch, and `<= 0` takes the negative branch, so exactly `0` goes
   negative. An untyped edge counts as positive. An `IF` with no condition edge,
-  or with any non-constant condition source, is left untouched.
+  with any non-constant condition source, or with a condition reached through a
+  back edge, is left untouched.
 - The selector is worked out in `f64` (as TypeScript does) and again in `f32`
   the way the forward pass does: each source's compiled `f32` activation (read
   from `compile_creature` plus `activate`, so a hidden source is the value the
@@ -39,6 +40,25 @@ builds on #812, which added the entry point. Several parts of the issue remain
   output. Without this, the collapse could change outputs where the frozen
   TypeScript is protected by its `verifyExactBehaviour` probe, which is not
   ported. Exact-zero selectors (the `if_zero` capture) still collapse.
+- The rewrite and the selector are not restated here. The flatten (`IDENTITY`
+  squash, taken branch's edges lose their role, condition edges and the untaken
+  branch dropped) is `prune_cleanup::flatten_static_if`, and the `f32` selector
+  sum is `prune_cleanup::condition_selector`, both `pub(crate)` and extracted
+  from the cleanup's own `IF` pass (`rewrite_if_neurons` and
+  `static_condition_branch`), which now call them too. The cleanup supplies
+  `fixed_activation` as the source lookup, the collapse supplies the compiled
+  forward activations, and the role reading, the `f32` accumulation order and
+  the `> 0` rule exist once. The collapse adds only what a compaction needs on
+  top: which sources are constant, the `f64` agreement guard and the back-edge
+  refusal below.
+- An `IF` is left in place when its condition is reached through a back edge: a
+  condition source listed at or after the `IF` in `neurons`, or any back edge
+  upstream of a condition source (walked transitively). The forward pass reads a
+  slot in listing order, so such a source is still `0` on a fresh network
+  (or last record's value on a reused one), while `constant_values` and the
+  settled activations give the value it reaches afterwards. The frozen
+  TypeScript makes the same rewrite and relies on `verifyExactBehaviour` to
+  discard it; that probe is not ported, so the refusal is the guard here.
 - Constants the collapse strands are left for `fold_constants` and
   `cleanup_creature` to remove, as in TypeScript. The pass drops the memetic
   record only when something collapsed.
@@ -99,7 +119,7 @@ captures.
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_if_collapse.rs`, with 11 tests that drive
+- Added `neat-core/tests/compact_if_collapse.rs`, with 14 tests that drive
   `collapse_constant_if`. The oracle is `compile_creature` plus `activate` on
   the original creature, and the expected values are literals:
   `a_positive_condition_keeps_the_positive_branch_and_drops_the_rest`,
@@ -119,8 +139,22 @@ captures.
   but the forward pass computes `0.35999998450279236`, so the forward selector
   against `0.35999999 x -1.0` is exactly `0` while the `f64`-derived value is
   positive) and
-  `a_nan_selector_leaves_the_if_in_place`. The memetic record's drop
-  on a change, and its retention on a no-op, are asserted within these tests.
+  `a_nan_selector_leaves_the_if_in_place`. The back-edge refusal has three more,
+  each running every probe on a freshly compiled network (a back edge reads the
+  previous record's value on a reused one):
+  `a_condition_source_listed_after_the_if_leaves_the_if_in_place` (`hidden-h`
+  listed after `if-0`: the first record reads `0` and takes the negative branch,
+  output `1.1` at `x = 0.5`, although the settled `0.5` would take the positive
+  one, `0.6`),
+  `a_condition_source_fed_through_a_staggered_back_edge_leaves_the_if_in_place`
+  (an ordered source `hidden-g` fed by two back-edge feeds that settle one tick
+  apart, so one network gives `1.1, 0.6, 1.1` over three records at `x = 0.5`
+  while the first-record and settled selectors both pick the negative branch)
+  and its control
+  `the_same_creature_with_the_source_listed_before_the_if_collapses`. Neutering
+  the back-edge predicate turns the first two red, and cutting its upstream walk
+  turns the staggered one red. The memetic record's drop on a change, and its
+  retention on a no-op, are asserted within these tests.
 - Edited `neat-core/tests/compact_creature.rs`:
   - The three `if_*` entries were removed from `NOT_PORTED`. They are obsolete
     because the rule is now ported, and the golden test requires those captures
@@ -139,11 +173,18 @@ captures.
     the hidden-source fixture through Safe mode (typed edges, so the later
     constant fold leaves it alone). Reading `value as f32` instead of the
     compiled activation turns it, and its twin in `compact_if_collapse.rs`, red.
+  - Added
+    `a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode`,
+    the back-edge fixture through Safe mode (typed edges, so the later constant
+    fold leaves it alone), requiring the original's `1.1` at `x = 0.5` and no
+    `ConstantIfCollapse` step. Neutering the back-edge predicate turns it red.
   - No other assertion was removed.
 - `cargo test -p neat-core --test compact_if_collapse --test compact_creature --test compact_creature_json --test compact_constant_fold`
-  passed: 11, 22, 22 and 6 tests.
+  passed: 14, 23, 22 and 6 tests, and `cargo test -p neat-core` has no failure,
+  so the cleanup and prune suites stay green through the extraction of
+  `flatten_static_if` and `condition_selector`.
   `cargo clippy -p neat-core --all-targets -- -D warnings` is clean.
-- `./quality.sh < /dev/null` passed (exit 0) on the pushed head.
+- `./quality.sh < /dev/null` passed (exit 0).
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
   the target is not installed, and `scripts/check-downstream-consumers.sh`,
   because the consumers are not checked out here (the `downstream-consumers` CI
