@@ -652,6 +652,67 @@ fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_i
 }
 
 #[test]
+fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
+    // `h` is (-0.5 + f32(0.1 * 2.3)) + f32(0.3 * 0.9) = +2.98e-8 in the forward
+    // pass, which starts its sum at the bias, so `if-0` takes its positive arm:
+    // 0.6 at x = 0.5 and 2.1 at x = 2.0. The merged weight 0.5 would give an
+    // exact 0 with the bias, and the negative arm (1.1 / 4.1).
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.3),
+            neuron("hidden", "h", -0.5, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("const-a", "h", 2.3, "positive"),
+            typed("const-b", "h", 0.9, "positive"),
+            typed("h", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.5) - 0.6).abs() <= 1e-6);
+    assert!((at(&input, 2.0) - 2.1).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the additive group must not merge"
+    );
+    assert!((at(&report.creature, 0.5) - 0.6).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 2.1).abs() <= 1e-6);
+}
+
+#[test]
 fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in_safe_mode() {
     let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
         from_uuid: from.to_string(),

@@ -733,6 +733,144 @@ fn an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmer
     assert_eq!(merged.creature, input);
 }
 
+/// An IDENTITY hidden `h` (bias -0.5) fed by two constants, feeding `if-0`'s
+/// condition. The forward pass starts the sum at the bias:
+/// `(-0.5 + f32(0.1 * 2.3)) + f32(0.3 * 0.9) = +2.98e-8`, so `if-0` takes its
+/// positive arm (`1.0 * x + 0.1`: 0.6 at `x = 0.5`, 2.1 at `x = 2.0`). Summed
+/// bias-last, `(0.23000000417 + 0.27000001073) - 0.5` is exactly `0`, and the
+/// `f64` merged weight `0.5` gives exactly `0` with the bias: the negative arm.
+fn additive_sum_that_depends_on_the_bias_first_order() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "const-a", 0.1, None),
+            neuron("constant", "const-b", 0.3, None),
+            neuron("hidden", "h", -0.5, Some("IDENTITY")),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("const-a", "h", 2.3, Some("positive")),
+            edge("const-b", "h", 0.9, Some("positive")),
+            edge("h", "if-0", 1.0, Some("condition")),
+            edge("input-0", "if-0", 1.0, Some("positive")),
+            edge("input-0", "if-0", 2.0, Some("negative")),
+            edge("if-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_additive_sum_is_judged_with_the_bias_first_as_the_forward_pass_forms_it() {
+    let input = additive_sum_that_depends_on_the_bias_first_order();
+    for (x, expected) in [(0.5_f32, 0.6_f32), (2.0, 2.1)] {
+        assert!(
+            (first_output(&input, x) - expected).abs() <= OUTPUT_TOL,
+            "the oracle takes if-0's positive arm at {x}"
+        );
+    }
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn an_additive_sum_that_a_vector_kernel_could_order_either_way_is_left_unmerged() {
+    // `h` reads four inbound synapses, so the forward pass runs a vector kernel
+    // whose order differs by target. Its bias -0.22999980 leaves the constants'
+    // sum at about +1.9e-7 (+2.0e-7 once merged): positive in any one order, but
+    // inside the f32 error bound of the terms (about 3e-7), so no order is proved
+    // to agree and the group is left alone. The two zero-bias constants only
+    // lift the synapse count to four.
+    let mut input = additive_sum_that_depends_on_the_bias_first_order();
+    input.neurons[0] = neuron("constant", "const-a", 0.1, None);
+    input.neurons[1] = neuron("constant", "const-b", 0.1, None);
+    input.neurons[2] = neuron("hidden", "h", -0.229_999_8, Some("IDENTITY"));
+    input
+        .neurons
+        .insert(0, neuron("constant", "const-y", 0.0, None));
+    input
+        .neurons
+        .insert(0, neuron("constant", "const-z", 0.0, None));
+    input.synapses[0] = edge("const-a", "h", 1.0, Some("positive"));
+    input.synapses[1] = edge("const-b", "h", 1.3, Some("positive"));
+    input
+        .synapses
+        .insert(2, edge("const-y", "h", 1.0, Some("positive")));
+    input
+        .synapses
+        .insert(3, edge("const-z", "h", 1.0, Some("positive")));
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn an_additive_sum_a_vector_kernel_cannot_flip_still_merges() {
+    // Control: the same four-synapse shape with bias 0 leaves a sum of 0.23,
+    // positive in every order, so the group merges.
+    let mut input = additive_sum_that_depends_on_the_bias_first_order();
+    input.neurons[0] = neuron("constant", "const-a", 0.1, None);
+    input.neurons[1] = neuron("constant", "const-b", 0.1, None);
+    input.neurons[2] = neuron("hidden", "h", 0.0, Some("IDENTITY"));
+    input
+        .neurons
+        .insert(0, neuron("constant", "const-y", 0.0, None));
+    input
+        .neurons
+        .insert(0, neuron("constant", "const-z", 0.0, None));
+    input.synapses[0] = edge("const-a", "h", 1.0, Some("positive"));
+    input.synapses[1] = edge("const-b", "h", 1.3, Some("positive"));
+    input
+        .synapses
+        .insert(2, edge("const-y", "h", 1.0, Some("positive")));
+    input
+        .synapses
+        .insert(3, edge("const-z", "h", 1.0, Some("positive")));
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert!((weight_of(&merged.creature, "constant-0", "h") - 0.23).abs() <= 1e-9);
+}
+
+#[test]
+fn an_additive_sum_that_overflows_f32_in_the_forward_pass_order_is_left_unmerged() {
+    // bias 1e38, then +1.7e19 * 1.7e19 = 2.89e38 overflows f32 to +inf, which
+    // the forward pass clamps, while the f64 view of the group stays finite.
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "c1", 1.7e19, None),
+            neuron("constant", "c2", -1.7e19, None),
+            neuron("hidden", "h", 1e38, Some("IDENTITY")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("c1", "h", 1.7e19, Some("positive")),
+            edge("c2", "h", 1.7e19, Some("positive")),
+            edge("h", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+}
+
 #[test]
 fn an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged() {
     // c1: 2e19 * 2e19 overflows f32 to +inf, which the forward pass clamps to

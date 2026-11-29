@@ -38,8 +38,15 @@ Acceptance Criteria). Part of #779.
   edges would change the average. Second, a contribution guard judges the `f32`
   value the forward pass forms at the consumer (`ConsumerView`), not the merged
   group alone. For an `IF` that is the condition and each arm plus the `IF`'s
-  bias. For any other non-aggregate consumer it is its bias and every role group
-  together. Terms from existing canonical constants count. A group merges only
+  bias, each summed from `0`. For any other non-aggregate consumer it is one
+  sum that starts at its bias and adds every role group's terms in compiled
+  order, as the forward pass does, because `(bias + a) + b` is not
+  `(a + b) + bias` in `f32`. A consumer with four or more inbound synapses
+  (before or after the merge) is summed by a vector kernel whose order differs by
+  target, so a merge there is accepted only when the sign is the same under every
+  `f32` summation order: the exact sum must lie outside the error bound of the
+  terms, which refuses an exact cancellation. Terms from existing canonical
+  constants count. A group merges only
   when every value is finite before and after, the condition selects the same
   branch, and each arm or additive sum keeps its zero-ness and sign, because it
   may feed an `IF` condition one hop downstream. An aggregate consumer reads each
@@ -123,7 +130,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_constant_merge.rs` (20 tests).
+- Added `neat-core/tests/compact_constant_merge.rs` (24 tests).
   - Five tests replay frozen captures against the TypeScript `after` and its
     reported counts:
     `if_roles_gives_each_role_one_canonical_constant_matching_typescript`,
@@ -133,7 +140,7 @@ flowchart LR
     `fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical`. Each
     also compares `compile_creature` + `activate` outputs before and after the
     merge.
-  - Fifteen focused tests use literal expected values:
+  - Nineteen focused tests use literal expected values:
     - `a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output`;
     - `a_non_finite_combined_weight_leaves_the_creature_unchanged`, with its
       allowed control `a_finite_combined_weight_on_the_same_shape_merges`. The
@@ -160,7 +167,21 @@ flowchart LR
     - `an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged`:
       the same cancellation through an IDENTITY hidden;
     - `an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged`: biases `2e19`
-      and `-1e19` at weight `2e19`, `+inf` in `f32` and `2e38` in `f64`.
+      and `-1e19` at weight `2e19`, `+inf` in `f32` and `2e38` in `f64`;
+    - `an_additive_sum_is_judged_with_the_bias_first_as_the_forward_pass_forms_it`:
+      `h` (bias -0.5) fed by constants `0.1 * 2.3` and `0.3 * 0.9` reads
+      `+2.98e-8` bias-first, so `if-0` takes its positive arm (0.6 at x = 0.5,
+      2.1 at x = 2.0); summed bias-last it is exactly 0 and the merge would give
+      1.1 and 4.1;
+    - `an_additive_sum_that_a_vector_kernel_could_order_either_way_is_left_unmerged`,
+      with its allowed control
+      `an_additive_sum_a_vector_kernel_cannot_flip_still_merges`: four inbound
+      synapses and a sum of about `+1.9e-7`, inside the error bound of the
+      terms, so no summation order is proved to agree;
+    - `an_additive_sum_that_overflows_f32_in_the_forward_pass_order_is_left_unmerged`:
+      bias `1e38` plus two `1.7e19 * 1.7e19` terms of opposite sign. The forward
+      pass reaches `+inf` and clamps it; the bias-last guard saw `1e38` before and
+      after and accepted.
 - TDD: the new suites first failed to compile, because nothing they import
   existed yet. `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`
   failed (`!merged.changed()`) before the guard existed. Review of the first
@@ -176,7 +197,11 @@ flowchart LR
   were written against that head. The three `merge_redundant_constants` tests
   failed on `!merged.changed()` before the guard judged the consumer's value.
   A first guard that required strict `f32` equality also refused the allowed
-  control, so the guard compares the branch or the sign instead.
+  control, so the guard compares the branch or the sign instead. Review of the
+  third head found the additive value was summed bias-last and ignored the
+  vector kernel. The three tests above were written against that head and the
+  first and third failed on `!merged.changed()`; the kernel test failed with the
+  vector-kernel path disabled (see the mutation checks).
 - Edited `neat-core/tests/compact_creature.rs`:
   - The `NOT_PORTED` table, whose five entries were all constant merge, was
     replaced by `KNOWN_DIVERGENCES` with one entry, and the golden test was
@@ -187,14 +212,16 @@ flowchart LR
     `an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`,
     `constant_merge_surplus_diverges_only_through_the_cleanup_removal`, a
     `ConstantMerge` wire-name assertion, and
-    `two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode`.
+    `two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode`,
+    and `an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode`
+    (output 0.6 at x = 0.5, 2.1 at x = 2.0 through `compact_creature` Safe).
   - No behaviour assertion was removed. The existing
     `a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
     is unedited: it went red on the first port and green once the condition
     guard was added.
 - On the final head,
   `cargo test -p neat-core --test compact_constant_merge --test compact_creature --test compact_creature_json --test compact_creature_large --test compact_if_collapse --test compact_legacy_constants`
-  passed, with 20, 27, 22, 5, 14 and 1 tests.
+  passed, with 24, 28, 22, 5, 14 and 1 tests.
 - Mutation check for the guard: making `ConsumerView::preserved` return `true`
   turns six tests in `compact_constant_merge.rs` red:
   `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`,
@@ -211,6 +238,13 @@ flowchart LR
   The mutation was reverted. A separate earlier mutation that skipped only the
   finiteness test and let the branch test pass on either side also turned the
   same six `compact_constant_merge.rs` tests red.
+- Mutation checks for the additive value (both reverted). Summing the additive
+  consumer bias-last again turned red
+  `an_additive_sum_is_judged_with_the_bias_first_as_the_forward_pass_forms_it`,
+  `an_additive_sum_that_overflows_f32_in_the_forward_pass_order_is_left_unmerged`
+  and `compact_creature.rs::an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode`.
+  Disabling the four-synapse branch turned red
+  `an_additive_sum_that_a_vector_kernel_could_order_either_way_is_left_unmerged`.
 - `./quality.sh < /dev/null` passed (exit 0) on the final tree. Earlier runs
   failed and were fixed: codespell flagged a misspelling of "unparsable", and
   rustdoc rejected a link to a private item.

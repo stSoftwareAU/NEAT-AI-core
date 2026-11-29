@@ -21,10 +21,13 @@
 //! So the guard judges the value the forward pass forms **at the consumer**, in
 //! `f32`, from its constant-sourced terms and its own bias, and not the merged
 //! group alone. For an `IF` that is three values: the condition (no bias) and
-//! each arm (plus the `IF`'s bias). For any other non-aggregate consumer it is
-//! one value: its bias and every role group together. Terms from existing
-//! canonical constants count. A group is re-pointed only when, with it merged
-//! (and the groups already merged), every value is finite and:
+//! each arm (plus the `IF`'s bias), each summed from `0` in synapse order. For any
+//! other non-aggregate consumer it is one value: the sum **starts at the bias**
+//! and adds every role group's terms in compiled order, as
+//! `simd::scalar::weighted_sum` does, because `(bias + a) + b` is not
+//! `(a + b) + bias` in `f32`. Terms from existing canonical constants count. A
+//! group is re-pointed only when, with it merged (and the groups already merged),
+//! every value is finite and:
 //!
 //! - the condition selects the same branch as before;
 //! - each arm, or the additive sum, has the same zero-ness and sign as before.
@@ -37,15 +40,23 @@
 //! ulp is a non-zero value and an `IF` downstream flips on every record that
 //! takes the arm.
 //!
+//! A consumer with [`SINGLE_RECORD_SIMD_MIN`] or more inbound synapses (counted
+//! before and after the merge) is summed by a vector kernel whose lane order and
+//! fused multiply-add differ by target, so no one `f32` order is the value. There
+//! the merge is accepted only when the sign is the same under **every** summation
+//! order: the exact sum must lie outside the `f32` error bound of the terms. An
+//! exact cancellation, or a sum near it, is refused.
+//!
 //! A value that is not finite in `f32`, on either side, refuses the merge: the
 //! forward pass clamps an overflow to a finite limit that the merged term, whose
 //! `f64` sum may still be finite, would not reach.
 //!
 //! The guard reads only constant-sourced terms. A term from a record-dependent
 //! source varies per record, so no merge can be proved against it, and the guard
-//! cannot see an `f32` reordering against such a term. That residual is the sign
-//! boundary the forward pass itself has. TypeScript instead discards such a
-//! result through `verifyExactBehaviour`, which is not ported.
+//! cannot see an `f32` reordering against such a term, nor where it sits in the
+//! consumer's synapse order. That residual is the sign boundary the forward pass
+//! itself has, at record-dependent points only. TypeScript instead discards such
+//! a result through `verifyExactBehaviour`, which is not ported.
 //!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The
@@ -85,7 +96,8 @@
 //!    additive, as `IDENTITY` is.
 //! 3. A group is merged only when the consumer's `f32` value survives it: the
 //!    same branch for an `IF` condition, the same zero-ness and sign for an arm
-//!    or an additive sum, all finite. See `ConsumerView::preserved`. TypeScript
+//!    or an additive sum (bias first), all finite, and for a vector-kernel
+//!    consumer a sign that holds under every summation order. See `ConsumerView::preserved`. TypeScript
 //!    has no such guard. It is a deliberate, tested improvement, because a sum
 //!    that rounds to zero in `f32` can be rewired onto a merged edge of the same
 //!    `f64` sum that reads non-zero, and flip an `IF` branch at or downstream of
@@ -118,6 +130,7 @@ use crate::creature::{
 };
 use crate::prune_cleanup::branch_of_selector;
 use crate::range::apply_limit_range;
+use crate::simd::scalar::SINGLE_RECORD_SIMD_MIN;
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
 
@@ -217,7 +230,7 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         };
         let per_synapse = view.is_per_synapse();
         let original = if per_synapse {
-            [0.0; LANES]
+            Some([0.0; LANES])
         } else {
             view.values(&[], &[])
         };
@@ -243,7 +256,7 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             let preserved = if per_synapse {
                 view.group_preserved(&group, weight)
             } else {
-                view.preserved(&original, &view.values(&trial_gone, &taken))
+                view.preserved(original, view.values(&trial_gone, &taken))
             };
             if !preserved {
                 taken.pop();
@@ -466,42 +479,76 @@ impl ConsumerView<'_> {
     /// terms alone, per lane, with `gone` synapses removed and `added` appended.
     ///
     /// Each term is `activation(constant) · weight`, where the activation is
-    /// `apply_limit_range(IDENTITY, bias)`, the value a constant neuron emits. An
-    /// `IF` sums each role on its own and adds its bias to an arm but not to the
-    /// condition; every other consumer sums all roles and its bias together, so
-    /// the additive consumer's value sits in the [`POSITIVE`] lane. Terms from a
-    /// non-constant source vary with the record and are not part of the value.
-    /// Terms from an existing canonical constant count, at that neuron's bias.
-    fn values(&self, gone: &[usize], added: &[SynapseExport]) -> [f32; LANES] {
+    /// `apply_limit_range(IDENTITY, bias)`, the value a constant neuron emits. The
+    /// terms are taken in the order the compiled network lists them: the surviving
+    /// synapses in synapse order, then the appended ones.
+    ///
+    /// - An `IF` sums each role from `0` in that order, and adds its bias to an
+    ///   arm but not to the condition (`network.rs`, the `IF` arm of `activate`).
+    /// - Every other consumer starts its sum **at its bias** and adds each term in
+    ///   turn (`simd::scalar::weighted_sum`), so its one value sits in the
+    ///   [`POSITIVE`] lane. `(bias + a) + b` is not `(a + b) + bias` in `f32`.
+    ///   From [`SINGLE_RECORD_SIMD_MIN`] inbound synapses the forward pass runs a
+    ///   vector kernel whose lane order and fused multiply-add differ by target,
+    ///   so no single `f32` order is *the* value. There the value is only
+    ///   returned when it is robust (see [`robust_additive_sign`]); otherwise
+    ///   `None`, and the merge is refused.
+    ///
+    /// Terms from a non-constant source vary with the record and are not part of
+    /// the value. Terms from an existing canonical constant count, at that
+    /// neuron's bias.
+    fn values(&self, gone: &[usize], added: &[SynapseExport]) -> Option<[f32; LANES]> {
         let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
-        let mut sums = [0.0_f32; LANES];
+        let bias_of = |synapse: &SynapseExport, default: Option<f64>| {
+            self.constant_bias
+                .get(synapse.from_uuid.as_str())
+                .copied()
+                .or(default)
+        };
+        // Constant-sourced terms in compiled order: (lane, f32 term).
+        let mut terms: Vec<(usize, f32)> = Vec::new();
         for &index in self.inbound {
             let synapse = &self.creature.synapses[index];
             if gone.contains(&index) {
                 continue;
             }
-            if let Some(&bias) = self.constant_bias.get(synapse.from_uuid.as_str()) {
-                sums[self.lane(synapse.synapse_type.as_deref())] +=
-                    activation(bias) * synapse.weight as f32;
+            if let Some(bias) = bias_of(synapse, None) {
+                terms.push((
+                    self.lane(synapse.synapse_type.as_deref()),
+                    activation(bias) * synapse.weight as f32,
+                ));
             }
         }
         for synapse in added {
-            let bias = self
-                .constant_bias
-                .get(synapse.from_uuid.as_str())
-                .copied()
-                .unwrap_or(CANONICAL_CONSTANT_BIAS);
-            sums[self.lane(synapse.synapse_type.as_deref())] +=
-                activation(bias) * synapse.weight as f32;
+            let bias = bias_of(synapse, Some(CANONICAL_CONSTANT_BIAS))?;
+            terms.push((
+                self.lane(synapse.synapse_type.as_deref()),
+                activation(bias) * synapse.weight as f32,
+            ));
         }
+
         let bias = self.consumer.bias as f32;
+        let mut sums = [0.0_f32; LANES];
         if self.is_if() {
+            for (lane, term) in terms {
+                sums[lane] += term;
+            }
             sums[POSITIVE] += bias;
             sums[NEGATIVE] += bias;
-        } else {
-            sums[POSITIVE] += bias;
+            return Some(sums);
         }
-        sums
+
+        let synapses = self.inbound.len() - gone.len() + added.len();
+        if synapses >= SINGLE_RECORD_SIMD_MIN {
+            sums[POSITIVE] =
+                robust_additive_sign(bias, terms.iter().map(|(_, term)| *term), synapses)?;
+            return Some(sums);
+        }
+        sums[POSITIVE] = bias;
+        for (_, term) in terms {
+            sums[POSITIVE] += term;
+        }
+        Some(sums)
     }
 
     /// Whether the merge that produced `after` leaves what the consumer reads as
@@ -526,7 +573,11 @@ impl ConsumerView<'_> {
     /// The test is the sign, not the bit pattern. A one-ulp rounding difference
     /// that keeps the sign changes no branch, and refusing it would block the
     /// ordinary case of constant edges that merge correctly.
-    fn preserved(&self, before: &[f32; LANES], after: &[f32; LANES]) -> bool {
+    fn preserved(&self, before: Option<[f32; LANES]>, after: Option<[f32; LANES]>) -> bool {
+        let (Some(before), Some(after)) = (before, after) else {
+            return false;
+        };
+        let (before, after) = (&before, &after);
         let same_sign = |a: f32, b: f32| (a == 0.0) == (b == 0.0) && (a > 0.0) == (b > 0.0);
         before.iter().chain(after).all(|value| value.is_finite())
             && branch_of_selector(before[CONDITION]) == branch_of_selector(after[CONDITION])
@@ -565,4 +616,30 @@ fn combined_weight(
         weight += synapse.weight * candidates[synapse.from_uuid.as_str()];
     }
     weight.is_finite().then_some(weight)
+}
+
+/// The sign of `bias + Σ terms` as a finite `±1.0`, when **every** `f32`
+/// summation order and fused-multiply-add variant agrees on it, else `None`.
+///
+/// Used for a consumer the forward pass sums with a vector kernel, whose order
+/// is not fixed. Each term is already an `f32` product, so the exact sum is
+/// formed in `f64` and compared with a bound on any `f32` summation's error,
+/// `(n + 1) · ε · Σ|x|`, where `n` counts the consumer's inbound synapses and
+/// the bias is the `+ 1`. A sum within the bound, an exact cancellation
+/// included, may read as zero or as either sign, so it is refused, as is one
+/// whose terms could overflow `f32` in some order.
+fn robust_additive_sign(
+    bias: f32,
+    terms: impl Iterator<Item = f32>,
+    synapses: usize,
+) -> Option<f32> {
+    let mut sum = f64::from(bias);
+    let mut magnitude = f64::from(bias).abs();
+    for term in terms {
+        sum += f64::from(term);
+        magnitude += f64::from(term).abs();
+    }
+    let bound = (synapses + 2) as f64 * f64::from(f32::EPSILON) * magnitude;
+    (magnitude.is_finite() && magnitude <= f64::from(f32::MAX) / 2.0 && sum.abs() > bound)
+        .then(|| sum.signum() as f32)
 }

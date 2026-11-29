@@ -269,7 +269,12 @@ Two breaking counts, both consequences of the same port:
    constant-sourced terms and its own bias, including terms from existing
    canonical constants. For an `IF` it is three values: the condition, and each
    arm plus the `IF`'s bias. For any other non-aggregate consumer it is one
-   value: its bias and every role group together. Every value must be finite
+   value: the sum starts at its bias and adds every role group's terms in
+   compiled order, as the forward pass does, since `(bias + a) + b` is not
+   `(a + b) + bias` in `f32`. A consumer with four or more inbound synapses is
+   summed by a vector kernel whose order differs by target, so a merge there is
+   accepted only when the sign is the same under every `f32` summation order, and
+   an exact cancellation, or a sum near it, is refused. Every value must be finite
    before and after. The condition must select the same branch (`> 0` for the
    positive arm, otherwise the negative one), and each arm or additive sum must
    keep its zero-ness and sign, because it may feed an `IF` condition one hop

@@ -85,8 +85,11 @@ a `MEAN` would change its average. Second, a group is merged only when the value
 consumer survives the merge. That value is read in `f32` from the consumer's
 constant-sourced terms and its own bias, including existing canonical constants:
 for an `IF`, the condition and each arm plus the `IF`'s bias; for any other
-non-aggregate consumer, its bias and every role group together. Every value must
-be finite before and after. The condition must select the same branch (`> 0` for
+non-aggregate consumer, a sum that starts at its bias and adds every role
+group's terms in compiled order, as the forward pass does (with four or more
+inbound synapses a vector kernel sums in a target-specific order, so a merge is
+accepted only when the sign holds under every `f32` summation order). Every
+value must be finite before and after. The condition must select the same branch (`> 0` for
 the positive arm, otherwise the negative one). An arm or an additive sum must
 keep its zero-ness and sign, because it can feed an `IF` condition one hop
 downstream, so a step or synapse count can differ from TypeScript on an arm. A
