@@ -10,10 +10,11 @@ use std::collections::BTreeMap;
 
 use neat_core::creature::{MemeticExport, parse_synapse_type};
 use neat_core::{
-    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CompactError,
-    CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule, CompactStep,
-    CreatureError, CreatureExport, NeuronExport, SynapseExport, SynapseKey, SynapseType,
-    compact_creature, compile_creature, prune_zero_weight_synapses,
+    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CleanupError,
+    CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
+    CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
+    SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
+    prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -27,17 +28,10 @@ use serde::Deserialize;
 /// grades the same capture at the same `1e-6`.
 const STRUCTURE_TOL: f64 = 1e-6;
 
-/// The TypeScript rules `compactCreature` runs that this port does not yet own.
-const UNPORTED_RULES: [&str; 4] = [
-    "IDENTITY chain fold",
-    "constant IF collapse",
-    "constant merge",
-    "backward-synapse removal",
-];
-
 /// Captures whose structure does not match the TypeScript `after`, each with the
-/// unported TypeScript rule that explains the difference. Listed in capture
-/// order. Porting a rule turns this table red, which is the point.
+/// unported TypeScript rule that explains the difference (IDENTITY chain fold,
+/// constant IF collapse, constant merge, backward-synapse removal). Listed in
+/// capture order. Porting a rule turns this table red, which is the point.
 const NOT_PORTED: &[(&str, &str)] = &[
     ("if_positive", "constant IF collapse"),
     ("if_negative", "constant IF collapse"),
@@ -217,16 +211,6 @@ fn structure_matches_typescript_except_for_the_unported_rules() {
         .collect();
     let expected: Vec<&str> = NOT_PORTED.iter().map(|(name, _)| *name).collect();
     assert_eq!(mismatches, expected);
-}
-
-#[test]
-fn every_not_ported_entry_is_explained_by_an_unported_rule() {
-    for (name, reason) in NOT_PORTED {
-        assert!(
-            UNPORTED_RULES.contains(reason),
-            "{name} is tabled for '{reason}', which is not an unported rule"
-        );
-    }
 }
 
 #[test]
@@ -518,4 +502,78 @@ fn post_prune_only_cleans_up_what_the_zero_weight_pass_stranded() {
     assert_eq!(report.creature.synapses[0].from_uuid, "input-0");
     assert_eq!(report.creature.synapses[0].to_uuid, "output-0");
     assert_eq!(report.creature.synapses[0].weight, 1.25);
+}
+
+/// Two parallel IDENTITY bridges into one output, each `input-i -> hi -> output-0`.
+/// With `weight` on every edge, the merge folds one bridge into the other and
+/// the kept bridge's inward weight becomes `weight * (1 + weight)`.
+fn two_identity_bridges(weight: f64) -> CreatureExport {
+    CreatureExport {
+        input: 2,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "h0", 0.5, "IDENTITY"),
+            neuron("hidden", "h1", 0.25, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "h0", weight),
+            edge("h0", "output-0", weight),
+            edge("input-1", "h1", weight),
+            edge("h1", "output-0", weight),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_overflowing_bridge_merge_is_refused_and_a_finite_one_succeeds() {
+    // 1e200 * 1e200 overflows f64 to infinity, so the merged weight is not finite.
+    let refused = compact_creature(&two_identity_bridges(1e200), &safe_options(false));
+    assert!(
+        matches!(
+            refused,
+            Err(CompactError::ParallelBridge(
+                ParallelBridgeMergeError::NonFiniteWeight { .. }
+            ))
+        ),
+        "{refused:?}"
+    );
+
+    // Positive control: the same shape with ordinary weights compacts.
+    let merged = compact(&two_identity_bridges(2.0), &safe_options(false));
+    assert_eq!(merged.outcome, CompactOutcome::Changed);
+}
+
+#[test]
+fn a_synapse_to_an_unknown_neuron_is_refused_by_cleanup_in_every_mode() {
+    let mut creature = case("nonlinear_noop").before;
+    creature.synapses.push(edge("input-0", "ghost", 0.5));
+
+    let modes = [
+        CompactMode::Safe,
+        CompactMode::PostPrune,
+        CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: vec![],
+        },
+    ];
+    for mode in modes {
+        let options = CompactOptions {
+            mode,
+            feedback_loop: true,
+        };
+        match compact_creature(&creature, &options) {
+            Err(CompactError::Cleanup(CleanupError::UnknownEndpoint { uuid })) => {
+                assert_eq!(uuid, "ghost");
+            }
+            other => panic!("expected an unknown-endpoint refusal, got {other:?}"),
+        }
+    }
+
+    // Positive control: the same creature without the stray edge compacts.
+    let valid = case("nonlinear_noop").before;
+    assert!(compact_creature(&valid, &safe_options(true)).is_ok());
 }

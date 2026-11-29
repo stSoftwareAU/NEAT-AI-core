@@ -149,8 +149,8 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   `:259` — reason: not fixed in this pass.
 - **violation** — no test reaches `NON_FINITE_MERGE`, `CLEANUP_REFUSED`,
   `CompactError::ParallelBridge` or `CompactError::Cleanup` — evidence:
-  `neat-core/src/compact_creature_json.rs:223`, `:225` — reason: not fixed in
-  this pass.
+  `neat-core/src/compact_creature_json.rs:223`, `:225` — reason: fixed in this
+  diff; see the refusal tests and mutation evidence under Test Plan.
 - **violation** — the `forward_only` restore looks unreachable (cleanup already
   copies the flag), so no test can fail on it — evidence:
   `neat-core/src/compact_creature.rs:325` — reason: not fixed in this pass; read
@@ -160,8 +160,8 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   — reason: not fixed in this pass.
 - **violation** — `every_not_ported_entry_is_explained_by_an_unported_rule`
   checks one test constant against another and runs no production code —
-  evidence: `neat-core/tests/compact_creature.rs:223` — reason: not fixed in
-  this pass.
+  evidence: `neat-core/tests/compact_creature.rs:223` — reason: fixed in this
+  diff; the test and its `UNPORTED_RULES` constant are deleted.
 - **clean** — what-not-how testing (no private fields; the oracles are TS
   captures, planted counts and the original creature's forward pass); no
   wall-clock assertions; docs on new public items; no panicking unwraps in
@@ -171,13 +171,12 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_creature.rs`, with 18 tests:
+- Added `neat-core/tests/compact_creature.rs`, with 19 tests:
   - Golden replay: `every_capture_answers_the_probes_the_typescript_recorded`
     checks behaviour against the TS-recorded outputs.
     `structure_matches_typescript_except_for_the_unported_rules` fails if the
     set of mismatched captures differs from `NOT_PORTED` in either direction.
-    `every_not_ported_entry_is_explained_by_an_unported_rule` checks each table
-    entry names an unported rule.
+    The test-only reason-string check was deleted: it ran no production code.
   - Determinism and idempotence:
     `a_second_safe_pass_over_a_changed_result_is_a_no_op` and
     `two_calls_on_the_same_input_give_identical_reports`.
@@ -193,15 +192,26 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
     `a_frozen_synapse_key_keeps_the_tiny_edge` and
     `a_nan_threshold_is_refused_and_a_finite_one_succeeds`.
   - Refusals and cleanup:
-    `a_zero_input_width_is_refused_and_restoring_it_succeeds` (each refusal is
-    paired with an allowed control) and
+    `a_zero_input_width_is_refused_and_restoring_it_succeeds`,
+    `an_overflowing_bridge_merge_is_refused_and_a_finite_one_succeeds`
+    (`CompactError::ParallelBridge(NonFiniteWeight)` for two IDENTITY bridges
+    with weights of 1e200, where `1e200 * 1e200` overflows `f64`; the same
+    shape at weight 2.0 is the control) and
+    `a_synapse_to_an_unknown_neuron_is_refused_by_cleanup_in_every_mode`
+    (`CompactError::Cleanup(UnknownEndpoint { uuid: "ghost" })` in `Safe`,
+    `PostPrune` and `Aggressive`; the creature without the stray edge is the
+    control). Each refusal is paired with an allowed control. Also
     `post_prune_only_cleans_up_what_the_zero_weight_pass_stranded`, which checks
     literal expected values.
-- Added `neat-core/tests/compact_creature_json.rs`, with 20 tests: changed and
+- Added `neat-core/tests/compact_creature_json.rs`, with 22 tests: changed and
   no-op answers, every mode name, the default mode, malformed JSON, unknown
   keys, modes and roles, aggressive-only fields sent with other modes,
-  `INVALID_CREATURE`, the oversized-creature refusal, and response equality with
-  the native call. `INVALID_THRESHOLD` cannot be reached over JSON, because JSON
+  `INVALID_CREATURE`, the oversized-creature refusal, response equality with
+  the native call, and the two refusals
+  `an_overflowing_bridge_merge_answers_non_finite_merge` and
+  `a_synapse_to_an_unknown_neuron_answers_cleanup_refused_in_every_mode`, which
+  assert `ok == false`, the reason code, `malformed == false` and a message
+  naming the bridge or the `ghost` UUID, each with a succeeding control. `INVALID_THRESHOLD` cannot be reached over JSON, because JSON
   has no `NaN`.
   - Aggressive mode end to end over the wire (7 tests, added after the pre-PR
     verifier found the wire→native option mapping untested). Each uses
@@ -217,6 +227,14 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
     `a_frozen_key_with_another_role_or_reversed_ends_does_not_freeze_the_edge`,
     `an_explicit_threshold_below_the_tiny_weight_keeps_the_edge` and
     `an_explicit_threshold_above_the_default_prunes_a_heavier_edge`.
+  - Refusal mutation evidence, one at a time, each reverted. In
+    `compact_creature_json.rs`: map `Cleanup` to `INVALID_CREATURE` → 1 red
+    (`a_synapse_to_an_unknown_neuron_answers_cleanup_refused_in_every_mode`);
+    map `ParallelBridge` to `CLEANUP_REFUSED` → 1 red
+    (`an_overflowing_bridge_merge_answers_non_finite_merge`). In
+    `compact_creature.rs`: remap the cleanup error to `CompactError::Creature`
+    → 1 red (the unknown-endpoint test); report a different error from the bridge
+    merge step → 1 red (the overflow test).
   - Mutation evidence on `compact_creature_json.rs`, one at a time, each
     reverted: swap `from_uuid`/`to_uuid` in `frozen_keys` → 3 red; default
     threshold `0.0` → 2 red, `0.0005` → 1 red, `0.002` → 1 red; ignore an
@@ -240,7 +258,10 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   and `aggressive_is_a_no_op_when_the_safe_pass_is_a_no_op` were red before
   their fixes: the table at first, and the aggressive test because of a cleanup
   reorder.
-- No pre-existing test was edited. This pass extended only the PR's own
+- No pre-existing test was edited. The deleted
+  `every_not_ported_entry_is_explained_by_an_unported_rule` was this PR's own
+  test and ran no production code; the remaining golden test covers the
+  behaviour. This pass extended only the PR's own `compact_creature.rs` and
   `compact_creature_json.rs`. The only production change outside the new modules
   is `prune_json::parse_role`, which became `pub(crate)` so the JSON layer
   reuses it rather than copying it.

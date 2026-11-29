@@ -195,6 +195,85 @@ fn a_zero_input_width_answers_invalid_creature() {
     assert!(message.contains("input"), "{message}");
 }
 
+fn two_identity_bridges(weight: f64) -> CreatureExport {
+    let neuron = |neuron_type: &str, uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some("IDENTITY".to_string()),
+    };
+    let edge = |from: &str, to: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: None,
+    };
+    CreatureExport {
+        input: 2,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "h0", 0.5),
+            neuron("hidden", "h1", 0.25),
+            neuron("output", "output-0", 0.0),
+        ],
+        synapses: vec![
+            edge("input-0", "h0"),
+            edge("h0", "output-0"),
+            edge("input-1", "h1"),
+            edge("h1", "output-0"),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_overflowing_bridge_merge_answers_non_finite_merge() {
+    let creature = two_identity_bridges(1e200);
+    let answer = answer(&request(&creature, json!({ "feedbackLoop": false })));
+    let (reason, message, malformed) = failure_of(&answer);
+    assert_eq!(reason, "NON_FINITE_MERGE");
+    assert!(!malformed);
+    assert!(
+        message.contains("h0") || message.contains("h1"),
+        "{message}"
+    );
+
+    // Positive control: ordinary weights on the same shape compact.
+    let ok = answer_ok(&two_identity_bridges(2.0));
+    assert_eq!(ok["outcome"], "changed");
+}
+
+#[test]
+fn a_synapse_to_an_unknown_neuron_answers_cleanup_refused_in_every_mode() {
+    let mut creature = capture("nonlinear_noop").before;
+    creature.synapses.push(SynapseExport {
+        from_uuid: "input-0".to_string(),
+        to_uuid: "ghost".to_string(),
+        weight: 0.5,
+        synapse_type: None,
+    });
+    for mode in ["safe", "postPrune", "aggressive"] {
+        let answer = answer(&request(&creature, json!({ "mode": mode })));
+        let (reason, message, malformed) = failure_of(&answer);
+        assert_eq!(reason, "CLEANUP_REFUSED", "{mode}");
+        assert!(!malformed, "{mode}");
+        assert!(message.contains("ghost"), "{mode}: {message}");
+    }
+
+    // Positive control: without the stray edge the same request succeeds.
+    let ok = answer_ok(&capture("nonlinear_noop").before);
+    assert_eq!(ok["ok"], true);
+}
+
+fn answer_ok(creature: &CreatureExport) -> Value {
+    let answer = answer(&request(creature, json!({ "feedbackLoop": false })));
+    assert_eq!(answer["ok"], true, "{answer}");
+    answer
+}
+
 #[test]
 fn an_oversized_creature_is_refused_as_malformed_before_any_work() {
     let mut creature = capture("complement_bypass").before;
