@@ -143,7 +143,7 @@ No existing test was edited. The only removed test line is the merged
 `fold_constants` beside the base's `merge_redundant_constants`. The branch's own earlier MAXIMUM refusal test was replaced by
 the two tests above, because MAXIMUM is repaired exactly rather than refused.
 
-Run on the working tree after merging the latest `Develop` (version 0.25.0): `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are clean, and `./scripts/lockfile-freshness.sh --check` passes. Targeted runs of `prune_cleanup` (52), `compact_creature` (38), `compact_constant_fold` (14) and `compact_zero_weight` (10) passed.
+Run on the working tree after merging the latest `Develop` (version 0.25.1): `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are clean, and `./scripts/lockfile-freshness.sh --check` passes. Targeted runs of `prune_cleanup` (52), `compact_creature` (38), `compact_constant_fold` (14) and `compact_zero_weight` (10) passed, as did the full `cargo test --workspace` (1512 tests).
 
 Docs updated: the cleanup rule table, the mermaid node and the aggregate
 paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
