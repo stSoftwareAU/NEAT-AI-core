@@ -64,7 +64,11 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 }
 
 /// Scalar value of every neuron that is constant from its inputs.
-fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
+///
+/// Shared with [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if),
+/// which reads the same values for an `IF` neuron's condition inputs, as the
+/// TypeScript `collapseConstantIf` reads `computeConstantValues`.
+pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
     let mut values: HashMap<String, f64> = HashMap::new();
     for neuron in &creature.neurons {
         if neuron.neuron_type == "constant" {

@@ -30,13 +30,10 @@ const STRUCTURE_TOL: f64 = 1e-6;
 
 /// Captures whose structure does not match the TypeScript `after`, each with the
 /// unported TypeScript rule that explains the difference (IDENTITY chain fold,
-/// constant IF collapse, constant merge, backward-synapse removal). Listed in
-/// capture order. Porting a rule turns this table red, which is the point.
+/// constant merge, backward-synapse removal). Listed in capture order. Porting a
+/// rule turns this table red, which is the point.
 const NOT_PORTED: &[(&str, &str)] = &[
-    ("if_positive", "constant IF collapse"),
-    ("if_negative", "constant IF collapse"),
     ("if_varying", "constant merge"),
-    ("if_zero", "constant IF collapse"),
     ("constant_fold_partial_if", "constant merge"),
     ("constant_merge_forest", "constant merge"),
     ("constant_merge_if_roles", "constant merge"),
@@ -303,6 +300,76 @@ fn the_complement_step_removes_the_neuron_typescript_removed() {
     assert_eq!(first.rescaled_neurons, 0);
 }
 
+/// `if-0` is an `IF` whose only condition input is `const-c` (value `1.0`, edge
+/// weight `0.5`, so the selector is `0.5 > 0`). Its positive branch is `input-0`
+/// with weight `1.0`, its negative branch is `input-0` with weight `2.0`.
+fn constant_condition_if() -> CreatureExport {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            NeuronExport {
+                id: None,
+                neuron_type: "constant".to_string(),
+                uuid: "const-c".to_string(),
+                bias: 1.0,
+                squash: None,
+            },
+            neuron("hidden", "if-0", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("const-c", "if-0", 0.5, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant() {
+    let input = constant_condition_if();
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+
+    let rules: Vec<CompactRule> = report.steps.iter().map(|step| step.rule).collect();
+    assert_eq!(
+        rules,
+        vec![CompactRule::ConstantIfCollapse, CompactRule::Cleanup]
+    );
+
+    // The collapse drops the condition edge and the untaken negative edge: 4 -> 2.
+    let collapse = &report.steps[0];
+    assert_eq!(collapse.synapses_before, 4);
+    assert_eq!(collapse.synapses_after, 2);
+    assert!(collapse.removed_neurons.is_empty());
+
+    // Cleanup then removes the constant the collapse stranded.
+    assert_eq!(report.steps[1].removed_neurons, vec!["const-c".to_string()]);
+    assert_eq!(
+        sorted_uuids(&report.creature),
+        vec!["if-0".to_string(), "output-0".to_string()]
+    );
+    let if_neuron = report
+        .creature
+        .neurons
+        .iter()
+        .find(|neuron| neuron.uuid == "if-0")
+        .expect("the collapsed neuron survives");
+    assert_eq!(if_neuron.squash.as_deref(), Some("IDENTITY"));
+    assert_eq!(report.creature.memetic, None);
+}
+
 #[test]
 fn a_no_op_records_no_steps() {
     let case = case("nonlinear_noop");
@@ -327,6 +394,7 @@ fn provenance_names_this_crate_and_the_frozen_typescript_revision() {
 #[test]
 fn each_rule_has_its_camel_case_wire_name() {
     assert_eq!(CompactRule::ComplementBypass.name(), "complementBypass");
+    assert_eq!(CompactRule::ConstantIfCollapse.name(), "constantIfCollapse");
     assert_eq!(CompactRule::ConstantFold.name(), "constantFold");
     assert_eq!(
         CompactRule::ParallelBridgeMerge.name(),

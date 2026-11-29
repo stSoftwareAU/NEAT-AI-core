@@ -24,6 +24,7 @@ pub mod compact_complement_bypass;
 pub mod compact_constant_fold;
 pub mod compact_creature;
 pub mod compact_creature_json;
+pub mod compact_if_collapse;
 pub mod compact_parallel_bridge;
 pub mod compact_remove_neuron;
 pub mod compact_simplify_large_weights;
@@ -158,6 +159,8 @@ pub use compact_zero_weight::{ZeroWeightPrune, prune_zero_weight_synapses};
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.
 pub use compact_constant_fold::{ConstantFold, fold_constants};
+// Issue #779 — exact constant-condition IF collapse from the safe compact pass.
+pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
 // Issue #779 — the one canonical compaction entry point over the ported primitives.
 pub use compact_creature::{
     COMPACT_SOURCE_REVISION, CompactError, CompactMode, CompactOptions, CompactOutcome,

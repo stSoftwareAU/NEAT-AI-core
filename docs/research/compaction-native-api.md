@@ -20,7 +20,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 |---|---|
 | 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
 | 2. IDENTITY chain fold loop | not ported |
-| 3. `collapseConstantIf` | not ported |
+| 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | not ported |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
@@ -63,11 +63,11 @@ WASM export: `compact_creature(request: string) -> string`, a rename over
 `neat-core/tests/compact_creature.rs` compares each frozen capture's structure
 with the TypeScript `after`. The set of mismatches must equal the `NOT_PORTED`
 table exactly, so porting a rule turns the test red and forces the table to
-shrink.
+shrink. Structure matches on 20 of the 25 captures. The five below are all
+constant merge (step 5).
 
 | Capture | Unported rule |
 |---|---|
-| `if_positive`, `if_negative`, `if_zero` | constant IF collapse (step 3); TypeScript flattens the `IF` to `IDENTITY` |
 | `if_varying` | constant merge (step 5); TypeScript names the surviving constant `constant-0` |
 | `constant_fold_partial_if` | constant merge (step 5); the canonical `constant-0` slot |
 | `constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus` | constant merge (step 5); canonical `constant-N` slots, and surplus constants kept for `MAXIMUM` |
