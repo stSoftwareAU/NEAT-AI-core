@@ -1634,7 +1634,10 @@ its own. The report carries `outcome` (`Changed` or `NoOp`), the per-rule
 
 Three TypeScript safe steps are not ported yet: the IDENTITY chain fold loop,
 the constant merge and the backward-synapse removal. The role-typed `IF`
-exactness probe is not ported either. Until they are, the
+exactness probe is not ported either. In its place, `fold_constants` refuses a
+fold that would change the f32 activation of a neuron feeding an `IF` condition,
+directly or through other neurons, and refuses any fold into such a neuron whose
+value depends on the inputs (Issue #814). Until they are, the
 safe result is not yet TypeScript-equivalent for every creature, and no
 consumer has switched to it. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).

@@ -496,6 +496,66 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
 }
 
 #[test]
+fn an_untyped_constant_feeding_an_if_condition_source_keeps_the_original_output_in_safe_mode() {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    // `const-a` -> `hidden-h` is untyped, so the f64 constant fold may move its
+    // product into `hidden-h`'s bias. The selector `hidden-h` - `const-c` is exactly
+    // zero in f32 today, and a fold that changes `hidden-h` by one f32 ulp flips it.
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-c", 0.35999999),
+            neuron("hidden", "hidden-h", 0.35, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h", 0.1),
+            typed("hidden-h", "if-0", 1.0, "condition"),
+            typed("const-c", "if-0", -1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    // Negative branch: 2.0 * x + 0.1.
+    assert!(
+        (at(&input, 0.5) - 1.1).abs() <= 1e-6,
+        "the oracle takes the negative branch at 0.5"
+    );
+    assert!(
+        (at(&input, 2.0) - 4.1).abs() <= 1e-6,
+        "the oracle takes the negative branch at 2.0"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert!((at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
+#[test]
 fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode() {
     let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
         from_uuid: from.to_string(),

@@ -4,7 +4,7 @@
 //! edge, and [`cleanup_creature`](neat_core::cleanup_creature) already owns
 //! that cascade. A typed edge into an IF is left in place.
 
-use neat_core::{CreatureExport, compile_creature, fold_constants};
+use neat_core::{CreatureExport, NeuronExport, SynapseExport, compile_creature, fold_constants};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -174,4 +174,191 @@ fn an_output_keeps_one_inbound_when_the_constant_is_its_only_source() {
     assert!(!folded.changed());
     assert_eq!(folded.creature.synapses.len(), 1);
     assert_eq!(bias_of(&folded.creature, "output-0"), 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// Folds into a neuron that feeds an IF condition (Issue #814).
+// ---------------------------------------------------------------------------
+
+fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: squash.map(str::to_string),
+    }
+}
+
+fn synapse(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: role.map(str::to_string),
+    }
+}
+
+fn creature_with(neurons: Vec<NeuronExport>, synapses: Vec<SynapseExport>) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons,
+        synapses,
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// The output of `creature` at the single input `x`, read through the forward pass.
+fn outputs_at(creature: &CreatureExport, x: f32) -> f32 {
+    compile_creature(creature)
+        .unwrap()
+        .activate(&[x], creature.output)[0]
+}
+
+fn assert_output_at(creature: &CreatureExport, x: f32, expected: f32) {
+    let actual = outputs_at(creature, x);
+    assert!(
+        (actual - expected).abs() <= 1e-6,
+        "output at {x}: {actual} != {expected}"
+    );
+}
+
+/// The issue's creature. Its selector is `hidden-h` - `const-c`, which is exactly
+/// zero in f32, so the forward pass takes the negative branch, `2x + 0.1`. An
+/// f64 fold of `const-a` into `hidden-h` (bias 0.35 -> 0.36) moves the selector
+/// off zero and flips the branch.
+fn issue_creature() -> CreatureExport {
+    creature_with(
+        vec![
+            neuron("constant", "const-a", 0.1, None),
+            neuron("constant", "const-c", 0.35999999, None),
+            neuron("hidden", "hidden-h", 0.35, Some("IDENTITY")),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "hidden-h", 0.1, None),
+            synapse("hidden-h", "if-0", 1.0, Some("condition")),
+            synapse("const-c", "if-0", -1.0, Some("condition")),
+            synapse("input-0", "if-0", 1.0, Some("positive")),
+            synapse("input-0", "if-0", 2.0, Some("negative")),
+            synapse("if-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+/// `issue_creature` with every value exact in f32, so the selector is exactly
+/// zero both ways: `hidden-h` (0.75) - `const-c` (0.75) = 0.
+fn exact_if_creature() -> CreatureExport {
+    creature_with(
+        vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("constant", "const-c", 0.75, None),
+            neuron("hidden", "hidden-h", 0.5, Some("IDENTITY")),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "hidden-h", 0.5, None),
+            synapse("hidden-h", "if-0", 1.0, Some("condition")),
+            synapse("const-c", "if-0", -1.0, Some("condition")),
+            synapse("input-0", "if-0", 1.0, Some("positive")),
+            synapse("input-0", "if-0", 2.0, Some("negative")),
+            synapse("if-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn a_fold_that_moves_an_if_selector_off_zero_in_f32_is_refused() {
+    let input = issue_creature();
+    assert_output_at(&input, 0.5, 1.1);
+    assert_output_at(&input, 2.0, 4.1);
+
+    let folded = fold_constants(&input);
+    assert!(!folded.changed());
+    assert_eq!(folded.creature, input);
+    assert_output_at(&folded.creature, 0.5, 1.1);
+    assert_output_at(&folded.creature, 2.0, 4.1);
+}
+
+#[test]
+fn an_exact_fold_into_a_neuron_feeding_an_if_condition_still_folds() {
+    let input = exact_if_creature();
+    let folded = fold_constants(&input);
+    assert_eq!(folded.removed_neurons, 1);
+    // 0.5 + 0.5 * 0.5 = 0.75, exact in f32 as well as f64.
+    assert_eq!(bias_of(&folded.creature, "hidden-h"), 0.75);
+    assert_output_at(&folded.creature, 0.5, 1.1);
+    assert_output_at(&folded.creature, 2.0, 4.1);
+}
+
+#[test]
+fn a_partly_varying_consumer_that_feeds_an_if_condition_is_not_folded_into() {
+    // A consumer whose value depends on the inputs cannot be proved exact, so it
+    // is refused when it reaches an IF condition.
+    let mut input = exact_if_creature();
+    input
+        .synapses
+        .push(synapse("input-0", "hidden-h", 1.0, None));
+    let folded = fold_constants(&input);
+    assert!(!folded.changed());
+    assert_eq!(folded.creature, input);
+}
+
+#[test]
+fn a_partly_varying_consumer_that_feeds_only_an_if_arm_still_folds() {
+    let input = creature_with(
+        vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("hidden", "hidden-h", 0.5, Some("IDENTITY")),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "hidden-h", 0.5, None),
+            synapse("input-0", "hidden-h", 1.0, None),
+            synapse("input-0", "if-0", 1.0, Some("condition")),
+            synapse("hidden-h", "if-0", 1.0, Some("positive")),
+            synapse("input-0", "if-0", 2.0, Some("negative")),
+            synapse("if-0", "output-0", 1.0, None),
+        ],
+    );
+    let folded = fold_constants(&input);
+    assert_eq!(folded.removed_neurons, 1);
+    assert_eq!(bias_of(&folded.creature, "hidden-h"), 0.75);
+    for x in [0.5_f32, -1.0] {
+        assert_output_at(&folded.creature, x, outputs_at(&input, x));
+    }
+}
+
+#[test]
+fn a_fold_two_neurons_upstream_of_an_if_condition_is_refused() {
+    // `hidden-h` now feeds the condition through `hidden-g`, not directly.
+    let mut input = issue_creature();
+    // Listed between `hidden-h` and `if-0`, so every edge stays forwards.
+    input
+        .neurons
+        .insert(3, neuron("hidden", "hidden-g", 0.0, Some("IDENTITY")));
+    input
+        .synapses
+        .retain(|s| !(s.from_uuid == "hidden-h" && s.to_uuid == "if-0"));
+    input
+        .synapses
+        .push(synapse("hidden-h", "hidden-g", 1.0, None));
+    input
+        .synapses
+        .push(synapse("hidden-g", "if-0", 1.0, Some("condition")));
+
+    assert_output_at(&input, 0.5, 1.1);
+    assert_output_at(&input, 2.0, 4.1);
+
+    let folded = fold_constants(&input);
+    assert!(!folded.changed());
+    assert_eq!(folded.creature, input);
+    assert_output_at(&folded.creature, 0.5, 1.1);
+    assert_output_at(&folded.creature, 2.0, 4.1);
 }

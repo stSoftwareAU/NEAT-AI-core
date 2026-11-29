@@ -76,7 +76,11 @@ Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 `fold_constants` evaluates the squash at f32, the way the forward pass reads
 it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `2e-8` from that, which the tolerance absorbs. The same capture is graded at
-`1e-6` in `tests/compact_constant_fold.rs`.
+`1e-6` in `tests/compact_constant_fold.rs`. In place of the unported `IF`
+exactness probe, `fold_constants` refuses a fold that would change the f32
+activation of a neuron feeding an `IF` condition, directly or through other
+neurons, and refuses any fold into such a neuron whose value depends on the
+inputs (Issue #814).
 
 ## Large creatures
 

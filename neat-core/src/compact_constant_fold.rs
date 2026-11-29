@@ -16,11 +16,28 @@
 //! `frozen` is not a field of [`CreatureExport`], so
 //! this pass has nothing to skip on that account. The memetic record is
 //! pruned of dangling rows; it is not deleted.
+//!
+//! The IF-condition guard (Issue #814): the fold adds `weight · value` to the
+//! consumer's bias in `f64`, which rounds once to `f32`, while the forward pass
+//! sums `f32(bias) + f32(activation) · f32(weight)` in `f32`. The two can differ
+//! by an ulp. An `IF` takes one branch or the other on the sign of its selector,
+//! so an ulp that crosses zero flips the branch on every record. A consumer that
+//! feeds an `IF` condition, directly or through other neurons, is therefore
+//! folded only when it is fully constant and its own `f32` activation stays
+//! bit-identical. A consumer whose value depends on the inputs is refused. This
+//! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
+//! regardless and relies on the role-typed `IF` exactness probe that is not yet
+//! ported.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::creature::{CreatureExport, NeuronExport, SynapseExport, parse_squash_name};
-use crate::squash::apply_squash;
+use crate::creature::{
+    CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
+    parse_synapse_type,
+};
+use crate::network::CompiledNetwork;
+use crate::squash::{SquashType, apply_squash};
+use crate::synapse_type::SynapseType;
 
 /// Result of folding constants to a fixpoint.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,10 +62,13 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
     let mut next = creature.clone();
     let mut removed_neurons = 0;
     let mut removed_synapses = 0;
+    // Folding only removes edges, so this set, read from the input, is a superset
+    // of the folded creature's: the guard is conservative.
+    let reaching = reaches_if_condition(creature);
 
     loop {
         let values = constant_values(&next);
-        let Some(step) = fold_one(&mut next, &values) else {
+        let Some(step) = fold_one(&mut next, &values, &reaching) else {
             break;
         };
         removed_neurons += step.0;
@@ -139,10 +159,107 @@ fn untyped(synapse: &SynapseExport) -> bool {
     }
 }
 
+fn is_if(neuron: &NeuronExport) -> bool {
+    neuron
+        .squash
+        .as_deref()
+        .and_then(|name| parse_squash_name(name).ok())
+        == Some(SquashType::If)
+}
+
+/// Neurons whose value reaches an `IF` condition, directly or through other neurons.
+///
+/// The seeds are the sources of `condition` edges into an `IF`. The walk follows
+/// every edge backwards, once per neuron, so a cycle terminates.
+fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String> {
+    let if_uuids: HashSet<&str> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| is_if(neuron))
+        .map(|neuron| neuron.uuid.as_str())
+        .collect();
+
+    let mut sources: HashMap<&str, Vec<&str>> = HashMap::new();
+    for synapse in &creature.synapses {
+        sources
+            .entry(synapse.to_uuid.as_str())
+            .or_default()
+            .push(synapse.from_uuid.as_str());
+    }
+
+    let mut reaching: HashSet<&str> = HashSet::new();
+    let mut worklist: Vec<&str> = Vec::new();
+    for synapse in &creature.synapses {
+        let is_condition_of_if = parse_synapse_type(synapse.synapse_type.as_deref())
+            == SynapseType::Condition
+            && if_uuids.contains(synapse.to_uuid.as_str());
+        if is_condition_of_if && reaching.insert(synapse.from_uuid.as_str()) {
+            worklist.push(synapse.from_uuid.as_str());
+        }
+    }
+    while let Some(uuid) = worklist.pop() {
+        for &source in sources.get(uuid).into_iter().flatten() {
+            if reaching.insert(source) {
+                worklist.push(source);
+            }
+        }
+    }
+    reaching.into_iter().map(str::to_string).collect()
+}
+
+/// Whether adding `delta` to `consumer_uuid`'s bias and dropping the `removed`
+/// synapses leaves its `f32` activation bit-identical to `before`.
+///
+/// The consumer's slot is read on two consecutive calls with a zero input, so
+/// the state a backward edge carries is compared too. Each side runs on its own
+/// copy, so no state from one check leaks into the next.
+fn fold_preserves_activation(
+    creature: &CreatureExport,
+    before: &CompiledNetwork,
+    consumer_uuid: &str,
+    delta: f64,
+    removed: &[usize],
+) -> bool {
+    let Some(position) = creature
+        .neurons
+        .iter()
+        .position(|neuron| neuron.uuid == consumer_uuid)
+    else {
+        return false;
+    };
+
+    let mut after_creature = creature.clone();
+    after_creature.neurons[position].bias += delta;
+    after_creature.synapses = creature
+        .synapses
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !removed.contains(index))
+        .map(|(_, synapse)| synapse.clone())
+        .collect();
+    let Ok(mut after) = compile_creature(&after_creature) else {
+        return false;
+    };
+
+    let mut before = before.clone();
+    // Input neurons come first, so the consumer sits at `input + position`.
+    let index = creature.input + position;
+    let zeros = vec![0.0; creature.input];
+    for _ in 0..2 {
+        before.activate(&zeros, creature.output);
+        after.activate(&zeros, creature.output);
+        if before.activations()[index].to_bits() != after.activations()[index].to_bits() {
+            return false;
+        }
+    }
+    true
+}
+
 /// Fold the first producer that has a plain consumer. `(neurons, synapses)` removed.
 fn fold_one(
     creature: &mut CreatureExport,
     values: &HashMap<String, f64>,
+    reaching: &HashSet<String>,
 ) -> Option<(usize, usize)> {
     let producers: Vec<(String, f64)> = creature
         .neurons
@@ -187,6 +304,8 @@ fn fold_one(
             }
         }
 
+        // Plan every consumer against the creature as it stands, before any bias moves.
+        let mut plans: Vec<(String, Vec<usize>, f64)> = Vec::new();
         for consumer_uuid in &consumers {
             let foldable: Vec<usize> = outbound
                 .iter()
@@ -213,14 +332,44 @@ fn fold_one(
                 .iter()
                 .map(|&index| creature.synapses[index].weight * value)
                 .sum();
+            plans.push((consumer_uuid.clone(), to_fold, delta));
+        }
+
+        // The "before" network is compiled at most once per producer, and only when a
+        // plan reaches an IF condition. Each check clones it, so no state carries over.
+        let mut before_fold: Option<Option<CompiledNetwork>> = None;
+        let mut applied: Vec<(String, f64)> = Vec::new();
+        for (consumer_uuid, to_fold, delta) in plans {
+            if reaching.contains(&consumer_uuid) {
+                let exact = values.contains_key(&consumer_uuid)
+                    && before_fold
+                        .get_or_insert_with(|| compile_creature(creature).ok())
+                        .as_ref()
+                        .is_some_and(|network| {
+                            fold_preserves_activation(
+                                creature,
+                                network,
+                                &consumer_uuid,
+                                delta,
+                                &to_fold,
+                            )
+                        });
+                if !exact {
+                    continue;
+                }
+            }
+            fold_indexes.extend(to_fold);
+            applied.push((consumer_uuid, delta));
+        }
+
+        for (consumer_uuid, delta) in applied {
             if let Some(consumer) = creature
                 .neurons
                 .iter_mut()
-                .find(|neuron| neuron.uuid == *consumer_uuid)
+                .find(|neuron| neuron.uuid == consumer_uuid)
             {
                 consumer.bias += delta;
             }
-            fold_indexes.extend(to_fold);
         }
 
         if fold_indexes.is_empty() {
