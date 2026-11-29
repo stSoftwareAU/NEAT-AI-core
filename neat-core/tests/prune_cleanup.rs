@@ -1720,3 +1720,122 @@ fn a_merge_that_could_not_be_exact_is_refused_rather_than_guessed() {
         other => panic!("expected an inexact merge, got {other:?}"),
     }
 }
+
+// --- a zero-inward hidden neuron read through a back edge (Issue #815) -------
+
+/// `h-z` has no inward edge. `h1` reads it; `h-z` is listed `h_z_first` before
+/// or after `h1`, which decides whether that read is a forward or a back edge.
+fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
+    let hidden = |uuid: &str, bias: f64| neat_core::NeuronExport {
+        id: None,
+        neuron_type: "hidden".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some("IDENTITY".to_string()),
+    };
+    let edge = |from: &str, to: &str| neat_core::SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight: 1.0,
+        synapse_type: None,
+    };
+    let mut neurons = vec![hidden("h1", 0.0), hidden("h-z", 0.5)];
+    if h_z_first {
+        neurons.reverse();
+    }
+    neurons.push(neat_core::NeuronExport {
+        id: None,
+        neuron_type: "output".to_string(),
+        uuid: "output-0".to_string(),
+        bias: 0.0,
+        squash: Some("IDENTITY".to_string()),
+    });
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons,
+        synapses: vec![
+            edge("h-z", "h1"),
+            edge("h1", "output-0"),
+            edge("input-0", "output-0"),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+fn stateful_outputs(creature: &CreatureExport, records: &[f32]) -> Vec<f32> {
+    let mut net = compile_creature(creature).expect("creature compiles");
+    records
+        .iter()
+        .map(|x| net.activate(&[*x], creature.output)[0])
+        .collect()
+}
+
+#[test]
+fn a_zero_inward_hidden_read_through_a_back_edge_is_not_folded() {
+    let original = zero_inward_read_by_hidden(false);
+    // `h-z` is listed after `h1`: the read is one tick late, so a fresh network
+    // sees 0 from it and the output is just the input.
+    assert!((outputs(&original, &[0.75])[0] - 0.75).abs() <= ACTIVATION_TOL);
+
+    let outcome = cleaned(&original);
+    assert!(!outcome.folded_neurons.contains(&"h-z".to_string()));
+    assert_eq!(neuron(&outcome.creature, "h-z").neuron_type, "hidden");
+    // It stays hidden, fed by exactly one zero-weight edge from a constant, so
+    // its pre-activation is still its bias.
+    let feeds: Vec<_> = outcome
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "h-z")
+        .collect();
+    assert_eq!(feeds.len(), 1);
+    assert_eq!(feeds[0].weight, 0.0);
+    assert_eq!(
+        neuron(&outcome.creature, &feeds[0].from_uuid).neuron_type,
+        "constant"
+    );
+
+    assert_eq!(
+        outputs(&outcome.creature, &[0.75]).len(),
+        1,
+        "one output declared"
+    );
+    let records = [0.75_f32, -1.5, 2.0];
+    let want = stateful_outputs(&original, &records);
+    let got = stateful_outputs(&outcome.creature, &records);
+    for (i, (w, g)) in want.iter().zip(got.iter()).enumerate() {
+        assert!((w - g).abs() <= ACTIVATION_TOL, "record {i}: {w} vs {g}");
+    }
+}
+
+#[test]
+fn a_zero_inward_hidden_listed_before_its_reader_still_folds() {
+    let original = zero_inward_read_by_hidden(true);
+    // Forward edge: the value arrives in the same tick, x + 0.5.
+    assert!((outputs(&original, &[0.75])[0] - 1.25).abs() <= ACTIVATION_TOL);
+
+    let outcome = cleaned(&original);
+    assert!(outcome.folded_neurons.contains(&"h-z".to_string()));
+    let records = [0.75_f32, -1.5, 2.0];
+    let want = stateful_outputs(&original, &records);
+    let got = stateful_outputs(&outcome.creature, &records);
+    for (i, (w, g)) in want.iter().zip(got.iter()).enumerate() {
+        assert!((w - g).abs() <= ACTIVATION_TOL, "record {i}: {w} vs {g}");
+    }
+}
+
+#[test]
+fn an_aggregate_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten() {
+    // MAXIMUM reads an empty input set by its own rule, which a zero-weight
+    // term would not reproduce, so cleanup leaves it and validation refuses.
+    let mut original = zero_inward_read_by_hidden(false);
+    for n in &mut original.neurons {
+        if n.uuid == "h-z" {
+            n.squash = Some("MAXIMUM".to_string());
+        }
+    }
+    assert!(cleanup_creature(&original).is_err());
+}

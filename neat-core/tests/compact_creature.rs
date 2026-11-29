@@ -14,7 +14,7 @@ use neat_core::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
     SynapseExport, SynapseKey, SynapseType, cleanup_creature, compact_creature, compile_creature,
-    prune_zero_weight_synapses,
+    fold_constants, prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -612,6 +612,88 @@ fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode
         "the collapse must not fire when the condition is read through a back edge"
     );
     assert!((at(&report.creature) - 1.1).abs() <= 1e-6);
+}
+
+fn constant_fed_hidden_behind_a_back_edge() -> CreatureExport {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    // Issue #815: `hidden-h` is listed after `if-0`, so the condition edge is a
+    // back edge read one tick late (0 on a fresh network). `const-a -> hidden-h`
+    // is untyped, so folding it turns `hidden-h` into a constant listed ahead of
+    // `if-0`, which would deliver 0.5 in the same tick and flip the branch.
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            NeuronExport {
+                id: None,
+                neuron_type: "constant".to_string(),
+                uuid: "const-a".to_string(),
+                bias: 0.5,
+                squash: None,
+            },
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("hidden", "hidden-h", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h", 1.0),
+            typed("hidden-h", "if-0", 1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// Fresh-network output at 0.5 must be 1.1, and three successive stateful
+/// activations must match the original tick for tick.
+fn assert_same_as_the_back_edge_original(result: &CreatureExport) {
+    let input = constant_fed_hidden_behind_a_back_edge();
+    let fresh = |creature: &CreatureExport| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[0.5], creature.output)[0]
+    };
+    // Negative branch on a fresh network: 2.0 * 0.5 + 0.1.
+    assert!(
+        (fresh(&input) - 1.1).abs() <= 1e-6,
+        "the oracle takes the negative branch"
+    );
+    assert!((fresh(result) - 1.1).abs() <= 1e-6);
+
+    let mut original = compile_creature(&input).expect("the original compiles");
+    let mut after = compile_creature(result).expect("the result compiles");
+    for x in [0.5_f32, -1.0, 2.0] {
+        let want = original.activate(&[x], 1)[0];
+        let got = after.activate(&[x], 1)[0];
+        assert!(
+            (want - got).abs() <= 1e-6,
+            "record {x}: original {want}, result {got}"
+        );
+    }
+}
+
+#[test]
+fn a_constant_fed_hidden_read_through_a_back_edge_keeps_the_original_output() {
+    let input = constant_fed_hidden_behind_a_back_edge();
+    let report = compact(&input, &safe_options(false));
+    assert_same_as_the_back_edge_original(&report.creature);
+}
+
+#[test]
+fn fold_constants_then_cleanup_keeps_a_back_edge_hidden_output() {
+    let input = constant_fed_hidden_behind_a_back_edge();
+    let folded = fold_constants(&input);
+    let cleaned = cleanup_creature(&folded.creature).expect("cleanup of the folded creature");
+    assert_same_as_the_back_edge_original(&cleaned.creature);
 }
 
 #[test]

@@ -80,7 +80,11 @@ it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 which discards a safe result whose outputs move, `fold_constants` refuses a fold
 that would change the f32 activation of a neuron feeding an `IF` condition,
 directly or through other neurons, and refuses any fold into such a neuron whose
-value depends on the inputs (Issue #814).
+value depends on the inputs (Issue #814). It also respects the back-edge
+boundary: an edge whose source is listed at or after its target is read one tick
+late, so the fold neither treats a neuron fed through one as constant nor folds
+along one (Issue #815). This is a departure from TypeScript, whose
+`ConstantFold.ts` ignores listing order.
 
 ## Large creatures
 

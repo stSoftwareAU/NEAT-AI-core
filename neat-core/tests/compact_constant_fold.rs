@@ -362,3 +362,151 @@ fn a_fold_two_neurons_upstream_of_an_if_condition_is_refused() {
     assert_output_at(&folded.creature, 0.5, 1.1);
     assert_output_at(&folded.creature, 2.0, 4.1);
 }
+
+/// Outputs for successive records `xs`. With `reset`, `reset_state` runs before each
+/// record, so no tick's value carries into the next.
+fn run_records(creature: &CreatureExport, xs: &[f32], reset: bool) -> Vec<f32> {
+    let mut network = compile_creature(creature).unwrap();
+    xs.iter()
+        .map(|&x| {
+            if reset {
+                network.reset_state();
+            }
+            network.activate(&[x], creature.output)[0]
+        })
+        .collect()
+}
+
+fn assert_series(actual: &[f32], expected: &[f32], label: &str) {
+    assert_eq!(actual.len(), expected.len(), "{label}: length");
+    for (got, want) in actual.iter().zip(expected) {
+        assert!(
+            (got - want).abs() <= 1e-6,
+            "{label}: {got} != {want} (all: {actual:?} vs {expected:?})"
+        );
+    }
+}
+
+/// Issue #815: `h2 -> h1` is a back edge (`h2` is listed after `h1`), so `h1` reads
+/// `h2` one tick late. `h2` is the constant 0.5 from the second record on.
+fn back_edge_chain() -> CreatureExport {
+    creature_with(
+        vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("hidden", "h1", 0.0, Some("IDENTITY")),
+            neuron("hidden", "h2", 0.0, Some("IDENTITY")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "h2", 1.0, None),
+            synapse("h2", "h1", 1.0, None),
+            synapse("h1", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn a_fold_through_a_back_edge_keeps_the_one_tick_delay() {
+    let input = back_edge_chain();
+    let xs = [0.25_f32, 0.25, 0.25];
+    // h1 reads h2 one tick late: 0 on the first record, then 0.5.
+    let stateful = [0.25, 0.75, 0.75];
+    // After a reset the delayed value is 0 again, every record.
+    let fresh = [0.25, 0.25, 0.25];
+    assert_series(
+        &run_records(&input, &xs, false),
+        &stateful,
+        "original stateful",
+    );
+    assert_series(&run_records(&input, &xs, true), &fresh, "original reset");
+
+    let folded = fold_constants(&input).creature;
+    assert_series(
+        &run_records(&folded, &xs, false),
+        &stateful,
+        "folded stateful",
+    );
+    assert_series(&run_records(&folded, &xs, true), &fresh, "folded reset");
+    assert_series(
+        &run_records(&folded, &xs[..1], false),
+        &fresh[..1],
+        "folded fresh",
+    );
+}
+
+#[test]
+fn a_constant_listed_after_its_consumer_is_not_folded_into_it() {
+    // `const-b -> h1` is itself a back edge: `h1` reads the constant one tick late.
+    let input = creature_with(
+        vec![
+            neuron("hidden", "h1", 0.0, Some("IDENTITY")),
+            neuron("constant", "const-b", 0.5, None),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-b", "h1", 1.0, None),
+            synapse("h1", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    let xs = [0.25_f32, 0.25, 0.25];
+    let stateful = [0.25, 0.75, 0.75];
+    let fresh = [0.25, 0.25, 0.25];
+    assert_series(
+        &run_records(&input, &xs, false),
+        &stateful,
+        "original stateful",
+    );
+    assert_series(&run_records(&input, &xs, true), &fresh, "original reset");
+
+    let folded = fold_constants(&input).creature;
+    assert_series(
+        &run_records(&folded, &xs, false),
+        &stateful,
+        "folded stateful",
+    );
+    assert_series(&run_records(&folded, &xs, true), &fresh, "folded reset");
+}
+
+#[test]
+fn the_same_chain_with_forward_edges_still_folds() {
+    // `h2` is now listed before `h1`, so every edge points forwards.
+    let input = creature_with(
+        vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("hidden", "h2", 0.0, Some("IDENTITY")),
+            neuron("hidden", "h1", 0.0, Some("IDENTITY")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "h2", 1.0, None),
+            synapse("h2", "h1", 1.0, None),
+            synapse("h1", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    let folded = fold_constants(&input);
+    assert!(folded.changed());
+    assert!(
+        !folded
+            .creature
+            .neurons
+            .iter()
+            .any(|n| n.uuid == "h1" || n.uuid == "h2")
+    );
+    assert_eq!(bias_of(&folded.creature, "output-0"), 0.5);
+    let xs = [0.25_f32, 0.25];
+    // 0.25 + 0.5 on every record, stateful or not.
+    assert_series(&run_records(&input, &xs, false), &[0.75, 0.75], "original");
+    assert_series(
+        &run_records(&folded.creature, &xs, false),
+        &[0.75, 0.75],
+        "folded",
+    );
+    assert_series(
+        &run_records(&folded.creature, &xs, true),
+        &[0.75, 0.75],
+        "folded reset",
+    );
+}
