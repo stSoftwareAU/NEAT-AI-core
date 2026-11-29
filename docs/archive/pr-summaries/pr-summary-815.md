@@ -87,7 +87,8 @@ New tests, each with derived literal expectations:
     hidden, has exactly one inward edge (weight 0.0, from a constant), and its
     outputs match the original tick for tick.
   - `an_aggregate_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten`
-    uses MAXIMUM: `cleanup_creature` returns `Err`.
+    uses MAXIMUM: `cleanup_creature` returns `CleanupError::Invalid` with
+    reason `NO_INWARD_CONNECTIONS` and a message naming `h-z`.
   - `a_zero_inward_hidden_listed_before_its_reader_still_folds` is the allowed
     control.
 - `neat-core/tests/compact_creature.rs`:

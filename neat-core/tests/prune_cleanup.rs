@@ -1837,5 +1837,16 @@ fn an_aggregate_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten()
             n.squash = Some("MAXIMUM".to_string());
         }
     }
-    assert!(cleanup_creature(&original).is_err());
+    match cleanup_creature(&original) {
+        Err(CleanupError::Invalid(failure)) => {
+            // Final validation must name the empty aggregate, not merely fail.
+            assert_eq!(failure.reason, "NO_INWARD_CONNECTIONS");
+            assert!(
+                failure.message.contains("h-z"),
+                "the failure must name h-z: {}",
+                failure.message
+            );
+        }
+        other => panic!("expected NO_INWARD_CONNECTIONS for h-z, got {other:?}"),
+    }
 }
