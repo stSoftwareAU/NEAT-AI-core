@@ -25,6 +25,7 @@ pub mod compact_aggressive_prune;
 mod compact_behaviour_guard;
 pub mod compact_complement_bypass;
 pub mod compact_constant_fold;
+pub mod compact_constant_merge;
 pub mod compact_creature;
 pub mod compact_creature_json;
 pub mod compact_if_collapse;
@@ -164,6 +165,10 @@ pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 pub use compact_constant_fold::{ConstantFold, fold_constants};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
+// Issue #779 — exact redundant-constant merge from the safe compact pass.
+pub use compact_constant_merge::{
+    CANONICAL_CONSTANT_BIAS, CANONICAL_CONSTANT_UUIDS, ConstantMerge, merge_redundant_constants,
+};
 // Issue #779 — the one canonical compaction entry point over the ported primitives.
 pub use compact_creature::{
     COMPACT_SOURCE_REVISION, CompactError, CompactMode, CompactOptions, CompactOutcome,

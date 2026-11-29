@@ -1623,23 +1623,24 @@ rounding fails loudly.
 `compact_creature(creature, &CompactOptions) -> Result<CompactReport, CompactError>`
 with three modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }` and
 `PostPrune`. It composes the already-ported primitives (`bypass_complement`,
-`collapse_constant_if`, `fold_constants`, `merge_parallel_bridges`,
+`collapse_constant_if`, `fold_constants`, `merge_redundant_constants`,
+`merge_parallel_bridges`,
 `simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,
 `cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
-its own. The report carries `outcome` (`Changed` or `NoOp`), the per-rule
-`steps`, `old_neurons` and `provenance`. NEAT-AI reaches it over WASM as
+its own beyond the recorded deviations. The report carries `outcome`
+(`Changed` or `NoOp`), the per-rule `steps`, `old_neurons` and `provenance`. NEAT-AI reaches it over WASM as
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
-Three TypeScript safe steps are not ported yet: the IDENTITY chain fold loop,
-the constant merge and the backward-synapse removal. The role-typed `IF`
-exactness probe is ported (Issue #814). When the input has a role-typed `IF`
+Two TypeScript safe steps are not ported yet: the IDENTITY chain fold loop and
+the backward-synapse removal. The role-typed `IF` exactness probe is ported
+(Issue #814). When the input has a role-typed `IF`
 structure, `Safe`, and the safe stage of `Aggressive`, discard the whole safe
 result if its probe outputs move, and report it as `NoOp`. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
 `IF` condition, directly or through other neurons, and refuses any fold into such
-a neuron whose value depends on the inputs (Issue #814). Until the three steps
+a neuron whose value depends on the inputs (Issue #814). Until the two steps
 are ported, the safe result is not yet TypeScript-equivalent for every creature,
 and no consumer has switched to it. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
