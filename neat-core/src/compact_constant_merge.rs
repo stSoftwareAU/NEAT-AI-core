@@ -55,12 +55,22 @@
 //! source varies per record, so no merge can be proved against it, and the guard
 //! cannot see an `f32` reordering against such a term, nor where it sits in the
 //! consumer's synapse order. That residual is the sign boundary the forward pass
-//! itself has, at record-dependent points only. TypeScript instead discards such
-//! a result through `verifyExactBehaviour`, which is not ported.
+//! itself has, at record-dependent points only.
+//!
+//! The guard judges **one consumer**. It does not follow the value further
+//! downstream: a sum that this pass keeps the zero-ness and sign of can still
+//! reach an `IF` condition two hops away through other constant-sourced terms,
+//! where a one-ulp difference moves the branch. So
+//! `merge_redundant_constants` on its own is exact to that one hop only.
+//! `compact_creature` closes the rest: TypeScript discards such a result
+//! through `verifyExactBehaviour`, and the port of that probe (Issue #814) runs
+//! after the safe pass and returns the input unchanged when a role-typed `IF`
+//! creature's outputs move.
 //!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The
-//! rewrite is exact. A constant that nothing reads any more is removed.
+//! rewrite is exact to `f32` rounding, within the one-consumer reach above. A
+//! constant that nothing reads any more is removed.
 //!
 //! # Grouping
 //!
@@ -116,8 +126,13 @@
 //!   constant is inserted at the head of `neurons`, as TypeScript's `unshift`
 //!   does, which keeps the constants ahead of the hidden neurons.
 //! - **Existing canonical constants.** A canonical constant already in the
-//!   creature is reused as found, bias included. The rewrite assumes bias 1 for
-//!   it, as TypeScript does.
+//!   creature is reused only when it is a `constant` whose bias is exactly 1,
+//!   because the rewrite moves the bias onto the weight and so assumes the
+//!   target emits 1. TypeScript assumes bias 1 without checking. A slot held by
+//!   a neuron with any other bias (or a non-finite one, or a non-constant) is
+//!   treated as taken: the group uses the next free slot, or keeps its
+//!   constants. The existing edges from it still count in the guard, at their
+//!   real bias.
 //! - **Memetic data.** A rewrite drops the memetic record, as TypeScript's
 //!   `delete memetic` does. A creature that is unchanged comes back as it went
 //!   in, memetic record included.
@@ -199,6 +214,15 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         .filter(|neuron| neuron.neuron_type == "constant")
         .filter_map(|neuron| slot_of_uuid(&neuron.uuid))
         .collect();
+    // A canonical slot whose neuron is not a constant emitting exactly 1 cannot
+    // take a rewired weight, which assumes the constant emits 1. It is unavailable
+    // to every consumer, and nothing new is created under its UUID.
+    let unusable: HashSet<usize> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| !emits_canonical_bias(neuron))
+        .filter_map(|neuron| slot_of_uuid(&neuron.uuid))
+        .collect();
     let mut created: Vec<usize> = Vec::new();
     let mut retired: HashSet<usize> = HashSet::new();
     let mut added: Vec<SynapseExport> = Vec::new();
@@ -221,6 +245,7 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         let mut used: HashSet<usize> = slots
             .iter()
             .filter_map(|&index| slot_of_uuid(&creature.synapses[index].from_uuid))
+            .chain(unusable.iter().copied())
             .collect();
         let view = ConsumerView {
             creature,
@@ -319,6 +344,12 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         removed_synapses,
         rewired_synapses,
     }
+}
+
+/// Whether a neuron holding a canonical UUID is a `constant` emitting exactly
+/// [`CANONICAL_CONSTANT_BIAS`], so a weight rewired onto it is read as written.
+fn emits_canonical_bias(neuron: &NeuronExport) -> bool {
+    neuron.neuron_type == "constant" && neuron.bias == CANONICAL_CONSTANT_BIAS
 }
 
 /// A constant that may be merged away: a `constant` neuron with a finite bias
@@ -425,7 +456,9 @@ fn merge_groups(
 ///
 /// This is a guard, not a port: TypeScript merges without it, and discards a
 /// result that moves a role-typed `IF` creature's output through
-/// `verifyExactBehaviour`, a probe that is not ported here.
+/// `verifyExactBehaviour`. That probe is ported separately (Issue #814) and
+/// `compact_creature` runs it after the safe pass. This view judges one consumer
+/// only, so an `IF` further downstream is the probe's to catch, not this guard's.
 ///
 /// The view holds only what is fixed for the creature, so the same consumer can
 /// be read before the merge and under any trial set of retired and added

@@ -78,7 +78,7 @@ its own exact rewrites: a constant of value `b` becomes a bias-1 constant, and
 two edges from one constant into a `MAXIMUM` keep the larger weight. TypeScript's
 cleanup does not make those rewrites. Outputs still match the TypeScript probes.
 
-The deliberate deviations from TypeScript are both in that merge. First, a
+The two main deliberate deviations from TypeScript are both in that merge. First, a
 `MEAN` consumer, and an unparsable squash, keep one edge per synapse.
 TypeScript's aggregate list does not include `MEAN`, and summing two edges into
 a `MEAN` would change its average. Second, a group is merged only when the value the forward pass forms at its
@@ -99,8 +99,18 @@ that sum to exactly `0` in `f32` but to `5.55e-17` in `f64`, or a sum that
 cancels the consumer's bias exactly but is one ulp off after the merge) would
 flip the branch. A record-dependent term is not part of the value, so the guard
 cannot see an `f32` reordering against it; that residual is the same sign
-boundary the forward pass itself has.
-TypeScript has no such guard.
+boundary the forward pass itself has. The guard judges one consumer, so an `IF`
+two or more hops downstream is left to the `IF` exactness probe (Issue #814),
+which `compact_creature` runs after the safe pass; `merge_redundant_constants`
+on its own is exact to that one hop only. TypeScript has no such guard, and
+reaches the same end through `verifyExactBehaviour`.
+
+A third, smaller difference: an existing canonical constant (`constant-0`..
+`constant-2`) is reused only when it is a `constant` with bias exactly `1`,
+because the rewrite moves the bias onto the weight and so assumes the target
+emits 1. TypeScript assumes it without checking. A slot held by any other
+neuron counts as taken, so the group uses the next free slot or keeps its
+constants.
 
 Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 `fold_constants` evaluates the squash at f32, the way the forward pass reads

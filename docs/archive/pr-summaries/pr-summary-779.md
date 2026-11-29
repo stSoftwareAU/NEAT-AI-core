@@ -31,7 +31,7 @@ Acceptance Criteria). Part of #779.
   a role. Other aggregates take one edge per synapse. Each consumer has at most
   three slots and keeps its surplus constants. A non-finite product is left
   alone and uses no slot.
-- There are two deliberate departures, both stricter than TypeScript and
+- There are three deliberate departures, all stricter than TypeScript and
   recorded in the module doc and in the `RELEASING.md` `0.25.0` entry. First, a
   `MEAN` consumer, or one whose squash core cannot parse, takes one edge per
   synapse: TypeScript's aggregate list lacks `MEAN`, and summing two of its
@@ -57,10 +57,21 @@ Acceptance Criteria). Part of #779.
   ulp off after the merge, flipped it the same way; and a group that overflows
   `f32` while its `f64` sum stays finite moved the output off the forward pass's
   clamp. TypeScript instead discards such a result through
-  `verifyExactBehaviour`, which is not ported. The guard reads only
-  constant-sourced terms, so it cannot see an `f32` reordering against a
-  record-dependent term: that residual is the sign boundary the forward pass
-  itself has.
+  `verifyExactBehaviour`, which `compact_creature` ports as the Issue #814
+  probe and runs after the safe pass. The guard reads only constant-sourced
+  terms, so it cannot see an `f32` reordering against a record-dependent term:
+  that residual is the sign boundary the forward pass itself has. The guard
+  also judges one consumer. A value that stays equal in zero-ness and sign there
+  can still move an `IF` condition two or more hops downstream, so
+  `merge_redundant_constants` called on its own is exact to that one hop only,
+  and `Safe` relies on the #814 probe, which discards such a result, for the
+  rest. Third, an existing canonical constant is reused only when it is a
+  `constant` with bias exactly `1`. The rewrite moves the bias onto the weight,
+  so it assumes the target emits 1; TypeScript assumes that without checking.
+  A canonical slot held by any other neuron (another bias, a non-finite bias,
+  or a non-constant) counts as taken, so the group uses the next free slot or
+  keeps its constants. Without that, `constant-0` at bias `2.0` beside a
+  `MAXIMUM` moved the output from 2.5 to 3.0 at x = 0.
 - `constant_merge_surplus` is recorded in `KNOWN_DIVERGENCES`, not as an
   unported rule. The merge alone gives the TypeScript `after`. The existing Rust
   `cleanup_creature` (step 10) then also removes `const-d`. That removal is
@@ -108,8 +119,8 @@ flowchart LR
 - **missing** — explicit modes/options for existing safe, aggressive,
   trace-dependent and post-prune contracts — reason: there is still no
   trace-dependent (`compactUnused`) mode. The safe mode also still lacks the
-  IDENTITY chain fold, the backward-synapse removal and the role-typed `IF`
-  exactness probe.
+  IDENTITY chain fold and the backward-synapse removal. The role-typed `IF`
+  exactness probe is already ported (Issue #814) and is not part of this gap.
 - **missing** — preserve all existing TS and Ockham public contracts via thin
   adapters — reason: the adapters belong in NEAT-AI and NEAT-AI-Ockham. This
   repository's manifests do not declare those repositories, and this run cannot
@@ -130,7 +141,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_constant_merge.rs` (24 tests).
+- Added `neat-core/tests/compact_constant_merge.rs` (26 tests).
   - Five tests replay frozen captures against the TypeScript `after` and its
     reported counts:
     `if_roles_gives_each_role_one_canonical_constant_matching_typescript`,
@@ -140,7 +151,7 @@ flowchart LR
     `fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical`. Each
     also compares `compile_creature` + `activate` outputs before and after the
     merge.
-  - Nineteen focused tests use literal expected values:
+  - Twenty-one focused tests use literal expected values:
     - `a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output`;
     - `a_non_finite_combined_weight_leaves_the_creature_unchanged`, with its
       allowed control `a_finite_combined_weight_on_the_same_shape_merges`. The
@@ -181,7 +192,17 @@ flowchart LR
     - `an_additive_sum_that_overflows_f32_in_the_forward_pass_order_is_left_unmerged`:
       bias `1e38` plus two `1.7e19 * 1.7e19` terms of opposite sign. The forward
       pass reaches `+inf` and clamps it; the bias-last guard saw `1e38` before and
-      after and accepted.
+      after and accepted;
+    - `an_existing_canonical_constant_that_does_not_emit_one_is_not_reused`, with
+      its allowed control
+      `an_existing_canonical_constant_that_emits_one_is_still_reused`:
+      `constant-0` at bias `2.0` feeds the output, `c1` (bias `0.5`) feeds a
+      `MAXIMUM` beside the input. The outputs are 2.5 at x = 0 and 2.75 at
+      x = 0.75, and reusing `constant-0` at weight `0.5` would make the `MAXIMUM`
+      read `1.0` and move both to 3.0. The refusal test keeps the
+      outputs and leaves `constant-0` at bias `2.0` with no edge into the
+      `MAXIMUM`. The control, at bias `1.0`, reuses `constant-0` at weight `0.5`
+      and holds its outputs (1.5 and 1.75).
 - TDD: the new suites first failed to compile, because nothing they import
   existed yet. `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`
   failed (`!merged.changed()`) before the guard existed. Review of the first
@@ -201,7 +222,16 @@ flowchart LR
   third head found the additive value was summed bias-last and ignored the
   vector kernel. The three tests above were written against that head and the
   first and third failed on `!merged.changed()`; the kernel test failed with the
-  vector-kernel path disabled (see the mutation checks).
+  vector-kernel path disabled (see the mutation checks). Review of the fourth
+  head found an existing canonical constant was reused whatever its bias. The
+  refusal test `an_existing_canonical_constant_that_does_not_emit_one_is_not_reused`
+  and
+  `compact_creature.rs::an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_safe_mode`
+  were written against that head and went red (the second at its output assertion
+  after the merge) with the slot check disabled. In the Safe test
+  `constant-0` also feeds a second `MAXIMUM` `m2`, because otherwise
+  `fold_constants` absorbs it into the output bias first and the merge never
+  reaches the slot.
 - Edited `neat-core/tests/compact_creature.rs`:
   - The `NOT_PORTED` table, whose five entries were all constant merge, was
     replaced by `KNOWN_DIVERGENCES` with one entry, and the golden test was
@@ -214,37 +244,47 @@ flowchart LR
     `ConstantMerge` wire-name assertion, and
     `two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode`,
     and `an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode`
-    (output 0.6 at x = 0.5, 2.1 at x = 2.0 through `compact_creature` Safe).
+    (output 0.6 at x = 0.5, 2.1 at x = 2.0 through `compact_creature` Safe), and
+    `an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_safe_mode`
+    (outputs 2.5 at x = 0 and 2.75 at x = 0.75 through `compact_creature` Safe).
   - No behaviour assertion was removed. The existing
     `a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
     is unedited: it went red on the first port and green once the condition
     guard was added.
 - On the final head,
   `cargo test -p neat-core --test compact_constant_merge --test compact_creature --test compact_creature_json --test compact_creature_large --test compact_if_collapse --test compact_legacy_constants`
-  passed, with 24, 32, 22, 5, 14 and 1 tests.
-- Mutation check for the guard: making `ConsumerView::preserved` return `true`
-  turns six tests in `compact_constant_merge.rs` red:
+  passed, with 26, 33, 22, 5, 14 and 1 tests.
+- Mutation check for the guard, re-run on the head: making
+  `ConsumerView::preserved` return `true` turns nine tests in
+  `compact_constant_merge.rs` red:
   `a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged`,
   `an_if_arm_that_sums_to_zero_in_f32_is_left_unmerged`,
   `an_additive_group_that_sums_to_zero_in_f32_is_left_unmerged`,
   `an_if_arm_that_cancels_against_the_if_bias_in_f32_is_left_unmerged`,
-  `an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged`
-  and `an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged`. It turns
-  three tests in `compact_creature.rs` red:
-  `a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`,
-  `an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`
-  and
-  `an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`.
-  The mutation was reverted. A separate earlier mutation that skipped only the
-  finiteness test and let the branch test pass on either side also turned the
-  same six `compact_constant_merge.rs` tests red.
-- Mutation checks for the additive value (both reverted). Summing the additive
-  consumer bias-last again turned red
+  `an_additive_group_that_cancels_against_the_consumer_bias_in_f32_is_left_unmerged`,
+  `an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged`,
   `an_additive_sum_is_judged_with_the_bias_first_as_the_forward_pass_forms_it`,
   `an_additive_sum_that_overflows_f32_in_the_forward_pass_order_is_left_unmerged`
-  and `compact_creature.rs::an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode`.
-  Disabling the four-synapse branch turned red
+  and
   `an_additive_sum_that_a_vector_kernel_could_order_either_way_is_left_unmerged`.
+  It turns **no** test in `compact_creature.rs` red. Since the Develop merge
+  brought in the #814 probe, the probe discards a `Safe` result whose outputs
+  move and returns the input as a no-op, so the Safe tests for the guard
+  (`a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`,
+  `an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode`,
+  `an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_in_safe_mode`
+  and
+  `an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode`)
+  now pin the combined result of the guard and the probe, not the guard. Only
+  `compact_constant_merge.rs` pins the guard. The mutation was reverted. The
+  earlier bias-last and four-synapse mutations were not re-run on the head: the
+  `preserved` mutation above covers the three tests they named in
+  `compact_constant_merge.rs`.
+- Mutation check for the canonical-slot rule: with the unusable-slot filter
+  disabled, `an_existing_canonical_constant_that_does_not_emit_one_is_not_reused`
+  and
+  `compact_creature.rs::an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_safe_mode`
+  both go red. It was reverted.
 - `./quality.sh < /dev/null` passed (exit 0) on the final tree. Earlier runs
   failed and were fixed: codespell flagged a misspelling of "unparsable", and
   rustdoc rejected a link to a private item.

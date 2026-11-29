@@ -652,6 +652,57 @@ fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_i
 }
 
 #[test]
+fn an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_safe_mode() {
+    // `constant-0` already exists with bias 2.0 and feeds the MAXIMUM `m2`, which
+    // `fold_constants` cannot absorb; `c1` (bias 0.5) feeds the MAXIMUM `m`.
+    // Re-pointing c1 at constant-0 with weight 0.5 would make `m` read
+    // 2.0 * 0.5 = 1.0, and the outputs (m + m2) would move from 2.5 at x = 0 and
+    // 2.75 at x = 0.75 to 3.0 at both. Nothing here is an IF, so the exactness
+    // probe does not run and only the merge itself can keep the outputs.
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("constant-0", 2.0),
+            constant("c1", 0.5),
+            neuron("hidden", "m", 0.0, "MAXIMUM"),
+            neuron("hidden", "m2", 0.0, "MAXIMUM"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("c1", "m", 1.0),
+            edge("input-0", "m", 1.0),
+            edge("m", "output-0", 1.0),
+            edge("constant-0", "m2", 1.0),
+            edge("input-0", "m2", 1.0),
+            edge("m2", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport, x: f32| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[x], creature.output)[0]
+    };
+    assert!((at(&input, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((at(&input, 0.75) - 2.75).abs() <= 1e-6);
+
+    let report = compact(&input, &safe_options(false));
+
+    assert!((at(&report.creature, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((at(&report.creature, 0.75) - 2.75).abs() <= 1e-6);
+}
+
+#[test]
 fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
     // `h` is (-0.5 + f32(0.1 * 2.3)) + f32(0.3 * 0.9) = +2.98e-8 in the forward
     // pass, which starts its sum at the bias, so `if-0` takes its positive arm:

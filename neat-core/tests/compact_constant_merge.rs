@@ -902,3 +902,83 @@ fn an_if_arm_that_overflows_f32_but_not_f64_is_left_unmerged() {
     assert!(!merged.changed());
     assert_eq!(merged.creature, input);
 }
+
+// ---------------------------------------------------------------------------
+// An existing canonical constant is reused only when it emits 1.
+// ---------------------------------------------------------------------------
+
+/// `c1` (bias 0.5) feeds the `MAXIMUM` `m` next to the input, and the creature
+/// already holds `constant-0` with the given bias, feeding the output directly.
+/// No canonical constant feeds `m`, so slot 0 is free for it, but reusing
+/// `constant-0` moves the rewired weight onto a neuron that emits `bias`, not 1.
+fn maximum_beside_an_existing_canonical_constant(canonical_bias: f64) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "constant-0", canonical_bias, None),
+            neuron("constant", "c1", 0.5, None),
+            neuron("hidden", "m", 0.0, Some("MAXIMUM")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("c1", "m", 1.0, None),
+            edge("input-0", "m", 1.0, None),
+            edge("m", "output-0", 1.0, None),
+            edge("constant-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn an_existing_canonical_constant_that_does_not_emit_one_is_not_reused() {
+    // m = max(0.5, x) and the output adds constant-0's 2.0: 2.5 at x = 0 and
+    // 2.75 at x = 0.75. Re-pointing c1 at constant-0 with weight 0.5 would make
+    // m read 2.0 * 0.5 = 1.0 and move the outputs to 3.0 and 3.0.
+    let input = maximum_beside_an_existing_canonical_constant(2.0);
+    assert!((first_output(&input, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((first_output(&input, 0.75) - 2.75).abs() <= 1e-6);
+
+    let merged = merge_redundant_constants(&input);
+
+    // c1 takes the next free slot instead of the occupied constant-0, so every
+    // output is unchanged and constant-0 keeps its own bias.
+    assert!((first_output(&merged.creature, 0.0) - 2.5).abs() <= 1e-6);
+    assert!((first_output(&merged.creature, 0.75) - 2.75).abs() <= 1e-6);
+    let kept = merged
+        .creature
+        .neurons
+        .iter()
+        .find(|n| n.uuid == "constant-0")
+        .expect("constant-0 is kept");
+    assert_eq!(kept.bias, 2.0);
+    assert!(
+        !merged
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "constant-0" && s.to_uuid == "m"),
+        "nothing is re-pointed at a canonical constant that does not emit 1"
+    );
+}
+
+#[test]
+fn an_existing_canonical_constant_that_emits_one_is_still_reused() {
+    // The allowed control: the same shape with constant-0 at bias 1 reuses it,
+    // so c1's 0.5 moves onto constant-0 -> m and the outputs hold (2.5 at
+    // x = 0 would be 1.0 + 0.5 here, with constant-0 emitting 1).
+    let input = maximum_beside_an_existing_canonical_constant(1.0);
+    let before = (first_output(&input, 0.0), first_output(&input, 0.75));
+    assert!((before.0 - 1.5).abs() <= 1e-6);
+    assert!((before.1 - 1.75).abs() <= 1e-6);
+
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert!((weight_of(&merged.creature, "constant-0", "m") - 0.5).abs() <= 1e-12);
+    assert!((first_output(&merged.creature, 0.0) - before.0).abs() <= 1e-6);
+    assert!((first_output(&merged.creature, 0.75) - before.1).abs() <= 1e-6);
+}
