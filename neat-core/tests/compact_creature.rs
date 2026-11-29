@@ -14,7 +14,7 @@ use neat_core::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
     SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
-    prune_zero_weight_synapses,
+    merge_redundant_constants, prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -184,8 +184,20 @@ fn every_capture_answers_the_probes_the_typescript_recorded() {
     }
 }
 
+/// Captures whose structure differs from the TypeScript `after`, each with the
+/// stated exact reason. These are not unported rules. The Rust pass applies one
+/// more exact rewrite than TypeScript does, and the probe outputs still match, so
+/// the divergence is pinned here rather than hidden.
+const KNOWN_DIVERGENCES: &[(&str, &str)] = &[(
+    "constant_merge_surplus",
+    "the Rust Cleanup step removes the surplus constant `const-d` (0.9 * 0.25 = 0.225 \
+     into a MAXIMUM), which the TypeScript `after` keeps. `constant-2` contributes 2.4 \
+     to the same MAXIMUM, which always exceeds 0.225, so the removal is exact. The \
+     ConstantMerge step alone matches the TypeScript `after`.",
+)];
+
 #[test]
-fn structure_matches_typescript_for_every_capture() {
+fn structure_matches_typescript_except_for_the_known_divergences() {
     let all = captures();
     let mismatches: Vec<&str> = all
         .iter()
@@ -194,11 +206,41 @@ fn structure_matches_typescript_for_every_capture() {
             (!matches_typescript(&report, case)).then_some(case.name.as_str())
         })
         .collect();
+    let expected: Vec<&str> = KNOWN_DIVERGENCES.iter().map(|(name, _)| *name).collect();
     assert_eq!(
-        mismatches,
-        Vec::<&str>::new(),
-        "captures whose structure no longer matches the TypeScript `after`"
+        mismatches, expected,
+        "captures whose structure differs from the TypeScript `after`, other than the known divergences"
     );
+}
+
+#[test]
+fn constant_merge_surplus_diverges_only_through_the_cleanup_removal() {
+    let case = case("constant_merge_surplus");
+    let after = case
+        .after
+        .as_ref()
+        .expect("the capture carries its TypeScript after");
+
+    let merged = merge_redundant_constants(&case.before);
+    assert!(
+        same_structure(&merged.creature, after),
+        "the ConstantMerge pass alone matches the TypeScript after"
+    );
+
+    let report = compact(&case.before, &safe_options(case.feedback_loop));
+    assert!(
+        report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantMerge),
+        "the safe pass runs ConstantMerge"
+    );
+    let cleanup = report
+        .steps
+        .iter()
+        .find(|step| step.rule == CompactRule::Cleanup)
+        .expect("the safe pass runs Cleanup, which removes the surplus constant");
+    assert_eq!(cleanup.removed_neurons, vec!["const-d".to_string()]);
 }
 
 #[test]

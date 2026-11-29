@@ -6,6 +6,25 @@
 //! own bias. This pass re-points those producers at at most three canonical
 //! bias-1 constants, `constant-0`, `constant-1` and `constant-2`.
 //!
+//! # Condition guard (not in TypeScript)
+//!
+//! The forward pass decides an `IF` branch from the sign of its condition
+//! selector, `> 0` for the positive arm and anything else for the negative one,
+//! and it sums the selector in `f32`. Two constant condition edges can sum to
+//! exactly `0` in `f32` while their `f64` sum is a tiny positive number, such as
+//! `3.0 * 0.1 - 1.0 * 0.3 = 5.55e-17`. Merging them into one edge would flip the
+//! branch. So a condition group is re-pointed only when its `f32` contribution
+//! selects the same branch as the merged edge, and otherwise it is left alone and
+//! does not use up a slot. Other roles and consumers have no such guard, because
+//! a one-ulp change in a sum that feeds a weighted sum cannot flip a branch.
+//!
+//! The guard compares the branch the group's own `f32` contribution selects with
+//! the branch the merged edge selects, through `branch_of_selector`, so a
+//! one-ulp rounding difference that keeps the sign is not refused. It compares
+//! the group's contribution, not the whole selector, so it cannot see an `f32`
+//! reordering against other condition sources. That residual is the same sign
+//! boundary the forward pass itself has.
+//!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The
 //! rewrite is exact. A constant that nothing reads any more is removed.
@@ -29,7 +48,8 @@
 //! from an existing canonical constant is not free. Each group takes the first
 //! free slot. Once none is left, the surplus groups keep their original
 //! constants, so a partial merge is still exact. A group whose combined weight is
-//! not finite is skipped and does not use up a slot.
+//! not finite, or whose `IF` condition contribution would change (see the
+//! condition guard above), is skipped and does not use up a slot.
 //!
 //! # Departures from the TypeScript (stricter only)
 //!
@@ -41,9 +61,15 @@
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.
+//! 3. A `condition` group feeding an `IF` consumer is merged only when its `f32`
+//!    contribution selects the same branch as the merged edge would. See
+//!    `condition_contribution_preserved`. TypeScript has no such guard. It is a
+//!    deliberate, tested improvement, because a sum that rounds to zero in `f32`
+//!    takes the negative branch, and a merged edge of the same `f64` sum can read
+//!    positive.
 //!
-//! No capture exercises either departure. Both only split a group that would
-//! otherwise merge.
+//! No capture exercises departures 1 or 2. Both only split a group that would
+//! otherwise merge. Departure 3 is pinned by `compact_constant_merge.rs`.
 //!
 //! # What this pass does not own
 //!
@@ -64,8 +90,13 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use crate::creature::{CreatureExport, NeuronExport, SynapseExport, parse_squash_name};
+use crate::creature::{
+    CreatureExport, NeuronExport, SynapseExport, parse_squash_name, parse_synapse_type,
+};
+use crate::prune_cleanup::branch_of_selector;
+use crate::range::apply_limit_range;
 use crate::squash::SquashType;
+use crate::synapse_type::SynapseType;
 
 /// The canonical constant UUIDs, one per slot. Fixed fleet-wide, like `input-N`
 /// and `output-N`, so a constant merged on one machine lines up with the same
@@ -155,6 +186,9 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             let Some(weight) = combined_weight(creature, &group.members, &candidates) else {
                 continue;
             };
+            if !condition_contribution_preserved(creature, &group, &candidates, consumer, weight) {
+                continue;
+            }
 
             used.insert(slot);
             if present.insert(slot) {
@@ -316,6 +350,50 @@ fn merge_groups(
         }
     }
     groups
+}
+
+/// Whether a merged edge selects the same `IF` branch as the group it replaces,
+/// judged in `f32` as the forward pass computes it.
+///
+/// This is a guard, not a port: TypeScript merges without it. Only a `condition`
+/// group feeding an `IF` consumer is checked. The forward pass takes the
+/// original `Σ activation_i · weight_i` in `f32`, where each activation is
+/// `apply_limit_range(IDENTITY, bias)`, the value a constant neuron emits. The
+/// merged edge contributes `activation(canonical) · (combined as f32)`. The
+/// group is merged only when both sums are finite and `branch_of_selector` picks
+/// the same branch for each, so a sum that rounds to `0` in `f32` (negative
+/// branch) can never be rewired onto a value that reads positive.
+///
+/// The test is the branch, not the bit pattern. A one-ulp rounding difference
+/// that keeps the sign flips no branch, and refusing it would block the ordinary
+/// case of two condition edges that merge correctly.
+///
+/// Every other role and consumer returns `true`, so it keeps no guard.
+fn condition_contribution_preserved(
+    creature: &CreatureExport,
+    group: &MergeGroup,
+    candidates: &HashMap<&str, f64>,
+    consumer: &NeuronExport,
+    combined: f64,
+) -> bool {
+    let is_if = matches!(
+        consumer.squash.as_deref().map(parse_squash_name),
+        Some(Ok(SquashType::If))
+    );
+    if !is_if || parse_synapse_type(group.role.as_deref()) != SynapseType::Condition {
+        return true;
+    }
+
+    let activation = |bias: f64| apply_limit_range(SquashType::Identity, bias as f32);
+    let mut original = 0.0_f32;
+    for &index in &group.members {
+        let synapse = &creature.synapses[index];
+        original += activation(candidates[synapse.from_uuid.as_str()]) * synapse.weight as f32;
+    }
+    let merged = activation(CANONICAL_CONSTANT_BIAS) * combined as f32;
+    original.is_finite()
+        && merged.is_finite()
+        && branch_of_selector(original) == branch_of_selector(merged)
 }
 
 /// The combined weight `Σ weight_i · bias_i` of a group, in synapse order, or

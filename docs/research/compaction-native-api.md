@@ -58,20 +58,40 @@ so `INVALID_THRESHOLD` cannot arrive over the wire.
 WASM export: `compact_creature(request: string) -> string`, a rename over
 `compact_creature_json`.
 
-## NOT_PORTED captures
+## Known divergences from the TypeScript captures
 
 `neat-core/tests/compact_creature.rs` compares each frozen capture's structure
-with the TypeScript `after`. The set of mismatches must equal the `NOT_PORTED`
-table exactly, so porting a rule turns the test red and forces the table to
-shrink. Structure matches on 25 of the 25 captures. No capture differs from its
-TypeScript `after` any more. Constant merge (step 5) was the last rule behind
-the five captures that differed (`if_varying`, `constant_fold_partial_if`,
-`constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus`).
+with the TypeScript `after`. The set of mismatches must equal the
+`KNOWN_DIVERGENCES` table exactly, so closing a divergence turns the test red
+and forces the table to shrink. Structure matches on 24 of the 25 captures.
+Before constant merge (step 5) was ported, five captures differed
+(`if_varying`, `constant_fold_partial_if`, `constant_merge_forest`,
+`constant_merge_if_roles`, `constant_merge_surplus`). The port brings all but
+`constant_merge_surplus` into line.
 
-The one deliberate deviation from TypeScript is in that merge: a `MEAN`
-consumer, and an unparseable squash, keep one edge per synapse. TypeScript's
-aggregate list does not include `MEAN`, and summing two edges into a `MEAN`
-would change its average.
+`constant_merge_surplus` is the one known divergence, and it is not in the
+merge. The merge itself gives the TypeScript result: the direct-merge capture
+`maximum_slots` in `neat-core/tests/golden/compact_legacy_constants.json`
+matches. Afterwards the existing Rust `cleanup_creature` (step 10) rewrites the
+surplus constant `const-d` (bias `0.25` at weight `0.9` into a `MAXIMUM`) with
+its own exact rewrites: a constant of value `b` becomes a bias-1 constant, and
+two edges from one constant into a `MAXIMUM` keep the larger weight. TypeScript's
+cleanup does not make those rewrites. Outputs still match the TypeScript probes.
+
+The deliberate deviations from TypeScript are both in that merge. First, a
+`MEAN` consumer, and an unparsable squash, keep one edge per synapse.
+TypeScript's aggregate list does not include `MEAN`, and summing two edges into
+a `MEAN` would change its average. Second, an `IF` `condition` group is merged
+only when the forward pass's `f32` sum of the original terms and the merged
+edge's term in `f32` are both finite and select the same branch (`> 0` for the
+positive arm, otherwise the negative one). A one-ulp difference that keeps the
+branch is allowed. Otherwise the constants are left in place, because a merged
+condition term that selects the other branch (for example two terms that sum to
+exactly `0` in `f32` but to `5.55e-17` in `f64`, which reads positive) would
+flip the branch. The guard compares the group's own contribution, not the whole
+selector, so it cannot see an `f32` reordering against other condition sources;
+that residual is the same sign boundary the forward pass itself has.
+TypeScript has no such guard.
 
 Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 `fold_constants` evaluates the squash at f32, the way the forward pass reads

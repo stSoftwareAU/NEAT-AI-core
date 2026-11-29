@@ -255,10 +255,24 @@ Two breaking counts, both consequences of the same port:
    unchanged.
 
    **Deliberate deviation from TypeScript.** A `MEAN` consumer, and an
-   unparseable squash, keep one edge per synapse. TypeScript's aggregate list
+   unparsable squash, keep one edge per synapse. TypeScript's aggregate list
    does not include `MEAN`, and summing two edges into a `MEAN` would change its
    average. A caller that reads the structure, or counts `steps` and synapses,
    sees a different creature.
+
+   **Second deviation: an `IF` condition guard.** TypeScript merges an `IF`
+   `condition` group unconditionally. Here it is merged only when the forward
+   pass's `f32` sum of the original terms and the merged edge's term in `f32`
+   are both finite and select the same branch (`> 0` for the positive arm,
+   otherwise the negative one). A one-ulp difference that keeps the branch is
+   allowed. Otherwise the constants are left in place, because a merged
+   condition term that selects the other branch (two terms summing to exactly
+   `0` in `f32` but to `5.55e-17` in `f64`, which reads positive) would flip the
+   branch. The guard compares the group's own contribution, not the whole
+   selector, so it cannot see an `f32` reordering against other condition
+   sources; that residual is the same sign boundary the forward pass itself
+   has. The same caller caveat applies: the structure, and the `steps` and
+   synapse counts, can differ from TypeScript.
 
 **Migration** — name the new rule where you match on it:
 

@@ -465,3 +465,74 @@ fn a_fourth_constant_into_a_maximum_consumer_is_retained_with_its_bias() {
     assert_eq!(surplus.bias, 4.0);
     assert!((weight_of(&merged.creature, "c-4", "max-0") - 1.0).abs() <= 1e-12);
 }
+
+// ---------------------------------------------------------------------------
+// The IF condition selector guard: a group whose f32 contribution the merged
+// edge would change is left alone.
+// ---------------------------------------------------------------------------
+
+/// An `IF` consumer `if-0` whose condition selector is fed by two constants,
+/// `const-a` (bias 0.1) and `const-b` (bias 0.3). The positive and negative arms
+/// read the input, so the only constant-sourced edges are the two conditions.
+/// The condition sum is `weight_a * 0.1 + (-1.0) * 0.3` over the constants.
+fn if_condition_pair(weight_a: f64) -> CreatureExport {
+    let condition = |from: &str, weight: f64| edge(from, "if-0", weight, Some("condition"));
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "const-a", 0.1, None),
+            neuron("constant", "const-b", 0.3, None),
+            neuron("hidden", "if-0", 0.1, Some("IF")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            condition("const-a", weight_a),
+            condition("const-b", -1.0),
+            edge("input-0", "if-0", 1.0, Some("positive")),
+            edge("input-0", "if-0", 2.0, Some("negative")),
+            edge("if-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_condition_sum_that_rounds_to_zero_in_f32_is_left_unmerged() {
+    // In f64, 3.0 * 0.1 - 1.0 * 0.3 = 5.55e-17, which is positive. In f32 the
+    // two products round to 0.3f32 and -0.3f32, which cancel to exactly 0, so the
+    // forward pass takes the negative branch. A single merged edge of 5.55e-17
+    // would read positive, so the pair must not merge.
+    let input = if_condition_pair(3.0);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.removed_neurons, 0);
+    assert_eq!(merged.removed_synapses, 0);
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn a_condition_sum_that_is_clearly_non_zero_merges_into_one_condition_edge() {
+    // Control for the test above: with weight 4.0 the condition sum is
+    // 4.0 * 0.1 - 0.3 = 0.1, clearly positive in both f64 and f32 (f32 gives
+    // about 0.1 to within one ulp). The branch is the same as the merged edge's,
+    // so the two condition edges merge onto constant-0 at the combined weight 0.1.
+    let input = if_condition_pair(4.0);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.rewired_synapses, 1);
+    assert_eq!(merged.removed_neurons, 2);
+    let conditions: Vec<_> = merged
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "if-0" && s.synapse_type.as_deref() == Some("condition"))
+        .collect();
+    assert_eq!(conditions.len(), 1, "one merged condition edge");
+    assert_eq!(conditions[0].from_uuid, "constant-0");
+    assert!((conditions[0].weight - 0.1).abs() <= 1e-12);
+}
