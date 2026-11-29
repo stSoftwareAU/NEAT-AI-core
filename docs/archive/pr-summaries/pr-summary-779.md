@@ -29,8 +29,11 @@ builds on #812, which added the entry point. Several parts of the issue remain
   negative. An untyped edge counts as positive. An `IF` with no condition edge,
   or with any non-constant condition source, is left untouched.
 - The selector is worked out in `f64` (as TypeScript does) and again in `f32`
-  the way the forward pass does: `(value as f32) * (weight as f32)`, summed in
-  declaration order, branching on `> 0.0`. The `IF` collapses only when both
+  the way the forward pass does: each source's compiled `f32` activation (read
+  from `compile_creature` plus `activate`, so a hidden source is the value the
+  forward pass computes, not `value as f32`) times `weight as f32`, summed in
+  declaration order, branching on `> 0.0`. A creature that does not compile is
+  left unchanged. The `IF` collapses only when both
   sums are finite and pick the same branch. Otherwise it is left in place,
   because a rounding-level difference would flip the branch and change the
   output. Without this, the collapse could change outputs where the frozen
@@ -96,7 +99,7 @@ captures.
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_if_collapse.rs`, with 10 tests that drive
+- Added `neat-core/tests/compact_if_collapse.rs`, with 11 tests that drive
   `collapse_constant_if`. The oracle is `compile_creature` plus `activate` on
   the original creature, and the expected values are literals:
   `a_positive_condition_keeps_the_positive_branch_and_drops_the_rest`,
@@ -111,6 +114,11 @@ captures.
   `a_selector_that_rounds_to_zero_in_f32_leaves_the_if_in_place` (condition
   edges `0.1 x 3.0` and `0.3 x -1.0`: the `f64` selector is `5.55e-17 > 0`, the
   `f32` forward pass sees exactly `0` and takes the negative branch) and
+  `a_hidden_source_whose_f32_activation_rounds_the_selector_to_zero_leaves_the_if_in_place`
+  (an effectively constant hidden source: `constant_values` rounds `0.36000001430511475`
+  but the forward pass computes `0.35999998450279236`, so the forward selector
+  against `0.35999999 x -1.0` is exactly `0` while the `f64`-derived value is
+  positive) and
   `a_nan_selector_leaves_the_if_in_place`. The memetic record's drop
   on a change, and its retention on a no-op, are asserted within these tests.
 - Edited `neat-core/tests/compact_creature.rs`:
@@ -126,9 +134,14 @@ captures.
     which runs the same rounding fixture through `compact_creature` Safe and
     requires the original's output (`1.1` at `x = 0.5`). Replacing the final
     agreement check with the `f64` selector alone turns it red.
+  - Added
+    `a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in_safe_mode`,
+    the hidden-source fixture through Safe mode (typed edges, so the later
+    constant fold leaves it alone). Reading `value as f32` instead of the
+    compiled activation turns it, and its twin in `compact_if_collapse.rs`, red.
   - No other assertion was removed.
 - `cargo test -p neat-core --test compact_if_collapse --test compact_creature --test compact_creature_json --test compact_constant_fold`
-  passed: 10, 21, 22 and 6 tests.
+  passed: 11, 22, 22 and 6 tests.
   `cargo clippy -p neat-core --all-targets -- -D warnings` is clean.
 - `./quality.sh < /dev/null` passed (exit 0) on the pushed head.
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because

@@ -36,7 +36,8 @@ use std::collections::HashMap;
 
 use crate::compact_constant_fold::constant_values;
 use crate::creature::{
-    CreatureExport, NeuronExport, SynapseExport, parse_squash_name, parse_synapse_type,
+    CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
+    parse_synapse_type,
 };
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
@@ -66,6 +67,13 @@ impl IfCollapse {
 /// are visited in does not change the result.
 pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
     let values = constant_values(creature);
+    let Some(forward) = forward_constants(creature) else {
+        return IfCollapse {
+            creature: creature.clone(),
+            collapsed_ifs: 0,
+            removed_synapses: 0,
+        };
+    };
 
     let mut inbound: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, synapse) in creature.synapses.iter().enumerate() {
@@ -87,7 +95,7 @@ pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
             .get(neuron.uuid.as_str())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let Some(takes_positive) = constant_branch(creature, ins, &values) else {
+        let Some(takes_positive) = constant_branch(creature, ins, &values, &forward) else {
             continue;
         };
 
@@ -142,11 +150,35 @@ fn is_if(neuron: &NeuronExport) -> bool {
         .is_some_and(|squash| squash == SquashType::If)
 }
 
+/// The `f32` activation the forward pass gives every neuron when no input is
+/// set, by uuid.
+///
+/// A constant source does not depend on the input, so its compiled activation is
+/// the exact value the forward pass reads for it, hidden sources included (their
+/// sum runs in `f32` with the bias first, not in `f64` as [`constant_values`]
+/// does). `None` when the creature does not compile, so a creature the forward
+/// pass cannot run is never rewritten.
+fn forward_constants(creature: &CreatureExport) -> Option<HashMap<String, f32>> {
+    let mut network = compile_creature(creature).ok()?;
+    let zeros = vec![0.0_f32; creature.input];
+    network.activate(&zeros, creature.output);
+    let activations = network.activations();
+    Some(
+        creature
+            .neurons
+            .iter()
+            .enumerate()
+            .map(|(index, neuron)| (neuron.uuid.clone(), activations[creature.input + index]))
+            .collect(),
+    )
+}
+
 /// Whether the constant selector takes the positive branch.
 ///
 /// The selector is `Σ weight · value` over the condition edges among `ins`. It is
 /// worked out twice: in `f64`, as TypeScript does, and in `f32` the way the
-/// forward pass does (`(value as f32) * (weight as f32)`, summed in f32 in
+/// forward pass does (the source's compiled `f32` activation times
+/// `weight as f32`, summed in f32 in
 /// inbound declaration order, branching on `> 0.0`). Choosing a branch is
 /// all-or-nothing, so a rounding-level difference between the two flips the
 /// neuron's output. The collapse is exact only when both agree; otherwise, and
@@ -158,6 +190,7 @@ fn constant_branch(
     creature: &CreatureExport,
     ins: &[usize],
     values: &HashMap<String, f64>,
+    forward: &HashMap<String, f32>,
 ) -> Option<bool> {
     let conditions: Vec<&SynapseExport> = ins
         .iter()
@@ -175,7 +208,10 @@ fn constant_branch(
     for synapse in conditions {
         let value = *values.get(&synapse.from_uuid)?;
         wide += synapse.weight * value;
-        narrow += (value as f32) * (synapse.weight as f32);
+        // The forward pass reads the source's compiled `f32` activation, which
+        // for a hidden source need not equal `value as f32`.
+        let activation = *forward.get(&synapse.from_uuid)?;
+        narrow += activation * (synapse.weight as f32);
     }
     if !wide.is_finite() || !narrow.is_finite() {
         return None;

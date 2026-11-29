@@ -245,8 +245,9 @@ Two breaking counts, both consequences of the same port:
    and the untaken branch's edges are removed, and the memetic record is dropped
    as it is for every other rewrite. Outputs are unchanged, since the collapsed
    neuron computes the same value as the `IF` did. An `IF` whose selector
-   differs in sign between `f64` and the forward pass's `f32` is left in
-   place. A caller that reads the
+   differs in sign between `f64` and the forward pass's `f32` (the sources'
+   compiled activations) is left in place, as is a creature that does not
+   compile. A caller that reads the
    structure, or counts `steps` and synapses, sees a different creature.
 
 **Migration** — name the new rule where you match on it:

@@ -329,6 +329,51 @@ fn a_selector_that_rounds_to_zero_in_f32_leaves_the_if_in_place() {
     assert_outputs(&collapsed.creature, &NEGATIVE_PROBES);
 }
 
+/// The second review's fixture: the condition source `hidden-h` is an
+/// effectively constant hidden neuron. `const-a` (0.1) feeds it with weight 0.1
+/// and its bias is 0.35. `constant_values` sums that in f64 and rounds once, to
+/// `0.36000001430511475`; the forward pass sums in f32 with the bias first and
+/// reads `0.35999998450279236`. Against `const-c` (bias 0.35999999) x -1.0 both
+/// widths of the source-value route see a positive selector (`+2.43e-8` wide,
+/// `+2.98e-8` narrow from the rounded value), yet the forward pass's own
+/// selector is exactly `0`, so the original takes the negative branch.
+fn hidden_source_creature() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-c", 0.35999999),
+            neuron("hidden", "hidden-h", 0.35, "IDENTITY"),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("const-a", "hidden-h", 0.1),
+            typed("hidden-h", "if-0", 1.0, "condition"),
+            typed("const-c", "if-0", -1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_hidden_source_whose_f32_activation_rounds_the_selector_to_zero_leaves_the_if_in_place() {
+    let original = hidden_source_creature();
+    // The original takes the negative branch: output = 2.0 * x + 0.1.
+    assert_outputs(&original, &NEGATIVE_PROBES);
+
+    let collapsed = collapse_constant_if(&original);
+    assert!(!collapsed.changed());
+    assert_eq!(collapsed.creature, original);
+    assert_outputs(&collapsed.creature, &NEGATIVE_PROBES);
+}
+
 #[test]
 fn a_nan_selector_leaves_the_if_in_place() {
     let mut original = if_creature("const-c", 0.5);
