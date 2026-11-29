@@ -153,8 +153,8 @@ flowchart LR
   `cargo test -p neat-core --test compact_constant_merge --test compact_creature --test compact_creature_json --test compact_creature_large --test compact_if_collapse --test compact_legacy_constants`
   passed, with 13, 25, 22, 5, 14 and 1 tests.
 - `./quality.sh < /dev/null` passed (exit 0) on the final tree. Two earlier runs
-  failed and were fixed: codespell flagged `unparseable`, and rustdoc rejected a
-  link to a private item.
+  failed and were fixed: codespell flagged a misspelling of "unparsable", and
+  rustdoc rejected a link to a private item.
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
   the target is not installed. Also not run:
   `scripts/check-downstream-consumers.sh`, because the consumers are not checked
