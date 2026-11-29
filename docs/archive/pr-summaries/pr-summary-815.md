@@ -15,6 +15,9 @@ PR fixes both. Closes #815.
   longer turns a zero-inward hidden neuron that is read through a back edge into
   a support constant, which canonical ordering would then list first. This is
   the second instance, reported in the issue comment.
+- So that `compact_creature` Safe settles on such a creature, `fold_constants`
+  and `prune_zero_weight_synapses` keep the last inbound edge of a neuron read
+  through a back edge, the way they already do for an output.
 
 ## Spec
 
@@ -29,18 +32,29 @@ PR fixes both. Closes #815.
   final validation refuses (`NO_INWARD_CONNECTIONS`). `compact_creature` Safe
   would then have errored on a creature the base code returned unchanged. The
   neuron therefore stays hidden and gains an inward edge that keeps its value.
+- That zero-weight edge must survive the rest of the safe pass. Otherwise
+  `fold_constants` would fold the new support edge (a forward edge into a
+  constant-valued hidden) and `prune_zero_weight_synapses` would drop it, so
+  every safe pass would report `Changed` on an identical creature and drop the
+  memetic record. Both passes therefore keep the last inbound edge of a neuron
+  read late, as they do for an output.
 
 ### Essential Design Decisions
 
-- A scalar-squash neuron read late gets one zero-weight untyped edge from a
-  support constant. It reuses the first constant if one exists, otherwise it
+- A neuron read late with no inward edge gets one zero-weight untyped edge from
+  a support constant. It reuses the first constant if one exists, otherwise it
   mints one through the new `any_support_constant`, which `restore_if_role` now
   shares. The pre-activation is `bias + 1 · 0 = bias`, so the activation does
-  not change. The neuron is not listed on `folded_neurons`.
-- An aggregate-squash neuron in that position (MINIMUM, MAXIMUM, MEAN, HYPOT,
-  HYPOTv2, IF) is left alone. One zero-weight term does not reproduce its
-  empty-input rule, so cleanup fails loud through validation rather than
-  guessing.
+  not change. The neuron is not listed on `folded_neurons`. This is exact for
+  every squash but two: MINIMUM, MAXIMUM and HYPOT compute `bias` from the term
+  `1 · 0` as they do from no terms, and MEAN computes `0 / 1 + bias`.
+- HYPOTv2 and IF in that position are left alone. HYPOTv2 keeps its bias inside
+  the per-synapse square, so one term gives `|bias|` where no terms give 0, and
+  IF needs its three roles. Cleanup then fails loud through validation rather
+  than guessing.
+- The back-edge question ("does `uuid` have an outward edge that is not a
+  forward edge?") has one home, `is_read_late` in `compact_constant_fold.rs`,
+  used by the fold, the zero-weight prune and cleanup.
 - Both rules work by listing position, not by `forwardOnly`. A creature whose
   edges all point forwards is unaffected. Both are deliberate departures from
   the frozen TypeScript, which ignores listing order.
@@ -66,7 +80,8 @@ flowchart LR
     P -- "no (back edge, read one tick late)" --> K["fold_constants: not constant, not folded"]
     P -- "no, source has no inward edge" --> S{"scalar squash?"}
     S -- yes --> Z["stays hidden + zero-weight<br/>support-constant edge"]
-    S -- no --> R["left alone → validation refuses"]
+    S -- "no (IF, HYPOTv2)" --> R["left alone → validation refuses"]
+    Z --> K2["fold_constants and the zero-weight prune<br/>keep a neuron read late's last inbound"]
 ```
 
 ## Test Plan
@@ -86,8 +101,11 @@ New tests, each with derived literal expectations:
   - `a_zero_inward_hidden_read_through_a_back_edge_is_not_folded`: `h-z` stays
     hidden, has exactly one inward edge (weight 0.0, from a constant), and its
     outputs match the original tick for tick.
-  - `an_aggregate_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten`
-    uses MAXIMUM: `cleanup_creature` returns `CleanupError::Invalid` with reason
+  - `an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs`
+    sweeps MINIMUM, MAXIMUM, MEAN and HYPOT: `h-z` gets one zero-weight inward
+    edge, and the outputs match the original over three stateful records.
+  - `a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten`:
+    `cleanup_creature` returns `CleanupError::Invalid` with reason
     `NO_INWARD_CONNECTIONS` and a message naming `h-z`.
   - `a_zero_inward_hidden_listed_before_its_reader_still_folds` is the allowed
     control.
@@ -99,20 +117,33 @@ New tests, each with derived literal expectations:
     runs the same fixture through `compact_creature` Safe. It is green on base,
     as noted above, and pins that Safe now returns `Ok` with the original
     outputs and no `NO_INWARD_CONNECTIONS` error.
+  - `a_back_edge_hidden_keeps_its_last_inbound_edge_through_the_fold`: the fold
+    keeps `const-a -> hidden-h` (weight 1.0).
+  - `safe_compaction_of_a_back_edge_hidden_settles_in_one_pass`: a second Safe
+    pass over the result is `NoOp` and returns an equal creature.
+  - `a_zero_weight_inbound_of_a_back_edge_hidden_is_kept_by_the_prune`: the
+    prune removes nothing from a creature whose back-edge hidden has only a
+    zero-weight inbound.
 
 Red before the fix: against the base production files, the first two fold tests
 failed with `folded stateful: 0.75 != 0.25`. The back-edge cleanup test, the
 aggregate test and the fold-then-cleanup test also failed. The controls passed
-both before and after the fix.
+both before and after the fix. Mutation evidence for the review round: dropping
+the read-late term from the fold's keep-last rule fails
+`a_back_edge_hidden_keeps_its_last_inbound_edge_through_the_fold` and
+`safe_compaction_of_a_back_edge_hidden_settles_in_one_pass`; dropping it from
+the zero-weight prune fails
+`a_zero_weight_inbound_of_a_back_edge_hidden_is_kept_by_the_prune`; adding
+MAXIMUM to cleanup's refusal list fails
+`an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs`. Each
+mutation was reverted.
 
 No existing test was edited. The only removed test line is the merged
 `use neat_core::{…}` list in `compact_creature.rs`, which now also imports
-`fold_constants`.
+`fold_constants`. The branch's own earlier MAXIMUM refusal test was replaced by
+the two tests above, because MAXIMUM is repaired exactly rather than refused.
 
-Run on the final code commit: `./quality.sh < /dev/null` exited 0 ("All quality
-checks passed!"). Targeted runs also passed: `prune_cleanup` (51),
-`compact_creature` (29), `compact_constant_fold` (14), `prune_splice`,
-`prune_neuron`, `prune_synapse`, `compact_if_collapse` and the lib tests.
+Run on the working tree after the review fixes: `./quality.sh < /dev/null` exited 0 ("All quality checks passed!"), including fmt, clippy, the workspace tests, doctests and docs. Targeted runs of `prune_cleanup` (52), `compact_creature` (32), `compact_constant_fold` (14) and `compact_zero_weight` (10) passed.
 
 Docs updated: the cleanup rule table, the mermaid node and the aggregate
 paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
@@ -121,6 +152,6 @@ paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
 Not done: `cargo check --target wasm32-unknown-unknown`, because the change has
 no wasm-specific code; `scripts/check-downstream-consumers.sh`, because no
 public signature changed. No spec or standards reviewer ran, because the issue
-has no acceptance-criteria list. Remaining risk: a recurrent creature with an
-aggregate zero-inward hidden neuron read through a back edge now gets a
+has no acceptance-criteria list. Remaining risk: a recurrent creature with a
+HYPOTv2 or IF zero-inward hidden neuron read through a back edge gets a
 validation error from cleanup instead of a silently different creature.

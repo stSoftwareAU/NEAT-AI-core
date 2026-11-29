@@ -115,6 +115,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, parse_squash_name, parse_synapse_type, squash_name_from,
@@ -1125,10 +1126,12 @@ impl Engine {
     /// not a fold: the neuron is not listed on `folded_neurons`, and no public
     /// record list names it.
     ///
-    /// An aggregate squash (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, `HYPOTv2`,
-    /// `IF`) reads an empty input set by its own rule, which one zero-weight
-    /// term does not reproduce, so such a neuron is left untouched and cleanup
-    /// then fails loud through validation rather than guess.
+    /// The one-term repair is exact for every squash but two: `MINIMUM`,
+    /// `MAXIMUM`, `MEAN` and `HYPOT` compute `bias` from `1 · 0` just as they do
+    /// from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps its bias
+    /// inside the per-synapse square, so one term gives `|bias|` where no terms
+    /// give `0`, and `IF` needs its three roles. Those two are left untouched
+    /// and cleanup then fails loud through validation rather than guess.
     ///
     /// One fold per call: the choice of which support constant to reuse depends
     /// on the constants present, so folds are applied one at a time and the
@@ -1141,25 +1144,19 @@ impl Engine {
             .map(|s| s.to_uuid.as_str())
             .collect();
 
-        let position: HashMap<&str, usize> = self
-            .creature
-            .neurons
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (n.uuid.as_str(), i))
-            .collect();
+        let position = listing_positions(&self.creature);
 
         let mut folding = None;
-        for (index, neuron) in self.creature.neurons.iter().enumerate() {
+        for neuron in &self.creature.neurons {
             if kind_of(neuron)? == Kind::Hidden && !fed.contains(neuron.uuid.as_str()) {
-                let read_late = self.creature.synapses.iter().any(|s| {
-                    s.from_uuid == neuron.uuid
-                        && position
-                            .get(s.to_uuid.as_str())
-                            .is_some_and(|target| *target <= index)
-                });
-                if read_late {
-                    if squash_of(neuron)?.is_aggregate() {
+                if is_read_late(&self.creature, &position, &neuron.uuid) {
+                    // `IF` needs its three roles and `HYPOTv2` keeps its bias
+                    // inside the square, so one zero-weight term does not
+                    // reproduce either; validation refuses them.
+                    if matches!(
+                        squash_of(neuron)?,
+                        SquashType::If | SquashType::HypotenuseV2
+                    ) {
                         continue;
                     }
                     let uuid = neuron.uuid.clone();

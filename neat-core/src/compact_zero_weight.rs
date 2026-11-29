@@ -23,6 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::CreatureExport;
 
 /// Result of [`prune_zero_weight_synapses`].
@@ -65,7 +66,12 @@ impl ZeroWeightPrune {
 ///   load-side repair would reinvent;
 /// - the first exact-zero untyped inbound of an output stays when that output
 ///   would otherwise have no inbound left. Outputs are part of the declared
-///   width and must keep a structural inbound, matching `Creature.fix()`.
+///   width and must keep a structural inbound, matching `Creature.fix()`;
+/// - the same holds for a neuron read through a back edge, an outward edge into
+///   a target listed at or before it (Issue #815). Cleanup refuses to fold such
+///   a neuron into a constant, so it needs an inbound edge to stay valid, and
+///   dropping its last one would only have cleanup add it back. This departs
+///   from the frozen TypeScript, which ignores listing order.
 ///
 /// Non-finite weights are removed unconditionally, before those guards. An
 /// empty `type` is untyped, matching JavaScript's falsy check.
@@ -120,10 +126,15 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
         .filter(|neuron| neuron.squash.as_deref() == Some("IF"))
         .map(|neuron| neuron.uuid.as_str())
         .collect();
-    let outputs: HashSet<&str> = creature
+    // Neurons that keep a structural inbound: outputs, and any neuron read through a
+    // back edge (Issue #815), which cleanup would otherwise have to feed again.
+    let position = listing_positions(creature);
+    let keeps_inbound: HashSet<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| neuron.neuron_type == "output")
+        .filter(|neuron| {
+            neuron.neuron_type == "output" || is_read_late(creature, &position, &neuron.uuid)
+        })
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
@@ -152,7 +163,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
             continue;
         }
         // Finite, exactly zero, untyped, and not aimed at an IF neuron.
-        if outputs.contains(synapse.to_uuid.as_str()) {
+        if keeps_inbound.contains(synapse.to_uuid.as_str()) {
             let inbound = kept_inbound
                 .get(synapse.to_uuid.as_str())
                 .copied()

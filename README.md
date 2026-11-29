@@ -1123,7 +1123,7 @@ required role can no longer branch at all.
 |---------|-----------------|
 | dead structure removed | nothing reads it, so no output depends on it |
 | hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights** |
-| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; a scalar squash gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was. An aggregate squash is left alone and validation refuses it (`NO_INWARD_CONNECTIONS`) |
+| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash but `HYPOTv2`, whose bias sits inside the square, and `IF`, which needs its roles: those are left alone and validation refuses them with `NO_INWARD_CONNECTIONS`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
 | constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was |
 | two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM`, where a constant term is the weight itself |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
@@ -1320,8 +1320,9 @@ A **hidden** aggregate left bare takes the fold first and then meets cleanup's
 own `fold_zero_inward_hidden`, which moves that now-fixed value into its outward
 weights exactly and leaves a bias-1 support constant behind. When such an
 aggregate is read through a back edge (an outward edge into a target listed at
-or before it), cleanup refuses instead and fails loud through validation
-(Issue #815).
+or before it), cleanup keeps it hidden and feeds it a zero-weight edge, which is
+exact for `MINIMUM`, `MAXIMUM`, `MEAN` and `HYPOT`; `HYPOTv2` and `IF` fail loud
+through validation instead (Issue #815).
 
 #### An aggregate that keeps its edges (Ockham #197)
 
@@ -1646,7 +1647,8 @@ also refuses a fold that would change the f32 activation of a neuron feeding an
 a neuron whose value depends on the inputs (Issue #814). It also respects the back-edge
 boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
-along one (Issue #815). Until the three steps
+along one, and it keeps the last inbound edge of a neuron read through a back
+edge (Issue #815). Until the three steps
 are ported, the safe result is not yet TypeScript-equivalent for every creature,
 and no consumer has switched to it. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).

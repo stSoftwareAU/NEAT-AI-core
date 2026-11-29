@@ -156,7 +156,7 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
 }
 
 /// Listing index of every neuron. Observation inputs are not listed.
-fn listing_positions(creature: &CreatureExport) -> HashMap<String, usize> {
+pub(crate) fn listing_positions(creature: &CreatureExport) -> HashMap<String, usize> {
     creature
         .neurons
         .iter()
@@ -167,7 +167,7 @@ fn listing_positions(creature: &CreatureExport) -> HashMap<String, usize> {
 
 /// Whether the source is listed strictly before the target, so the forward pass
 /// reads it in the same tick. An unlisted source is not a forward edge.
-fn is_forward_edge(position: &HashMap<String, usize>, synapse: &SynapseExport) -> bool {
+pub(crate) fn is_forward_edge(position: &HashMap<String, usize>, synapse: &SynapseExport) -> bool {
     match (
         position.get(synapse.from_uuid.as_str()),
         position.get(synapse.to_uuid.as_str()),
@@ -175,6 +175,20 @@ fn is_forward_edge(position: &HashMap<String, usize>, synapse: &SynapseExport) -
         (Some(from), Some(to)) => from < to,
         _ => false,
     }
+}
+
+/// Whether `uuid` has an outward edge that is not a forward edge, so some target
+/// reads it one tick late (Issue #815). The one home of the question for the
+/// fold, the zero-weight prune and cleanup.
+pub(crate) fn is_read_late(
+    creature: &CreatureExport,
+    position: &HashMap<String, usize>,
+    uuid: &str,
+) -> bool {
+    creature
+        .synapses
+        .iter()
+        .any(|synapse| synapse.from_uuid == uuid && !is_forward_edge(position, synapse))
 }
 
 fn scalar_squash(neuron: &NeuronExport) -> Option<crate::squash::SquashType> {
@@ -370,8 +384,13 @@ fn fold_one(
                 .neurons
                 .iter()
                 .any(|neuron| neuron.uuid == *consumer_uuid && neuron.neuron_type == "output");
+            // A neuron read through a back edge keeps its last inbound edge too: with
+            // none, cleanup would have to feed it a zero-weight edge, which the next
+            // safe pass folds away again (Issue #815).
+            let keeps_last_inbound =
+                consumer_is_output || is_read_late(creature, &position, consumer_uuid);
             let mut to_fold = foldable;
-            if consumer_is_output && total_inbound - to_fold.len() < 1 {
+            if keeps_last_inbound && total_inbound - to_fold.len() < 1 {
                 to_fold = to_fold.into_iter().skip(1).collect();
             }
             let delta: f64 = to_fold

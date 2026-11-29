@@ -1827,19 +1827,57 @@ fn a_zero_inward_hidden_listed_before_its_reader_still_folds() {
     }
 }
 
-#[test]
-fn an_aggregate_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten() {
-    // MAXIMUM reads an empty input set by its own rule, which a zero-weight
-    // term would not reproduce, so cleanup leaves it and validation refuses.
+/// `zero_inward_read_by_hidden(false)` with `h-z` carrying `squash`.
+fn zero_inward_read_late_with(squash: &str) -> CreatureExport {
     let mut original = zero_inward_read_by_hidden(false);
     for n in &mut original.neurons {
         if n.uuid == "h-z" {
-            n.squash = Some("MAXIMUM".to_string());
+            n.squash = Some(squash.to_string());
         }
     }
+    original
+}
+
+#[test]
+fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
+    // MINIMUM, MAXIMUM, MEAN and HYPOT read `bias` from no terms, and `bias`
+    // again from the single zero-weight term `1 · 0`, so the repair is exact.
+    // Fresh network, h-z (bias 0.5) read one tick late: 0.75 + 0, then
+    // 0.75 + 0.5 once h-z has run, and so on tick for tick.
+    for squash in ["MINIMUM", "MAXIMUM", "MEAN", "HYPOT"] {
+        let original = zero_inward_read_late_with(squash);
+        assert!((outputs(&original, &[0.75])[0] - 0.75).abs() <= ACTIVATION_TOL);
+
+        let outcome = cleaned(&original);
+        assert!(!outcome.folded_neurons.contains(&"h-z".to_string()));
+        let feeds: Vec<_> = outcome
+            .creature
+            .synapses
+            .iter()
+            .filter(|s| s.to_uuid == "h-z")
+            .collect();
+        assert_eq!(feeds.len(), 1, "{squash}: one inward edge");
+        assert_eq!(feeds[0].weight, 0.0, "{squash}: zero weight");
+        let records = [0.75_f32, -1.5, 2.0];
+        let want = stateful_outputs(&original, &records);
+        let got = stateful_outputs(&outcome.creature, &records);
+        for (i, (w, g)) in want.iter().zip(got.iter()).enumerate() {
+            assert!(
+                (w - g).abs() <= ACTIVATION_TOL,
+                "{squash} record {i}: {w} vs {g}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten() {
+    // HYPOTv2 keeps its bias inside the per-synapse square: no terms give 0,
+    // one zero-weight term gives |0.5|. The repair would move the output, so
+    // cleanup leaves the neuron and validation refuses it.
+    let original = zero_inward_read_late_with("HYPOTv2");
     match cleanup_creature(&original) {
         Err(CleanupError::Invalid(failure)) => {
-            // Final validation must name the empty aggregate, not merely fail.
             assert_eq!(failure.reason, "NO_INWARD_CONNECTIONS");
             assert!(
                 failure.message.contains("h-z"),

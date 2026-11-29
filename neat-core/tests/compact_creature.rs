@@ -697,6 +697,51 @@ fn fold_constants_then_cleanup_keeps_a_back_edge_hidden_output() {
 }
 
 #[test]
+fn a_back_edge_hidden_keeps_its_last_inbound_edge_through_the_fold() {
+    // Folding `const-a -> hidden-h` would leave `hidden-h` with no inward edge,
+    // which cleanup could only repair with a zero-weight edge that the next safe
+    // pass folds away again. The fold keeps the edge instead, as it does for an
+    // output's last inbound.
+    let input = constant_fed_hidden_behind_a_back_edge();
+    let folded = fold_constants(&input);
+    assert!(
+        folded
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "const-a" && s.to_uuid == "hidden-h" && s.weight == 1.0)
+    );
+}
+
+#[test]
+fn safe_compaction_of_a_back_edge_hidden_settles_in_one_pass() {
+    let input = constant_fed_hidden_behind_a_back_edge();
+    let first = compact(&input, &safe_options(false));
+    assert_same_as_the_back_edge_original(&first.creature);
+    // Nothing to compact: a second pass must report NoOp and change nothing,
+    // so a trained creature's memetic record is not dropped for no change.
+    let second = compact(&first.creature, &safe_options(false));
+    assert!(
+        second.outcome == CompactOutcome::NoOp,
+        "a second safe pass must be a no-op, got {:?}",
+        second.outcome
+    );
+    assert_eq!(second.creature, first.creature);
+}
+
+#[test]
+fn a_zero_weight_inbound_of_a_back_edge_hidden_is_kept_by_the_prune() {
+    // `hidden-h` has only a zero-weight untyped inbound and is read late. The
+    // prune keeps it, as it does an output's last inbound, so cleanup has no
+    // neuron left with nothing to sum.
+    let mut input = constant_fed_hidden_behind_a_back_edge();
+    input.synapses[0].weight = 0.0;
+    let pruned = prune_zero_weight_synapses(&input);
+    assert_eq!(pruned.removed_zero_synapses, 0);
+    assert_eq!(pruned.creature, input);
+}
+
+#[test]
 fn a_no_op_records_no_steps() {
     let case = case("nonlinear_noop");
     let report = compact(&case.before, &safe_options(true));
