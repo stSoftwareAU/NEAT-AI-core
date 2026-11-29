@@ -96,9 +96,9 @@ the difference:
 - **partial** — Run original TS fixtures and Rust/Ockham fixtures against new
   native and WASM paths — evidence:
   `neat-core/tests/compact_creature.rs::every_capture_answers_the_probes_the_typescript_recorded`
-  — reviewer: partial — reason: the 25 frozen TS captures run natively only.
-  The WASM path was not built (no `wasm32-unknown-unknown` target or `rustup`
-  on this host), and no Ockham fixtures were run.
+  — reviewer: partial — reason: the 25 frozen TS captures run natively only. The
+  WASM path was not built (no `wasm32-unknown-unknown` target or `rustup` on
+  this host), and no Ockham fixtures were run.
 - **partial** — scorer original-vs-candidate non-regression — evidence:
   `neat-core/tests/compact_creature_large.rs::safe_compaction_holds_at_the_production_size_class`
   — reviewer: partial — reason: original and compacted outputs are compared via
@@ -117,9 +117,9 @@ the difference:
   consumers switch — reviewer: missing — reason: the version bump and release
   come from the PR pipeline and `release.yml` on merge. The published bundle has
   not been checked for the `compact_creature` export, and no family CI was run.
-- **unrequested** — `Cargo.lock` moves `cc` 1.4.5 → 1.12.0 and
-  `find-msvc-tools` 0.1.12 → 0.1.16 — reviewer: unrequested — reason: the
-  worker's `bump-deps.sh` commit (`6436f4c`), not part of #779.
+- **unrequested** — `Cargo.lock` moves `cc` 1.4.5 → 1.12.0 and `find-msvc-tools`
+  0.1.12 → 0.1.16 — reviewer: unrequested — reason: the worker's `bump-deps.sh`
+  commit (`6436f4c`), not part of #779.
 
 ## Standards Review
 
@@ -128,7 +128,8 @@ the difference:
 This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
 
 - **violation** — stale doc reference (bench said to live in
-  `benches/hot_paths.rs`) — evidence: `neat-core/tests/compact_creature_large.rs:12`,
+  `benches/hot_paths.rs`) — evidence:
+  `neat-core/tests/compact_creature_large.rs:12`,
   `neat-core/tests/common/compact_scale.rs:5` — reason: fixed in this diff.
 - **violation** — one shared fixture: `MEDIUM` pasted into the test and the
   bench — evidence: `neat-core/benches/compact_creature.rs`,
@@ -136,14 +137,13 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   now lives once in `tests/common/compact_scale.rs`.
 - **violation** — loose aggressive oracle with no vacuity guard — evidence:
   `neat-core/tests/compact_creature_large.rs` (aggressive test) — reason: fixed
-  in this diff with a `delta > 0` floor and a written bound argument. The
-  `1e-3` ceiling stays a stated bound, not a propagated derivation.
+  in this diff with a `delta > 0` floor and a written bound argument. The `1e-3`
+  ceiling stays a stated bound, not a propagated derivation.
 - **violation** — one owner per rule: `old_neurons` counts non-`"output"`-typed
   neurons, while `compact_unused_pass_tags` uses `neurons.len() - output` —
-  evidence: `neat-core/src/compact_creature.rs:300` — reason: not fixed in
-  this pass. The two agree whenever the declared output count matches the
-  listed outputs; a reviewer should decide whether to route through the one
-  helper.
+  evidence: `neat-core/src/compact_creature.rs:300` — reason: not fixed in this
+  pass. The two agree whenever the declared output count matches the listed
+  outputs; a reviewer should decide whether to route through the one helper.
 - **violation** — `MALFORMED_REQUEST` restated as a local constant and in the
   serialise fallback — evidence: `neat-core/src/compact_creature_json.rs:62`,
   `:259` — reason: not fixed in this pass.
@@ -151,10 +151,10 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   `CompactError::ParallelBridge` or `CompactError::Cleanup` — evidence:
   `neat-core/src/compact_creature_json.rs:223`, `:225` — reason: not fixed in
   this pass.
-- **violation** — the `forward_only` restore looks unreachable (cleanup
-  already copies the flag), so no test can fail on it — evidence:
-  `neat-core/src/compact_creature.rs:325` — reason: not fixed in this pass;
-  read from the code, not mutation-checked.
+- **violation** — the `forward_only` restore looks unreachable (cleanup already
+  copies the flag), so no test can fail on it — evidence:
+  `neat-core/src/compact_creature.rs:325` — reason: not fixed in this pass; read
+  from the code, not mutation-checked.
 - **violation** — `assert_outputs` zips probes and outputs with no length guard,
   so a short output passes — evidence: `neat-core/tests/compact_creature.rs:184`
   — reason: not fixed in this pass.
@@ -210,8 +210,8 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
     `aggressivePrune` step, and that the wire creature and steps equal the
     native call:
     `aggressive_without_a_threshold_prunes_the_tiny_edge_at_the_default`,
-    `the_default_threshold_is_exactly_the_aggressive_prune_constant`
-    (0.9× pruned, 1.1× kept),
+    `the_default_threshold_is_exactly_the_aggressive_prune_constant` (0.9×
+    pruned, 1.1× kept),
     `aggressive_keeps_a_frozen_edge_named_from_to_and_records_no_prune`,
     `an_explicit_standard_role_freezes_the_untyped_edge`,
     `a_frozen_key_with_another_role_or_reversed_ends_does_not_freeze_the_edge`,
@@ -227,28 +227,27 @@ This repository has no `CODING-STANDARDS.md`. The reviewer applied `AGENTS.md`.
   zero-weight edges and 1e-6 edges, so the expected neuron and synapse counts,
   the exact step list (`zeroWeightPrune`, `cleanup`), output deltas against the
   **original** creature's forward pass, idempotence, determinism and JSON-vs-
-  native equality are derived from the spec. It runs at 1,000 hidden neurons
-  and at the 5,300-neuron / ~87k-synapse production size class. No wall-clock
-  bound is asserted.
+  native equality are derived from the spec. It runs at 1,000 hidden neurons and
+  at the 5,300-neuron / ~87k-synapse production size class. No wall-clock bound
+  is asserted.
 - Added the opt-in bench `neat-core/benches/compact_creature.rs`
   (`cargo bench -p neat-core --bench compact_creature`). Release medians on this
-  aarch64 host: safe 42 ms / aggressive 51 ms (medium); safe 650 ms /
-  aggressive 859 ms (production). Time grows faster than size, about 15× for 6×
-  the elements. The numbers are recorded in
-  `docs/research/compaction-native-api.md` as observations, not a threshold or
-  a speed-up claim against TypeScript.
+  aarch64 host: safe 42 ms / aggressive 51 ms (medium); safe 650 ms / aggressive
+  859 ms (production). Time grows faster than size, about 15× for 6× the
+  elements. The numbers are recorded in `docs/research/compaction-native-api.md`
+  as observations, not a threshold or a speed-up claim against TypeScript.
 - TDD: both files failed to compile before the module existed. The parity table
   and `aggressive_is_a_no_op_when_the_safe_pass_is_a_no_op` were red before
   their fixes: the table at first, and the aggressive test because of a cleanup
   reorder.
 - No pre-existing test was edited. This pass extended only the PR's own
-  `compact_creature_json.rs`. The only production change outside the new
-  modules is `prune_json::parse_role`, which became `pub(crate)` so the JSON
-  layer reuses it rather than copying it.
-- `./quality.sh < /dev/null` passed (exit 0) on `468919c`, which holds the
-  code, docs and the worker's `bump-deps.sh` commit (`Cargo.lock` only). An
-  earlier run failed on an ambiguous rustdoc link, which `0caa33d` fixed. For
-  this pass's additions, `cargo test --workspace` passed (exit 0) and
+  `compact_creature_json.rs`. The only production change outside the new modules
+  is `prune_json::parse_role`, which became `pub(crate)` so the JSON layer
+  reuses it rather than copying it.
+- `./quality.sh < /dev/null` passed (exit 0) on `468919c`, which holds the code,
+  docs and the worker's `bump-deps.sh` commit (`Cargo.lock` only). An earlier
+  run failed on an ambiguous rustdoc link, which `0caa33d` fixed. For this
+  pass's additions, `cargo test --workspace` passed (exit 0) and
   `cargo clippy --workspace --all-targets -- -D warnings` is clean, and
   `./quality.sh < /dev/null` passed (exit 0) during this pass on a tree that
   predates only the `MEDIUM` move, the vacuity floor and the default-threshold
