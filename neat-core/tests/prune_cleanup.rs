@@ -1871,20 +1871,20 @@ fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
 }
 
 #[test]
-fn a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_is_refused_not_rewritten() {
-    // HYPOTv2 keeps its bias inside the per-synapse square: no terms give 0,
-    // one zero-weight term gives |0.5|. The repair would move the output, so
-    // cleanup leaves the neuron and validation refuses it.
+fn a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
+    // HYPOTv2 keeps its bias inside the per-synapse square, so no terms give 0
+    // and one zero-weight term would give |0.5|. A neuron that is 0 on every
+    // record is 0 a tick late too, so cleanup takes the ordinary fold instead:
+    // h-z becomes a constant and its outward weight is scaled by 0. The output
+    // is the input on every record, exactly as before.
     let original = zero_inward_read_late_with("HYPOTv2");
-    match cleanup_creature(&original) {
-        Err(CleanupError::Invalid(failure)) => {
-            assert_eq!(failure.reason, "NO_INWARD_CONNECTIONS");
-            assert!(
-                failure.message.contains("h-z"),
-                "the failure must name h-z: {}",
-                failure.message
-            );
-        }
-        other => panic!("expected NO_INWARD_CONNECTIONS for h-z, got {other:?}"),
-    }
+    let records = [0.75_f32, -1.5, 2.0];
+    assert_eq!(stateful_outputs(&original, &records), records.to_vec());
+
+    let outcome = cleaned(&original);
+    assert!(outcome.folded_neurons.contains(&"h-z".to_string()));
+    assert_eq!(
+        stateful_outputs(&outcome.creature, &records),
+        records.to_vec()
+    );
 }

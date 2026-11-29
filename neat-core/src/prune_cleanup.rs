@@ -1126,12 +1126,16 @@ impl Engine {
     /// not a fold: the neuron is not listed on `folded_neurons`, and no public
     /// record list names it.
     ///
-    /// The one-term repair is exact for every squash but two: `MINIMUM`,
-    /// `MAXIMUM`, `MEAN` and `HYPOT` compute `bias` from `1 · 0` just as they do
-    /// from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps its bias
-    /// inside the per-synapse square, so one term gives `|bias|` where no terms
-    /// give `0`, and `IF` needs its three roles. Those two are left untouched
-    /// and cleanup then fails loud through validation rather than guess.
+    /// The one-term repair is exact for the scalar squashes and for `MINIMUM`,
+    /// `MAXIMUM`, `MEAN` and `HYPOT`, which compute `bias` from `1 · 0` just as
+    /// they do from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps
+    /// its bias inside the per-synapse square, so one term would give `|bias|`
+    /// where no terms give `0` — but a neuron that is `0` on every record is `0`
+    /// a tick late as well, so it takes the ordinary fold instead (as does any
+    /// squash whose empty-input activation is `0`). Only `IF`, which needs its
+    /// three roles, is left untouched, and cleanup then fails loud through
+    /// validation rather than guess; both `IfRepair` policies flatten a
+    /// zero-inward `IF` before it reaches here.
     ///
     /// One fold per call: the choice of which support constant to reuse depends
     /// on the constants present, so folds are applied one at a time and the
@@ -1149,21 +1153,22 @@ impl Engine {
         let mut folding = None;
         for neuron in &self.creature.neurons {
             if kind_of(neuron)? == Kind::Hidden && !fed.contains(neuron.uuid.as_str()) {
+                let squash = squash_of(neuron)?;
                 if is_read_late(&self.creature, &position, &neuron.uuid) {
-                    // `IF` needs its three roles and `HYPOTv2` keeps its bias
-                    // inside the square, so one zero-weight term does not
-                    // reproduce either; validation refuses them.
-                    if matches!(
-                        squash_of(neuron)?,
-                        SquashType::If | SquashType::HypotenuseV2
-                    ) {
+                    // `IF` needs its three roles, so one zero-weight term does
+                    // not reproduce it; validation refuses it.
+                    if squash == SquashType::If {
                         continue;
                     }
-                    let uuid = neuron.uuid.clone();
-                    self.feed_with_zero_weight(&uuid);
-                    return Ok(true);
+                    // A neuron that is `0` on every record is `0` a tick late
+                    // too, so the ordinary fold is exact (`HYPOTv2` always).
+                    if zero_inward_activation(squash, neuron.bias) != 0.0 {
+                        let uuid = neuron.uuid.clone();
+                        self.feed_with_zero_weight(&uuid);
+                        return Ok(true);
+                    }
                 }
-                folding = Some((neuron.uuid.clone(), squash_of(neuron)?, neuron.bias));
+                folding = Some((neuron.uuid.clone(), squash, neuron.bias));
                 break;
             }
         }

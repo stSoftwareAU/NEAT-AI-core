@@ -1123,7 +1123,7 @@ required role can no longer branch at all.
 |---------|-----------------|
 | dead structure removed | nothing reads it, so no output depends on it |
 | hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights** |
-| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash but `HYPOTv2`, whose bias sits inside the square, and `IF`, which needs its roles: those are left alone and validation refuses them with `NO_INWARD_CONNECTIONS`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
+| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a neuron that is `0` on every record, such as `HYPOTv2`, is `0` a tick late too and takes the ordinary fold. `IF`, which needs its roles, is left alone and validation refuses it with `NO_INWARD_CONNECTIONS`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
 | constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was |
 | two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM`, where a constant term is the weight itself |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
@@ -1321,8 +1321,10 @@ own `fold_zero_inward_hidden`, which moves that now-fixed value into its outward
 weights exactly and leaves a bias-1 support constant behind. When such an
 aggregate is read through a back edge (an outward edge into a target listed at
 or before it), cleanup keeps it hidden and feeds it a zero-weight edge, which is
-exact for `MINIMUM`, `MAXIMUM`, `MEAN` and `HYPOT`; `HYPOTv2` and `IF` fail loud
-through validation instead (Issue #815).
+exact for `MINIMUM`, `MAXIMUM`, `MEAN` and `HYPOT`. `HYPOTv2` is `0` on every
+record, so a late read of it is `0` as well and it takes the ordinary fold. A
+zero-inward `IF` never reaches cleanup in that state: both `IfRepair` policies
+flatten it to `IDENTITY` first (Issue #815).
 
 #### An aggregate that keeps its edges (Ockham #197)
 
@@ -1507,7 +1509,7 @@ activation, so the same compensation table as Issue #590 applies with `W = w`:
 | the creature fixes `a` (a constant, or a source with nothing to sum) | `target.bias += w · a`, exactly; no statistic is needed and a supplied mean never overrides it — `TransformClass::Exact` |
 | `a` varies and `PruneStats` are supplied | `w · μ` folds into the bias, and a supplied correlated survivor takes `β · w` on its own edge |
 | the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
-| the cut leaves the target with **no inward edge at all** | the forward pass reads it from its bias alone, so it takes the fold after all (unless it is read through a back edge, Issue #815) — see [A target left with no inward edge takes the fold](#a-target-left-with-no-inward-edge-takes-the-fold-ockham-196). `IF` is still excluded |
+| the cut leaves the target with **no inward edge at all** | the forward pass reads it from its bias alone, so it takes the fold after all — the prune itself still folds whatever the target's outward edges are; only cleanup's next step changes when the target is read through a back edge, where it keeps the neuron hidden with a zero-weight edge instead of turning it into a support constant (Issue #815) — see [A target left with no inward edge takes the fold](#a-target-left-with-no-inward-edge-takes-the-fold-ockham-196). `IF` is still excluded |
 
 `PruneResult::removed_neuron` is `None` for a synapse prune and
 `removed_synapses` carries the one requested triple; for `prune_neuron` it is
