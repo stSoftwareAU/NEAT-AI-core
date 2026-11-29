@@ -56,9 +56,11 @@ PR fixes both. Closes #815.
   rule is stated by value: a read-late zero-inward neuron whose
   `zero_inward_activation` is 0 folds as before, one whose value is non-zero
   takes the zero-weight edge.
-- IF in that position is left alone, and cleanup then fails loud through
-  validation rather than guessing. It is not reachable from the prune paths,
-  because both `IfRepair` policies turn a zero-inward IF into IDENTITY first.
+- A zero-inward IF never reaches that position. `cleanup_creature_with` runs
+  `repair_if_neurons` before `fold_zero_inward_hidden` in every pass, and both
+  `IfRepair` policies turn a zero-inward IF into IDENTITY, which is then fed or
+  folded like any IDENTITY. The code keeps an IF arm there that leaves the
+  neuron untouched, as a defensive guard only.
 - The back-edge question ("does `uuid` have an outward edge that is not a
   forward edge?") has one home, `is_read_late` in `compact_constant_fold.rs`,
   used by the fold, the zero-weight prune and cleanup.
@@ -88,7 +90,7 @@ flowchart LR
     P -- "no, source has no inward edge" --> S{"empty-input value non-zero?"}
     S -- yes --> Z["stays hidden + zero-weight<br/>support-constant edge"]
     S -- "no (0, e.g. HYPOTv2)" --> O["ordinary fold: 0 a tick late is 0"]
-    S -- "IF" --> R["left alone → validation refuses"]
+    S -- "IF" --> R["cleanup's IF repair already flattened it to IDENTITY,<br/>so it is fed or folded like any IDENTITY"]
     Z --> K2["fold_constants and the zero-weight prune<br/>keep a neuron read late's last inbound"]
 ```
 
@@ -164,8 +166,6 @@ paragraph in `README.md`, and the `fold_constants` paragraphs in `README.md` and
 Not done: `cargo check --target wasm32-unknown-unknown`, because the change has
 no wasm-specific code; `scripts/check-downstream-consumers.sh`, because no
 public signature changed. No spec or standards reviewer ran, because the issue
-has no acceptance-criteria list. Remaining risk: a recurrent creature with an IF zero-inward hidden neuron read
-through a back edge gets a validation error from cleanup instead of a silently
-different creature; the prune paths never produce one, because they flatten a
-zero-inward IF first. Filed separately and out of scope: #822 (cleanup's IF
+has no acceptance-criteria list. Remaining risk: none known for a zero-inward IF read through a back edge,
+because cleanup's own IF repair flattens it to IDENTITY before the fold. Filed separately and out of scope: #822 (cleanup's IF
 static-condition rewrite reads a condition source through a back edge as fixed).

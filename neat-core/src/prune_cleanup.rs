@@ -1132,10 +1132,11 @@ impl Engine {
     /// its bias inside the per-synapse square, so one term would give `|bias|`
     /// where no terms give `0` — but a neuron that is `0` on every record is `0`
     /// a tick late as well, so it takes the ordinary fold instead (as does any
-    /// squash whose empty-input activation is `0`). Only `IF`, which needs its
-    /// three roles, is left untouched, and cleanup then fails loud through
-    /// validation rather than guess; both `IfRepair` policies flatten a
-    /// zero-inward `IF` before it reaches here.
+    /// squash whose empty-input activation is `0`). `IF`, which needs its three
+    /// roles, cannot be kept exact with one term, but it never reaches here:
+    /// `repair_if_neurons` runs first in every pass and both `IfRepair`
+    /// policies flatten a zero-inward `IF` to `IDENTITY`, which is then fed or
+    /// folded like any `IDENTITY`. The `IF` arm below is defensive only.
     ///
     /// One fold per call: the choice of which support constant to reuse depends
     /// on the constants present, so folds are applied one at a time and the
@@ -1155,8 +1156,10 @@ impl Engine {
             if kind_of(neuron)? == Kind::Hidden && !fed.contains(neuron.uuid.as_str()) {
                 let squash = squash_of(neuron)?;
                 if is_read_late(&self.creature, &position, &neuron.uuid) {
-                    // `IF` needs its three roles, so one zero-weight term does
-                    // not reproduce it; validation refuses it.
+                    // Unreachable in practice (`repair_if_neurons` flattened any
+                    // zero-inward `IF` earlier in this pass). `IF` needs its
+                    // three roles, so one zero-weight term would not
+                    // reproduce it; leave it untouched.
                     if squash == SquashType::If {
                         continue;
                     }
