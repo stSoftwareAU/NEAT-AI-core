@@ -26,8 +26,8 @@
 //! folded only when it is fully constant and its own `f32` activation stays
 //! bit-identical. A consumer whose value depends on the inputs is refused. This
 //! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
-//! regardless and relies on the role-typed `IF` exactness probe that is not yet
-//! ported.
+//! regardless and relies on the role-typed `IF` exactness probe. That probe is
+//! ported as `exact_behaviour_preserved` (Issue #814) and runs in `compact_creature`.
 
 use std::collections::{HashMap, HashSet};
 

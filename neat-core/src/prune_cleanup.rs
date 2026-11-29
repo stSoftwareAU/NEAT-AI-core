@@ -40,7 +40,13 @@
 //! - **the constant rescale.** A constant of value `b` feeding an edge of
 //!   weight `w` is the same term as a bias-`1` constant feeding an edge of
 //!   weight `w · b`, which is how the "every constant has bias 1" invariant is
-//!   reached without changing a single output.
+//!   reached. The rescale is exact in real arithmetic only. The forward pass
+//!   computes `f32(b) · f32(w)`, while the rescaled edge computes
+//!   `1 · f32(w · b)`, whose f64 product rounds once to `f32`, so one term can
+//!   move by an ulp. An `IF` whose selector cancels exactly can then take the
+//!   other arm. The caller's exactness probe (`exact_behaviour_preserved`, used
+//!   by `compact_creature`, Issue #814) discards a safe result whose outputs
+//!   move.
 //!
 //! Both can leave two edges from the same constant into the same target, and
 //! merging those is only exact where the target's squash **sums** its inward
@@ -1529,8 +1535,12 @@ impl Engine {
     /// more than [`MAX_SUPPORT_CONSTANTS`] of them.
     ///
     /// A constant of value `b` is a bias-1 constant whose readers each scale by
-    /// `b`, so the rescale is exact; so is folding one constant's edges onto
-    /// another, since both deliver the same `1`. Unreferenced constants are not
+    /// `b`. The rescale is exact in real arithmetic, but the rescaled edge rounds
+    /// the f64 product `w · b` once to `f32`, where the forward pass rounded
+    /// `f32(b) · f32(w)`, so a term can move by one ulp (Issue #814).
+    /// `compact_creature`'s exactness probe discards a safe result whose outputs
+    /// move. Folding one constant's edges onto another is exact, since both
+    /// deliver the same `1`. Unreferenced constants are not
     /// this pass's business — [`Engine::remove_dead_structure`] has already
     /// taken them, by the same rule it takes any dead node.
     fn normalise_constants(&mut self) -> Result<bool, CleanupError> {

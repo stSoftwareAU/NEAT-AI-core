@@ -20,6 +20,9 @@
 pub mod accumulate;
 pub mod batch_scoring;
 pub mod compact_aggressive_prune;
+// Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
+// `compact_creature`.
+mod compact_behaviour_guard;
 pub mod compact_complement_bypass;
 pub mod compact_constant_fold;
 pub mod compact_creature;
