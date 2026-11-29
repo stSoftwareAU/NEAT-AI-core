@@ -28,18 +28,6 @@ use serde::Deserialize;
 /// grades the same capture at the same `1e-6`.
 const STRUCTURE_TOL: f64 = 1e-6;
 
-/// Captures whose structure does not match the TypeScript `after`, each with the
-/// unported TypeScript rule that explains the difference (IDENTITY chain fold,
-/// constant merge, backward-synapse removal). Listed in capture order. Porting a
-/// rule turns this table red, which is the point.
-const NOT_PORTED: &[(&str, &str)] = &[
-    ("if_varying", "constant merge"),
-    ("constant_fold_partial_if", "constant merge"),
-    ("constant_merge_forest", "constant merge"),
-    ("constant_merge_if_roles", "constant merge"),
-    ("constant_merge_surplus", "constant merge"),
-];
-
 #[derive(Deserialize)]
 struct Capture {
     name: String,
@@ -197,7 +185,7 @@ fn every_capture_answers_the_probes_the_typescript_recorded() {
 }
 
 #[test]
-fn structure_matches_typescript_except_for_the_unported_rules() {
+fn structure_matches_typescript_for_every_capture() {
     let all = captures();
     let mismatches: Vec<&str> = all
         .iter()
@@ -206,8 +194,11 @@ fn structure_matches_typescript_except_for_the_unported_rules() {
             (!matches_typescript(&report, case)).then_some(case.name.as_str())
         })
         .collect();
-    let expected: Vec<&str> = NOT_PORTED.iter().map(|(name, _)| *name).collect();
-    assert_eq!(mismatches, expected);
+    assert_eq!(
+        mismatches,
+        Vec::<&str>::new(),
+        "captures whose structure no longer matches the TypeScript `after`"
+    );
 }
 
 #[test]
@@ -368,6 +359,67 @@ fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant
         .expect("the collapsed neuron survives");
     assert_eq!(if_neuron.squash.as_deref(), Some("IDENTITY"));
     assert_eq!(report.creature.memetic, None);
+}
+
+/// `c-pos` (bias 0.5) feeds the positive role at weight 0.6 and `c-neg` (bias 2.0)
+/// the negative role at weight 0.3, into an `IF` whose condition is a live input,
+/// so the collapse cannot fire. The fold leaves typed edges alone, so the merge is
+/// the rule that rewires both constants.
+fn constants_feeding_an_if_roles() -> CreatureExport {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("c-pos", 0.5),
+            constant("c-neg", 2.0),
+            neuron("hidden", "if-0", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("input-0", "if-0", 1.0, "condition"),
+            typed("c-pos", "if-0", 0.6, "positive"),
+            typed("c-neg", "if-0", 0.3, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn two_constants_feeding_an_if_roles_merge_into_canonical_slots_in_safe_mode() {
+    let input = constants_feeding_an_if_roles();
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+
+    let merge = report
+        .steps
+        .iter()
+        .find(|step| step.rule == CompactRule::ConstantMerge)
+        .expect("a constant merge step is recorded");
+    let mut removed = merge.removed_neurons.clone();
+    removed.sort();
+    assert_eq!(removed, vec!["c-neg".to_string(), "c-pos".to_string()]);
+
+    let uuids = sorted_uuids(&report.creature);
+    assert!(uuids.contains(&"constant-0".to_string()));
+    assert!(uuids.contains(&"constant-1".to_string()));
+    assert!(!uuids.contains(&"c-pos".to_string()));
+    assert!(!uuids.contains(&"c-neg".to_string()));
 }
 
 /// Condition edges `const-a` (bias 0.1) x 3.0 and `const-b` (bias 0.3) x -1.0.
@@ -579,6 +631,7 @@ fn provenance_names_this_crate_and_the_frozen_typescript_revision() {
 fn each_rule_has_its_camel_case_wire_name() {
     assert_eq!(CompactRule::ComplementBypass.name(), "complementBypass");
     assert_eq!(CompactRule::ConstantIfCollapse.name(), "constantIfCollapse");
+    assert_eq!(CompactRule::ConstantMerge.name(), "constantMerge");
     assert_eq!(CompactRule::ConstantFold.name(), "constantFold");
     assert_eq!(
         CompactRule::ParallelBridgeMerge.name(),

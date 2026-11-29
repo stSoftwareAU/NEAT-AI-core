@@ -230,6 +230,47 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.25.0` — `compact_creature` merges redundant constants (Issue #779)
+
+Two breaking counts, both consequences of the same port:
+
+1. **New public enum variant.** `CompactRule` gains `ConstantMerge` (wire name
+   `constantMerge`). The enum is not `#[non_exhaustive]`, so a consumer that
+   matches on `CompactRule` exhaustively stops compiling until it names the new
+   arm. No repository in `scripts/downstream-consumers.txt` calls
+   `compact_creature` yet.
+2. **Documented runtime behaviour.** `CompactMode::Safe` now runs TypeScript
+   `mergeRedundantConstants` (step 5 of `buildSafeCompact`) after
+   `fold_constants` and before `merge_parallel_bridges`, as
+   `merge_redundant_constants`. A constant the fold cannot absorb, because it
+   feeds an aggregate consumer such as `IF`, `MAXIMUM`, `MINIMUM` or `HYPOT`, is
+   re-pointed at one of up to three canonical bias-`1` constants
+   (`constant-0`..`constant-2`), its bias moved onto the weight (`b · w` becomes
+   `1 · (w · b)`). An `IF`'s inbound edges are summed per role, an untyped edge
+   counting as positive. An additive consumer's edges are summed per role; any
+   other aggregate keeps one edge per synapse. A consumer takes at most three
+   canonical slots and surplus constants are kept. A non-finite product is left
+   alone, and a merged-away constant with no outbound edges is removed. The
+   memetic record is dropped when the creature changes, and outputs are
+   unchanged.
+
+   **Deliberate deviation from TypeScript.** A `MEAN` consumer, and an
+   unparseable squash, keep one edge per synapse. TypeScript's aggregate list
+   does not include `MEAN`, and summing two edges into a `MEAN` would change its
+   average. A caller that reads the structure, or counts `steps` and synapses,
+   sees a different creature.
+
+**Migration** — name the new rule where you match on it:
+
+```rust
+let label = match step.rule {
+    CompactRule::ConstantMerge => "constantMerge",
+    // ...the existing arms, unchanged...
+};
+```
+
+A caller that only reads `report.creature` or `report.outcome` needs no change.
+
 ### `0.24.0` — `compact_creature` collapses constant-condition `IF` neurons (Issue #779)
 
 Two breaking counts, both consequences of the same port:

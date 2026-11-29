@@ -1,0 +1,467 @@
+//! Exact redundant-constant merge, graded against the frozen TypeScript captures
+//! and against literal expectations (Issue #779).
+//!
+//! The golden oracle is `tests/golden/compact_legacy_constants.json`, the frozen
+//! `mergeRedundantConstants` captures. Structure is compared order-independently
+//! (neurons by UUID, synapses as sorted `(from, to, role, weight)` rows), and
+//! outputs are compared with the uncompacted creature's own forward pass, so no
+//! assertion re-runs the merge as its own expectation.
+//!
+//! `frozen` is not a field of `CreatureExport`, so the `frozen` capture has
+//! nothing to act on and is not graded here.
+
+use std::collections::BTreeMap;
+
+use neat_core::creature::MemeticExport;
+use neat_core::{
+    CANONICAL_CONSTANT_BIAS, CANONICAL_CONSTANT_UUIDS, ConstantMerge, CreatureExport, NeuronExport,
+    SynapseExport, compile_creature, merge_redundant_constants,
+};
+use serde_json::Value;
+
+/// Tolerance for the before/after forward pass on the golden probes.
+const OUTPUT_TOL: f32 = 1e-6;
+
+/// The NEAT-AI revision the captures were recorded at.
+const SOURCE_REVISION: &str = "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab";
+
+fn captures() -> Vec<Value> {
+    serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/compact_legacy_constants.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn capture(name: &str) -> Value {
+    captures()
+        .into_iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("missing capture {name}"))
+}
+
+fn creature_from(value: &Value) -> CreatureExport {
+    serde_json::from_value(value.clone()).expect("the capture deserialises as a CreatureExport")
+}
+
+/// Probe inputs for a creature of the given observation width.
+fn probes(width: usize) -> Vec<Vec<f32>> {
+    match width {
+        1 => vec![vec![0.0], vec![0.5], vec![-2.0], vec![3.0]],
+        2 => vec![
+            vec![0.0, 0.0],
+            vec![0.5, -1.0],
+            vec![2.0, 0.25],
+            vec![-0.75, 1.5],
+        ],
+        other => panic!("no probes for width {other}"),
+    }
+}
+
+fn outputs(creature: &CreatureExport, probe: &[f32]) -> Vec<f32> {
+    let mut network = compile_creature(creature).expect("the creature compiles");
+    network.activate(probe, creature.output)
+}
+
+/// Neurons as `uuid -> (type, bias)`, so two creatures compare regardless of list order.
+fn neurons_by_uuid(creature: &CreatureExport) -> BTreeMap<String, (String, f64)> {
+    creature
+        .neurons
+        .iter()
+        .map(|n| (n.uuid.clone(), (n.neuron_type.clone(), n.bias)))
+        .collect()
+}
+
+/// Synapses as sorted `(from, to, role, weight)` rows. An untyped edge's role is `""`.
+fn synapse_rows(creature: &CreatureExport) -> Vec<(String, String, String, f64)> {
+    let mut rows: Vec<_> = creature
+        .synapses
+        .iter()
+        .map(|s| {
+            (
+                s.from_uuid.clone(),
+                s.to_uuid.clone(),
+                s.synapse_type.clone().unwrap_or_default(),
+                s.weight,
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        (&a.0, &a.1, &a.2)
+            .cmp(&(&b.0, &b.1, &b.2))
+            .then(a.3.total_cmp(&b.3))
+    });
+    rows
+}
+
+fn assert_same_structure(actual: &CreatureExport, expected: &CreatureExport, tol: f64, name: &str) {
+    let (actual_neurons, expected_neurons) = (neurons_by_uuid(actual), neurons_by_uuid(expected));
+    assert_eq!(
+        actual_neurons.keys().collect::<Vec<_>>(),
+        expected_neurons.keys().collect::<Vec<_>>(),
+        "{name}: neuron UUIDs"
+    );
+    for (uuid, (neuron_type, bias)) in &actual_neurons {
+        let (expected_type, expected_bias) = &expected_neurons[uuid];
+        assert_eq!(neuron_type, expected_type, "{name}: type of {uuid}");
+        assert!(
+            (bias - expected_bias).abs() <= tol,
+            "{name}: bias of {uuid}: {bias} != {expected_bias}"
+        );
+    }
+
+    let (actual_rows, expected_rows) = (synapse_rows(actual), synapse_rows(expected));
+    assert_eq!(
+        actual_rows.len(),
+        expected_rows.len(),
+        "{name}: synapse count"
+    );
+    for (a, e) in actual_rows.iter().zip(&expected_rows) {
+        assert_eq!((&a.0, &a.1, &a.2), (&e.0, &e.1, &e.2), "{name}: edge");
+        assert!(
+            (a.3 - e.3).abs() <= tol,
+            "{name}: weight of {} -> {} ({}): {} != {}",
+            a.0,
+            a.1,
+            a.2,
+            a.3,
+            e.3
+        );
+    }
+}
+
+fn assert_same_outputs(before: &CreatureExport, after: &CreatureExport, name: &str) {
+    for probe in probes(before.input) {
+        let expected = outputs(before, &probe);
+        let actual = outputs(after, &probe);
+        assert_eq!(actual.len(), expected.len(), "{name}: output count");
+        for (a, e) in actual.iter().zip(&expected) {
+            assert!(
+                (a - e).abs() <= OUTPUT_TOL,
+                "{name} at {probe:?}: {a} != {e}"
+            );
+        }
+    }
+}
+
+/// Run the merge on a capture's `before`, and grade it against the capture's
+/// `after` and `result`, plus the forward pass on the probes.
+fn grade_against_typescript(name: &str) -> ConstantMerge {
+    let c = capture(name);
+    assert_eq!(c["revision"], SOURCE_REVISION);
+    assert_eq!(c["operation"], "mergeRedundantConstants");
+    let before = creature_from(&c["before"]);
+    let after = creature_from(&c["after"]);
+    let tol = c["weightTolerance"].as_f64().unwrap();
+
+    let merged = merge_redundant_constants(&before);
+    assert_eq!(
+        merged.changed(),
+        c["result"]["changed"].as_bool().unwrap(),
+        "{name}: changed"
+    );
+    assert_eq!(
+        merged.removed_neurons as u64,
+        c["result"]["removedNeurons"].as_u64().unwrap(),
+        "{name}: removed neurons"
+    );
+    assert_eq!(
+        merged.removed_synapses as u64,
+        c["result"]["removedSynapses"].as_u64().unwrap(),
+        "{name}: removed synapses"
+    );
+    assert_same_structure(&merged.creature, &after, tol, name);
+    assert_same_outputs(&before, &merged.creature, name);
+    merged
+}
+
+fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: squash.map(str::to_string),
+    }
+}
+
+fn edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: role.map(str::to_string),
+    }
+}
+
+fn weight_of(creature: &CreatureExport, from: &str, to: &str) -> f64 {
+    creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == from && s.to_uuid == to)
+        .unwrap_or_else(|| panic!("no edge {from} -> {to}"))
+        .weight
+}
+
+fn memetic() -> MemeticExport {
+    MemeticExport {
+        biases: BTreeMap::from([("h".to_string(), 0.5)]),
+        ..Default::default()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Behaviour against the frozen TypeScript captures.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn if_roles_gives_each_role_one_canonical_constant_matching_typescript() {
+    grade_against_typescript("if_roles");
+}
+
+#[test]
+fn same_role_sums_one_role_into_one_edge_matching_typescript() {
+    grade_against_typescript("same_role");
+}
+
+#[test]
+fn maximum_slots_retains_the_surplus_constant_matching_typescript() {
+    grade_against_typescript("maximum_slots");
+}
+
+#[test]
+fn reuse_slot_keeps_the_existing_canonical_constant_matching_typescript() {
+    let before = creature_from(&capture("reuse_slot")["before"]);
+    let id_of = |creature: &CreatureExport| {
+        creature
+            .neurons
+            .iter()
+            .find(|n| n.uuid == "constant-0")
+            .and_then(|n| n.id)
+    };
+    let existing = id_of(&before);
+    assert!(existing.is_some(), "the capture carries constant-0's id");
+
+    let merged = grade_against_typescript("reuse_slot");
+    assert_eq!(id_of(&merged.creature), existing);
+}
+
+#[test]
+fn fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical() {
+    let merged = grade_against_typescript("fixpoint");
+    let second = merge_redundant_constants(&merged.creature);
+    assert!(!second.changed());
+    assert_eq!(second.removed_neurons, 0);
+    assert_eq!(second.removed_synapses, 0);
+    assert_eq!(second.creature, merged.creature);
+}
+
+// ---------------------------------------------------------------------------
+// Focused behaviour with literal expectations.
+// ---------------------------------------------------------------------------
+
+/// A `MEAN` consumer, which averages `(Σ weight · value) / n + bias` over its `n`
+/// inbound synapses. It is fed by the input and by two constants: `const-a`
+/// (bias 0.5) at weight 0.6, and `const-b` (bias 4.0) at weight 0.25.
+fn mean_consumer(memetic: Option<MemeticExport>) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("constant", "const-b", 4.0, None),
+            neuron("hidden", "mean-0", 0.0, Some("MEAN")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("input-0", "mean-0", 1.0, None),
+            edge("const-a", "mean-0", 0.6, None),
+            edge("const-b", "mean-0", 0.25, None),
+            edge("mean-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic,
+    }
+}
+
+#[test]
+fn a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output() {
+    // Uncompacted, at input 0.5: (1 * 0.5 + 0.6 * 0.5 + 0.25 * 4.0) / 3 = 1.8 / 3 = 0.6.
+    // Summing the two constant edges into one, as the TypeScript list would, gives
+    // (0.5 + 1.3) / 2 = 0.9, so the output would move. Each constant keeps its own
+    // edge instead: constant-0 at 0.6 * 0.5 = 0.3 and constant-1 at 0.25 * 4.0 = 1.0,
+    // over the same three inbound synapses, so (0.5 + 0.3 + 1.0) / 3 = 0.6 again.
+    let input = mean_consumer(None);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.rewired_synapses, 2);
+    assert_eq!(merged.removed_neurons, 2);
+    assert_eq!(merged.removed_synapses, 0);
+
+    let inbound = merged
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "mean-0")
+        .count();
+    assert_eq!(inbound, 3, "the input edge and two canonical edges");
+    assert!((weight_of(&merged.creature, "constant-0", "mean-0") - 0.3).abs() <= 1e-12);
+    assert!((weight_of(&merged.creature, "constant-1", "mean-0") - 1.0).abs() <= 1e-12);
+
+    let before = outputs(&input, &[0.5])[0];
+    let after = outputs(&merged.creature, &[0.5])[0];
+    assert!(
+        (before - 0.6).abs() <= OUTPUT_TOL,
+        "uncompacted output {before}"
+    );
+    assert!((after - 0.6).abs() <= OUTPUT_TOL, "merged output {after}");
+}
+
+/// `c-big` (bias 1e300) feeds the hidden `h` at `weight`, so its combined weight
+/// is `1e300 * weight`.
+fn big_constant(weight: f64) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "c-big", 1e300, None),
+            neuron("hidden", "h", 0.0, Some("IDENTITY")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("input-0", "h", 1.0, None),
+            edge("c-big", "h", weight, None),
+            edge("h", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_non_finite_combined_weight_leaves_the_creature_unchanged() {
+    // 1e300 * 1e300 overflows f64 to +infinity, so the group is skipped.
+    let input = big_constant(1e300);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.removed_neurons, 0);
+    assert_eq!(merged.removed_synapses, 0);
+    assert_eq!(merged.creature, input);
+}
+
+#[test]
+fn a_finite_combined_weight_on_the_same_shape_merges() {
+    // Positive control for the test above: 0.5 * 1e300 = 5e299 is finite, so the
+    // same fixture rewires onto constant-0.
+    let input = big_constant(0.5);
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.removed_neurons, 1);
+    let weight = weight_of(&merged.creature, "constant-0", "h");
+    assert!(
+        (weight - 5e299).abs() <= 5e299 * 1e-12,
+        "combined weight {weight}"
+    );
+}
+
+#[test]
+fn a_creature_without_candidate_constants_comes_back_equal_with_its_memetic_record() {
+    // `constant-0` is canonical, so it is not a candidate, and nothing else is a
+    // constant. No group forms, so the creature is returned as it went in.
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "constant-0", CANONICAL_CONSTANT_BIAS, None),
+            neuron("hidden", "h", 0.0, Some("IDENTITY")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            edge("input-0", "h", 1.0, None),
+            edge("constant-0", "h", 0.5, None),
+            edge("h", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: Some(memetic()),
+    };
+    let merged = merge_redundant_constants(&input);
+
+    assert!(!merged.changed());
+    assert_eq!(merged.creature, input);
+    assert!(merged.creature.memetic.is_some());
+}
+
+#[test]
+fn a_rewrite_drops_the_memetic_record() {
+    let merged = merge_redundant_constants(&mean_consumer(Some(memetic())));
+    assert!(merged.changed());
+    assert_eq!(merged.creature.memetic, None);
+}
+
+#[test]
+fn a_fourth_constant_into_a_maximum_consumer_is_retained_with_its_bias() {
+    // Four constants feed `max-0` once each at weight 1.0, with biases 1.0 to 4.0.
+    // Three canonical slots exist, so the first three are rewired to
+    // weight * bias = 1.0, 2.0 and 3.0. The fourth has no slot left and keeps its
+    // own bias and edge.
+    let max = |from: &str, to: &str, weight: f64| edge(from, to, weight, None);
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("constant", "c-1", 1.0, None),
+            neuron("constant", "c-2", 2.0, None),
+            neuron("constant", "c-3", 3.0, None),
+            neuron("constant", "c-4", 4.0, None),
+            neuron("hidden", "max-0", 0.0, Some("MAXIMUM")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        synapses: vec![
+            max("input-0", "max-0", 1.0),
+            max("c-1", "max-0", 1.0),
+            max("c-2", "max-0", 1.0),
+            max("c-3", "max-0", 1.0),
+            max("c-4", "max-0", 1.0),
+            max("max-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let merged = merge_redundant_constants(&input);
+
+    assert!(merged.changed());
+    assert_eq!(merged.removed_neurons, 3);
+    assert_eq!(merged.removed_synapses, 0);
+    assert_eq!(merged.rewired_synapses, 3);
+
+    for (slot, expected) in [(0, 1.0), (1, 2.0), (2, 3.0)] {
+        let uuid = CANONICAL_CONSTANT_UUIDS[slot];
+        let created = merged
+            .creature
+            .neurons
+            .iter()
+            .find(|n| n.uuid == uuid)
+            .unwrap_or_else(|| panic!("{uuid} is created"));
+        assert_eq!(created.bias, CANONICAL_CONSTANT_BIAS);
+        assert!((weight_of(&merged.creature, uuid, "max-0") - expected).abs() <= 1e-12);
+    }
+
+    let surplus = merged
+        .creature
+        .neurons
+        .iter()
+        .find(|n| n.uuid == "c-4")
+        .expect("the surplus constant survives");
+    assert_eq!(surplus.bias, 4.0);
+    assert!((weight_of(&merged.creature, "c-4", "max-0") - 1.0).abs() <= 1e-12);
+}

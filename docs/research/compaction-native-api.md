@@ -22,7 +22,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 2. IDENTITY chain fold loop | not ported |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
-| 5. `mergeRedundantConstants` | not ported |
+| 5. `mergeRedundantConstants` | `merge_redundant_constants` |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
 | 7. `removeBackwardSynapses` when not in a feedback loop | not ported |
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
@@ -63,14 +63,15 @@ WASM export: `compact_creature(request: string) -> string`, a rename over
 `neat-core/tests/compact_creature.rs` compares each frozen capture's structure
 with the TypeScript `after`. The set of mismatches must equal the `NOT_PORTED`
 table exactly, so porting a rule turns the test red and forces the table to
-shrink. Structure matches on 20 of the 25 captures. The five below are all
-constant merge (step 5).
+shrink. Structure matches on 25 of the 25 captures. No capture differs from its
+TypeScript `after` any more. Constant merge (step 5) was the last rule behind
+the five captures that differed (`if_varying`, `constant_fold_partial_if`,
+`constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus`).
 
-| Capture | Unported rule |
-|---|---|
-| `if_varying` | constant merge (step 5); TypeScript names the surviving constant `constant-0` |
-| `constant_fold_partial_if` | constant merge (step 5); the canonical `constant-0` slot |
-| `constant_merge_forest`, `constant_merge_if_roles`, `constant_merge_surplus` | constant merge (step 5); canonical `constant-N` slots, and surplus constants kept for `MAXIMUM` |
+The one deliberate deviation from TypeScript is in that merge: a `MEAN`
+consumer, and an unparseable squash, keep one edge per synapse. TypeScript's
+aggregate list does not include `MEAN`, and summing two edges into a `MEAN`
+would change its average.
 
 Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 `fold_constants` evaluates the squash at f32, the way the forward pass reads
@@ -118,7 +119,7 @@ Scoring and choosing between safe and aggressive results; tags;
 ```mermaid
 flowchart LR
     R["creature and options"] --> V["validate width, refuse NaN threshold"]
-    V --> S["safe pass: rules 1, 4, 6, 8, 9, 10"]
+    V --> S["safe pass: rules 1, 3, 4, 5, 6, 8, 9, 10"]
     S -->|"no step recorded"| N["NoOp: input unchanged"]
     S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
     S -->|"safe changed"| C["Changed: memetic dropped"]
