@@ -288,3 +288,55 @@ fn an_if_without_a_condition_edge_is_left_unchanged() {
     assert!(!collapsed.changed());
     assert_eq!(collapsed.creature, original);
 }
+
+/// The review's fixture: condition edges `const-a` (bias 0.1) x 3.0 and
+/// `const-b` (bias 0.3) x -1.0. In f64 the selector is
+/// `0.1*3.0 + 0.3*-1.0 = 5.55e-17 > 0`; in f32 `0.1f32*3.0` rounds to the same
+/// float as `0.3f32`, so the sum is exactly `0` and the forward pass takes the
+/// negative branch.
+fn rounding_edge_creature() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.3),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("const-a", "if-0", 3.0, "condition"),
+            typed("const-b", "if-0", -1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_selector_that_rounds_to_zero_in_f32_leaves_the_if_in_place() {
+    let original = rounding_edge_creature();
+    // The original takes the negative branch: output = 2.0 * x + 0.1.
+    assert_outputs(&original, &NEGATIVE_PROBES);
+
+    let collapsed = collapse_constant_if(&original);
+    assert!(!collapsed.changed());
+    assert_eq!(collapsed.creature, original);
+    assert_outputs(&collapsed.creature, &NEGATIVE_PROBES);
+}
+
+#[test]
+fn a_nan_selector_leaves_the_if_in_place() {
+    let mut original = if_creature("const-c", 0.5);
+    // 0 * inf = NaN in both widths; neither branch can be chosen safely.
+    original.neurons[0] = constant("const-c", f64::INFINITY);
+    original.synapses[0].weight = 0.0;
+
+    let collapsed = collapse_constant_if(&original);
+    assert!(!collapsed.changed());
+    assert_eq!(collapsed.creature, original);
+}

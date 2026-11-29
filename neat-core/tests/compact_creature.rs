@@ -370,6 +370,66 @@ fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant
     assert_eq!(report.creature.memetic, None);
 }
 
+/// Condition edges `const-a` (bias 0.1) x 3.0 and `const-b` (bias 0.3) x -1.0.
+/// In f64 the selector is `5.55e-17 > 0`; in f32 `0.1f32 * 3.0` rounds to the
+/// same float as `0.3f32`, so the forward pass sees exactly `0` and takes the
+/// negative branch: output = `2.0 * x + 0.1`, which is `1.1` at `x = 0.5`.
+#[test]
+fn a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode() {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str, bias: f64| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.3),
+            neuron("hidden", "if-0", 0.1, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            typed("const-a", "if-0", 3.0, "condition"),
+            typed("const-b", "if-0", -1.0, "condition"),
+            typed("input-0", "if-0", 1.0, "positive"),
+            typed("input-0", "if-0", 2.0, "negative"),
+            edge("if-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let at = |creature: &CreatureExport| {
+        compile_creature(creature)
+            .expect("the creature compiles")
+            .activate(&[0.5], creature.output)[0]
+    };
+    assert!(
+        (at(&input) - 1.1).abs() <= 1e-6,
+        "the oracle takes the negative branch"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert!(
+        !report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::ConstantIfCollapse),
+        "the collapse must not fire when the two widths disagree"
+    );
+    assert!((at(&report.creature) - 1.1).abs() <= 1e-6);
+}
+
 #[test]
 fn a_no_op_records_no_steps() {
     let case = case("nonlinear_noop");

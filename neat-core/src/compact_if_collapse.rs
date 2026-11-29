@@ -19,6 +19,12 @@
 //! condition source without a constant value leaves the neuron untouched, and
 //! so does an `IF` with no condition edge at all.
 //!
+//! The forward pass picks its branch from an `f32` selector, while the constants
+//! are held in `f64`. The selector is worked out in both widths and the neuron
+//! collapses only when they pick the same branch and are finite; a sum that
+//! rounds across zero in `f32` (or is `NaN`) leaves the `IF` in place, so the
+//! rewrite never changes an output.
+//!
 //! Stranded constants are not removed here. A constant whose only edge was a
 //! condition edge has no outbound edge any more, so the constant fold and
 //! cleanup absorb it. `frozen` is not a field of [`CreatureExport`], so this
@@ -81,11 +87,11 @@ pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
             .get(neuron.uuid.as_str())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let Some(condition) = constant_condition(creature, ins, &values) else {
+        let Some(takes_positive) = constant_branch(creature, ins, &values) else {
             continue;
         };
 
-        let keep_negative = condition <= 0.0;
+        let keep_negative = !takes_positive;
         for &index in ins {
             let role = parse_synapse_type(creature.synapses[index].synapse_type.as_deref());
             let taken = if keep_negative {
@@ -136,15 +142,23 @@ fn is_if(neuron: &NeuronExport) -> bool {
         .is_some_and(|squash| squash == SquashType::If)
 }
 
-/// `Σ weight · value` over the condition edges among `ins`.
+/// Whether the constant selector takes the positive branch.
 ///
-/// `None` when there is no condition edge, or when one of their sources has no
-/// constant value.
-fn constant_condition(
+/// The selector is `Σ weight · value` over the condition edges among `ins`. It is
+/// worked out twice: in `f64`, as TypeScript does, and in `f32` the way the
+/// forward pass does (`(value as f32) * (weight as f32)`, summed in f32 in
+/// inbound declaration order, branching on `> 0.0`). Choosing a branch is
+/// all-or-nothing, so a rounding-level difference between the two flips the
+/// neuron's output. The collapse is exact only when both agree; otherwise, and
+/// whenever either sum is not finite, the neuron is left as it is.
+///
+/// `None` when there is no condition edge, when one of their sources has no
+/// constant value, or when the two selectors cannot be trusted to agree.
+fn constant_branch(
     creature: &CreatureExport,
     ins: &[usize],
     values: &HashMap<String, f64>,
-) -> Option<f64> {
+) -> Option<bool> {
     let conditions: Vec<&SynapseExport> = ins
         .iter()
         .map(|&index| &creature.synapses[index])
@@ -156,9 +170,16 @@ fn constant_condition(
         return None;
     }
 
-    let mut condition = 0.0;
+    let mut wide = 0.0_f64;
+    let mut narrow = 0.0_f32;
     for synapse in conditions {
-        condition += synapse.weight * *values.get(&synapse.from_uuid)?;
+        let value = *values.get(&synapse.from_uuid)?;
+        wide += synapse.weight * value;
+        narrow += (value as f32) * (synapse.weight as f32);
     }
-    Some(condition)
+    if !wide.is_finite() || !narrow.is_finite() {
+        return None;
+    }
+    let positive = narrow > 0.0;
+    (positive == (wide > 0.0)).then_some(positive)
 }
