@@ -115,6 +115,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, parse_squash_name, parse_synapse_type, squash_name_from,
@@ -987,15 +988,7 @@ impl Engine {
     /// Give an `IF` back a branch role, on a zero-weight edge from a support
     /// constant so nothing it computes moves.
     fn restore_if_role(&mut self, uuid: &str, role: SynapseType) {
-        let support = match self
-            .creature
-            .neurons
-            .iter()
-            .find(|n| n.neuron_type == "constant")
-        {
-            Some(constant) => constant.uuid.clone(),
-            None => self.mint_support_constant(),
-        };
+        let support = self.any_support_constant();
 
         self.creature.synapses.push(SynapseExport {
             from_uuid: support.clone(),
@@ -1008,6 +1001,32 @@ impl Engine {
             to_uuid: uuid.to_string(),
             role,
         });
+    }
+
+    /// Give a hidden neuron a zero-weight untyped inward edge from a support
+    /// constant, so it has an input without its pre-activation moving.
+    fn feed_with_zero_weight(&mut self, uuid: &str) {
+        let support = self.any_support_constant();
+        self.creature.synapses.push(SynapseExport {
+            from_uuid: support,
+            to_uuid: uuid.to_string(),
+            weight: 0.0,
+            synapse_type: None,
+        });
+    }
+
+    /// A zero-weight edge reads any constant because `0 · bias` is 0, so the
+    /// first one serves, else one is minted.
+    fn any_support_constant(&mut self) -> String {
+        match self
+            .creature
+            .neurons
+            .iter()
+            .find(|n| n.neuron_type == "constant")
+        {
+            Some(constant) => constant.uuid.clone(),
+            None => self.mint_support_constant(),
+        }
     }
 
     /// Add a bias-1 support constant under a name no neuron already carries.
@@ -1088,6 +1107,37 @@ impl Engine {
     /// target reads `activation · weight` — and the neuron itself becomes, or
     /// is replaced by, a bias-1 support constant.
     ///
+    /// A neuron with an outward edge into a target listed at or before it is
+    /// not folded (Issue #815). That edge is a back edge, read one tick late —
+    /// 0 on a fresh network, the previous record's value otherwise — and the
+    /// fold turns the neuron into a constant that canonical ordering lists
+    /// ahead of the hidden neurons, so its value would arrive in the same tick
+    /// and the target would compute a different function of the record stream.
+    /// This is the boundary [`Engine::splice_identity_neurons`] names, drawn
+    /// here by listing position rather than by `forwardOnly`, so a creature
+    /// whose edges all point forwards folds exactly as before.
+    ///
+    /// Such a neuron cannot stay with no inward edge either: final validation
+    /// refuses a hidden neuron nothing feeds. So it stays hidden and gains a
+    /// zero-weight untyped edge from a support constant (an existing one, else
+    /// a minted one — the same repair [`Engine::restore_if_role`] makes for an
+    /// `IF` branch). The forward pass then computes `bias + 1 · 0`, the same
+    /// pre-activation as before, so the activation is unchanged. The repair is
+    /// not a fold: the neuron is not listed on `folded_neurons`, and no public
+    /// record list names it.
+    ///
+    /// The one-term repair is exact for the scalar squashes and for `MINIMUM`,
+    /// `MAXIMUM`, `MEAN` and `HYPOT`, which compute `bias` from `1 · 0` just as
+    /// they do from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps
+    /// its bias inside the per-synapse square, so one term would give `|bias|`
+    /// where no terms give `0` — but a neuron that is `0` on every record is `0`
+    /// a tick late as well, so it takes the ordinary fold instead (as does any
+    /// squash whose empty-input activation is `0`). `IF`, which needs its three
+    /// roles, cannot be kept exact with one term, but it never reaches here:
+    /// `repair_if_neurons` runs first in every pass and both `IfRepair`
+    /// policies flatten a zero-inward `IF` to `IDENTITY`, which is then fed or
+    /// folded like any `IDENTITY`. The `IF` arm below is defensive only.
+    ///
     /// One fold per call: the choice of which support constant to reuse depends
     /// on the constants present, so folds are applied one at a time and the
     /// fixed-point loop comes back for the next.
@@ -1099,10 +1149,29 @@ impl Engine {
             .map(|s| s.to_uuid.as_str())
             .collect();
 
+        let position = listing_positions(&self.creature);
+
         let mut folding = None;
         for neuron in &self.creature.neurons {
             if kind_of(neuron)? == Kind::Hidden && !fed.contains(neuron.uuid.as_str()) {
-                folding = Some((neuron.uuid.clone(), squash_of(neuron)?, neuron.bias));
+                let squash = squash_of(neuron)?;
+                if is_read_late(&self.creature, &position, &neuron.uuid) {
+                    // Unreachable in practice (`repair_if_neurons` flattened any
+                    // zero-inward `IF` earlier in this pass). `IF` needs its
+                    // three roles, so one zero-weight term would not
+                    // reproduce it; leave it untouched.
+                    if squash == SquashType::If {
+                        continue;
+                    }
+                    // A neuron that is `0` on every record is `0` a tick late
+                    // too, so the ordinary fold is exact (`HYPOTv2` always).
+                    if zero_inward_activation(squash, neuron.bias) != 0.0 {
+                        let uuid = neuron.uuid.clone();
+                        self.feed_with_zero_weight(&uuid);
+                        return Ok(true);
+                    }
+                }
+                folding = Some((neuron.uuid.clone(), squash, neuron.bias));
                 break;
             }
         }

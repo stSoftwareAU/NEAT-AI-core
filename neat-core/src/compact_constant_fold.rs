@@ -28,6 +28,16 @@
 //! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
 //! regardless and relies on the role-typed `IF` exactness probe. That probe is
 //! ported as `exact_behaviour_preserved` (Issue #814) and runs in `compact_creature`.
+//!
+//! The back-edge boundary (Issue #815): the forward pass computes neurons in
+//! listing order, so a synapse whose source is listed at or after its target is
+//! read one tick late (0 on a fresh or reset network, the previous record's value
+//! otherwise). Such an edge does not carry the producer's constant value, so the
+//! fold neither treats a neuron with a back edge inbound as constant nor folds
+//! along a back edge: it folds only along, and through, edges whose source is
+//! listed strictly before its target. This is the boundary `prune_cleanup`'s
+//! IDENTITY splice and `compact_if_collapse` apply, and a deliberate departure
+//! from the frozen `ConstantFold.ts`, which ignores listing order.
 
 use std::collections::{HashMap, HashSet};
 
@@ -88,7 +98,13 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 /// Shared with [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if),
 /// which reads the same values for an `IF` neuron's condition inputs, as the
 /// TypeScript `collapseConstantIf` reads `computeConstantValues`.
+///
+/// A hidden neuron is constant only when every inbound source is listed strictly
+/// before it. A back edge is read one tick late, so a neuron fed through one is
+/// not constant on a fresh network (Issue #815). A source that is not listed (an
+/// observation input) has no value, so it already makes the neuron non-constant.
 pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
+    let position = listing_positions(creature);
     let mut values: HashMap<String, f64> = HashMap::new();
     for neuron in &creature.neurons {
         if neuron.neuron_type == "constant" {
@@ -116,6 +132,10 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
                     all_constant = false;
                     break;
                 };
+                if !is_forward_edge(&position, synapse) {
+                    all_constant = false;
+                    break;
+                }
                 pre += synapse.weight * source;
             }
             if !all_constant || !pre.is_finite() {
@@ -133,6 +153,42 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
         }
     }
     values
+}
+
+/// Listing index of every neuron. Observation inputs are not listed.
+pub(crate) fn listing_positions(creature: &CreatureExport) -> HashMap<String, usize> {
+    creature
+        .neurons
+        .iter()
+        .enumerate()
+        .map(|(index, neuron)| (neuron.uuid.clone(), index))
+        .collect()
+}
+
+/// Whether the source is listed strictly before the target, so the forward pass
+/// reads it in the same tick. An unlisted source is not a forward edge.
+pub(crate) fn is_forward_edge(position: &HashMap<String, usize>, synapse: &SynapseExport) -> bool {
+    match (
+        position.get(synapse.from_uuid.as_str()),
+        position.get(synapse.to_uuid.as_str()),
+    ) {
+        (Some(from), Some(to)) => from < to,
+        _ => false,
+    }
+}
+
+/// Whether `uuid` has an outward edge that is not a forward edge, so some target
+/// reads it one tick late (Issue #815). The one home of the question for the
+/// fold, the zero-weight prune and cleanup.
+pub(crate) fn is_read_late(
+    creature: &CreatureExport,
+    position: &HashMap<String, usize>,
+    uuid: &str,
+) -> bool {
+    creature
+        .synapses
+        .iter()
+        .any(|synapse| synapse.from_uuid == uuid && !is_forward_edge(position, synapse))
 }
 
 fn scalar_squash(neuron: &NeuronExport) -> Option<crate::squash::SquashType> {
@@ -273,6 +329,8 @@ fn fold_one(
         })
         .collect();
 
+    let position = listing_positions(creature);
+
     for (producer_uuid, value) in producers {
         let mut fold_indexes: Vec<usize> = Vec::new();
         let outbound: Vec<usize> = creature
@@ -286,7 +344,7 @@ fn fold_one(
         let mut consumers: Vec<String> = Vec::new();
         for &index in &outbound {
             let synapse = &creature.synapses[index];
-            if !untyped(synapse) {
+            if !untyped(synapse) || !is_forward_edge(&position, synapse) {
                 continue;
             }
             let Some(target) = creature
@@ -312,7 +370,9 @@ fn fold_one(
                 .copied()
                 .filter(|&index| {
                     let synapse = &creature.synapses[index];
-                    synapse.to_uuid == *consumer_uuid && untyped(synapse)
+                    synapse.to_uuid == *consumer_uuid
+                        && untyped(synapse)
+                        && is_forward_edge(&position, synapse)
                 })
                 .collect();
             let total_inbound = creature
@@ -324,8 +384,13 @@ fn fold_one(
                 .neurons
                 .iter()
                 .any(|neuron| neuron.uuid == *consumer_uuid && neuron.neuron_type == "output");
+            // A neuron read through a back edge keeps its last inbound edge too: with
+            // none, cleanup would have to feed it a zero-weight edge, which the next
+            // safe pass folds away again (Issue #815).
+            let keeps_last_inbound =
+                consumer_is_output || is_read_late(creature, &position, consumer_uuid);
             let mut to_fold = foldable;
-            if consumer_is_output && total_inbound - to_fold.len() < 1 {
+            if keeps_last_inbound && total_inbound - to_fold.len() < 1 {
                 to_fold = to_fold.into_iter().skip(1).collect();
             }
             let delta: f64 = to_fold
