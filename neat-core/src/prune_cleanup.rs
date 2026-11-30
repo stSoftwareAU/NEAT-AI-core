@@ -115,7 +115,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_constant_fold::{is_read_late, listing_positions};
+use crate::compact_constant_fold::{is_forward_edge, is_read_late, listing_positions};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, parse_squash_name, parse_synapse_type, squash_name_from,
@@ -1849,6 +1849,11 @@ pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
 /// source fold (Issue #591) all ask it here rather than restating it, so they
 /// cannot drift apart on what "fixed" means.
 ///
+/// It answers for the neuron alone and ignores listing order. A reader that
+/// sits at or before the neuron in a recurrent creature sees it one tick late,
+/// so a caller folding the value asks [`fixed_read`] instead, and
+/// [`static_condition_branch`] takes both readings (Issue #822).
+///
 /// # Errors
 ///
 /// Returns [`CleanupError::Creature`] when the neuron declares a squash name
@@ -1870,6 +1875,28 @@ pub(crate) fn fixed_activation(
         squash_of(neuron)?,
         neuron.bias,
     )))
+}
+
+/// What a reader sees of `uuid` on every record, when the creature alone
+/// proves there is one: [`fixed_activation`], adjusted for a delayed read.
+///
+/// `read_late` says the reader reaches `uuid` through a back edge, which the
+/// forward pass serves one tick late (`0` on a fresh or reset network, the
+/// previous record's value afterwards). A non-zero fixed value is therefore not
+/// what that reader sees on every record, and answers `None`. A fixed `0.0` is
+/// the same a tick late, so it still stands - the reasoning
+/// `fold_zero_inward_hidden` already uses (Issue #822).
+///
+/// # Errors
+///
+/// Returns [`CleanupError::Creature`] when the neuron declares a squash name
+/// this crate does not know.
+pub(crate) fn fixed_read(
+    creature: &CreatureExport,
+    uuid: &str,
+    read_late: bool,
+) -> Result<Option<f32>, CleanupError> {
+    Ok(fixed_activation(creature, uuid)?.filter(|value| !read_late || *value == 0.0))
 }
 
 /// Turn the statically-decided `IF` `uuid` into the `IDENTITY` sum of the
@@ -1921,14 +1948,16 @@ pub(crate) fn flatten_static_if(
 /// The `f32` condition selector of the `IF` `uuid`: the sum of
 /// `activation * weight as f32` over its condition edges, in storage order.
 ///
-/// `activation` answers what a condition source emits, `None` when it varies
-/// (the whole question is then `None`). The cleanup asks [`fixed_activation`];
-/// the compaction collapse asks the compiled forward activations. Everything
+/// `activation` is handed each condition edge and answers what its source
+/// emits as that edge reads it, `None` when it varies (the whole question is
+/// then `None`). The cleanup asks [`fixed_activation`], reading a back edge
+/// both ways ([`static_condition_branch`]); the compaction collapse asks the
+/// compiled forward activations. Everything
 /// else - the role reading, the `f32` accumulation and its order - lives here.
 pub(crate) fn condition_selector<E>(
     creature: &CreatureExport,
     uuid: &str,
-    mut activation: impl FnMut(&str) -> Result<Option<f32>, E>,
+    mut activation: impl FnMut(&SynapseExport) -> Result<Option<f32>, E>,
 ) -> Result<Option<f32>, E> {
     let mut sum = 0.0f32;
     for synapse in creature
@@ -1936,7 +1965,7 @@ pub(crate) fn condition_selector<E>(
         .iter()
         .filter(|s| s.to_uuid == uuid && role_of(s) == SynapseType::Condition)
     {
-        let Some(value) = activation(&synapse.from_uuid)? else {
+        let Some(value) = activation(synapse)? else {
             return Ok(None);
         };
         sum += value * synapse.weight as f32;
@@ -1958,6 +1987,14 @@ pub(crate) fn branch_of_selector(selector: f32) -> SynapseType {
 ///
 /// `None` means at least one condition source varies with the record, so the
 /// branch is genuinely dynamic and no rewrite may assume one.
+///
+/// A fixed source read through a back edge (listed at or after the `IF`) is
+/// read a tick late: `0` on a fresh or reset tick, its fixed value on every
+/// tick after. The selector is therefore taken both ways, and the branch is
+/// decided only when the two readings pick the **same** arm - a fixed `0.0`
+/// always does, and so does a non-zero value on the arm `0` already picks
+/// (Issue #822). Where they pick different arms, the `IF` genuinely branches
+/// on the tick, so the answer is `None`.
 ///
 /// `> 0` chooses the positive arm, and an untyped edge belongs to it: both
 /// readings are [`crate::network::CompiledNetwork::activate`]'s, restated here
@@ -1994,10 +2031,29 @@ pub(crate) fn static_condition_branch(
     creature: &CreatureExport,
     uuid: &str,
 ) -> Result<Option<SynapseType>, CleanupError> {
-    Ok(
-        condition_selector(creature, uuid, |source| fixed_activation(creature, source))?
-            .map(branch_of_selector),
-    )
+    let position = listing_positions(creature);
+    // Later ticks: every fixed source is read at its fixed value, early or
+    // late, because a neuron with no inward edge emits it on every tick.
+    let settled = condition_selector(creature, uuid, |synapse| {
+        fixed_activation(creature, &synapse.from_uuid)
+    })?;
+    // A fresh or reset tick: a back edge still reads the `0` the network
+    // started from, so only forward-edge sources are at their fixed value.
+    let first_tick = condition_selector(creature, uuid, |synapse| {
+        if is_forward_edge(&position, synapse) {
+            fixed_activation(creature, &synapse.from_uuid)
+        } else {
+            Ok(Some(0.0))
+        }
+    })?;
+    Ok(match (settled, first_tick) {
+        (Some(settled), Some(first_tick))
+            if branch_of_selector(settled) == branch_of_selector(first_tick) =>
+        {
+            Some(branch_of_selector(settled))
+        }
+        _ => None,
+    })
 }
 
 /// Is this the wire UUID of one of the creature's observation neurons?
