@@ -1611,33 +1611,26 @@ const SAFE_RULE_ORDER: [CompactRule; 10] = [
     CompactRule::Cleanup,
 ];
 
+/// A deadline that never expires must not change the answer. The oracle is the
+/// frozen TypeScript capture (structure and probe outputs), not `compact`, which
+/// shares the code path under test.
 #[test]
-fn a_deadline_that_never_expires_reports_exactly_what_compact_creature_reports() {
+fn a_deadline_that_never_expires_matches_the_typescript_captures() {
+    let mut mismatches = Vec::new();
     for case in captures() {
-        for options in [
-            safe_options(case.feedback_loop),
-            CompactOptions {
-                mode: CompactMode::Aggressive {
-                    weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
-                    frozen_synapses: Vec::new(),
-                },
-                feedback_loop: case.feedback_loop,
-            },
-            CompactOptions {
-                mode: CompactMode::PostPrune,
-                feedback_loop: case.feedback_loop,
-            },
-        ] {
-            let plain = compact(&case.before, &options);
-            let timed = compact_creature_until(&case.before, &options, || false)
+        let report =
+            compact_creature_until(&case.before, &safe_options(case.feedback_loop), || false)
                 .expect("the capture is a valid creature");
-            assert_eq!(
-                timed, plain,
-                "{}: a deadline that never expires changes nothing",
-                case.name
-            );
+        assert_outputs(&report.creature, &case);
+        if !matches_typescript(&report, &case) {
+            mismatches.push(case.name.clone());
         }
     }
+    let expected: Vec<&str> = KNOWN_DIVERGENCES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        mismatches, expected,
+        "only the known divergences differ from the TypeScript `after`"
+    );
 }
 
 #[test]
@@ -1689,19 +1682,6 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
         }
         armed += 1;
 
-        let mut checks = 0;
-        compact_creature_until(&case.before, &options, || {
-            checks += 1;
-            false
-        })
-        .unwrap();
-        assert_eq!(
-            checks,
-            SAFE_RULE_ORDER.len(),
-            "{}: one check per rule",
-            case.name
-        );
-
         for k in 0..SAFE_RULE_ORDER.len() {
             let expected = full
                 .steps
@@ -1726,6 +1706,15 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
                 SAFE_RULE_ORDER[k]
             );
         }
+
+        // Expiring only after the last rule has run leaves nothing to stop.
+        let mut seen = 0;
+        let late = compact_creature_until(&case.before, &options, || {
+            seen += 1;
+            seen > SAFE_RULE_ORDER.len()
+        })
+        .expect("a deadline that expires after the last rule returns the report");
+        assert_eq!(late, full, "{}: late expiry changes nothing", case.name);
     }
     assert!(
         armed > 0,

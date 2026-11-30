@@ -231,28 +231,40 @@ flowchart LR
     the full-draws control.
   - `the_trace_dependent_block_and_its_mode_need_each_other` (malformed both
     ways, with an allowed control, plus `UNUSED_CHOICE_REFUSED`).
-  - `a_deadline_that_never_expires_reports_exactly_what_compact_creature_reports`
-    covers every capture in safe, aggressive and post-prune modes.
+  - `a_deadline_that_never_expires_matches_the_typescript_captures` runs
+    `compact_creature_until(.., || false)` over all 25 safe captures and checks
+    each result against the frozen TypeScript `after` structure and recorded
+    probe outputs; only the `KNOWN_DIVERGENCES` entry may differ. The oracle is
+    the capture, not `compact_creature`, which is a wrapper over the function
+    under test.
   - `an_expired_deadline_returns_no_creature_in_any_mode` covers all four modes.
-  - `a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it` checks
-    exactly ten checks per safe pass. Expiring before rule k reports the number
-    of full-report steps whose rule comes before k in the documented order.
+  - `a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it` checks,
+    for every stop point k, that expiring before rule k reports the number of
+    full-report steps whose rule comes before k in the documented order. It
+    asserts no count of clock reads. The boundary k = 10 (expiring only after the
+    last rule) returns `Ok` with a report equal to the full one.
     Mutation: dropping the check before `fold_constants` turned the test red,
     and the mutation was reverted.
+  - `a_refused_neuron_removal_is_reported_not_swallowed` in
+    `compact_legacy_unused.rs` drives `CompactError::NeuronRemoval` with a unity
+    slot that names no neuron and with a `unityUuid` that names a listed neuron.
+    Each asserts the native error naming the UUID and the JSON reason
+    `NEURON_REMOVAL_REFUSED`, paired with a valid control that removes.
+    Mutation: swallowing the error (`removal.ok().flatten()`) turned the test
+    red, and the mutation was reverted.
   - The tests were written alongside the code, not ahead of it, so there is no
-    red run before implementation. The two mutations above are the evidence that
+    red run before implementation. The mutations above are the evidence that
     the tests can fail.
-  - Re-run on the final tree: `compact_legacy_unused` (6), `compact_creature`
+  - Re-run on the final tree: `compact_legacy_unused` (7), `compact_creature`
     (44), `compact_creature_json` (22), `compact_creature_large` (5), the
-    `compact` doctests (13), and
-    `cargo clippy -p neat-core --all-targets -- -D warnings` (clean).
-    `./quality.sh` was not re-run in this pass; the worker re-runs it.
+    `compact` doctests (13), and `./quality.sh < /dev/null` (exit 0, "All
+    quality checks passed!").
   - `cargo bench -p neat-core --bench compact_creature` was re-measured twice.
     The numbers and the unexplained regression are in
     `docs/research/compaction-native-api.md`.
 - Docs updated: the `compact_creature.rs` module doc and `feedback_loop` doc,
   the README #779 section, `docs/research/compaction-native-api.md` (rule table,
-  departures, a note that the large-creature timings were not re-measured, and
+  departures, the traceDependent mode, request, response and reason list, a note that the large-creature timings were not re-measured, and
   the mermaid), and the `RELEASING.md` `0.26.0` entry.
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
   the target is not installed; the change has no wasm-specific code. Also not

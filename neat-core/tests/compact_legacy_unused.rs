@@ -698,6 +698,96 @@ fn a_trace_dependent_removal_with_too_few_draws_is_refused() {
     assert_eq!(answer["failure"]["reason"], "RECONNECT_DRAWS_EXHAUSTED");
 }
 
+/// A removal the primitive refuses is reported as `NeuronRemoval`, natively and
+/// through the JSON ABI, never swallowed as a no-op. Two refusals are driven: a
+/// `unity_slots` entry that names no neuron, and a minted UUID that names a
+/// listed neuron. Each is paired with the valid control that removes.
+#[test]
+fn a_refused_neuron_removal_is_reported_not_swallowed() {
+    let record = golden()
+        .into_iter()
+        .find(|record| !record["result"].is_null() && expected_unity_constant(record).is_some())
+        .expect("a capture that removes a neuron and mints a unity constant");
+    let creature = creature_from_aligned(&record);
+    let minted = expected_unity_constant(&record).unwrap().uuid;
+    let taken = creature.neurons[0].uuid.clone();
+    assert_ne!(
+        taken, minted,
+        "the colliding UUID must differ from the valid one"
+    );
+
+    let pass_with = |unity_uuid: &str, extra_slot: Option<UnitySlot>| {
+        let mut unity_slots = unity_slots_from_input(&record);
+        unity_slots.extend(extra_slot);
+        TraceDependentPass {
+            candidates: candidates_from_aligned(&record),
+            shuffled: usize_list(&record["shuffled"]),
+            plank_constant: record["plankConstant"].as_f64().unwrap(),
+            unity_slots,
+            unity_uuid: unity_uuid.to_string(),
+            reconnect_draws: f64_list(&record["removalDraws"]),
+        }
+    };
+    let run = |pass: &TraceDependentPass| {
+        compact_creature(
+            &creature,
+            &CompactOptions {
+                mode: CompactMode::TraceDependent(pass.clone()),
+                feedback_loop: false,
+            },
+        )
+    };
+    let wire = |pass: &TraceDependentPass| -> Value {
+        let mut block = trace_dependent_json(&record, &pass.unity_uuid);
+        block["unitySlots"] = pass
+            .unity_slots
+            .iter()
+            .map(|slot| serde_json::json!({ "uuid": slot.uuid, "slot": slot.slot }))
+            .collect();
+        let request = serde_json::json!({
+            "creature": serde_json::to_value(&creature).unwrap(),
+            "mode": "traceDependent",
+            "traceDependent": block,
+        });
+        serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap()
+    };
+
+    let valid = pass_with(&minted, None);
+    assert_eq!(
+        run(&valid).expect("the control removes").outcome,
+        CompactOutcome::Changed
+    );
+    assert_eq!(wire(&valid)["ok"], true, "the JSON control removes");
+
+    let unknown = "no-such-neuron".to_string();
+    let unknown_slot = pass_with(
+        &minted,
+        Some(UnitySlot {
+            uuid: unknown.clone(),
+            slot: 0,
+        }),
+    );
+    let colliding = pass_with(&taken, None);
+    for (pass, message) in [
+        (&unknown_slot, unknown.as_str()),
+        (&colliding, taken.as_str()),
+    ] {
+        match run(pass) {
+            Err(CompactError::NeuronRemoval(error)) => assert!(
+                error.to_string().contains(message),
+                "the refusal names {message}: {error}"
+            ),
+            other => panic!("expected NeuronRemoval naming {message}, got {other:?}"),
+        }
+        let answer = wire(pass);
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(
+            answer["failure"]["reason"], "NEURON_REMOVAL_REFUSED",
+            "{answer}"
+        );
+    }
+}
+
 /// The trace-dependent block is read only in its own mode, and its mode
 /// cannot run without it: both are malformed requests.
 #[test]

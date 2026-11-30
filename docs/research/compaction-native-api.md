@@ -13,6 +13,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup |
 | `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup. Nothing at all when the safe pass is a no-op |
 | `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone |
+| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below) |
 
 ## Rule order
 
@@ -39,23 +40,38 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 - `NoOp` returns a clone of the input, memetic record included, with no steps.
 - `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
-  (input neurons that are not outputs) and `provenance` (crate version, source
-  revision, mode).
+  (input neurons that are not outputs), `provenance` (crate version, source
+  revision, mode) and `unity_constant` (the unity constant a `TraceDependent`
+  removal added, so the caller can write its slot tag back; `None` in every
+  other mode).
 
 ## JSON and WASM
 
-Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune",
-"feedbackLoop", "weightThreshold", "frozenSynapses" }`. `weightThreshold` and
-`frozenSynapses` are read only in `aggressive` mode. Elsewhere they are
-malformed. `feedbackLoop` is read by the COMPLEMENT bypass and by the
+Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune" |
+"traceDependent", "feedbackLoop", "weightThreshold", "frozenSynapses",
+"traceDependent" }`. `weightThreshold` and `frozenSynapses` are read only in
+`aggressive` mode. Elsewhere they are malformed. `traceDependent` is required in
+`traceDependent` mode and malformed in every other mode. Its shape is
+`{ "candidates": [{ "trace": { "count", "maximumActivation",
+"minimumActivation", "totalActivation" } | null, "newbornGraceRemaining" }],
+"shuffled": [index], "plankConstant", "unitySlots": [{ "uuid", "slot" }],
+"unityUuid", "reconnectDraws": [number] }`. `totalActivation` may be omitted,
+and `unitySlots` and `reconnectDraws` default to empty. `feedbackLoop` is read by the COMPLEMENT bypass and by the
 backward-synapse removal; `false` declares stateless activation, where a
 backward edge reads 0, and is the only setting under which step 7 runs.
 
 Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
-"provenance" }`, or `{ "ok": false, "failure": { "reason", "message",
-"malformed" } }`. Reasons: `MALFORMED_REQUEST`, `INVALID_CREATURE`,
-`NON_FINITE_MERGE`, `INVALID_THRESHOLD`, `CLEANUP_REFUSED`. JSON has no `NaN`,
-so `INVALID_THRESHOLD` cannot arrive over the wire.
+"provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
+"message", "malformed" } }`. `unityConstant` (`{ "uuid", "slot" }`) is present
+only when a `traceDependent` removal added a unity constant. Reasons:
+`MALFORMED_REQUEST`, `INVALID_CREATURE`, `NON_FINITE_MERGE`,
+`INVALID_THRESHOLD`, `CLEANUP_REFUSED`, and in `traceDependent` mode
+`UNUSED_CHOICE_REFUSED` (the candidates or visit order were refused),
+`NEURON_REMOVAL_REFUSED` (the removal refused the chosen neuron or the unity
+slots, for example a `unityUuid` that names a listed neuron) and
+`RECONNECT_DRAWS_EXHAUSTED`. `DEADLINE_EXCEEDED` is mapped but unreachable over
+the wire, because the JSON ABI carries no deadline. JSON has no `NaN`, so
+`INVALID_THRESHOLD` cannot arrive over the wire either.
 
 WASM export: `compact_creature(request: string) -> string`, a rename over
 `compact_creature_json`.
