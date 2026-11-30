@@ -2095,6 +2095,7 @@ mod interleaved_mse_parity {
     fn aggregate_dispatch_stays_on_scattered_path() {
         let input_size = 6;
         let values_per_record = input_size + 1;
+        #[allow(deprecated)] // #832: sweeps every aggregate, including the deprecated pair
         for squash in [
             SquashType::Minimum,
             SquashType::Maximum,

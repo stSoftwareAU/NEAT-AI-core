@@ -694,6 +694,7 @@ fn merge_rule(squash: SquashType) -> MergeRule {
     match squash {
         SquashType::Minimum => MergeRule::MinWeight,
         SquashType::Maximum => MergeRule::MaxWeight,
+        #[allow(deprecated)] // #832: merge rule for the deprecated variants
         SquashType::Mean | SquashType::Hypotenuse | SquashType::HypotenuseV2 => MergeRule::Never,
         _ => MergeRule::Sum,
     }
@@ -2186,11 +2187,13 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
     let bias = bias as f32;
     let raw = match squash {
+        #[allow(deprecated)] // #832: empty-input rule for the deprecated Hypotenuse variant
         SquashType::Minimum
         | SquashType::Maximum
         | SquashType::Mean
         | SquashType::Hypotenuse
         | SquashType::If => bias,
+        #[allow(deprecated)] // #832: empty-input rule for the deprecated HypotenuseV2 variant
         SquashType::HypotenuseV2 => 0.0,
         _ => apply_squash(squash, bias),
     };

@@ -591,7 +591,9 @@ pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
         "MINIMUM" => Ok(SquashType::Minimum),
         "MAXIMUM" => Ok(SquashType::Maximum),
         "IF" => Ok(SquashType::If),
+        #[allow(deprecated)] // #832: JSON name for the deprecated variant
         "HYPOT" => Ok(SquashType::Hypotenuse),
+        #[allow(deprecated)] // #832: JSON name for the deprecated variant
         "HYPOTv2" => Ok(SquashType::HypotenuseV2),
         "MEAN" => Ok(SquashType::Mean),
         _ => Err(CreatureError::UnknownSquash(name.to_string())),
@@ -658,7 +660,9 @@ pub fn squash_name_from(ty: SquashType) -> &'static str {
         SquashType::Minimum => "MINIMUM",
         SquashType::Maximum => "MAXIMUM",
         SquashType::If => "IF",
+        #[allow(deprecated)] // #832: JSON name for the deprecated variant
         SquashType::Hypotenuse => "HYPOT",
+        #[allow(deprecated)] // #832: JSON name for the deprecated variant
         SquashType::HypotenuseV2 => "HYPOTv2",
         SquashType::Mean => "MEAN",
     }

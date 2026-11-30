@@ -245,6 +245,7 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 ///
 /// `Hypotenuse` is `sqrt(sum((w * a)^2)) + bias`, where a zero term adds nothing,
 /// and point-wise squashes see only the weighted sum, so neither is listed.
+#[allow(deprecated)] // #832: the zero-term rule names the deprecated HypotenuseV2 variant
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,

@@ -5,6 +5,7 @@ use neat_core::{SquashType, apply_get_range, apply_limit_range, apply_validate_r
 
 /// Every squash type, so the hoisted-bounds helper can be checked against the
 /// squash-dispatching [`apply_limit_range`] for all 37 ranges (Issue #245).
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 const ALL_SQUASH: [SquashType; 37] = [
     SquashType::Identity,
     SquashType::Logistic,
