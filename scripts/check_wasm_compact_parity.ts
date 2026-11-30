@@ -30,7 +30,17 @@
 // stamp is a defect — so it is checked present and non-empty, and then removed
 // from a copy before the comparison. Every other provenance field
 // (`sourceRevision`, `mode`) is compared exactly.
+//
+// # Why the request is sent as the recorded `requestText`, never re-serialised
+//
+// A malformed-request answer quotes serde's error, which ends in a byte column
+// into the request text (`at line 1 column 477`). `JSON.stringify` does not
+// reproduce the bytes native was handed — it writes `-2.0` as `-2` — so a
+// re-serialised request moves that column and a correct bundle fails the gate.
+// Each record therefore carries `requestText`, the exact string native
+// answered, and this script hands that string to the bundle verbatim.
 
+import { isDeepStrictEqual } from "node:util";
 import { compareAnswer, loadBundle } from "./check_wasm_prune_parity.ts";
 
 /** One recorded request and the answer the native ABI gives it. */
@@ -39,6 +49,8 @@ export interface CompactGoldenCase {
   note: string;
   // deno-lint-ignore no-explicit-any
   request: any;
+  /** The exact wire string native answered; sent to the bundle verbatim. */
+  requestText: string;
   // deno-lint-ignore no-explicit-any
   response: any;
 }
@@ -71,6 +83,14 @@ export function parseGolden(
     }
     if (!isObject(entry.request)) {
       throw new Error(`${path}: case ${label} has no object request`);
+    }
+    if (typeof entry.requestText !== "string" || entry.requestText === "") {
+      throw new Error(`${path}: case ${label} has no requestText wire string`);
+    }
+    if (!isDeepStrictEqual(JSON.parse(entry.requestText), entry.request)) {
+      throw new Error(
+        `${path}: case ${label} has a requestText that does not parse to its request`,
+      );
     }
     if (!isObject(entry.response)) {
       throw new Error(`${path}: case ${label} has no object response`);
@@ -154,7 +174,7 @@ export function checkAnswers(
 
   const failures: string[] = [];
   for (const testCase of golden) {
-    const raw = api.compact_creature(JSON.stringify(testCase.request));
+    const raw = api.compact_creature(testCase.requestText);
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);

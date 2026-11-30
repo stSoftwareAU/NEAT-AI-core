@@ -48,6 +48,7 @@
       "feedbackLoop": true,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -144,6 +145,7 @@
       "feedbackLoop": true,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -246,6 +248,7 @@
       "feedbackLoop": true,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"MAXIMUM\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -348,6 +351,7 @@
       "feedbackLoop": true,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"TANH\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -450,6 +454,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":0.6},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -542,6 +547,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-h\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -657,6 +663,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.3,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.2,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.4},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -780,6 +787,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":-0.5},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -898,6 +906,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -1031,6 +1040,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.0},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -1136,6 +1146,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.2,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-unused\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-unused\",\"weight\":-0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.25},{\"fromUUID\":\"hidden-unused\",\"toUUID\":\"output-0\",\"weight\":0.0}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1240,6 +1251,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1353,6 +1365,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1482,6 +1495,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.5,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":1.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":3.0},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1601,6 +1615,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1715,6 +1730,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1834,6 +1850,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h0\",\"weight\":0.3},{\"fromUUID\":\"input-2\",\"toUUID\":\"h1\",\"weight\":0.4},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -1953,6 +1970,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -2082,6 +2100,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":2.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":-1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":0.5},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":1.2}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -2195,6 +2214,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"legacy-neuron-1762683495\"},{\"bias\":0.2,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.7},{\"fromUUID\":\"legacy-neuron-1762683495\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.5},{\"fromUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -2326,6 +2346,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"neuron-132866057\"},{\"bias\":0.1,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"nonif-consumer\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-consumer\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"nonif-consumer\",\"weight\":0.6},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-consumer\",\"type\":\"condition\",\"weight\":-0.3},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-consumer\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"nonif-consumer\",\"weight\":0.4},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"if-consumer\",\"type\":\"positive\",\"weight\":0.3},{\"fromUUID\":\"nonif-consumer\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"if-consumer\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -2453,6 +2474,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"unused-const\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -2991,6 +3013,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.1,\"type\":\"constant\",\"uuid\":\"const-pos-0\"},{\"bias\":-0.2,\"type\":\"constant\",\"uuid\":\"const-neg-0\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos-1\"},{\"bias\":-0.4,\"type\":\"constant\",\"uuid\":\"const-neg-1\"},{\"bias\":0.30000000000000004,\"type\":\"constant\",\"uuid\":\"const-pos-2\"},{\"bias\":-0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-2\"},{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos-3\"},{\"bias\":-0.8,\"type\":\"constant\",\"uuid\":\"const-neg-3\"},{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-pos-4\"},{\"bias\":-1.0,\"type\":\"constant\",\"uuid\":\"const-neg-4\"},{\"bias\":0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-5\"},{\"bias\":-1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-neg-5\"},{\"bias\":0.7000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-6\"},{\"bias\":-1.4000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-6\"},{\"bias\":0.8,\"type\":\"constant\",\"uuid\":\"const-pos-7\"},{\"bias\":-1.6,\"type\":\"constant\",\"uuid\":\"const-neg-7\"},{\"bias\":0.9,\"type\":\"constant\",\"uuid\":\"const-pos-8\"},{\"bias\":-1.8,\"type\":\"constant\",\"uuid\":\"const-neg-8\"},{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-pos-9\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-neg-9\"},{\"bias\":1.1,\"type\":\"constant\",\"uuid\":\"const-pos-10\"},{\"bias\":-2.2,\"type\":\"constant\",\"uuid\":\"const-neg-10\"},{\"bias\":1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-pos-11\"},{\"bias\":-2.4000000000000004,\"type\":\"constant\",\"uuid\":\"const-neg-11\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-0\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-1\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-2\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-3\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-4\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-5\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-6\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-7\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-8\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-9\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-10\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-11\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-0\",\"type\":\"condition\",\"weight\":0.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-1\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-2\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-3\",\"type\":\"condition\",\"weight\":0.6000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-4\",\"type\":\"condition\",\"weight\":0.7},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-5\",\"type\":\"condition\",\"weight\":0.8},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-6\",\"type\":\"condition\",\"weight\":0.9000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-7\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-8\",\"type\":\"condition\",\"weight\":1.1},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-9\",\"type\":\"condition\",\"weight\":1.2},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-10\",\"type\":\"condition\",\"weight\":1.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-11\",\"type\":\"condition\",\"weight\":1.4000000000000001},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"const-pos-0\",\"toUUID\":\"if-0\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-0\",\"toUUID\":\"if-0\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-1\",\"toUUID\":\"if-1\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-1\",\"toUUID\":\"if-1\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-2\",\"toUUID\":\"if-2\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-2\",\"toUUID\":\"if-2\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-3\",\"toUUID\":\"if-3\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-3\",\"toUUID\":\"if-3\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-4\",\"toUUID\":\"if-4\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-4\",\"toUUID\":\"if-4\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-5\",\"toUUID\":\"if-5\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-5\",\"toUUID\":\"if-5\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-6\",\"toUUID\":\"if-6\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-6\",\"toUUID\":\"if-6\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-7\",\"toUUID\":\"if-7\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-7\",\"toUUID\":\"if-7\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-8\",\"toUUID\":\"if-8\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-8\",\"toUUID\":\"if-8\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-9\",\"toUUID\":\"if-9\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-9\",\"toUUID\":\"if-9\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-10\",\"toUUID\":\"if-10\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-10\",\"toUUID\":\"if-10\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-11\",\"toUUID\":\"if-11\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-11\",\"toUUID\":\"if-11\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"if-0\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-1\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-2\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-3\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-4\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-5\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-6\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-7\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-8\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-9\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-10\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-11\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -3493,6 +3516,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":-0.25,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":2.0,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -3667,6 +3691,7 @@
       "feedbackLoop": false,
       "mode": "safe"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-a\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-b\"},{\"bias\":3.0,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.25,\"type\":\"constant\",\"uuid\":\"const-d\"},{\"bias\":0.0,\"squash\":\"MAXIMUM\",\"type\":\"hidden\",\"uuid\":\"max-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"max-neuron\",\"weight\":1.0},{\"fromUUID\":\"const-a\",\"toUUID\":\"max-neuron\",\"weight\":0.6},{\"fromUUID\":\"const-b\",\"toUUID\":\"max-neuron\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"max-neuron\",\"weight\":0.8},{\"fromUUID\":\"const-d\",\"toUUID\":\"max-neuron\",\"weight\":0.9},{\"fromUUID\":\"max-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"safe\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -3810,6 +3835,7 @@
       "feedbackLoop": true,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -3906,6 +3932,7 @@
       "feedbackLoop": true,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -4008,6 +4035,7 @@
       "feedbackLoop": true,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"MAXIMUM\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -4110,6 +4138,7 @@
       "feedbackLoop": true,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"TANH\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -4212,6 +4241,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":0.6},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4304,6 +4334,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-h\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4419,6 +4450,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.3,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.2,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.4},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4542,6 +4574,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":-0.5},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4660,6 +4693,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4793,6 +4827,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.0},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -4898,6 +4933,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.2,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-unused\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-unused\",\"weight\":-0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.25},{\"fromUUID\":\"hidden-unused\",\"toUUID\":\"output-0\",\"weight\":0.0}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5002,6 +5038,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5115,6 +5152,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5244,6 +5282,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.5,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":1.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":3.0},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5363,6 +5402,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5477,6 +5517,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5596,6 +5637,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h0\",\"weight\":0.3},{\"fromUUID\":\"input-2\",\"toUUID\":\"h1\",\"weight\":0.4},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5715,6 +5757,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -5844,6 +5887,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":2.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":-1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":0.5},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":1.2}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -5957,6 +6001,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"legacy-neuron-1762683495\"},{\"bias\":0.2,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.7},{\"fromUUID\":\"legacy-neuron-1762683495\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.5},{\"fromUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -6088,6 +6133,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"neuron-132866057\"},{\"bias\":0.1,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"nonif-consumer\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-consumer\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"nonif-consumer\",\"weight\":0.6},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-consumer\",\"type\":\"condition\",\"weight\":-0.3},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-consumer\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"nonif-consumer\",\"weight\":0.4},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"if-consumer\",\"type\":\"positive\",\"weight\":0.3},{\"fromUUID\":\"nonif-consumer\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"if-consumer\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -6215,6 +6261,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"unused-const\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -6753,6 +6800,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.1,\"type\":\"constant\",\"uuid\":\"const-pos-0\"},{\"bias\":-0.2,\"type\":\"constant\",\"uuid\":\"const-neg-0\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos-1\"},{\"bias\":-0.4,\"type\":\"constant\",\"uuid\":\"const-neg-1\"},{\"bias\":0.30000000000000004,\"type\":\"constant\",\"uuid\":\"const-pos-2\"},{\"bias\":-0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-2\"},{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos-3\"},{\"bias\":-0.8,\"type\":\"constant\",\"uuid\":\"const-neg-3\"},{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-pos-4\"},{\"bias\":-1.0,\"type\":\"constant\",\"uuid\":\"const-neg-4\"},{\"bias\":0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-5\"},{\"bias\":-1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-neg-5\"},{\"bias\":0.7000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-6\"},{\"bias\":-1.4000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-6\"},{\"bias\":0.8,\"type\":\"constant\",\"uuid\":\"const-pos-7\"},{\"bias\":-1.6,\"type\":\"constant\",\"uuid\":\"const-neg-7\"},{\"bias\":0.9,\"type\":\"constant\",\"uuid\":\"const-pos-8\"},{\"bias\":-1.8,\"type\":\"constant\",\"uuid\":\"const-neg-8\"},{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-pos-9\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-neg-9\"},{\"bias\":1.1,\"type\":\"constant\",\"uuid\":\"const-pos-10\"},{\"bias\":-2.2,\"type\":\"constant\",\"uuid\":\"const-neg-10\"},{\"bias\":1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-pos-11\"},{\"bias\":-2.4000000000000004,\"type\":\"constant\",\"uuid\":\"const-neg-11\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-0\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-1\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-2\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-3\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-4\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-5\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-6\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-7\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-8\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-9\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-10\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-11\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-0\",\"type\":\"condition\",\"weight\":0.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-1\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-2\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-3\",\"type\":\"condition\",\"weight\":0.6000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-4\",\"type\":\"condition\",\"weight\":0.7},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-5\",\"type\":\"condition\",\"weight\":0.8},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-6\",\"type\":\"condition\",\"weight\":0.9000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-7\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-8\",\"type\":\"condition\",\"weight\":1.1},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-9\",\"type\":\"condition\",\"weight\":1.2},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-10\",\"type\":\"condition\",\"weight\":1.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-11\",\"type\":\"condition\",\"weight\":1.4000000000000001},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"const-pos-0\",\"toUUID\":\"if-0\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-0\",\"toUUID\":\"if-0\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-1\",\"toUUID\":\"if-1\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-1\",\"toUUID\":\"if-1\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-2\",\"toUUID\":\"if-2\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-2\",\"toUUID\":\"if-2\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-3\",\"toUUID\":\"if-3\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-3\",\"toUUID\":\"if-3\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-4\",\"toUUID\":\"if-4\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-4\",\"toUUID\":\"if-4\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-5\",\"toUUID\":\"if-5\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-5\",\"toUUID\":\"if-5\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-6\",\"toUUID\":\"if-6\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-6\",\"toUUID\":\"if-6\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-7\",\"toUUID\":\"if-7\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-7\",\"toUUID\":\"if-7\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-8\",\"toUUID\":\"if-8\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-8\",\"toUUID\":\"if-8\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-9\",\"toUUID\":\"if-9\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-9\",\"toUUID\":\"if-9\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-10\",\"toUUID\":\"if-10\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-10\",\"toUUID\":\"if-10\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-11\",\"toUUID\":\"if-11\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-11\",\"toUUID\":\"if-11\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"if-0\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-1\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-2\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-3\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-4\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-5\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-6\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-7\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-8\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-9\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-10\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-11\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -7255,6 +7303,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":-0.25,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":2.0,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -7429,6 +7478,7 @@
       "feedbackLoop": false,
       "mode": "aggressive"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-a\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-b\"},{\"bias\":3.0,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.25,\"type\":\"constant\",\"uuid\":\"const-d\"},{\"bias\":0.0,\"squash\":\"MAXIMUM\",\"type\":\"hidden\",\"uuid\":\"max-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"max-neuron\",\"weight\":1.0},{\"fromUUID\":\"const-a\",\"toUUID\":\"max-neuron\",\"weight\":0.6},{\"fromUUID\":\"const-b\",\"toUUID\":\"max-neuron\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"max-neuron\",\"weight\":0.8},{\"fromUUID\":\"const-d\",\"toUUID\":\"max-neuron\",\"weight\":0.9},{\"fromUUID\":\"max-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"aggressive\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -7572,6 +7622,7 @@
       "feedbackLoop": true,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -7674,6 +7725,7 @@
       "feedbackLoop": true,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -7776,6 +7828,7 @@
       "feedbackLoop": true,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"MAXIMUM\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -7878,6 +7931,7 @@
       "feedbackLoop": true,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"TANH\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":true,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -7980,6 +8034,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":0.6},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8090,6 +8145,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.2,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"hidden-h\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-h\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"hidden-h\",\"weight\":0.5},{\"fromUUID\":\"hidden-h\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8213,6 +8269,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.3,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.2,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.4},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8349,6 +8406,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":-0.5},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8480,6 +8538,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8611,6 +8670,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":0.1,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.0},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.9},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":0.8}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -8729,6 +8789,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.2,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-unused\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-unused\",\"weight\":-0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.25},{\"fromUUID\":\"hidden-unused\",\"toUUID\":\"output-0\",\"weight\":0.0}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -8832,6 +8893,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -8946,6 +9008,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9076,6 +9139,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.5,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.2,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":1.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":3.0},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9206,6 +9270,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":1,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9320,6 +9385,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"LOGISTIC\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9439,6 +9505,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h0\",\"weight\":0.3},{\"fromUUID\":\"input-2\",\"toUUID\":\"h1\",\"weight\":0.4},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9558,6 +9625,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":0.3},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":2.0},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -9688,6 +9756,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":3,\"neurons\":[{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h0\"},{\"bias\":-0.2,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h1\"},{\"bias\":0.3,\"squash\":\"IDENTITY\",\"type\":\"hidden\",\"uuid\":\"h2\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"h0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"h1\",\"weight\":2.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"h2\",\"weight\":-1.0},{\"fromUUID\":\"h0\",\"toUUID\":\"output-0\",\"weight\":0.5},{\"fromUUID\":\"h1\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"h2\",\"toUUID\":\"output-0\",\"weight\":1.2}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -9812,6 +9881,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"legacy-neuron-1762683495\"},{\"bias\":0.2,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.7},{\"fromUUID\":\"legacy-neuron-1762683495\",\"toUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"weight\":0.5},{\"fromUUID\":\"533d8616-037c-4278-b95c-3a2a1ce15ee6\",\"toUUID\":\"output-0\",\"weight\":0.5}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -9951,6 +10021,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"neuron-132866057\"},{\"bias\":0.1,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"nonif-consumer\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-consumer\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"nonif-consumer\",\"weight\":0.6},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-consumer\",\"type\":\"condition\",\"weight\":-0.3},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-consumer\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"nonif-consumer\",\"weight\":0.4},{\"fromUUID\":\"neuron-132866057\",\"toUUID\":\"if-consumer\",\"type\":\"positive\",\"weight\":0.3},{\"fromUUID\":\"nonif-consumer\",\"toUUID\":\"output-0\",\"weight\":0.8},{\"fromUUID\":\"if-consumer\",\"toUUID\":\"output-0\",\"weight\":0.7}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -10074,6 +10145,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"unused-const\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -10612,6 +10684,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.1,\"type\":\"constant\",\"uuid\":\"const-pos-0\"},{\"bias\":-0.2,\"type\":\"constant\",\"uuid\":\"const-neg-0\"},{\"bias\":0.2,\"type\":\"constant\",\"uuid\":\"const-pos-1\"},{\"bias\":-0.4,\"type\":\"constant\",\"uuid\":\"const-neg-1\"},{\"bias\":0.30000000000000004,\"type\":\"constant\",\"uuid\":\"const-pos-2\"},{\"bias\":-0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-2\"},{\"bias\":0.4,\"type\":\"constant\",\"uuid\":\"const-pos-3\"},{\"bias\":-0.8,\"type\":\"constant\",\"uuid\":\"const-neg-3\"},{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-pos-4\"},{\"bias\":-1.0,\"type\":\"constant\",\"uuid\":\"const-neg-4\"},{\"bias\":0.6000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-5\"},{\"bias\":-1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-neg-5\"},{\"bias\":0.7000000000000001,\"type\":\"constant\",\"uuid\":\"const-pos-6\"},{\"bias\":-1.4000000000000001,\"type\":\"constant\",\"uuid\":\"const-neg-6\"},{\"bias\":0.8,\"type\":\"constant\",\"uuid\":\"const-pos-7\"},{\"bias\":-1.6,\"type\":\"constant\",\"uuid\":\"const-neg-7\"},{\"bias\":0.9,\"type\":\"constant\",\"uuid\":\"const-pos-8\"},{\"bias\":-1.8,\"type\":\"constant\",\"uuid\":\"const-neg-8\"},{\"bias\":1.0,\"type\":\"constant\",\"uuid\":\"const-pos-9\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-neg-9\"},{\"bias\":1.1,\"type\":\"constant\",\"uuid\":\"const-pos-10\"},{\"bias\":-2.2,\"type\":\"constant\",\"uuid\":\"const-neg-10\"},{\"bias\":1.2000000000000002,\"type\":\"constant\",\"uuid\":\"const-pos-11\"},{\"bias\":-2.4000000000000004,\"type\":\"constant\",\"uuid\":\"const-neg-11\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-0\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-1\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-2\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-3\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-4\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-5\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-6\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-7\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-8\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-9\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-10\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-11\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-0\",\"type\":\"condition\",\"weight\":0.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-1\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-2\",\"type\":\"condition\",\"weight\":0.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-3\",\"type\":\"condition\",\"weight\":0.6000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-4\",\"type\":\"condition\",\"weight\":0.7},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-5\",\"type\":\"condition\",\"weight\":0.8},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-6\",\"type\":\"condition\",\"weight\":0.9000000000000001},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-7\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-8\",\"type\":\"condition\",\"weight\":1.1},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-9\",\"type\":\"condition\",\"weight\":1.2},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-10\",\"type\":\"condition\",\"weight\":1.3},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-11\",\"type\":\"condition\",\"weight\":1.4000000000000001},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"const-pos-0\",\"toUUID\":\"if-0\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-0\",\"toUUID\":\"if-0\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-1\",\"toUUID\":\"if-1\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-1\",\"toUUID\":\"if-1\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-2\",\"toUUID\":\"if-2\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-2\",\"toUUID\":\"if-2\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-3\",\"toUUID\":\"if-3\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-3\",\"toUUID\":\"if-3\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-4\",\"toUUID\":\"if-4\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-4\",\"toUUID\":\"if-4\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-5\",\"toUUID\":\"if-5\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-5\",\"toUUID\":\"if-5\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-6\",\"toUUID\":\"if-6\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-6\",\"toUUID\":\"if-6\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-7\",\"toUUID\":\"if-7\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-7\",\"toUUID\":\"if-7\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-8\",\"toUUID\":\"if-8\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-8\",\"toUUID\":\"if-8\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-9\",\"toUUID\":\"if-9\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-9\",\"toUUID\":\"if-9\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-10\",\"toUUID\":\"if-10\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-10\",\"toUUID\":\"if-10\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"const-pos-11\",\"toUUID\":\"if-11\",\"type\":\"positive\",\"weight\":0.5},{\"fromUUID\":\"const-neg-11\",\"toUUID\":\"if-11\",\"type\":\"negative\",\"weight\":0.7},{\"fromUUID\":\"if-0\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-1\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-2\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-3\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-4\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-5\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-6\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-7\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-8\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-9\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-10\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333},{\"fromUUID\":\"if-11\",\"toUUID\":\"output-0\",\"weight\":0.08333333333333333}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -11116,6 +11189,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":2,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-cond\"},{\"bias\":-0.25,\"type\":\"constant\",\"uuid\":\"const-pos\"},{\"bias\":2.0,\"type\":\"constant\",\"uuid\":\"const-neg\"},{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.7},{\"fromUUID\":\"const-cond\",\"toUUID\":\"if-neuron\",\"type\":\"condition\",\"weight\":0.4},{\"fromUUID\":\"const-pos\",\"toUUID\":\"if-neuron\",\"type\":\"positive\",\"weight\":0.6},{\"fromUUID\":\"const-neg\",\"toUUID\":\"if-neuron\",\"type\":\"negative\",\"weight\":0.3},{\"fromUUID\":\"if-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -11286,6 +11360,7 @@
       "feedbackLoop": false,
       "mode": "postPrune"
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":1,\"neurons\":[{\"bias\":0.5,\"type\":\"constant\",\"uuid\":\"const-a\"},{\"bias\":-2.0,\"type\":\"constant\",\"uuid\":\"const-b\"},{\"bias\":3.0,\"type\":\"constant\",\"uuid\":\"const-c\"},{\"bias\":0.25,\"type\":\"constant\",\"uuid\":\"const-d\"},{\"bias\":0.0,\"squash\":\"MAXIMUM\",\"type\":\"hidden\",\"uuid\":\"max-neuron\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"max-neuron\",\"weight\":1.0},{\"fromUUID\":\"const-a\",\"toUUID\":\"max-neuron\",\"weight\":0.6},{\"fromUUID\":\"const-b\",\"toUUID\":\"max-neuron\",\"weight\":0.7},{\"fromUUID\":\"const-c\",\"toUUID\":\"max-neuron\",\"weight\":0.8},{\"fromUUID\":\"const-d\",\"toUUID\":\"max-neuron\",\"weight\":0.9},{\"fromUUID\":\"max-neuron\",\"toUUID\":\"output-0\",\"weight\":1.0}]},\"feedbackLoop\":false,\"mode\":\"postPrune\"}",
     "response": {
       "creature": {
         "forwardOnly": true,
@@ -11442,6 +11517,7 @@
       "mode": "aggressive",
       "weightThreshold": 0.01
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"TANH\",\"type\":\"output\",\"uuid\":\"output-0\"},{\"bias\":0.0,\"squash\":\"TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-dead\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5},{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-dead\",\"weight\":0.5}]},\"feedbackLoop\":true,\"frozenSynapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"type\":\"standard\"}],\"mode\":\"aggressive\",\"weightThreshold\":0.01}",
     "response": {
       "creature": {
         "forwardOnly": false,
@@ -11558,6 +11634,7 @@
       },
       "statz": 1
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"statz\":1}",
     "response": {
       "failure": {
         "malformed": true,
@@ -11621,6 +11698,7 @@
         "unityUuid": "u"
       }
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":2,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]},\"mode\":\"safe\",\"traceDependent\":{\"candidates\":[],\"plankConstant\":0.0,\"shuffled\":[],\"unityUuid\":\"u\"}}",
     "response": {
       "failure": {
         "malformed": true,
@@ -11677,6 +11755,7 @@
         ]
       }
     },
+    "requestText": "{\"creature\":{\"forwardOnly\":false,\"input\":0,\"neurons\":[{\"bias\":0.25,\"squash\":\"COMPLEMENT\",\"type\":\"hidden\",\"uuid\":\"hidden-0\"},{\"bias\":0.1,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"semanticVersion\":\"4.0.0\",\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":0.5},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-0\",\"weight\":-2.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":0.25},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1.5}]}}",
     "response": {
       "failure": {
         "malformed": false,

@@ -21,6 +21,8 @@ const OK_CASE: CompactGoldenCase = {
   name: "safe/synthetic",
   note: "synthetic",
   request: { mode: "safe" },
+  // Not what JSON.stringify writes, so a re-serialising gate misses the lookup.
+  requestText: '{"mode": "safe"}',
   response: {
     ok: true,
     outcome: "changed",
@@ -35,6 +37,7 @@ const FAIL_CASE: CompactGoldenCase = {
   name: "malformed/synthetic",
   note: "synthetic",
   request: { mode: "nonsense" },
+  requestText: '{"mode": "nonsense"}',
   response: {
     ok: false,
     failure: { reason: "badMode", message: "no such mode", malformed: true },
@@ -50,7 +53,7 @@ type Mutate = (answer: any) => void;
 function fakeApi(mutate: Mutate = () => {}) {
   return {
     compact_creature(request: string): string {
-      const found = GOLDEN.find((c) => JSON.stringify(c.request) === request);
+      const found = GOLDEN.find((c) => c.requestText === request);
       const answer = structuredClone(found!.response);
       if (answer.ok === true) answer.provenance.crateVersion = "9.9.9";
       mutate(answer);
@@ -133,9 +136,30 @@ Deno.test("a case without a request is refused", () => {
   );
 });
 
+Deno.test("a case without a requestText wire string is refused", () => {
+  assertThrows(
+    () => parseGolden('[{"name":"a","request":{},"response":{}}]', "x.json"),
+    Error,
+    "requestText",
+  );
+});
+
+Deno.test("a requestText that does not parse to its request is refused", () => {
+  assertThrows(
+    () =>
+      parseGolden(
+        '[{"name":"a","request":{"mode":"safe"},"requestText":"{\\"mode\\":\\"postPrune\\"}","response":{}}]',
+        "x.json",
+      ),
+    Error,
+    "does not parse to its request",
+  );
+});
+
 Deno.test("a case without a response is refused", () => {
   assertThrows(
-    () => parseGolden('[{"name":"a","request":{}}]', "x.json"),
+    () =>
+      parseGolden('[{"name":"a","request":{},"requestText":"{}"}]', "x.json"),
     Error,
     "response",
   );
@@ -166,6 +190,37 @@ async function loadReal() {
   const okResponses = real.map((c) => c.response).filter((r) => r.ok === true);
   return { real, okResponses };
 }
+
+Deno.test("the gate hands the bundle each record's requestText verbatim", async () => {
+  const { real } = await loadReal();
+  const sent: string[] = [];
+  // A bundle that answers only the exact wire string native answered — a gate
+  // that re-serialised the request with JSON.stringify would miss the lookup.
+  const failures = checkAnswers({
+    compact_creature(request: string): string {
+      sent.push(request);
+      const found = real.find((c) => c.requestText === request);
+      if (found === undefined) return "not the recorded wire string";
+      const answer = structuredClone(found.response);
+      if (answer.ok === true) answer.provenance.crateVersion = "9.9.9";
+      return JSON.stringify(answer);
+    },
+  }, real);
+  assertEquals(sent, real.map((c) => c.requestText));
+  assertEquals(failures, []);
+});
+
+Deno.test("the serde column in malformed/unknown_key is an offset into requestText", async () => {
+  const { real } = await loadReal();
+  const unknown = real.find((c) => c.name === "malformed/unknown_key")!;
+  const column = Number(
+    /at line 1 column (\d+)$/.exec(unknown.response.failure.message)![1],
+  );
+  // serde reports the column just past the offending key; it is only right for
+  // the recorded bytes, not for JSON.stringify's re-serialisation of them.
+  assertEquals(unknown.requestText.slice(column - 7, column), '"statz"');
+  assert(JSON.stringify(unknown.request) !== unknown.requestText);
+});
 
 Deno.test("the real records cover every compaction mode", async () => {
   const { okResponses } = await loadReal();

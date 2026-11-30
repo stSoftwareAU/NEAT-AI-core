@@ -84,6 +84,10 @@ because it changes on every version bump. The first covers every frozen
 TypeScript capture in `safe`, `aggressive` and `postPrune` modes plus malformed
 and refused requests; the second covers every frozen `compactUnused` capture in
 `traceDependent` mode plus a `RECONNECT_DRAWS_EXHAUSTED` refusal.
+Each case also records `requestText`, the exact string native answered, and the
+gate sends that string verbatim rather than re-serialising the request: a
+malformed-request answer quotes serde's byte column into the request, and
+`JSON.stringify` writes `-2.0` as `-2`, which moves the column.
 `scripts/check_wasm_compact_parity.ts` drives the built bundle's
 `compact_creature` export through every recorded request and compares the
 answer with the record: structure exactly, floats within the pruning gate's
