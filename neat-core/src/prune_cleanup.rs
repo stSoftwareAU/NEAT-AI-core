@@ -28,9 +28,11 @@
 //! # Every rewrite is exact
 //!
 //! Cleanup only ever removes structure nothing reads, or rewrites structure
-//! into a form that computes the **same number on every record**. It never
-//! approximates: statistical compensation is the caller's, supplied with the
-//! caller's own statistics (Issue #590). Two rewrites carry that weight:
+//! into a form that computes the **same number on every record** (in real
+//! arithmetic; the constant rescale can move one `f32` term by an ulp, see
+//! below). It never approximates: statistical compensation is the caller's,
+//! supplied with the caller's own statistics (Issue #590). Two rewrites carry
+//! that weight:
 //!
 //! - **the constant fold.** A hidden neuron with no inward edge sums nothing,
 //!   so its activation is `squash(bias)` on every record — a constant. Its
@@ -40,13 +42,15 @@
 //! - **the constant rescale.** A constant of value `b` feeding an edge of
 //!   weight `w` is the same term as a bias-`1` constant feeding an edge of
 //!   weight `w · b`, which is how the "every constant has bias 1" invariant is
-//!   reached. The rescale is exact in real arithmetic only. The forward pass
-//!   computes `f32(b) · f32(w)`, while the rescaled edge computes
-//!   `1 · f32(w · b)`, whose f64 product rounds once to `f32`, so one term can
-//!   move by an ulp. An `IF` whose selector cancels exactly can then take the
-//!   other arm. The caller's exactness probe (`exact_behaviour_preserved`, used
-//!   by `compact_creature`, Issue #814) discards a safe result whose outputs
-//!   move.
+//!   reached. The rescale is exact in real arithmetic, and can move a term by
+//!   one ulp in `f32`: the forward pass computes `f32(b) · f32(w)`, while the
+//!   rescaled edge computes `1 · f32(w · b)`, whose f64 product rounds once to
+//!   `f32`. An `IF` whose selector cancels exactly would then take the other
+//!   arm, so cleanup itself keeps the original bias of a constant whose value
+//!   reaches an `IF` condition when any rescaled term would not be bit-identical
+//!   in `f32` (Issue #819). The caller's exactness probe
+//!   (`exact_behaviour_preserved`, used by `compact_creature`, Issue #814) stays
+//!   as defence in depth.
 //!
 //! Both can leave two edges from the same constant into the same target, and
 //! merging those is only exact where the target's squash **sums** its inward
@@ -62,7 +66,8 @@
 //!
 //! Constants exist to carry a fixed value into the legal synapse roles, not to
 //! be optimised. The invariants this module enforces (Ockham #180) are:
-//! every constant has bias exactly [`SUPPORT_CONSTANT_BIAS`], a fold **reuses**
+//! every constant has bias exactly [`SUPPORT_CONSTANT_BIAS`] (except one kept
+//! for the `IF`-condition reason above, Issue #819), a fold **reuses**
 //! an existing compatible constant rather than proliferating new ones, a
 //! constant no edge references is removed, and a creature carries at most
 //! [`MAX_SUPPORT_CONSTANTS`] of them.
@@ -115,7 +120,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_constant_fold::{is_read_late, listing_positions};
+use crate::compact_constant_fold::{is_read_late, listing_positions, reaches_if_condition};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, parse_squash_name, parse_synapse_type, squash_name_from,
@@ -181,7 +186,9 @@ pub struct CleanupOutcome {
     pub removed_synapses: Vec<SynapseKey>,
     /// Hidden neurons folded into constant support, in fold order.
     pub folded_neurons: Vec<String>,
-    /// Constants whose value moved into their outward weights.
+    /// Constants whose value moved into their outward weights. A constant kept
+    /// at its own bias because its rescale would round an `IF`-reaching term
+    /// (Issue #819) is not listed.
     pub rescaled_constants: Vec<String>,
     /// Surplus constants merged into a surviving support constant.
     pub merged_constants: Vec<String>,
@@ -192,7 +199,8 @@ pub struct CleanupOutcome {
     /// lands on a target whose squash reads its inward **count** (`MEAN`) or
     /// squares each term (`HYPOT`), where one edge cannot carry what two did —
     /// cleanup keeps the constants apart rather than change what the creature
-    /// computes, and says so here.
+    /// computes, and says so here. It also fills when a constant kept at its
+    /// own bias (Issue #819) cannot be merged at scale one.
     pub surplus_constants: Vec<String>,
     /// `IF` neurons downgraded to `IDENTITY` because a required role was gone.
     ///
@@ -1216,10 +1224,9 @@ impl Engine {
     /// support node: correctness outranks the constant budget.
     fn reusable_support_constant(&self, uuid: &str) -> Result<Option<String>, CleanupError> {
         let squashes = self.squash_map()?;
-        // `normalise_constants` runs before the fold in every pass, so the bias
-        // test is a re-check of that invariant rather than a filter that fires
-        // — kept so a future pass reorder cannot quietly fold a value onto a
-        // constant that is not worth 1.
+        // The bias test excludes a constant `normalise_constants` kept at its
+        // own bias (Issue #819), and stops a fold landing a value on a constant
+        // that is not worth 1.
         let candidates: Vec<String> = self
             .creature
             .neurons
@@ -1455,8 +1462,9 @@ impl Engine {
         }
 
         // Where a role-scoped bias can go, if one has to. `normalise_constants`
-        // runs before the splice in every pass, so any constant present is
-        // already worth 1 and `1 · w` is the term the weight names.
+        // runs before the splice in every pass, so a constant is
+        // worth 1 unless it was kept for Issue #819; the bias filter below is
+        // what guarantees `1 · w` is the term the weight names.
         let support: Option<String> = self
             .creature
             .neurons
@@ -1606,12 +1614,14 @@ impl Engine {
     /// A constant of value `b` is a bias-1 constant whose readers each scale by
     /// `b`. The rescale is exact in real arithmetic, but the rescaled edge rounds
     /// the f64 product `w · b` once to `f32`, where the forward pass rounded
-    /// `f32(b) · f32(w)`, so a term can move by one ulp (Issue #814).
-    /// `compact_creature`'s exactness probe discards a safe result whose outputs
-    /// move. Folding one constant's edges onto another is exact, since both
-    /// deliver the same `1`. Unreferenced constants are not
-    /// this pass's business — [`Engine::remove_dead_structure`] has already
-    /// taken them, by the same rule it takes any dead node.
+    /// `f32(b) · f32(w)`, so a term can move by one ulp (Issue #814). A constant
+    /// whose value reaches an `IF` condition keeps its bias unless every
+    /// rescaled term is bit-identical (Issue #819); `compact_creature`'s
+    /// exactness probe remains as defence in depth. Folding one constant's
+    /// edges onto another is exact, since both deliver the same `1`.
+    /// Unreferenced constants are not this pass's business —
+    /// [`Engine::remove_dead_structure`] has already taken them, by the same
+    /// rule it takes any dead node.
     fn normalise_constants(&mut self) -> Result<bool, CleanupError> {
         let mut changed = false;
 
@@ -1622,11 +1632,24 @@ impl Engine {
             }
         }
 
+        // A constant whose value reaches an `IF` condition keeps its bias when
+        // any rescaled term would not be bit-identical in f32 (Issue #819): a
+        // term that cancels exactly can flip the branch on one ulp.
+        let reaching = reaches_if_condition(&self.creature);
         let rescale: Vec<(String, f64)> = self
             .creature
             .neurons
             .iter()
             .filter(|n| n.neuron_type == "constant" && n.bias != SUPPORT_CONSTANT_BIAS)
+            .filter(|n| {
+                !reaching.contains(&n.uuid)
+                    || self
+                        .creature
+                        .synapses
+                        .iter()
+                        .filter(|s| s.from_uuid == n.uuid)
+                        .all(|s| rescale_term_is_exact(n.bias, s.weight))
+            })
             .map(|n| (n.uuid.clone(), n.bias))
             .collect();
         for (uuid, bias) in rescale {
@@ -1646,6 +1669,11 @@ impl Engine {
 
     /// Merge surplus constants into a surviving one until at most
     /// [`MAX_SUPPORT_CONSTANTS`] remain.
+    ///
+    /// A constant kept at its own bias (Issue #819) is neither a surplus nor a
+    /// host: `repoint_outward(.., 1.0)` is only exact between bias-1 constants.
+    /// It still counts towards the cap, so [`CleanupOutcome::surplus_constants`]
+    /// names any constant left over.
     ///
     /// A merge that could not be made exactly — an edge landing on a `MEAN` or
     /// `HYPOT` target that already reads the host constant — is skipped and its
@@ -1668,8 +1696,14 @@ impl Engine {
             let squashes = self.squash_map()?;
             let mut merged = false;
             'surplus: for surplus in constants.iter().skip(MAX_SUPPORT_CONSTANTS) {
+                // A kept constant (bias != 1) cannot be merged at scale 1.
+                if !self.is_support_constant(surplus) {
+                    continue;
+                }
                 for host in constants.iter().take(MAX_SUPPORT_CONSTANTS) {
-                    if !self.can_repoint_onto(surplus, host, &squashes) {
+                    if !self.is_support_constant(host)
+                        || !self.can_repoint_onto(surplus, host, &squashes)
+                    {
                         continue;
                     }
                     self.repoint_outward(surplus, host, 1.0)?;
@@ -1792,6 +1826,20 @@ impl Engine {
         sort_synapses_canonically(&mut self.creature);
         Ok(self.creature.synapses != before)
     }
+}
+
+/// Whether moving a constant's value into an outward edge of weight `weight`
+/// leaves the `f32` term the forward pass computes bit-identical (Issue #819).
+///
+/// Before, the term is `limit(f32(value)) · f32(weight)`; after, it is
+/// `limit(1) · f32(weight · value)`. Each is a product of two `f32`s, which an
+/// `f64` holds exactly, so comparing the exact products covers a separate
+/// multiply and a fused multiply-add alike.
+fn rescale_term_is_exact(value: f64, weight: f64) -> bool {
+    let before = apply_limit_range(SquashType::Identity, value as f32);
+    let after = apply_limit_range(SquashType::Identity, SUPPORT_CONSTANT_BIAS as f32);
+    let rescaled = (weight * value) as f32;
+    f64::from(after) * f64::from(rescaled) == f64::from(before) * f64::from(weight as f32)
 }
 
 /// What the forward pass computes for a neuron with **no** inward synapses.

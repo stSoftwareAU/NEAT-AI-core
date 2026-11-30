@@ -227,7 +227,7 @@ fn is_if(neuron: &NeuronExport) -> bool {
 ///
 /// The seeds are the sources of `condition` edges into an `IF`. The walk follows
 /// every edge backwards, once per neuron, so a cycle terminates.
-fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String> {
+pub(crate) fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String> {
     let if_uuids: HashSet<&str> = creature
         .neurons
         .iter()

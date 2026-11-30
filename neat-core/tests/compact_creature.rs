@@ -1404,10 +1404,11 @@ fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> C
 
 /// The f32 residual of `if-1`'s positive arm is `f32(0.1) * f32(0.9) + f32(-0.09)`,
 /// which is not exactly zero. A constant rescale that computes `1 * f32(0.9 * 0.1)`
-/// instead moves that term by one ulp, so the residual turns positive and `if-0`
-/// takes its positive arm `x + 0.1`: `0.6` at `x = 0.5`.
+/// instead would move that term by one ulp, so the residual would turn positive
+/// and `if-0` would take its positive arm `x + 0.1`: `0.6` at `x = 0.5`. Cleanup
+/// therefore keeps the constant's bias (Issue #819), and nothing is rewritten.
 #[test]
-fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
+fn a_constant_rescale_that_would_flip_an_if_arm_is_not_made() {
     let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
     assert!(
         (output_at(&input, 0.5) - 1.1).abs() <= 1e-6,
@@ -1418,16 +1419,18 @@ fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
         "the original takes the negative arm at x = 2.0"
     );
 
-    // Documented, unguarded behaviour of the cleanup primitive (Issue #814):
-    // its constant rescale flips the arm on its own. The exactness probe in
-    // `compact_creature` is what catches that, so the safe mode below must not
-    // inherit it.
+    // Cleanup alone keeps the constant's bias, so the arm does not flip (Issue
+    // #819). The exactness probe in `compact_creature` stays as defence in depth.
     let cleaned = cleanup_creature(&input)
         .expect("cleanup accepts the fixture")
         .creature;
     assert!(
-        (output_at(&cleaned, 0.5) - 0.6).abs() <= 1e-6,
-        "cleanup alone moves the x = 0.5 output to 0.6"
+        (output_at(&cleaned, 0.5) - 1.1).abs() <= 1e-6,
+        "cleanup alone keeps the x = 0.5 output at 1.1"
+    );
+    assert!(
+        (output_at(&cleaned, 2.0) - 4.1).abs() <= 1e-6,
+        "cleanup alone keeps the x = 2.0 output at 4.1"
     );
 
     let report = compact(&input, &safe_options(false));
@@ -1435,6 +1438,16 @@ fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
     assert!((output_at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert_eq!(report.creature, input);
+
+    let post_prune = compact(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::PostPrune,
+            feedback_loop: false,
+        },
+    );
+    assert!((output_at(&post_prune.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((output_at(&post_prune.creature, 2.0) - 4.1).abs() <= 1e-6);
 }
 
 /// The control for the probe: the same shape, with weights and biases exact in
