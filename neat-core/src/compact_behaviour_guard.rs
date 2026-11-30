@@ -5,12 +5,18 @@
 //! `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`), which `buildSafeCompact` in
 //! `src/compact/CompactCreature.ts` runs at its end.
 //!
-//! When the input creature carries a role-typed `IF` structure, the safe
+//! When the input creature carries a role-typed `IF` structure, or a threshold
+//! squash neuron (`STEP` or `BIPOLAR`), the safe
 //! candidate is run over a deterministic probe matrix next to the original.
 //! If its outputs move beyond `max(1e-5, 1e-4 * scale)`, the whole safe result
 //! is discarded. The probe exists because a rewrite can be exact in real
 //! arithmetic and still move one term by an ulp; an `IF` that then takes the
 //! other branch on every record is a behaviour change no structural check sees.
+//!
+//! Running the probe for a threshold squash is a deliberate departure from
+//! TypeScript `buildSafeCompact`, which gates it on the `IF` structure alone
+//! (Issue #820): a `STEP` neuron flips on an ulp just as an `IF` branch does, and
+//! cleanup's constant rescale can cause that with no `IF` in sight.
 //!
 //! The probe is deliberately independent of the rewrites it grades. It scores
 //! both creatures through the scalar forward pass ([`compile_creature`] and
@@ -21,7 +27,7 @@
 //! [`exact_behaviour_preserved`] after its safe pass. Nothing here is public:
 //! consumers that want the verdict call `compact_creature`.
 
-use crate::creature::{CreatureExport, compile_creature};
+use crate::creature::{CreatureExport, NeuronExport, compile_creature, parse_squash_name};
 use crate::network::CompiledNetwork;
 
 /// Probe rows per comparison, `DEFAULT_PROBE_ROWS` in the TypeScript guard.
@@ -67,6 +73,28 @@ pub(crate) fn has_role_typed_if_structure(creature: &CreatureExport) -> bool {
                 .iter()
                 .any(|synapse| synapse.synapse_type.is_some() && synapse.to_uuid == neuron.uuid)
     })
+}
+
+/// Whether `neuron` has a threshold squash (`STEP` or `BIPOLAR`, Issue #820).
+///
+/// The one home of that test: such a neuron jumps at zero, so a rewrite that
+/// moves its pre-activation across zero by an ulp changes its output by a whole
+/// unit.
+pub(crate) fn is_threshold_neuron(neuron: &NeuronExport) -> bool {
+    neuron
+        .squash
+        .as_deref()
+        .and_then(|name| parse_squash_name(name).ok())
+        .is_some_and(|squash| squash.is_threshold())
+}
+
+/// Whether the creature has a neuron with a threshold squash (`STEP` or
+/// `BIPOLAR`, Issue #820).
+///
+/// Such a neuron jumps at zero, so a rewrite that moves its pre-activation
+/// across zero by an ulp changes its output by a whole unit.
+pub(crate) fn has_threshold_squash(creature: &CreatureExport) -> bool {
+    creature.neurons.iter().any(is_threshold_neuron)
 }
 
 /// Whether `candidate` behaves exactly like `original` on the probe matrix.

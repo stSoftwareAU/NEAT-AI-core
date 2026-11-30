@@ -29,7 +29,7 @@
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
-//! | role-typed `IF` exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
+//! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
 //!
 //! The not-ported steps are not implemented here. Each is a rewrite this
 //! crate has not yet proved against its TypeScript tests, and the port
@@ -59,7 +59,9 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
-use crate::compact_behaviour_guard::{exact_behaviour_preserved, has_role_typed_if_structure};
+use crate::compact_behaviour_guard::{
+    exact_behaviour_preserved, has_role_typed_if_structure, has_threshold_squash,
+};
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
 use crate::compact_constant_merge::merge_redundant_constants;
@@ -444,9 +446,11 @@ fn safe_pass(
 /// The role-typed `IF` exactness probe (Issue #814), the last check of
 /// `buildSafeCompact`.
 ///
-/// When the input carries a role-typed `IF` structure and the safe pass changed
-/// it, a safe result whose probe outputs move is discarded as a whole: the steps
-/// are cleared and the input is returned unchanged, so the pass reports `NoOp`.
+/// When the input carries a role-typed `IF` structure or a threshold squash
+/// neuron (`STEP` or `BIPOLAR`, a departure from TypeScript, Issue #820) and the
+/// safe pass changed it, a safe result whose probe outputs move is discarded as
+/// a whole: the steps are cleared and the input is returned unchanged, so the
+/// pass reports `NoOp`.
 /// Only `Safe` and the safe stage of `Aggressive` run it. `PostPrune` does not,
 /// as in TypeScript.
 fn exactness_probe(
@@ -455,7 +459,7 @@ fn exactness_probe(
     steps: &mut Vec<CompactStep>,
 ) -> CreatureExport {
     if !steps.is_empty()
-        && has_role_typed_if_structure(input)
+        && (has_role_typed_if_structure(input) || has_threshold_squash(input))
         && !exact_behaviour_preserved(input, &safe)
     {
         steps.clear();
