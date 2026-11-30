@@ -1655,11 +1655,14 @@ TypeScript, keeps a backward edge into an aggregate target, a non-finite weight
 and the last inbound synapse of an output. `feedback_loop` is read by the
 COMPLEMENT bypass and by that removal. The role-typed `IF` exactness probe is ported
 (Issue #814). When the input has a role-typed `IF`
-structure, `Safe`, and the safe stage of `Aggressive`, discard the whole safe
-result if its probe outputs move, and report it as `NoOp`. `fold_constants`
+structure, or a threshold-squash (`STEP` or `BIPOLAR`) neuron (a deliberate
+departure from TypeScript, Issue #820), `Safe`, and the safe stage of
+`Aggressive`, discard the whole safe result if its probe outputs move, and report it as `NoOp`. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
-`IF` condition, directly or through other neurons, and refuses any fold into such
-a neuron whose value depends on the inputs (Issue #814). It also respects the back-edge
+`IF` condition or a `STEP`/`BIPOLAR` neuron, directly or through other
+neurons, and refuses any fold into such a neuron whose value depends on the
+inputs (Issues #814, #820). The values it folds are read from the forward pass, not emulated in `f64`
+(Issue #820). It also respects the back-edge
 boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back

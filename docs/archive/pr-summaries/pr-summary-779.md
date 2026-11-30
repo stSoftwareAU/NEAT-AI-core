@@ -224,9 +224,9 @@ flowchart LR
   each hidden neuron, O(neurons × synapses). It now builds the inbound and
   outbound counts in one pass. Behaviour is unchanged, and the same tests pass.
 - Targeted runs on the final code passed: `compact_identity_chain` (14),
-  `compact_backward_synapse` (10), `compact_creature` (41),
+  `compact_backward_synapse` (10), `compact_creature` (48),
   `compact_creature_json` (22), `compact_creature_large` (5),
-  `compact_constant_fold` (14), `compact_zero_weight` (10), `prune_cleanup`
+  `compact_constant_fold` (18), `compact_zero_weight` (10), `prune_cleanup`
   (52), `compact_legacy_behaviour` (2), `compact_legacy_helpers` (1), and the
   `compact` doctests (12).
   `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
@@ -271,12 +271,24 @@ flowchart LR
     red run before implementation. The mutations above are the evidence that
     the tests can fail.
   - Re-run on the final tree: `compact_legacy_unused` (7), `compact_creature`
-    (45), `compact_identity_chain` (14), `compact_creature_json` (22), `compact_creature_large` (5), the
+    (48), `compact_identity_chain` (14), `compact_creature_json` (22), `compact_creature_large` (5), the
     `compact` doctests (13), and `./quality.sh < /dev/null` (exit 0, "All
     quality checks passed!").
   - `cargo bench -p neat-core --bench compact_creature` was re-measured twice.
     The numbers and the unexplained regression are in
     `docs/research/compaction-native-api.md`.
+- Merge with `Develop` (Issue #820, threshold squashes): `fold_constants` now
+  guards every neuron that reaches an `IF` condition or a threshold squash. The
+  identity-chain fold keeps its own two reachability sets, so
+  `reaches_if_condition` and `reaches_threshold_squash` stay `pub(crate)` in
+  `compact_constant_fold.rs`, and `fold_constants` takes their union (seeds from
+  `is_threshold_neuron`). `compact_creature` runs the exactness probe for a
+  role-typed `IF` or a threshold squash (`has_threshold_squash`). After the
+  merge, `compact_creature` (48), `compact_constant_fold` (18),
+  `compact_identity_chain` (14), `compact_backward_synapse` (10),
+  `compact_if_collapse` (14) and the `compact` library tests (11) pass, and
+  `cargo clippy --workspace --all-targets -- -D warnings` is clean. The full
+  `./quality.sh` was not re-run after the merge.
 - Docs updated: the `compact_creature.rs` module doc and `feedback_loop` doc,
   the README #779 section, `docs/research/compaction-native-api.md` (rule table,
   departures, the traceDependent mode, request, response and reason list, a note that the large-creature timings were not re-measured, and

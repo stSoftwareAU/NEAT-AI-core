@@ -150,10 +150,12 @@ fn is_if(neuron: &NeuronExport) -> bool {
 /// set, by uuid.
 ///
 /// A constant source does not depend on the input, so its compiled activation is
-/// the exact value the forward pass reads for it, hidden sources included (their
-/// sum runs in `f32` with the bias first, not in `f64` as [`constant_values`]
-/// does). `None` when the creature does not compile, so a creature the forward
-/// pass cannot run is never rewritten.
+/// the exact value the forward pass reads for it, hidden sources included.
+/// Since Issue #820, [`constant_values`] reads the same activations for hidden
+/// sources, but a `constant` source is still its f64 bias there, so the two
+/// routes can still disagree, and that is why this check stays. `None` when the
+/// creature does not compile, so a creature the forward pass cannot run is never
+/// rewritten.
 fn forward_constants(creature: &CreatureExport) -> Option<HashMap<String, f32>> {
     let mut network = compile_creature(creature).ok()?;
     let zeros = vec![0.0_f32; creature.input];

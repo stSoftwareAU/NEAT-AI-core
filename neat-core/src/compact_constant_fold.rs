@@ -17,8 +17,9 @@
 //! this pass has nothing to skip on that account. The memetic record is
 //! pruned of dangling rows; it is not deleted.
 //!
-//! The IF-condition guard (Issue #814): the fold adds `weight · value` to the
-//! consumer's bias in `f64`, which rounds once to `f32`, while the forward pass
+//! The decision guard (Issue #814, extended by Issue #820): the fold adds
+//! `weight · value` to the consumer's bias in `f64`, which rounds once to `f32`,
+//! while the forward pass
 //! sums `f32(bias) + f32(activation) · f32(weight)` in `f32`. The two can differ
 //! by an ulp. An `IF` takes one branch or the other on the sign of its selector,
 //! so an ulp that crosses zero flips the branch on every record. A consumer that
@@ -28,6 +29,11 @@
 //! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
 //! regardless and relies on the role-typed `IF` exactness probe. That probe is
 //! ported as `exact_behaviour_preserved` (Issue #814) and runs in `compact_creature`.
+//! A `STEP` or `BIPOLAR` neuron jumps at zero in the same way, so the same guard
+//! covers every neuron that reaches one (Issue #820), the threshold neuron
+//! included. The values folded are read from the forward pass rather than
+//! emulated in `f64`, so a constant hidden neuron's value is the activation the
+//! network really computes.
 //!
 //! The back-edge boundary (Issue #815): the forward pass computes neurons in
 //! listing order, so a synapse whose source is listed at or after its target is
@@ -41,6 +47,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::compact_behaviour_guard::is_threshold_neuron;
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
     parse_synapse_type,
@@ -74,7 +81,7 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
     let mut removed_synapses = 0;
     // Folding only removes edges, so this set, read from the input, is a superset
     // of the folded creature's: the guard is conservative.
-    let reaching = reaches_if_condition(creature);
+    let reaching = reaches_decision(creature);
 
     loop {
         let values = constant_values(&next);
@@ -103,6 +110,19 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 /// before it. A back edge is read one tick late, so a neuron fed through one is
 /// not constant on a fresh network (Issue #815). A source that is not listed (an
 /// observation input) has no value, so it already makes the neuron non-constant.
+///
+/// The structural loop decides *which* hidden neurons are constant. Their
+/// *values* are then read from the forward pass (Issue #820): the creature is
+/// compiled once and activated on an all-zero input, and each constant hidden
+/// neuron's activation slot is its value. Such a neuron reads only forward edges
+/// from constants, so its activation does not depend on the input or on state.
+/// An f64 emulation of the sum can sit an ulp away from the real `f32` sum, which
+/// is a whole unit for a `STEP` or `BIPOLAR` consumer. When the creature does
+/// not compile there is no forward pass to match, so the f64 emulation stands.
+/// A `constant` neuron's value is its bias in both cases.
+///
+/// Callers: [`fold_constants`] (every fixpoint step) and
+/// [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if).
 pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
     let position = listing_positions(creature);
     let mut values: HashMap<String, f64> = HashMap::new();
@@ -152,7 +172,34 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
             break;
         }
     }
+    read_forward_pass_values(creature, &mut values);
     values
+}
+
+/// Replace each constant hidden neuron's emulated value with its activation in
+/// the forward pass (Issue #820). Leaves `values` untouched when the creature
+/// does not compile or a forward value is not finite.
+fn read_forward_pass_values(creature: &CreatureExport, values: &mut HashMap<String, f64>) {
+    let Ok(mut network) = compile_creature(creature) else {
+        return;
+    };
+    network.activate(&vec![0.0_f32; creature.input], creature.output);
+    let activations = network.activations();
+    let mut replaced: Vec<(String, f64)> = Vec::new();
+    for (index, neuron) in creature.neurons.iter().enumerate() {
+        if neuron.neuron_type != "hidden" || !values.contains_key(&neuron.uuid) {
+            continue;
+        }
+        let Some(&activation) = activations.get(creature.input + index) else {
+            return;
+        };
+        let value = f64::from(activation);
+        if !value.is_finite() {
+            return;
+        }
+        replaced.push((neuron.uuid.clone(), value));
+    }
+    values.extend(replaced);
 }
 
 /// Listing index of every neuron. Observation inputs are not listed.
@@ -223,7 +270,7 @@ fn is_if(neuron: &NeuronExport) -> bool {
         == Some(SquashType::If)
 }
 
-/// Neurons whose value reaches an `IF` condition, directly or through other neurons.
+/// Neurons whose value reaches a decision, directly or through other neurons.
 ///
 /// The seeds are the sources of `condition` edges into an `IF`. The walk follows
 /// every edge backwards, once per neuron, so a cycle terminates.
@@ -259,18 +306,20 @@ pub(crate) fn reaches_threshold_squash(creature: &CreatureExport) -> HashSet<Str
     let seeds: Vec<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| {
-            matches!(
-                neuron
-                    .squash
-                    .as_deref()
-                    .and_then(|name| parse_squash_name(name).ok()),
-                Some(SquashType::Step | SquashType::Bipolar)
-            )
-        })
+        .filter(|neuron| is_threshold_neuron(neuron))
         .map(|neuron| neuron.uuid.as_str())
         .collect();
     reach_backwards(creature, seeds)
+}
+
+/// Neurons whose value reaches a decision, directly or through other neurons.
+///
+/// A decision is an `IF` condition or a threshold squash (Issue #820): the union
+/// of [`reaches_if_condition`] and [`reaches_threshold_squash`].
+fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
+    let mut reaching = reaches_if_condition(creature);
+    reaching.extend(reaches_threshold_squash(creature));
+    reaching
 }
 
 /// The seeds and every neuron with a path of edges leading into one of them.
@@ -438,7 +487,8 @@ fn fold_one(
         }
 
         // The "before" network is compiled at most once per producer, and only when a
-        // plan reaches an IF condition. Each check clones it, so no state carries over.
+        // plan reaches a decision (an IF condition or a threshold squash). Each check
+        // clones it, so no state carries over.
         let mut before_fold: Option<Option<CompiledNetwork>> = None;
         let mut applied: Vec<(String, f64)> = Vec::new();
         for (consumer_uuid, to_fold, delta) in plans {
