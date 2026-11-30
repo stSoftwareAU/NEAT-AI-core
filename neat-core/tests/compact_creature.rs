@@ -13,8 +13,9 @@ use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CleanupError,
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
-    SynapseExport, SynapseKey, SynapseType, cleanup_creature, compact_creature, compile_creature,
-    fold_constants, merge_redundant_constants, parse_creature_json, prune_zero_weight_synapses,
+    SynapseExport, SynapseKey, SynapseType, TraceDependentPass, cleanup_creature, compact_creature,
+    compact_creature_until, compile_creature, fold_constants, merge_redundant_constants,
+    parse_creature_json, prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -1593,4 +1594,141 @@ fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
+}
+
+/// Issue #779: the safe rules in the order `compact_creature_until` consults
+/// the deadline before each of them, with `feedback_loop: false`.
+const SAFE_RULE_ORDER: [CompactRule; 10] = [
+    CompactRule::ComplementBypass,
+    CompactRule::IdentityChainFold,
+    CompactRule::ConstantIfCollapse,
+    CompactRule::ConstantFold,
+    CompactRule::ConstantMerge,
+    CompactRule::ParallelBridgeMerge,
+    CompactRule::BackwardSynapseRemoval,
+    CompactRule::SimplifyLargeWeights,
+    CompactRule::ZeroWeightPrune,
+    CompactRule::Cleanup,
+];
+
+#[test]
+fn a_deadline_that_never_expires_reports_exactly_what_compact_creature_reports() {
+    for case in captures() {
+        for options in [
+            safe_options(case.feedback_loop),
+            CompactOptions {
+                mode: CompactMode::Aggressive {
+                    weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+                    frozen_synapses: Vec::new(),
+                },
+                feedback_loop: case.feedback_loop,
+            },
+            CompactOptions {
+                mode: CompactMode::PostPrune,
+                feedback_loop: case.feedback_loop,
+            },
+        ] {
+            let plain = compact(&case.before, &options);
+            let timed = compact_creature_until(&case.before, &options, || false)
+                .expect("the capture is a valid creature");
+            assert_eq!(
+                timed, plain,
+                "{}: a deadline that never expires changes nothing",
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn an_expired_deadline_returns_no_creature_in_any_mode() {
+    let creature = case("complement_bypass").before;
+    let modes = [
+        CompactMode::Safe,
+        CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: Vec::new(),
+        },
+        CompactMode::PostPrune,
+        CompactMode::TraceDependent(TraceDependentPass {
+            candidates: Vec::new(),
+            shuffled: Vec::new(),
+            plank_constant: 0.0,
+            unity_slots: Vec::new(),
+            unity_uuid: "u".to_string(),
+            reconnect_draws: Vec::new(),
+        }),
+    ];
+    for mode in modes {
+        let options = CompactOptions {
+            mode: mode.clone(),
+            feedback_loop: false,
+        };
+        let answer = compact_creature_until(&creature, &options, || true);
+        assert!(
+            matches!(
+                answer,
+                Err(CompactError::DeadlineExceeded { steps_completed: 0 })
+            ),
+            "{mode:?}: {answer:?}"
+        );
+    }
+}
+
+/// Expiring before the k-th rule must stop the pass with exactly the steps the
+/// rules ahead of it recorded. The expected count is derived from the full
+/// report and the documented rule order, not from the deadline code.
+#[test]
+fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
+    let mut armed = 0;
+    for case in captures().into_iter().filter(|case| !case.feedback_loop) {
+        let options = safe_options(false);
+        let full = compact(&case.before, &options);
+        if full.steps.len() < 2 {
+            continue;
+        }
+        armed += 1;
+
+        let mut checks = 0;
+        compact_creature_until(&case.before, &options, || {
+            checks += 1;
+            false
+        })
+        .unwrap();
+        assert_eq!(
+            checks,
+            SAFE_RULE_ORDER.len(),
+            "{}: one check per rule",
+            case.name
+        );
+
+        for k in 0..SAFE_RULE_ORDER.len() {
+            let expected = full
+                .steps
+                .iter()
+                .filter(|step| {
+                    SAFE_RULE_ORDER
+                        .iter()
+                        .position(|rule| *rule == step.rule)
+                        .unwrap()
+                        < k
+                })
+                .count();
+            let mut seen = 0;
+            let answer = compact_creature_until(&case.before, &options, || {
+                seen += 1;
+                seen > k
+            });
+            assert!(
+                matches!(answer, Err(CompactError::DeadlineExceeded { steps_completed }) if steps_completed == expected),
+                "{}: expiring before rule {k} ({:?}) should report {expected} steps, got {answer:?}",
+                case.name,
+                SAFE_RULE_ORDER[k]
+            );
+        }
+    }
+    assert!(
+        armed > 0,
+        "at least one capture records two or more safe steps"
+    );
 }

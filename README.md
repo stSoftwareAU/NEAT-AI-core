@@ -1628,8 +1628,14 @@ rounding fails loudly.
 
 `neat-core/src/compact_creature.rs` exposes
 `compact_creature(creature, &CompactOptions) -> Result<CompactReport, CompactError>`
-with three modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }` and
-`PostPrune`. It composes the already-ported primitives (`bypass_complement`,
+with four modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }`,
+`PostPrune` and `TraceDependent(TraceDependentPass)`. `TraceDependent` is
+`compactUnused`: `choose_unused_neuron` over the caller's traces and visit order,
+then `remove_neuron` with the caller's unity slots and reconnect draws, recorded
+as one `unusedNeuronRemoval` step. `compact_creature_until(creature, &options,
+expired)` is the same pass with a deadline: `expired` is consulted before every
+rule, and once it answers `true` the pass returns
+`CompactError::DeadlineExceeded` and no creature. It composes the already-ported primitives (`bypass_complement`,
 `fold_identity_chain`, `collapse_constant_if`, `fold_constants`, `merge_redundant_constants`,
 `merge_parallel_bridges`, `remove_backward_synapses`,
 `simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,

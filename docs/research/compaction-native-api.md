@@ -170,8 +170,25 @@ Release build, one aarch64 cloud host, 10 samples each, 2026-11-29:
 | `production` (5,288 hidden) | ~92k | 650 ms | 859 ms |
 
 These timings were measured before the identity-chain fold and the
-backward-synapse removal were composed, and were not re-measured with them. The
-generator uses TANH neurons and forward edges, so neither new step fires on it.
+backward-synapse removal were composed. The generator uses TANH neurons and
+forward edges, so neither new step fires on it.
+
+Re-measured on 2026-11-30 with both steps composed and the deadline checks in
+place, same bench and aarch64 cloud host, 10 samples each, in two runs that
+each overlapped other cargo builds on the host:
+
+| Creature | Safe (median, runs 1 / 2) | Aggressive (median, runs 1 / 2) |
+|---|---:|---:|
+| `medium` | 107 ms / 137 ms | 121 ms / 145 ms |
+| `production` | 3.62 s / 4.32 s | — / 3.82 s |
+
+That is about 2.5–3× slower on `medium` and about 5.5× slower on `production`
+than the 2026-11-29 run. The cause is not isolated. Host contention explains
+part of it, because the two runs differ by up to 35% from each other. The two
+new steps are linear scans plus `listing_positions` and `reaches_if_condition`
+passes, which have not been profiled at this size. Until a quiet-host run
+bisects the regression, treat these numbers as an open performance question,
+not as a baseline.
 
 These numbers describe this run only. They are not a regression threshold.
 They are also **not** a speed-up claim against the TypeScript 9.1 s in
@@ -181,11 +198,26 @@ different host, and runs TS rules this core pass does not port. Time grows
 faster than size (about 6× the elements took about 15× the time), so a profile
 of the rules at production scale is still open work.
 
+## Trace-dependent mode and deadlines
+
+`CompactMode::TraceDependent(TraceDependentPass)` runs `compactUnused` as one
+`unusedNeuronRemoval` step: `choose_unused_neuron` over the caller's traces,
+visit order and plank constant, then `remove_neuron` with the caller's unity
+slots, the UUID a new unity constant takes, and the reconnect draws. No safe
+rule runs in this mode. `tests/compact_legacy_unused.rs` replays all fourteen
+frozen `compactUnused` captures through it, natively and through
+`compact_creature_json`, and checks the captured creature bit for bit.
+
+`compact_creature_until(creature, &options, expired)` consults `expired` before
+every rule and returns `CompactError::DeadlineExceeded { steps_completed }`, with
+no creature, once it answers `true`. It takes a closure, not an `Instant`,
+because `Instant::now` panics on `wasm32-unknown-unknown`. The JSON ABI carries
+no deadline.
+
 ## Left to the caller
 
-Scoring and choosing between safe and aggressive results; tags;
-`compactUnused`'s trace-dependent neuron choice (`choose_unused_neuron`,
-`remove_neuron_by_bias_fold`); deadlines.
+Scoring and choosing between safe and aggressive results; tags; collecting
+the traces and drawing the shuffle; the clock behind a deadline.
 
 ```mermaid
 flowchart LR

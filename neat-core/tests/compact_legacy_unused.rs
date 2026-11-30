@@ -16,6 +16,10 @@
 use std::cell::Cell;
 
 use neat_core::{
+    CompactError, CompactMode, CompactOptions, CompactOutcome, CompactRule, TraceDependentPass,
+    compact_creature, compact_creature_json,
+};
+use neat_core::{
     CreatureExport, NeuronExport, NeuronTraceStats, NewbornGraceAgeing, SynapseExport, UnitySlot,
     UnusedNeuronCandidate, UnusedNeuronChoice, age_newborn_grace, choose_unused_neuron,
     newborn_grace_remaining, remove_neuron,
@@ -515,4 +519,219 @@ fn frozen_newborn_grace_tags_read_and_age_like_the_original() {
     };
     assert_eq!(surviving_grace("newborn_grace_2"), Some("1".to_string()));
     assert_eq!(surviving_grace("newborn_grace_1"), None);
+}
+
+/// The `traceDependent` block a JSON request carries for a captured case.
+fn trace_dependent_json(record: &Value, unity_uuid: &str) -> Value {
+    let candidates: Vec<Value> = candidates_from_aligned(record)
+        .iter()
+        .map(|candidate| {
+            serde_json::json!({
+                "trace": candidate.trace.map(|t| serde_json::json!({
+                    "count": t.count,
+                    "maximumActivation": t.maximum_activation,
+                    "minimumActivation": t.minimum_activation,
+                    "totalActivation": t.total_activation,
+                })),
+                "newbornGraceRemaining": candidate.newborn_grace_remaining,
+            })
+        })
+        .collect();
+    let slots: Vec<Value> = unity_slots_from_input(record)
+        .iter()
+        .map(|slot| serde_json::json!({ "uuid": slot.uuid, "slot": slot.slot }))
+        .collect();
+    serde_json::json!({
+        "candidates": candidates,
+        "shuffled": usize_list(&record["shuffled"]),
+        "plankConstant": record["plankConstant"].as_f64().unwrap(),
+        "unitySlots": slots,
+        "unityUuid": unity_uuid,
+        "reconnectDraws": f64_list(&record["removalDraws"]),
+    })
+}
+
+/// Issue #779: every frozen `compactUnused` capture replays through
+/// `CompactMode::TraceDependent` of the canonical entry point, natively and
+/// through the JSON ABI the WASM export wraps. The oracle is the TypeScript
+/// capture itself, not the primitives the mode calls.
+#[test]
+fn frozen_compact_unused_captures_replay_through_the_trace_dependent_mode() {
+    for record in &golden() {
+        let name = record["name"].as_str().unwrap();
+        let creature = creature_from_aligned(record);
+        let survivor = expected_unity_constant(record)
+            .map_or_else(|| "unity-constant-0".to_string(), |constant| constant.uuid);
+        let pass = TraceDependentPass {
+            candidates: candidates_from_aligned(record),
+            shuffled: usize_list(&record["shuffled"]),
+            plank_constant: record["plankConstant"].as_f64().unwrap(),
+            unity_slots: unity_slots_from_input(record),
+            unity_uuid: survivor.clone(),
+            reconnect_draws: f64_list(&record["removalDraws"]),
+        };
+        let options = CompactOptions {
+            mode: CompactMode::TraceDependent(pass),
+            feedback_loop: false,
+        };
+        let report =
+            compact_creature(&creature, &options).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            report.provenance.mode, "traceDependent",
+            "{name}: provenance"
+        );
+
+        let request = serde_json::json!({
+            "creature": serde_json::to_value(&creature).unwrap(),
+            "mode": "traceDependent",
+            "traceDependent": trace_dependent_json(record, &survivor),
+        });
+        let answer: Value =
+            serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
+        assert_eq!(answer["ok"], true, "{name}: JSON answer {answer}");
+
+        if record["result"].is_null() {
+            // The capture chose nothing, so the pass changes nothing.
+            assert_eq!(report.outcome, CompactOutcome::NoOp, "{name}: outcome");
+            assert!(report.steps.is_empty(), "{name}: steps");
+            assert_eq!(
+                report.creature, creature,
+                "{name}: input returned unchanged"
+            );
+            assert_eq!(answer["outcome"], "noOp", "{name}: JSON outcome");
+            continue;
+        }
+
+        let chosen = record["result"]["unusedTag"].as_str().unwrap();
+        assert_eq!(report.outcome, CompactOutcome::Changed, "{name}: outcome");
+        let rules: Vec<CompactRule> = report.steps.iter().map(|step| step.rule).collect();
+        assert_eq!(rules, [CompactRule::UnusedNeuronRemoval], "{name}: steps");
+        assert!(
+            report.steps[0]
+                .removed_neurons
+                .iter()
+                .any(|uuid| uuid == chosen),
+            "{name}: the chosen neuron {chosen} is reported removed"
+        );
+        assert_eq!(
+            report.unity_constant,
+            expected_unity_constant(record),
+            "{name}: unity constant"
+        );
+        assert_same_creature(name, &report.creature, &record["result"]["after"]);
+
+        assert_eq!(answer["outcome"], "changed", "{name}: JSON outcome");
+        assert_eq!(
+            answer["steps"][0]["rule"], "unusedNeuronRemoval",
+            "{name}: JSON step"
+        );
+        let json_creature: CreatureExport =
+            serde_json::from_value(answer["creature"].clone()).unwrap();
+        assert_same_creature(name, &json_creature, &record["result"]["after"]);
+        match expected_unity_constant(record) {
+            Some(slot) => {
+                assert_eq!(
+                    answer["unityConstant"]["uuid"],
+                    slot.uuid.as_str(),
+                    "{name}"
+                );
+                assert_eq!(answer["unityConstant"]["slot"], slot.slot, "{name}");
+            }
+            None => assert!(
+                answer.get("unityConstant").is_none(),
+                "{name}: no unity constant"
+            ),
+        }
+    }
+}
+
+/// A capture whose removal draws must reconnect a target refuses to answer
+/// from a short draw list, rather than reconnecting from an invented input.
+#[test]
+fn a_trace_dependent_removal_with_too_few_draws_is_refused() {
+    let record = golden()
+        .into_iter()
+        .find(|record| !f64_list(&record["removalDraws"]).is_empty())
+        .expect("a capture that draws");
+    let creature = creature_from_aligned(&record);
+    let mut pass = TraceDependentPass {
+        candidates: candidates_from_aligned(&record),
+        shuffled: usize_list(&record["shuffled"]),
+        plank_constant: record["plankConstant"].as_f64().unwrap(),
+        unity_slots: unity_slots_from_input(&record),
+        unity_uuid: "unity-constant-0".to_string(),
+        reconnect_draws: f64_list(&record["removalDraws"]),
+    };
+    let full = CompactOptions {
+        mode: CompactMode::TraceDependent(pass.clone()),
+        feedback_loop: false,
+    };
+    assert!(
+        compact_creature(&creature, &full).is_ok(),
+        "the captured draws suffice"
+    );
+
+    pass.reconnect_draws.pop();
+    let short = CompactOptions {
+        mode: CompactMode::TraceDependent(pass.clone()),
+        feedback_loop: false,
+    };
+    let supplied = pass.reconnect_draws.len();
+    assert!(matches!(
+        compact_creature(&creature, &short),
+        Err(CompactError::ReconnectDrawsExhausted { supplied: s }) if s == supplied
+    ));
+
+    let request = serde_json::json!({
+        "creature": serde_json::to_value(&creature).unwrap(),
+        "mode": "traceDependent",
+        "traceDependent": {
+            "candidates": trace_dependent_json(&record, "u")["candidates"],
+            "shuffled": usize_list(&record["shuffled"]),
+            "plankConstant": record["plankConstant"].as_f64().unwrap(),
+            "unityUuid": "u",
+            "reconnectDraws": pass.reconnect_draws,
+        },
+    });
+    let answer: Value = serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
+    assert_eq!(answer["ok"], false);
+    assert_eq!(answer["failure"]["reason"], "RECONNECT_DRAWS_EXHAUSTED");
+}
+
+/// The trace-dependent block is read only in its own mode, and its mode
+/// cannot run without it: both are malformed requests.
+#[test]
+fn the_trace_dependent_block_and_its_mode_need_each_other() {
+    let record = golden_record("newborn_no_grace");
+    let creature = serde_json::to_value(creature_from_aligned(&record)).unwrap();
+    let without = serde_json::json!({ "creature": creature, "mode": "traceDependent" });
+    let stray = serde_json::json!({
+        "creature": creature,
+        "mode": "safe",
+        "traceDependent": trace_dependent_json(&record, "u"),
+    });
+    let allowed = serde_json::json!({
+        "creature": creature,
+        "mode": "traceDependent",
+        "traceDependent": trace_dependent_json(&record, "u"),
+    });
+    for (request, ok) in [(without, false), (stray, false), (allowed, true)] {
+        let answer: Value =
+            serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
+        assert_eq!(answer["ok"], ok, "{answer}");
+        if !ok {
+            assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST");
+        }
+    }
+
+    let short = serde_json::json!({
+        "creature": creature,
+        "mode": "traceDependent",
+        "traceDependent": { "candidates": [], "shuffled": [], "plankConstant": 0.0, "unityUuid": "u" },
+    });
+    let answer: Value = serde_json::from_str(&compact_creature_json(&short.to_string())).unwrap();
+    assert_eq!(
+        answer["failure"]["reason"], "UNUSED_CHOICE_REFUSED",
+        "{answer}"
+    );
 }

@@ -10,8 +10,22 @@ pipeline (revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`):
   (`neat-core/src/compact_backward_synapse.rs`), run only when `feedback_loop`
   is `false`.
 
-`CompactRule` gains `IdentityChainFold` and `BackwardSynapseRemoval`. This
-builds on #812, #813 and #816. Several parts of the issue still remain (see
+`CompactRule` gains `IdentityChainFold` and `BackwardSynapseRemoval`.
+
+The same branch adds the two missing contracts to the entry point:
+
+- `CompactMode::TraceDependent(TraceDependentPass)` is `compactUnused`. It runs
+  `choose_unused_neuron` over the caller's traces, visit order and plank
+  constant, then `remove_neuron` with the caller's unity slots, the UUID for a
+  new unity constant, and the reconnect draws. It records one
+  `unusedNeuronRemoval` step, and `CompactReport::unity_constant` names any
+  unity constant the removal added. The JSON ABI (`compact_creature_json`, the
+  WASM export) accepts `"mode": "traceDependent"` with a `traceDependent` block.
+- `compact_creature_until(creature, &options, expired)` adds a deadline.
+  `expired` is consulted before every rule. Once it answers `true`, the pass
+  returns `CompactError::DeadlineExceeded { steps_completed }` and no creature.
+
+This builds on #812, #813 and #816. Several parts of the issue still remain (see
 Acceptance Criteria). Part of #779.
 
 ## Spec
@@ -53,10 +67,25 @@ Acceptance Criteria). Part of #779.
   reads that 0 on its own (`MAXIMUM(-1, 0)` is 0, `MAXIMUM(-1)` is -1). It keeps
   a non-finite weight, because `inf·0` is NaN. And it keeps the first inbound of
   an output that would otherwise lose them all.
+- **Trace-dependent mode runs no safe rule.** TypeScript's `compactUnused` is a
+  separate pass from `buildSafeCompact`, so the mode composes only the choice
+  and the removal. Every value TypeScript drew from the run (the traces, the
+  shuffle, `Math.random` reconnect draws, the minted UUID) is a field of
+  `TraceDependentPass`, so the pass is deterministic. Too few draws is the
+  typed `ReconnectDrawsExhausted` error, not a reconnect from an invented input.
+- **The deadline is a closure.** `Instant::now` panics on
+  `wasm32-unknown-unknown`, so the host supplies the clock. A deadline that
+  expires returns no creature, so the caller keeps its original. The JSON ABI
+  carries no deadline, because a synchronous WASM call cannot be interrupted.
+  `DEADLINE_EXCEEDED` is mapped, but it cannot be reached over the wire.
 - **Breaking signal.** The change is signalled as breaking (`feat(compact)!`
   plus a `BREAKING CHANGE:` footer, and a `0.26.0` entry in `RELEASING.md`).
   `CompactRule` is not `#[non_exhaustive]`, and `Safe` now rewrites these
-  creatures differently.
+  creatures differently. The trace-dependent mode and the deadline add enum
+  variants and the `CompactReport::unity_constant` field, which are breaking in
+  the same release. A GitHub code search for `CompactOptions` in
+  `stSoftwareAU` found it only in this repository, so no registered consumer
+  constructs these types yet.
 
 ### Undiscoverable Facts
 
@@ -88,29 +117,40 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — explicit modes/options for existing safe, aggressive,
-  trace-dependent and post-prune contracts — reason: there is still no
-  trace-dependent (`compactUnused`) mode. Safe, aggressive and post-prune exist,
-  and Safe now composes every `buildSafeCompact` step.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — explicit modes/options for existing safe, aggressive,
+  trace-dependent and post-prune contracts — evidence:
+  `CompactMode::{Safe, Aggressive, PostPrune, TraceDependent(TraceDependentPass)}`
+  in `neat-core/src/compact_creature.rs`;
+  `neat-core/tests/compact_legacy_unused.rs::frozen_compact_unused_captures_replay_through_the_trace_dependent_mode`
+  — reviewer: met
 - **missing** — preserve all existing TS and Ockham public contracts via thin
-  adapters — reason: the adapters belong in NEAT-AI and NEAT-AI-Ockham. This
-  repository's manifests do not declare those repositories, and this run cannot
-  write to them.
-- **missing** — Run original TS fixtures and Rust/Ockham fixtures against new
-  native and WASM paths — reason: the captures run natively only. This host has
-  no `wasm32-unknown-unknown` target (only `aarch64-unknown-linux-gnu` is
-  installed), and no Ockham fixtures were run.
-- **missing** — scorer original-vs-candidate non-regression — reason: no scorer
-  comparison was run. It needs the frozen scorer checkout that
-  `scripts/benchmark_compaction_scorer.py` drives.
-- **missing** — deadlines and large-creature performance — reason: there is no
-  deadline option yet. `compact_creature_large` passes, but the bench timings in
-  `docs/research/compaction-native-api.md` were not re-measured with the two new
-  steps.
+  adapters — reviewer: missing — reason: the adapters belong in NEAT-AI and
+  NEAT-AI-Ockham, neither is checked out here, and this run cannot write to them.
+- **partial** — Run original TS fixtures and Rust/Ockham fixtures against new
+  native and WASM paths — evidence:
+  `neat-core/tests/compact_legacy_unused.rs::frozen_compact_unused_captures_replay_through_the_trace_dependent_mode`
+  and the existing `compact_creature.rs` capture sweeps — reviewer: partial —
+  reason: the frozen TS captures run natively and through
+  `compact_creature_json`, but the built WASM export is never executed (no
+  wasm32 target on this host), and no Ockham fixture goes through
+  `compact_creature`.
+- **missing** — scorer original-vs-candidate non-regression — reviewer:
+  missing — reason: no scorer comparison was run. It needs the frozen scorer
+  checkout that `scripts/benchmark_compaction_scorer.py` drives, and none is
+  available here.
+- **partial** — deadlines and large-creature performance — evidence:
+  `neat-core/tests/compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`,
+  `docs/research/compaction-native-api.md` (re-measured timings) — reviewer:
+  partial — reason: the deadline is native only and is checked only between
+  rules, and the JSON/WASM ABI has none. The re-measured bench is 2.5–5.5×
+  slower than the recorded baseline, and that regression is not yet explained.
 - **missing** — Publish additive core release using standard version/pin
   mechanism; verify package artifacts and latest-compatible family CI before
-  consumers switch — reason: `release.yml` cuts the release on merge. The
-  published bundle has not been checked, and no family CI was run.
+  consumers switch — reviewer: missing — reason: this release is breaking
+  (`0.26.0`), not additive. `release.yml` cuts it on merge, and no published
+  artifact or family CI has been checked.
 
 ## Test Plan
 
@@ -176,6 +216,39 @@ flowchart LR
   `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
 - `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") on
   the final code tree.
+- Trace-dependent mode and deadline (this pass):
+  - `frozen_compact_unused_captures_replay_through_the_trace_dependent_mode`
+    replays all fourteen frozen TypeScript `compactUnused` captures through
+    `CompactMode::TraceDependent`, natively and through `compact_creature_json`.
+    For each capture it checks the captured creature bit for bit, the single
+    `unusedNeuronRemoval` step, the unity constant, and `NoOp` where the capture
+    chose nothing. The oracle is the TypeScript capture, not the primitives.
+    Mutation: folding `choice.activation * 0.5` turned the test red, and the
+    mutation was reverted.
+  - `a_trace_dependent_removal_with_too_few_draws_is_refused` (native
+    `ReconnectDrawsExhausted` and JSON `RECONNECT_DRAWS_EXHAUSTED`), paired with
+    the full-draws control.
+  - `the_trace_dependent_block_and_its_mode_need_each_other` (malformed both
+    ways, with an allowed control, plus `UNUSED_CHOICE_REFUSED`).
+  - `a_deadline_that_never_expires_reports_exactly_what_compact_creature_reports`
+    covers every capture in safe, aggressive and post-prune modes.
+  - `an_expired_deadline_returns_no_creature_in_any_mode` covers all four modes.
+  - `a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it` checks
+    exactly ten checks per safe pass. Expiring before rule k reports the number
+    of full-report steps whose rule comes before k in the documented order.
+    Mutation: dropping the check before `fold_constants` turned the test red,
+    and the mutation was reverted.
+  - The tests were written alongside the code, not ahead of it, so there is no
+    red run before implementation. The two mutations above are the evidence
+    that the tests can fail.
+  - Re-run on the final tree: `compact_legacy_unused` (6), `compact_creature`
+    (44), `compact_creature_json` (22), `compact_creature_large` (5), the
+    `compact` doctests (13), and
+    `cargo clippy -p neat-core --all-targets -- -D warnings` (clean).
+    `./quality.sh` was not re-run in this pass; the worker re-runs it.
+  - `cargo bench -p neat-core --bench compact_creature` was re-measured twice.
+    The numbers and the unexplained regression are in
+    `docs/research/compaction-native-api.md`.
 - Docs updated: the `compact_creature.rs` module doc and `feedback_loop` doc,
   the README #779 section, `docs/research/compaction-native-api.md` (rule table,
   departures, a note that the large-creature timings were not re-measured, and
@@ -183,7 +256,8 @@ flowchart LR
 - Not run: `cargo check -p neat-core --target wasm32-unknown-unknown`, because
   the target is not installed; the change has no wasm-specific code. Also not
   run: `scripts/check-downstream-consumers.sh`, because the consumers are not
-  checked out here; the `downstream-consumers` CI job runs it. No spec or
-  standards reviewer ran, because the issue has no acceptance-criteria heading.
+  checked out here; the `downstream-consumers` CI job runs it. In this pass an
+  independent spec reviewer read the diff and the issue, and its verdicts are
+  the `reviewer:` entries above. No standards reviewer ran.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
