@@ -82,12 +82,58 @@ PY
   [[ "$output" == *"no compaction parity step"* ]]
 }
 
+# The command both CI and quality.sh must run. One definition, read by the
+# sweeps over the real files and by the negative cases below.
+COMPACT_TEST_CMD="deno test --allow-read tests/wasm_compact_parity_test.ts"
+
+# Fail unless some step of some job in the workflow file $1 has a `run` value
+# containing $COMPACT_TEST_CMD. A commented-out step is not loaded by
+# yaml.safe_load, so it cannot satisfy this.
+ci_runs_compact_test() {
+  CMD="$COMPACT_TEST_CMD" python3 - "$1" <<'PY'
+import os
+import sys
+
+import yaml
+
+data = yaml.safe_load(open(sys.argv[1]))
+runs = [
+    s.get("run", "")
+    for job in data["jobs"].values()
+    for s in job.get("steps", [])
+]
+assert any(os.environ["CMD"] in r for r in runs), "no step runs the compaction test"
+PY
+}
+
+# Fail unless a non-comment line of the shell script $1 runs $COMPACT_TEST_CMD.
+script_runs_compact_test() {
+  grep -v '^[[:space:]]*#' "$1" | grep -qF -- "$COMPACT_TEST_CMD"
+}
+
 @test "CI runs the compaction parity record and comparator tests" {
-  run grep -F "tests/wasm_compact_parity_test.ts" "$CI"
+  run ci_runs_compact_test "$CI"
+  echo "$output"
   [ "$status" -eq 0 ]
 }
 
+@test "the CI check fails when the compaction step is commented out" {
+  sed 's/^\( *\)\(run: .*wasm_compact_parity_test.*\)$/\1# \2/' "$CI" \
+    >"${BATS_TEST_TMPDIR}/ci.yml"
+  grep -qF "# run: ${COMPACT_TEST_CMD}" "${BATS_TEST_TMPDIR}/ci.yml"
+  run ci_runs_compact_test "${BATS_TEST_TMPDIR}/ci.yml"
+  [ "$status" -ne 0 ]
+}
+
 @test "quality.sh runs the compaction parity record and comparator tests" {
-  run grep -F "tests/wasm_compact_parity_test.ts" "${REPO_ROOT}/quality.sh"
+  run script_runs_compact_test "${REPO_ROOT}/quality.sh"
   [ "$status" -eq 0 ]
+}
+
+@test "the quality.sh check fails when the compaction command is commented out" {
+  sed 's/^\(.*wasm_compact_parity_test.*\)$/# \1/' "${REPO_ROOT}/quality.sh" \
+    >"${BATS_TEST_TMPDIR}/quality.sh"
+  grep -qF "# ${COMPACT_TEST_CMD}" "${BATS_TEST_TMPDIR}/quality.sh"
+  run script_runs_compact_test "${BATS_TEST_TMPDIR}/quality.sh"
+  [ "$status" -ne 0 ]
 }

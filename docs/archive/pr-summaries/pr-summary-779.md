@@ -148,15 +148,13 @@ flowchart LR
 The repository has no `CODING-STANDARDS.md`, so the reviewer read `AGENTS.md` as
 the standards document.
 
-- **violation** — oracle rule 3 (no vacuous oracles), and the bats file's own
+- **clean** — oracle rule 3 (no vacuous oracles), and the bats file's own
   "assert on the YAML the runner will execute" contract — evidence:
-  `tests/scripts/wasm_bundle_compact_parity.bats:85-93` — reason: not fixed in
-  this diff. The CI and `quality.sh` wiring tests `grep -F` the whole raw file,
-  so a comment naming `tests/wasm_compact_parity_test.ts` would satisfy them
-  after the real step was deleted. They pass today for the right reason, because
-  no comment names the path. The fix is to read `ci.yml` step `run` values via
-  `yaml.safe_load`, as `publish_runs` in the same file does, and to match only
-  non-comment lines of `quality.sh`.
+  `tests/scripts/wasm_bundle_compact_parity.bats` — reason: fixed in this diff.
+  The CI wiring test loads `ci.yml` with `yaml.safe_load` and requires a step
+  `run` value containing `deno test --allow-read tests/wasm_compact_parity_test.ts`;
+  the `quality.sh` test drops comment lines before the fixed-string match. Each
+  has a negative case on a copy with the line commented out, which fails.
 - **clean** — oracle independence (WASM is graded against native answers, and
   native against the frozen TS captures); comparator and tolerance imported, not
   copied; synthetic oracle self-tests (rule 5), including the
@@ -216,16 +214,18 @@ the standards document.
     `requestText`. Both mutations were reverted.
   - Coverage of the real records: all four modes, both outcomes, both failure
     kinds, a `unityConstant`, and no pinned `crateVersion`.
-- New `tests/scripts/wasm_bundle_compact_parity.bats`, 6 tests: the publish job
+- New `tests/scripts/wasm_bundle_compact_parity.bats`, 8 tests: the publish job
   checks both arches before `gh release create`, and the step-order check fails
   on a copy of the workflow with the step removed. CI and `quality.sh` both run
-  the Deno test.
+  the Deno test, read from the parsed YAML step `run` values and the
+  non-comment lines respectively; each check fails on a copy with the line
+  commented out.
 - Results on the final head:
   - `cargo test -p neat-core --test compact_creature_json --test compact_legacy_unused`:
     24 and 9 passed.
   - `deno test --allow-read tests/wasm_compact_parity_test.ts tests/wasm_prune_parity_test.ts`:
     37 passed.
-  - `bats tests/scripts/wasm_bundle_compact_parity.bats`: 6 of 6 passed.
+  - `bats tests/scripts/wasm_bundle_compact_parity.bats`: 8 of 8 passed.
   - `actionlint` on both edited workflows was clean.
   - `./quality.sh < /dev/null` exited 0 ("All quality checks passed!").
 - Not checked:
@@ -235,5 +235,5 @@ the standards document.
     flips a fold or probe decision, the build goes red and no bundle is
     published.
   - Any later change to compaction behaviour must regenerate both records.
-    Unmerged work that changes the zero-weight prune (Issue #823) is one such
-    change.
+    Issue #823 (the zero-weight prune, PR #837) is already merged into this
+    branch, and both golden drift tests pass unchanged against it.
