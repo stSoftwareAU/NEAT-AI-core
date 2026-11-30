@@ -7,13 +7,24 @@ import {
 const [checkout, destination, mode = "creature"] = Deno.args;
 if (!checkout || !destination) {
   throw new Error(
-    "Usage: capture_legacy_compaction.ts <NEAT-AI checkout> <output.json> [creature|helpers|variants|bridges|bridge-cases|metadata|tags|constants|behaviour|forest|simplify|unity|unused|clone]",
+    "Usage: capture_legacy_compaction.ts <NEAT-AI checkout> <output.json> [creature|helpers|variants|bridges|bridge-cases|metadata|tags|constants|behaviour|forest|simplify|unity|unused|weights|clone]",
   );
 }
 const root = await legacyCompactionSource(checkout);
 if (mode === "clone") {
   const { captureLegacyClone } = await import("./legacy_compaction_clone.ts");
   const captures = await captureLegacyClone(root, revision);
+  await Deno.writeTextFile(
+    destination,
+    JSON.stringify(captures, null, 2) + "\n",
+  );
+  Deno.exit(0);
+}
+if (mode === "weights") {
+  const { captureLegacyWeights } = await import(
+    "./legacy_compaction_weights.ts"
+  );
+  const captures = await captureLegacyWeights(root, revision);
   await Deno.writeTextFile(
     destination,
     JSON.stringify(captures, null, 2) + "\n",
