@@ -1597,10 +1597,11 @@ fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> C
 
 /// The f32 residual of `if-1`'s positive arm is `f32(0.1) * f32(0.9) + f32(-0.09)`,
 /// which is not exactly zero. A constant rescale that computes `1 * f32(0.9 * 0.1)`
-/// instead moves that term by one ulp, so the residual turns positive and `if-0`
-/// takes its positive arm `x + 0.1`: `0.6` at `x = 0.5`.
+/// instead would move that term by one ulp, so the residual would turn positive
+/// and `if-0` would take its positive arm `x + 0.1`: `0.6` at `x = 0.5`. Cleanup
+/// therefore keeps the constant's bias (Issue #819), and nothing is rewritten.
 #[test]
-fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
+fn a_constant_rescale_that_would_flip_an_if_arm_is_not_made() {
     let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
     assert!(
         (output_at(&input, 0.5) - 1.1).abs() <= 1e-6,
@@ -1611,16 +1612,18 @@ fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
         "the original takes the negative arm at x = 2.0"
     );
 
-    // Documented, unguarded behaviour of the cleanup primitive (Issue #814):
-    // its constant rescale flips the arm on its own. The exactness probe in
-    // `compact_creature` is what catches that, so the safe mode below must not
-    // inherit it.
+    // Cleanup alone keeps the constant's bias, so the arm does not flip (Issue
+    // #819). The exactness probe in `compact_creature` stays as defence in depth.
     let cleaned = cleanup_creature(&input)
         .expect("cleanup accepts the fixture")
         .creature;
     assert!(
-        (output_at(&cleaned, 0.5) - 0.6).abs() <= 1e-6,
-        "cleanup alone moves the x = 0.5 output to 0.6"
+        (output_at(&cleaned, 0.5) - 1.1).abs() <= 1e-6,
+        "cleanup alone keeps the x = 0.5 output at 1.1"
+    );
+    assert!(
+        (output_at(&cleaned, 2.0) - 4.1).abs() <= 1e-6,
+        "cleanup alone keeps the x = 2.0 output at 4.1"
     );
 
     let report = compact(&input, &safe_options(false));
@@ -1628,6 +1631,16 @@ fn a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode() {
     assert!((output_at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert_eq!(report.creature, input);
+
+    let post_prune = compact(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::PostPrune,
+            feedback_loop: false,
+        },
+    );
+    assert!((output_at(&post_prune.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((output_at(&post_prune.creature, 2.0) - 4.1).abs() <= 1e-6);
 }
 
 /// The control for the probe: the same shape, with weights and biases exact in
@@ -1656,9 +1669,52 @@ fn a_role_typed_if_creature_whose_safe_rewrite_is_exact_is_still_compacted() {
     }
 }
 
+/// The issue's chain with `const-a` replaced by a hidden `IDENTITY` neuron of
+/// bias 0.1 and no inward edge. Cleanup's zero-inward fold, which Issue #819's
+/// guard does not cover (Issue #826), gives its edge to `if-1` the weight
+/// `0.9 * f32(0.1)`, which rounds to `0.09000000357627869`. `if-1`'s residual
+/// then moves off zero and `if-0` takes its positive arm: `0.6` at `x = 0.5`.
+/// A safe step therefore really moves an output, so only the exactness probe
+/// stands between the input and a flipped creature.
+fn zero_inward_fold_fixture() -> CreatureExport {
+    let mut input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+    input.neurons[0] = neuron("hidden", "const-a", 0.1, "IDENTITY");
+    input
+}
+
+#[test]
+fn the_exactness_probe_discards_a_safe_result_whose_outputs_moved() {
+    let input = zero_inward_fold_fixture();
+    assert!(
+        (output_at(&input, 0.5) - 1.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 0.5"
+    );
+    assert!(
+        (output_at(&input, 2.0) - 4.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 2.0"
+    );
+
+    // Control: cleanup alone does fold the neuron, and that moves the output.
+    // Without this the probe would have nothing to discard.
+    let cleaned = cleanup_creature(&input)
+        .expect("cleanup accepts the fixture")
+        .creature;
+    assert!(
+        (output_at(&cleaned, 0.5) - 0.6).abs() <= 1e-6,
+        "the unguarded zero-inward fold flips the arm at x = 0.5"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    assert!((output_at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((output_at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
 #[test]
 fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
-    let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+    let input = zero_inward_fold_fixture();
 
     let report = compact(&input, &aggressive(1e-9, vec![]));
     assert_eq!(report.outcome, CompactOutcome::NoOp);
@@ -1887,8 +1943,64 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     );
     assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
     let report = compact(&input, &safe_options(false));
-    // The threshold-squash probe trigger is what discards the moved result.
+    // Cleanup alone keeps `const-a` at its own bias, because its rescale would
+    // round a term that reaches a threshold neuron (Issues #819, #820); that is
+    // pinned by `a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias`.
+    // Compaction's constant merge still rewires `const-a -> h` onto `constant-0`
+    // (`h` is an aggregate, so the merge is judged on sign alone) and moves `h`
+    // by one ulp, which records a `ConstantMerge` step. The threshold-squash
+    // trigger of the exactness probe is what discards that result here.
     assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
+    }
+}
+
+/// The same chain with `const-a` replaced by a hidden `IDENTITY` neuron of bias
+/// 0.7 and no inward edge. Cleanup's zero-inward fold, which the Issue #819
+/// guard does not cover (Issue #826), gives its edge to `h` the weight
+/// `0.3 * f32(0.7)`, which rounds to `0.20999999344348907`. `h` then equals
+/// `s`'s bias exactly at `x <= 0.21`, so the pre-activation is 0 and `STEP`
+/// answers 0 where the original answered 1.
+fn zero_inward_step_fixture() -> CreatureExport {
+    step_creature(
+        vec![
+            neuron("hidden", "const-a", 0.7, "IDENTITY"),
+            neuron("hidden", "h", 0.0, "MAXIMUM"),
+            neuron("hidden", "s", -0.20999999344348907, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("const-a", "h", 0.3),
+            edge("input-0", "h", 1.0),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+        ],
+    )
+}
+
+#[test]
+fn the_threshold_probe_discards_a_safe_result_whose_step_output_moved() {
+    let input = zero_inward_step_fixture();
+    assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
+
+    // Control: cleanup alone folds the neuron and closes the step. Without this
+    // the probe would have nothing to discard.
+    let cleaned = cleanup_creature(&input)
+        .expect("cleanup accepts the fixture")
+        .creature;
+    assert_eq!(
+        output_at(&cleaned, 0.0),
+        0.0,
+        "the unguarded zero-inward fold closes the step"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
     for x in [-1.0_f32, 0.0, 0.1, 0.5] {
         assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
     }
