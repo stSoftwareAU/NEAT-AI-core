@@ -3,8 +3,12 @@
 //! Ports NEAT-AI `pruneZeroWeightSynapses`
 //! (`src/compact/SynapsePruning.ts`) into this crate. A synapse whose weight
 //! is exactly `0` (including `-0`) does not change a summed forward pass, so
-//! dropping it is an algebraic no-op. The guards below are the existing
-//! TypeScript ones; this pass does not invent a threshold or a new removal.
+//! dropping it is an algebraic no-op there. It does change an aggregate that
+//! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term,
+//! `MEAN` divides by the inward edge count, and `HYPOTv2` adds the bias into
+//! every term. A zero synapse into one of those is kept (Issue #823). The other
+//! guards below are the existing TypeScript ones; this pass does not invent a
+//! threshold or a new removal.
 //!
 //! Dead neurons that removal strands are **not** deleted here.
 //! [`crate::prune_cleanup::cleanup_creature`] already removes every non-output
@@ -24,7 +28,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::compact_constant_fold::{is_read_late, listing_positions};
-use crate::creature::CreatureExport;
+use crate::creature::{CreatureExport, parse_squash_name};
+use crate::squash::SquashType;
 
 /// Result of [`prune_zero_weight_synapses`].
 #[derive(Debug, Clone, PartialEq)]
@@ -58,9 +63,13 @@ impl ZeroWeightPrune {
 /// Drop exact-zero synapses, keeping the TypeScript guards.
 ///
 /// A synapse is removed only when its weight is finite and exactly zero, it
-/// has no role (`type`), and its target is not an `IF` neuron. Two further
-/// guards keep a row that would otherwise qualify:
+/// has no role (`type`), and its target is not an `IF` neuron or an aggregate
+/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`,
+/// `HYPOTv2`; Issue #823). Further guards keep a row that would otherwise
+/// qualify:
 ///
+/// - a zero edge into one of those aggregates stays, because the forward pass
+///   counts the term. `HYPOT` and every point-wise squash still drop it;
 /// - any role (`condition`, `positive`, `negative`, or any other non-empty
 ///   `type`) stays, because dropping it changes an `IF` or strips a role the
 ///   load-side repair would reinvent;
@@ -120,10 +129,13 @@ impl ZeroWeightPrune {
 /// ```
 #[must_use]
 pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune {
-    let if_targets: HashSet<&str> = creature
+    let zero_term_targets: HashSet<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| neuron.squash.as_deref() == Some("IF"))
+        .filter(|neuron| {
+            parse_squash_name(neuron.squash.as_deref().unwrap_or("IDENTITY"))
+                .is_ok_and(a_zero_term_counts)
+        })
         .map(|neuron| neuron.uuid.as_str())
         .collect();
     // Neurons that keep a structural inbound: outputs, and any neuron read through a
@@ -143,7 +155,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
         if !synapse.weight.is_finite() {
             continue;
         }
-        if always_keep(synapse, &if_targets) {
+        if always_keep(synapse, &zero_term_targets) {
             *kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0) += 1;
         }
     }
@@ -158,11 +170,11 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
             repaired_non_finite += 1;
             continue;
         }
-        if always_keep(synapse, &if_targets) {
+        if always_keep(synapse, &zero_term_targets) {
             kept.push(synapse.clone());
             continue;
         }
-        // Finite, exactly zero, untyped, and not aimed at an IF neuron.
+        // Finite, exactly zero, untyped, and not aimed at a neuron where a zero term counts.
         if keeps_inbound.contains(synapse.to_uuid.as_str()) {
             let inbound = kept_inbound
                 .get(synapse.to_uuid.as_str())
@@ -194,22 +206,52 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
     }
 }
 
-/// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`.
+/// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
+/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
+///
+/// The aggregates are a departure from TypeScript, which only guards `IF`
+/// (Issue #823).
 ///
 /// The caller has already excluded non-finite weights. `-0` compares equal to
 /// `0`, so it is not kept here.
-fn always_keep(synapse: &crate::creature::SynapseExport, if_targets: &HashSet<&str>) -> bool {
+fn always_keep(
+    synapse: &crate::creature::SynapseExport,
+    zero_term_targets: &HashSet<&str>,
+) -> bool {
     if synapse.weight != 0.0 {
         return true;
     }
     if is_typed(synapse) {
         return true;
     }
-    if_targets.contains(synapse.to_uuid.as_str())
+    zero_term_targets.contains(synapse.to_uuid.as_str())
 }
 
 /// JavaScript treats `""` as untyped (`if (s.type)` is false). Any other
 /// `type` string is a role and must stay.
 fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
     matches!(synapse.synapse_type.as_deref(), Some(role) if !role.is_empty())
+}
+
+/// Whether a zero-weight term changes this squash's result, so its synapse stays.
+///
+/// - `If` reads the edge's role, so the row is structural.
+/// - `Minimum` and `Maximum` take the extreme over every term, and a `0` term
+///   can be that extreme.
+/// - `Mean` divides by the inward edge count, so a zero term moves the mean
+///   towards zero.
+/// - `HypotenuseV2` is `sqrt(sum((bias + w * a)^2))`, so each synapse adds
+///   `bias^2` even at weight zero.
+///
+/// `Hypotenuse` is `sqrt(sum((w * a)^2)) + bias`, where a zero term adds nothing,
+/// and point-wise squashes see only the weighted sum, so neither is listed.
+fn a_zero_term_counts(squash: SquashType) -> bool {
+    matches!(
+        squash,
+        SquashType::If
+            | SquashType::Minimum
+            | SquashType::Maximum
+            | SquashType::Mean
+            | SquashType::HypotenuseV2
+    )
 }
