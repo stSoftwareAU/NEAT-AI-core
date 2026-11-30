@@ -1336,8 +1336,9 @@ impl Engine {
     /// (their weights add, the constants being equal at bias 1), so `n` drops by
     /// one; multiplying every inward weight by `(n - 1) / n` restores the
     /// divisor's effect, and the output is unchanged in real arithmetic. Edges
-    /// are handled one at a time, so a `from` with duplicate edges to one `MEAN`
-    /// stays exact. An edge with no counterpart on `onto` is simply re-pointed.
+    /// are handled one at a time, recounting `n` for each, so a `from` feeding
+    /// several `MEAN`s stays exact. An edge into a `MEAN` that `onto` does not
+    /// feed is simply re-pointed, with no rescale.
     /// Everything else is left for [`Engine::repoint_outward`].
     fn merge_onto_mean_rescaled(
         &mut self,
@@ -1379,12 +1380,16 @@ impl Engine {
             }
             self.creature.synapses[host].weight = summed;
             let removed = self.creature.synapses.remove(index);
+            // Reported under the host's key, as `insert_edge` reports every
+            // other cap merge: the edge it names is the one the merge absorbed.
             self.removed_synapses.push(SynapseKey {
-                from_uuid: removed.from_uuid.clone(),
-                to_uuid: removed.to_uuid.clone(),
+                from_uuid: onto.to_string(),
+                to_uuid: target.clone(),
                 role: canonical_role(SquashType::Mean, role_of(&removed)),
             });
 
+            // `n >= 2` (both constants feed the target), so the factor lies in
+            // `[1/2, 1)`: a finite weight stays finite and no guard is needed.
             let factor = (n - 1) as f64 / n as f64;
             for synapse in self
                 .creature
@@ -1393,13 +1398,6 @@ impl Engine {
                 .filter(|s| s.to_uuid == target)
             {
                 synapse.weight *= factor;
-                if !synapse.weight.is_finite() {
-                    return Err(CleanupError::NonFiniteWeight {
-                        from_uuid: synapse.from_uuid.clone(),
-                        to_uuid: synapse.to_uuid.clone(),
-                        weight: synapse.weight,
-                    });
-                }
             }
         }
     }
@@ -1810,8 +1808,10 @@ impl Engine {
     /// Where both constants already feed one `MEAN`, the merge sums the two
     /// edges and multiplies every inward weight of that `MEAN` by `(n - 1) / n`
     /// (`n` its inward count before the merge), which is exact in real
-    /// arithmetic (Issue #810); `f32` may drift by a few ulps, and
-    /// `compact_creature`'s Safe exactness probe (Issue #814) remains the guard.
+    /// arithmetic (Issue #810); `f32` may drift by a few ulps. The guard is
+    /// `compact_creature`'s Safe exactness probe (Issue #814), which runs when the
+    /// input carries a role-typed `IF` or a discontinuous squash; a direct
+    /// cleanup or prune call runs no probe and accepts the drift.
     /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
     /// `HYPOTv2` target that already reads the host constant — is skipped and
     /// its constant survives. The budget is an invariant of the canonical form,

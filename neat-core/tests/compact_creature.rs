@@ -1991,11 +1991,10 @@ fn safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three() {
         .iter()
         .filter(|n| n.neuron_type == "constant")
         .collect();
-    assert!(
-        constants.len() <= 3,
-        "{} constants survived",
-        constants.len()
-    );
+    // The issue asks for at most three. Pinned exactly: the cap keeps three
+    // host slots and the surplus merges onto them, so fewer would mean a
+    // constant was lost rather than merged.
+    assert_eq!(constants.len(), 3, "{} constants survived", constants.len());
     for c in &constants {
         assert_eq!(c.bias, 1.0, "constant {} lost bias 1", c.uuid);
     }
@@ -2003,7 +2002,9 @@ fn safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three() {
     for x in [-1.5f32, -0.25, 0.0, 0.75, 2.0] {
         let expected = output_at(&input, x);
         let got = output_at(&report.creature, x);
-        let tolerance = 1e-5_f64.max(1e-4 * expected.abs().max(1.0));
+        // The exactness probe's bound, `max(1e-5, 1e-4 * scale)` with its
+        // `1e-3` scale floor (`compact_behaviour_guard.rs`), per probe.
+        let tolerance = 1e-5_f64.max(1e-4 * expected.abs().max(1e-3));
         assert!(
             (got - expected).abs() <= tolerance,
             "x = {x}: {got} vs {expected}"

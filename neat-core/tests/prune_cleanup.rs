@@ -584,10 +584,21 @@ fn surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights() {
 }
 
 #[test]
-fn surplus_constants_on_a_hypot_are_still_reported_rather_than_forced() {
-    // HYPOT is not a mean: merging two of its inward edges changes the root of
-    // the sum of squares, so cleanup keeps the constants and names the surplus.
-    let five_on_a_hypot = creature(
+fn a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds() {
+    // Issue #810. Four constants, so c-4 is the one surplus and merges onto c-1
+    // (hosts are c-1..c-3, positional). c-4 feeds two MEANs:
+    //   mean-a reads input-0 (1.0) and c-4 (0.4); c-1 does not feed it, so the
+    //     edge is re-pointed to c-1 unchanged and n = 2 stays: (x + 0.4) / 2.
+    //   mean-b reads input-0 (1.0), c-1 (0.1) and c-4 (0.5), n = 3, so the two
+    //     constant edges become c-1 = 0.1 + 0.5 = 0.6, then every inward weight
+    //     is scaled by 2/3: input-0 = 2/3, c-1 = 0.4, n = 2, and
+    //     (2/3 x + 0.4) / 2 = (x + 0.6) / 3, the original value.
+    // c-2 and c-3 feed the output directly, so they stay as hosts. The absorbed
+    // c-4 -> mean-b edge carries a stray `positive` role, which a MEAN does not
+    // read, so it must be reported as `standard`.
+    // At x = 0.75: (0.75 + 0.4) / 2 + (0.75 + 0.6) / 3 + 0.2 + 0.3
+    //   = 0.575 + 0.45 + 0.5 = 1.525.
+    let two_means = creature(
         r#"{
       "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
       "neurons":[
@@ -595,35 +606,160 @@ fn surplus_constants_on_a_hypot_are_still_reported_rather_than_forced() {
         {"type":"constant","uuid":"c-2","bias":1.0},
         {"type":"constant","uuid":"c-3","bias":1.0},
         {"type":"constant","uuid":"c-4","bias":1.0},
-        {"type":"constant","uuid":"c-5","bias":1.0},
-        {"type":"hidden","uuid":"hyp-1","bias":0.0,"squash":"HYPOT"},
+        {"type":"hidden","uuid":"mean-a","bias":0.0,"squash":"MEAN"},
+        {"type":"hidden","uuid":"mean-b","bias":0.0,"squash":"MEAN"},
         {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
       ],
       "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"hyp-1"},
-        {"weight":0.1,"fromUUID":"c-1","toUUID":"hyp-1"},
-        {"weight":0.2,"fromUUID":"c-2","toUUID":"hyp-1"},
-        {"weight":0.3,"fromUUID":"c-3","toUUID":"hyp-1"},
-        {"weight":0.4,"fromUUID":"c-4","toUUID":"hyp-1"},
-        {"weight":0.5,"fromUUID":"c-5","toUUID":"hyp-1"},
-        {"weight":1.0,"fromUUID":"hyp-1","toUUID":"output-0"}
+        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-a"},
+        {"weight":0.4,"fromUUID":"c-4","toUUID":"mean-a"},
+        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-b"},
+        {"weight":0.1,"fromUUID":"c-1","toUUID":"mean-b"},
+        {"weight":0.5,"fromUUID":"c-4","toUUID":"mean-b","type":"positive"},
+        {"weight":0.2,"fromUUID":"c-2","toUUID":"output-0"},
+        {"weight":0.3,"fromUUID":"c-3","toUUID":"output-0"},
+        {"weight":1.0,"fromUUID":"mean-a","toUUID":"output-0"},
+        {"weight":1.0,"fromUUID":"mean-b","toUUID":"output-0"}
       ]
     }"#,
     );
-    let outcome = cleaned(&five_on_a_hypot);
+    let outcome = cleaned(&two_means);
+    let out = &outcome.creature;
 
-    assert_eq!(
-        constants(&outcome.creature).len(),
-        5,
-        "cleanup forced the budget and changed what the HYPOT computes"
+    assert_eq!(outcome.merged_constants, vec!["c-4".to_string()]);
+    assert!(outcome.surplus_constants.is_empty());
+    assert_eq!(constants(out).len(), 3);
+    assert!(!has_neuron(out, "c-4"));
+
+    let close = |a: f64, b: f64, what: &str| {
+        assert!((a - b).abs() <= 1e-12, "{what}: {a} vs {b}");
+    };
+    // mean-a: re-pointed only, no rescale.
+    assert_eq!(inward(out, "mean-a"), 2);
+    close(weight(out, "input-0", "mean-a"), 1.0, "input-0 -> mean-a");
+    close(weight(out, "c-1", "mean-a"), 0.4, "c-1 -> mean-a");
+    // mean-b: merged and rescaled by 2/3.
+    assert_eq!(inward(out, "mean-b"), 2);
+    close(
+        weight(out, "input-0", "mean-b"),
+        2.0 / 3.0,
+        "input-0 -> mean-b",
     );
-    assert_eq!(
-        outcome.surplus_constants,
-        vec!["c-4".to_string(), "c-5".to_string()],
-        "the constants over budget were not named"
+    close(
+        weight(out, "c-1", "mean-b"),
+        0.6 * 2.0 / 3.0,
+        "c-1 -> mean-b",
     );
-    assert!(outcome.merged_constants.is_empty());
-    assert_same_function("five_on_a_hypot", &five_on_a_hypot, &outcome.creature);
+
+    // The absorbed edge is reported under the host's key, as every other cap
+    // merge is; the re-pointed mean-a edge was moved, not absorbed.
+    let absorbed: Vec<_> = outcome
+        .removed_synapses
+        .iter()
+        .filter(|k| k.to_uuid == "mean-a" || k.to_uuid == "mean-b")
+        .collect();
+    assert_eq!(
+        absorbed.len(),
+        1,
+        "removed_synapses: {:?}",
+        outcome.removed_synapses
+    );
+    assert_eq!(absorbed[0].from_uuid, "c-1");
+    assert_eq!(absorbed[0].to_uuid, "mean-b");
+    assert_eq!(absorbed[0].role, SynapseType::Standard);
+
+    let at = outputs(out, &[0.75])[0];
+    assert!((f64::from(at) - 1.525).abs() <= 1e-6, "output moved: {at}");
+    assert_same_function("two_means", &two_means, out);
+    assert!(!cleaned(out).changed, "the rewrite is not a fixed point");
+}
+
+#[test]
+fn a_mean_merge_whose_summed_weight_overflows_is_refused() {
+    // Issue #810. c-1 and c-4 both feed mean-1 with weight f64::MAX / 1.5, so
+    // their sum (4/3 of f64::MAX) is an f64 infinity: the cap must name the
+    // edge rather than write a non-finite weight.
+    let big = f64::MAX / 1.5;
+    let json = format!(
+        r#"{{
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+      "neurons":[
+        {{"type":"constant","uuid":"c-1","bias":1.0}},
+        {{"type":"constant","uuid":"c-2","bias":1.0}},
+        {{"type":"constant","uuid":"c-3","bias":1.0}},
+        {{"type":"constant","uuid":"c-4","bias":1.0}},
+        {{"type":"hidden","uuid":"mean-1","bias":0.0,"squash":"MEAN"}},
+        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+      ],
+      "synapses":[
+        {{"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"}},
+        {{"weight":{big:e},"fromUUID":"c-1","toUUID":"mean-1"}},
+        {{"weight":{big:e},"fromUUID":"c-4","toUUID":"mean-1"}},
+        {{"weight":0.2,"fromUUID":"c-2","toUUID":"output-0"}},
+        {{"weight":0.3,"fromUUID":"c-3","toUUID":"output-0"}},
+        {{"weight":1.0,"fromUUID":"mean-1","toUUID":"output-0"}}
+      ]
+    }}"#
+    );
+    match cleanup_creature(&creature(&json)) {
+        Err(CleanupError::NonFiniteWeight {
+            from_uuid,
+            to_uuid,
+            weight,
+        }) => {
+            assert_eq!(from_uuid, "c-1");
+            assert_eq!(to_uuid, "mean-1");
+            // Two positive finite weights summing past f64::MAX: +infinity.
+            assert_eq!(weight, f64::INFINITY);
+        }
+        other => panic!("expected a non-finite merged weight, got {other:?}"),
+    }
+}
+
+#[test]
+fn surplus_constants_on_a_hypot_are_still_reported_rather_than_forced() {
+    // HYPOT and HYPOTv2 are not means: merging two of their inward edges
+    // changes the root of the sum of squares, so cleanup keeps the constants
+    // and names the surplus. Both squashes keep the exception (Issue #810).
+    for squash in ["HYPOT", "HYPOTv2"] {
+        let five_on_a_hypot = creature(&format!(
+            r#"{{
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+      "neurons":[
+        {{"type":"constant","uuid":"c-1","bias":1.0}},
+        {{"type":"constant","uuid":"c-2","bias":1.0}},
+        {{"type":"constant","uuid":"c-3","bias":1.0}},
+        {{"type":"constant","uuid":"c-4","bias":1.0}},
+        {{"type":"constant","uuid":"c-5","bias":1.0}},
+        {{"type":"hidden","uuid":"hyp-1","bias":0.0,"squash":"{squash}"}},
+        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+      ],
+      "synapses":[
+        {{"weight":1.0,"fromUUID":"input-0","toUUID":"hyp-1"}},
+        {{"weight":0.1,"fromUUID":"c-1","toUUID":"hyp-1"}},
+        {{"weight":0.2,"fromUUID":"c-2","toUUID":"hyp-1"}},
+        {{"weight":0.3,"fromUUID":"c-3","toUUID":"hyp-1"}},
+        {{"weight":0.4,"fromUUID":"c-4","toUUID":"hyp-1"}},
+        {{"weight":0.5,"fromUUID":"c-5","toUUID":"hyp-1"}},
+        {{"weight":1.0,"fromUUID":"hyp-1","toUUID":"output-0"}}
+      ]
+    }}"#
+        ));
+        let outcome = cleaned(&five_on_a_hypot);
+
+        assert_eq!(
+            constants(&outcome.creature).len(),
+            5,
+            "{squash}: cleanup forced the budget and changed what it computes"
+        );
+        assert_eq!(
+            outcome.surplus_constants,
+            vec!["c-4".to_string(), "c-5".to_string()],
+            "{squash}: the constants over budget were not named"
+        );
+        assert!(outcome.merged_constants.is_empty(), "{squash}");
+        assert_same_function(squash, &five_on_a_hypot, &outcome.creature);
+    }
 }
 
 #[test]
