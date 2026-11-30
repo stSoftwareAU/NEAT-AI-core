@@ -217,6 +217,21 @@ jobs:
           deno run --allow-read scripts/check_wasm_prune_parity.ts prune-parity/wasm64/pkg
           rm -rf prune-parity
 
+      # Issue #779 — the same gate for the compaction surface. The golden
+      # records the request and the answer native `compact_creature_json` gives
+      # it; the built bundle's `compact_creature` must answer identically (floats
+      # to tolerance, `provenance.crateVersion` present but not pinned). Both
+      # arches are checked, as for pruning.
+      - name: Check native / WASM compaction parity
+        run: |
+          set -euo pipefail
+          rm -rf compact-parity && mkdir -p compact-parity/wasm32 compact-parity/wasm64
+          tar -xzf wasm_activation-pkg.tar.gz -C compact-parity/wasm32
+          tar -xzf wasm_activation-wasm64-pkg.tar.gz -C compact-parity/wasm64
+          deno run --allow-read scripts/check_wasm_compact_parity.ts compact-parity/wasm32/pkg
+          deno run --allow-read scripts/check_wasm_compact_parity.ts compact-parity/wasm64/pkg
+          rm -rf compact-parity
+
       # Issue #438 — publish a per-revision SHA-256 anchor next to each tarball.
       # NEAT-AI's build.sh verifies the downloaded bundle against this sidecar;
       # without it the only hash a consumer holds for a *new* revision is the
