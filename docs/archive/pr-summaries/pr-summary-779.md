@@ -71,8 +71,8 @@ Acceptance Criteria). Part of #779.
   separate pass from `buildSafeCompact`, so the mode composes only the choice
   and the removal. Every value TypeScript drew from the run (the traces, the
   shuffle, `Math.random` reconnect draws, the minted UUID) is a field of
-  `TraceDependentPass`, so the pass is deterministic. Too few draws is the
-  typed `ReconnectDrawsExhausted` error, not a reconnect from an invented input.
+  `TraceDependentPass`, so the pass is deterministic. Too few draws is the typed
+  `ReconnectDrawsExhausted` error, not a reconnect from an invented input.
 - **The deadline is a closure.** `Instant::now` panics on
   `wasm32-unknown-unknown`, so the host supplies the clock. A deadline that
   expires returns no creature, so the caller keeps its original. The JSON ABI
@@ -83,9 +83,9 @@ Acceptance Criteria). Part of #779.
   `CompactRule` is not `#[non_exhaustive]`, and `Safe` now rewrites these
   creatures differently. The trace-dependent mode and the deadline add enum
   variants and the `CompactReport::unity_constant` field, which are breaking in
-  the same release. A GitHub code search for `CompactOptions` in
-  `stSoftwareAU` found it only in this repository, so no registered consumer
-  constructs these types yet.
+  the same release. A GitHub code search for `CompactOptions` in `stSoftwareAU`
+  found it only in this repository, so no registered consumer constructs these
+  types yet.
 
 ### Undiscoverable Facts
 
@@ -127,7 +127,8 @@ flowchart LR
   — reviewer: met
 - **missing** — preserve all existing TS and Ockham public contracts via thin
   adapters — reviewer: missing — reason: the adapters belong in NEAT-AI and
-  NEAT-AI-Ockham, neither is checked out here, and this run cannot write to them.
+  NEAT-AI-Ockham, neither is checked out here, and this run cannot write to
+  them.
 - **partial** — Run original TS fixtures and Rust/Ockham fixtures against new
   native and WASM paths — evidence:
   `neat-core/tests/compact_legacy_unused.rs::frozen_compact_unused_captures_replay_through_the_trace_dependent_mode`
@@ -136,10 +137,10 @@ flowchart LR
   `compact_creature_json`, but the built WASM export is never executed (no
   wasm32 target on this host), and no Ockham fixture goes through
   `compact_creature`.
-- **missing** — scorer original-vs-candidate non-regression — reviewer:
-  missing — reason: no scorer comparison was run. It needs the frozen scorer
-  checkout that `scripts/benchmark_compaction_scorer.py` drives, and none is
-  available here.
+- **missing** — scorer original-vs-candidate non-regression — reviewer: missing
+  — reason: no scorer comparison was run. It needs the frozen scorer checkout
+  that `scripts/benchmark_compaction_scorer.py` drives, and none is available
+  here.
 - **partial** — deadlines and large-creature performance — evidence:
   `neat-core/tests/compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`,
   `docs/research/compaction-native-api.md` (re-measured timings) — reviewer:
@@ -239,8 +240,8 @@ flowchart LR
     Mutation: dropping the check before `fold_constants` turned the test red,
     and the mutation was reverted.
   - The tests were written alongside the code, not ahead of it, so there is no
-    red run before implementation. The two mutations above are the evidence
-    that the tests can fail.
+    red run before implementation. The two mutations above are the evidence that
+    the tests can fail.
   - Re-run on the final tree: `compact_legacy_unused` (6), `compact_creature`
     (44), `compact_creature_json` (22), `compact_creature_large` (5), the
     `compact` doctests (13), and
