@@ -2029,3 +2029,58 @@ fn a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one() {
         assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
     }
 }
+
+#[test]
+fn a_surplus_constant_is_never_merged_onto_a_kept_constant() {
+    // The kept constant lists first, inside the cap, so the cap offers it as a
+    // host. `const-d` is the surplus; merged onto `const-a` at scale 1 its
+    // `2.0 * 0.125 = 0.25` term would be delivered as `0.1 * 0.25 = 0.025`.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-a","bias":0.1},
+    {"type":"constant","uuid":"const-b","bias":0.5},
+    {"type":"constant","uuid":"const-c","bias":0.25},
+    {"type":"constant","uuid":"const-d","bias":2.0},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-a","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":0.75,"fromUUID":"const-b","toUUID":"output-0"},
+    {"weight":-1.5,"fromUUID":"const-c","toUUID":"output-0"},
+    {"weight":0.125,"fromUUID":"const-d","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    for x in [-1.5_f32, 0.0, 0.5, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
+    }
+    // The kept constant keeps its bias and still feeds only `if-1`.
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    assert_eq!(outward(&outcome.creature, "const-a"), 1);
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.9);
+    // The surplus was merged, and onto a bias-1 host: every other surviving
+    // constant is a support constant.
+    assert_eq!(outcome.merged_constants, vec!["const-d".to_string()]);
+    assert!(!has_neuron(&outcome.creature, "const-d"));
+    for constant in constants(&outcome.creature) {
+        if constant.uuid != "const-a" {
+            assert_eq!(
+                constant.bias, 1.0,
+                "{} is a support constant",
+                constant.uuid
+            );
+        }
+    }
+    assert!(outcome.surplus_constants.is_empty());
+}

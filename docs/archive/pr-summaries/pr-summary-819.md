@@ -60,12 +60,19 @@ tests:
     `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
     failed with `no neuron const-a`.
-- After the fix, `prune_cleanup` gave 56 passed, `compact_creature` gave 38
+- After the fix, `prune_cleanup` gave 57 passed, `compact_creature` gave 38
   passed, and the full `cargo test -p neat-core` had no failures.
-- To check the cap guard, only the two `is_support_constant` skips in
-  `enforce_constant_cap` were removed. The cap test went red
-  (`no neuron
-  const-a`), and the guard was then restored.
+- The cap has two `is_support_constant` skips, and each one has its own test:
+  - Surplus half: with both skips removed,
+    `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` went
+    red (`no neuron const-a`).
+  - Host half: with only the host skip removed (`!self.is_support_constant(host)
+    ||`), `a_surplus_constant_is_never_merged_onto_a_kept_constant` went red
+    with `capped: x = -1.5 gave -2.875, want -2.6500000953674316`. The 0.225
+    gap is `0.25 - 0.1 · 0.25`, which is the surplus term delivered through the
+    kept constant's bias 0.1. The rest of `prune_cleanup` stayed green under
+    this mutation, so before this test the host skip was not covered.
+  - Both guards were restored after each run.
 
 ```mermaid
 flowchart TD
@@ -93,6 +100,13 @@ flowchart TD
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` has
     more than three constants, with the kept one listed past the cap. Outputs
     are unchanged and the kept constant survives with bias 0.1.
+  - `a_surplus_constant_is_never_merged_onto_a_kept_constant` covers the host
+    half. The kept `const-a` is listed first, inside the cap, so the cap offers
+    it as a host for the surplus `const-d` (bias 2.0, weight 0.125). Outputs
+    are unchanged at x = -1.5, 0.0, 0.5 and 2.0. `const-a` keeps bias 0.1 and
+    its single edge to `if-1` (weight 0.9). `merged_constants` is `[const-d]`,
+    every other surviving constant has bias 1, and `surplus_constants` is
+    empty.
 - Edited `neat-core/tests/compact_creature.rs`: the test
   `a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode` is renamed
   `a_constant_rescale_that_would_flip_an_if_arm_is_not_made`.
