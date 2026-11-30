@@ -1,0 +1,423 @@
+[
+  {
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/CloneCreatureExport.ts",
+    "preparation": "normaliseCreatureExport(input)",
+    "operation": "cloneCreatureExport",
+    "name": "mutation_isolation",
+    "testName": "cloneCreatureExport: produces a deep-enough copy that mutation is isolated",
+    "input": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25,
+          "tags": [
+            {
+              "name": "origin",
+              "value": "test"
+            }
+          ]
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 0.7,
+          "tags": [
+            {
+              "name": "kind",
+              "value": "excitatory"
+            }
+          ]
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -1.5
+        }
+      ],
+      "input": 1,
+      "output": 1,
+      "forwardOnly": true,
+      "semanticVersion": "4.0.0",
+      "tags": [
+        {
+          "name": "species",
+          "value": "alpha"
+        }
+      ]
+    },
+    "sourceBefore": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25,
+          "tags": [
+            {
+              "name": "origin",
+              "value": "test"
+            }
+          ],
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 0.7,
+          "tags": [
+            {
+              "name": "kind",
+              "value": "excitatory"
+            }
+          ],
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -1.5,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1,
+      "forwardOnly": true,
+      "semanticVersion": "4.0.0",
+      "tags": [
+        {
+          "name": "species",
+          "value": "alpha"
+        }
+      ]
+    },
+    "cloneBefore": {
+      "input": 1,
+      "output": 1,
+      "neurons": [
+        {
+          "type": "hidden",
+          "bias": 0.25,
+          "id": 1775329651,
+          "uuid": "hidden-0",
+          "squash": "IDENTITY",
+          "tags": [
+            {
+              "name": "origin",
+              "value": "test"
+            }
+          ]
+        },
+        {
+          "type": "output",
+          "bias": 0,
+          "id": -1,
+          "uuid": "output-0",
+          "squash": "IDENTITY"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.7,
+          "fromId": 0,
+          "toId": 1775329651,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "tags": [
+            {
+              "name": "kind",
+              "value": "excitatory"
+            }
+          ]
+        },
+        {
+          "weight": -1.5,
+          "fromId": 1775329651,
+          "toId": -1,
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0"
+        }
+      ],
+      "forwardOnly": true,
+      "semanticVersion": "4.0.0",
+      "tags": [
+        {
+          "name": "species",
+          "value": "alpha"
+        }
+      ]
+    },
+    "fresh": {
+      "neurons": true,
+      "synapses": true,
+      "neuronObjects": [
+        true,
+        true
+      ],
+      "synapseObjects": [
+        true,
+        true
+      ],
+      "neuronTags": true,
+      "synapseTags": true
+    },
+    "sourceAfter": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25,
+          "tags": [
+            {
+              "name": "origin",
+              "value": "test"
+            }
+          ],
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 0.7,
+          "tags": [
+            {
+              "name": "kind",
+              "value": "excitatory"
+            }
+          ],
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -1.5,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1,
+      "forwardOnly": true,
+      "semanticVersion": "4.0.0",
+      "tags": [
+        {
+          "name": "species",
+          "value": "alpha"
+        }
+      ]
+    },
+    "cloneAfter": {
+      "input": 1,
+      "output": 1,
+      "neurons": [
+        {
+          "type": "hidden",
+          "bias": 999,
+          "id": 1775329651,
+          "uuid": "hidden-0",
+          "squash": "IDENTITY",
+          "tags": [
+            {
+              "name": "origin",
+              "value": "test"
+            },
+            {
+              "name": "added",
+              "value": "on-clone"
+            }
+          ]
+        },
+        {
+          "type": "output",
+          "bias": 0,
+          "id": -1,
+          "uuid": "output-0",
+          "squash": "IDENTITY"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 999,
+          "fromId": 0,
+          "toId": 1775329651,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "tags": [
+            {
+              "name": "kind",
+              "value": "excitatory"
+            }
+          ]
+        },
+        {
+          "weight": -1.5,
+          "fromId": 1775329651,
+          "toId": -1,
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0"
+        }
+      ],
+      "forwardOnly": true,
+      "semanticVersion": "4.0.0",
+      "tags": [
+        {
+          "name": "species",
+          "value": "alpha"
+        }
+      ]
+    }
+  },
+  {
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/CloneCreatureExport.ts",
+    "preparation": "normaliseCreatureExport(input)",
+    "operation": "cloneCreatureExport",
+    "name": "minimal_absence",
+    "testName": "cloneCreatureExport: minimal input (no optional fields) round-trips cleanly",
+    "input": {
+      "neurons": [
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "output-0",
+          "weight": 1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "sourceBefore": {
+      "neurons": [
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "output-0",
+          "weight": 1,
+          "fromId": 0,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "cloneBefore": {
+      "input": 1,
+      "output": 1,
+      "neurons": [
+        {
+          "type": "output",
+          "bias": 0,
+          "id": -1,
+          "uuid": "output-0",
+          "squash": "IDENTITY"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromId": 0,
+          "toId": -1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        }
+      ]
+    },
+    "sourceAfter": {
+      "neurons": [
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "output-0",
+          "weight": 1,
+          "fromId": 0,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "cloneAfter": {
+      "input": 1,
+      "output": 1,
+      "neurons": [
+        {
+          "type": "output",
+          "bias": 0,
+          "id": -1,
+          "uuid": "output-0",
+          "squash": "IDENTITY"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromId": 0,
+          "toId": -1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        }
+      ]
+    },
+    "undefinedOptionalFields": {
+      "forwardOnly": true,
+      "semanticVersion": true,
+      "memetic": true,
+      "tags": true
+    }
+  }
+]
