@@ -28,6 +28,11 @@ The matrix lists the remaining work before the family inventory is exhaustive.
 
 ## Captures
 
+The [original large-weight helper boundaries](compaction-weight-baseline.md)
+retain complete normalized exports and exact serialized no-op assertions from
+all four original `SimplifyLargeWeights.ts` tests. They supplement the broader
+[native simplification baseline](compaction-simplify-baseline.md).
+
 The [behaviour-guard baseline](compaction-behaviour-baseline.md) captures the
 three original conditional, exact-fold and provenance tests. It records the
 actual candidate/measurement boundaries and original probe policy.

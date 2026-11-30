@@ -21,6 +21,11 @@ replay coverage still need reconciliation. A passing legacy test is not native
 compaction parity. See the [baseline](compaction-baseline.md) and
 [family source inventory](compaction-family-inventory.md).
 
+The [export-clone capture and assertion map](compaction-clone-baseline.md)
+records both original `CloneCreatureExport.ts` tests, including live reference
+comparisons and optional-field reads that JSON snapshots alone cannot preserve.
+It covers rule U's selected tests; `Creature.shallowClone()` is a separate boundary.
+
 ## Why declarations and executions differ
 
 `CompactCreatureSimplifyLargeWeightsSupportedSquashes.ts` has one registration
