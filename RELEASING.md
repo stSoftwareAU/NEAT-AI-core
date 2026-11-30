@@ -283,17 +283,17 @@ The same release also adds a trace-dependent mode and a deadline, which are
 breaking for the same reason (new variants on enums that are not
 `#[non_exhaustive]`, and a new field on a struct):
 
-3. `CompactMode::TraceDependent(TraceDependentPass)` (provenance mode
-   `"traceDependent"`, JSON mode `"traceDependent"` with a `traceDependent`
-   block), `CompactRule::UnusedNeuronRemoval` (wire name `unusedNeuronRemoval`),
-   and `CompactReport::unity_constant`, which names the unity constant a
-   removal added so the caller can write its slot tag back.
-4. `compact_creature_until(creature, &options, expired)`, and the
-   `CompactError` variants `UnusedChoice`, `NeuronRemoval`,
-   `ReconnectDrawsExhausted` and `DeadlineExceeded`. The JSON ABI maps them to
-   `UNUSED_CHOICE_REFUSED`, `NEURON_REMOVAL_REFUSED`,
-   `RECONNECT_DRAWS_EXHAUSTED` and `DEADLINE_EXCEEDED`. The JSON ABI carries no
-   deadline, so the last of those cannot be reached over the wire.
+- `CompactMode::TraceDependent(TraceDependentPass)` (provenance mode
+  `"traceDependent"`, JSON mode `"traceDependent"` with a `traceDependent`
+  block), `CompactRule::UnusedNeuronRemoval` (wire name `unusedNeuronRemoval`),
+  and `CompactReport::unity_constant`, which names the unity constant a
+  removal added so the caller can write its slot tag back.
+- `compact_creature_until(creature, &options, expired)`, and the
+  `CompactError` variants `UnusedChoice`, `NeuronRemoval`,
+  `ReconnectDrawsExhausted` and `DeadlineExceeded`. The JSON ABI maps them to
+  `UNUSED_CHOICE_REFUSED`, `NEURON_REMOVAL_REFUSED`,
+  `RECONNECT_DRAWS_EXHAUSTED` and `DEADLINE_EXCEEDED`. The JSON ABI carries no
+  deadline, so the last of those cannot be reached over the wire.
 
 A consumer that builds a `CompactReport` literal adds `unity_constant: None`,
 and an exhaustive `match` on `CompactMode` or `CompactError` names the new arms.
