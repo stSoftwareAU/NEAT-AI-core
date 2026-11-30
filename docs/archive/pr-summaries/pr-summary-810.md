@@ -48,11 +48,11 @@ Closes #810.
   `[1/2, 1)` and a finite weight stays finite. The first draft carried that
   unreachable guard; it was removed after the standards review.
 - There is no per-merge skip for a `MEAN` that feeds an `IF` condition (Round
-  5). The `f32` drift is within tolerance. In `Safe` mode,
-  `compact_creature`'s exactness probe (#814) still discards a result that moves
-  beyond `max(1e-5, 1e-4 * scale)`. The probe runs when the input carries a
-  role-typed `IF` or a discontinuous squash, which covers every `MEAN` that
-  feeds an `IF` condition.
+  5). The `f32` drift is within tolerance. In `Safe` mode, `compact_creature`'s
+  exactness probe (#814) still discards a result that moves beyond
+  `max(1e-5, 1e-4 * scale)`. The probe runs when the input carries a role-typed
+  `IF` or a discontinuous squash, which covers every `MEAN` that feeds an `IF`
+  condition.
 
 ### Undiscoverable Facts
 
@@ -90,8 +90,8 @@ flowchart LR
   changes nothing.
 - `neat-core/tests/prune_cleanup.rs::a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds`
   covers a surplus constant feeding two `MEAN`s, one the host does not feed
-  (re-pointed, weights `1.0` / `0.4` unchanged) and one it does (merged,
-  `2/3` and `0.6·2/3`). It also checks the single `removed_synapses` entry
+  (re-pointed, weights `1.0` / `0.4` unchanged) and one it does (merged, `2/3`
+  and `0.6·2/3`). It also checks the single `removed_synapses` entry
   `c-1 → mean-b` and the hand-derived output `1.525` at `x = 0.75`.
 - `neat-core/tests/prune_cleanup.rs::a_mean_merge_whose_summed_weight_overflows_is_refused`
   checks that two edges of `f64::MAX / 1.5` come back as `NonFiniteWeight` on
@@ -114,19 +114,19 @@ flowchart LR
     below.
 - **Added:**
   `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced`.
-  - It is the old test's assertions on a `HYPOT` target, swept over both
-    `HYPOT` and `HYPOTv2`: 5 constants, `surplus_constants == ["c-4","c-5"]`,
-    nothing merged, and the same function. A mutant letting `HYPOTv2` through
-    the cap turns it red (the `HYPOTv2` sweep was added after the spec review
-    found that mutant surviving).
+  - It is the old test's assertions on a `HYPOT` target, swept over both `HYPOT`
+    and `HYPOTv2`: 5 constants, `surplus_constants == ["c-4","c-5"]`, nothing
+    merged, and the same function. A mutant letting `HYPOTv2` through the cap
+    turns it red (the `HYPOTv2` sweep was added after the spec review found that
+    mutant surviving).
   - It is green on base as well, by design: it pins the exception that remains.
 - **Added:**
   `neat-core/tests/compact_creature.rs::safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three`.
 - **Added after the standards review:**
   `a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds`
-  and `a_mean_merge_whose_summed_weight_overflows_is_refused`. The review
-  showed that three branches of `merge_onto_mean_rescaled` could be broken
-  with every test still green.
+  and `a_mean_merge_whose_summed_weight_overflows_is_refused`. The review showed
+  that three branches of `merge_onto_mean_rescaled` could be broken with every
+  test still green.
 - **Red against the unfixed base source** (base `prune_cleanup.rs` restored, new
   tests kept):
   - The compaction test failed with `4 constants survived`.
@@ -147,8 +147,8 @@ flowchart LR
   - `HYPOTv2` allowed through the cap: red
     (`surplus_constants_on_a_hypot_are_still_reported_rather_than_forced`).
   - The spec reviewer also confirmed `(n - 1) / n` → `1.0` turns both the
-    rewritten cleanup test and the compaction test red. The compaction test
-    goes red because the Safe probe discards the result.
+    rewritten cleanup test and the compaction test red. The compaction test goes
+    red because the Safe probe discards the result.
 - **Green after the fix:**
   `cargo test -p neat-core --test prune_cleanup --test compact_creature` gave 64
   and 54 passed. `a_mean_target_keeps_one_edge_per_folded_source` and the other
@@ -180,26 +180,104 @@ Remaining risk:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Rule owner: `enforce_constant_cap` / `can_repoint_onto` / `merge_rule` in `neat-core/src/prune_cleanup.rs`; no second copy of the cap — evidence: `neat-core/src/prune_cleanup.rs` (`MeanCollision`, `can_repoint_onto`, `merge_onto_mean_rescaled`, `enforce_constant_cap`; `MAX_SUPPORT_CONSTANTS` defined once, `merge_rule` unchanged) — reviewer: met
-- **met** — `MEAN` rewrite, applied only inside `enforce_constant_cap`: the two edges become one (weights summed), every inward weight multiplied by (n−1)/n with n the inward count before the merge — evidence: `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights`, `neat-core/tests/prune_cleanup.rs::a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds` (single call site in the cap; fold path passes `MeanCollision::Refuse`) — reviewer: met
-- **met** — Float drift accepted within the probe's `max(1e-5, 1e-4 * scale)`; the merge always goes ahead with no per-merge skip for a `MEAN` feeding an `IF` condition; in `Safe` mode the #814 probe still discards a result that moves beyond tolerance — evidence: `neat-core/tests/compact_creature.rs::safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three` (the `(n-1)/n → 1.0` mutant is discarded by the probe and the test goes red) — reviewer: met
-- **met** — Rewire and duplicate-edge merges onto a `MEAN` elsewhere in cleanup keep both edges, and `a_mean_target_keeps_one_edge_per_folded_source` still passes — evidence: `neat-core/tests/prune_cleanup.rs::a_mean_target_keeps_one_edge_per_folded_source` (unchanged, green; switching the fold path to `Rescale` turns it and 12 others red) — reviewer: met
-- **met** — `HYPOT` / `HYPOTv2` targets keep the exactness exception and are still named on `surplus_constants` — evidence: `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced` (swept over both squashes; a mutant letting `HYPOTv2` through is red) — reviewer: met
-- **met** — Existing tests asserting the `MEAN` cap exception are rewritten to assert the merge; surplus reporting keeps a test with a `HYPOT` target — evidence: `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights` (was `a_budget_the_maths_will_not_allow_is_reported_rather_than_forced`), `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced` — reviewer: met
-- **met** — Done means: a creature with more than three bias-1 constants feeding several `IF` roles and a `MEAN` goes through Safe `compact_creature`, returns `Changed` with at most 3 constants all bias 1, probe outputs within `max(1e-5, 1e-4 * scale)`, `surplus_constants` empty, and a second run reports no change — evidence: `neat-core/tests/compact_creature.rs::safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three` (`CompactReport` has no `surplus_constants`, so it is read from `cleanup_creature` on the result, with `changed == false` there and `CompactOutcome::NoOp` on the second compaction) — reviewer: met
-- **unrequested** — summed-weight overflow guard in `merge_onto_mean_rescaled` and `a_mean_merge_whose_summed_weight_overflows_is_refused` — reviewer: unrequested — reason: defensive; matches the `NonFiniteWeight` guards in `scale_outward` / `repoint_outward`
-- **unrequested** — the absorbed `MEAN` edge is reported on `removed_synapses` under the host's key — reviewer: unrequested — reason: keeps the cap's report consistent with how `insert_edge` reports every other cap merge
-- **unrequested** — `README.md` rows/paragraphs, the `RELEASING.md` `0.27.0` breaking-change log entry, and this summary — reviewer: unrequested — reason: the repository's docs and release rules require them for a documented-behaviour change
+- **met** — Rule owner: `enforce_constant_cap` / `can_repoint_onto` /
+  `merge_rule` in `neat-core/src/prune_cleanup.rs`; no second copy of the cap —
+  evidence: `neat-core/src/prune_cleanup.rs` (`MeanCollision`,
+  `can_repoint_onto`, `merge_onto_mean_rescaled`, `enforce_constant_cap`;
+  `MAX_SUPPORT_CONSTANTS` defined once, `merge_rule` unchanged) — reviewer: met
+- **met** — `MEAN` rewrite, applied only inside `enforce_constant_cap`: the two
+  edges become one (weights summed), every inward weight multiplied by (n−1)/n
+  with n the inward count before the merge — evidence:
+  `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights`,
+  `neat-core/tests/prune_cleanup.rs::a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds`
+  (single call site in the cap; fold path passes `MeanCollision::Refuse`) —
+  reviewer: met
+- **met** — Float drift accepted within the probe's `max(1e-5, 1e-4 * scale)`;
+  the merge always goes ahead with no per-merge skip for a `MEAN` feeding an
+  `IF` condition; in `Safe` mode the #814 probe still discards a result that
+  moves beyond tolerance — evidence:
+  `neat-core/tests/compact_creature.rs::safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three`
+  (the `(n-1)/n → 1.0` mutant is discarded by the probe and the test goes red) —
+  reviewer: met
+- **met** — Rewire and duplicate-edge merges onto a `MEAN` elsewhere in cleanup
+  keep both edges, and `a_mean_target_keeps_one_edge_per_folded_source` still
+  passes — evidence:
+  `neat-core/tests/prune_cleanup.rs::a_mean_target_keeps_one_edge_per_folded_source`
+  (unchanged, green; switching the fold path to `Rescale` turns it and 12 others
+  red) — reviewer: met
+- **met** — `HYPOT` / `HYPOTv2` targets keep the exactness exception and are
+  still named on `surplus_constants` — evidence:
+  `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced`
+  (swept over both squashes; a mutant letting `HYPOTv2` through is red) —
+  reviewer: met
+- **met** — Existing tests asserting the `MEAN` cap exception are rewritten to
+  assert the merge; surplus reporting keeps a test with a `HYPOT` target —
+  evidence:
+  `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights`
+  (was `a_budget_the_maths_will_not_allow_is_reported_rather_than_forced`),
+  `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced`
+  — reviewer: met
+- **met** — Done means: a creature with more than three bias-1 constants feeding
+  several `IF` roles and a `MEAN` goes through Safe `compact_creature`, returns
+  `Changed` with at most 3 constants all bias 1, probe outputs within
+  `max(1e-5, 1e-4 * scale)`, `surplus_constants` empty, and a second run reports
+  no change — evidence:
+  `neat-core/tests/compact_creature.rs::safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three`
+  (`CompactReport` has no `surplus_constants`, so it is read from
+  `cleanup_creature` on the result, with `changed == false` there and
+  `CompactOutcome::NoOp` on the second compaction) — reviewer: met
+- **unrequested** — summed-weight overflow guard in `merge_onto_mean_rescaled`
+  and `a_mean_merge_whose_summed_weight_overflows_is_refused` — reviewer:
+  unrequested — reason: defensive; matches the `NonFiniteWeight` guards in
+  `scale_outward` / `repoint_outward`
+- **unrequested** — the absorbed `MEAN` edge is reported on `removed_synapses`
+  under the host's key — reviewer: unrequested — reason: keeps the cap's report
+  consistent with how `insert_edge` reports every other cap merge
+- **unrequested** — `README.md` rows/paragraphs, the `RELEASING.md` `0.27.0`
+  breaking-change log entry, and this summary — reviewer: unrequested — reason:
+  the repository's docs and release rules require them for a
+  documented-behaviour change
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — TDD / oracle rule 2: the host-absent re-point branch, the `removed_synapses` record, and the overflow guard each survived mutation — evidence: `neat-core/src/prune_cleanup.rs` (`merge_onto_mean_rescaled`) — reason: fixed in this diff (`a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds`, `a_mean_merge_whose_summed_weight_overflows_is_refused`; each mutant now red)
-- **violation** — dead defensive code: an `is_finite` guard after the `(n-1)/n` scaling could never fire — evidence: `neat-core/src/prune_cleanup.rs` (`merge_onto_mean_rescaled`) — reason: fixed in this diff (removed, with the `[1/2, 1)` bound stated beside the loop)
-- **violation** — oracle rule 2: the role on the reported `removed_synapses` key survived mutation — evidence: `neat-core/src/prune_cleanup.rs` (`canonical_role(SquashType::Mean, …)` in `merge_onto_mean_rescaled`) — reason: fixed in this diff (the absorbed edge in the two-`MEAN` fixture carries a stray `positive` role; the raw-role mutant is red)
-- **violation** — untested documented behaviour: `HYPOTv2` collisions were documented as refused but only `HYPOT` was pinned — evidence: `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced` — reason: fixed in this diff (swept over `HYPOT` and `HYPOTv2`)
-- **violation** — RELEASING.md "What counts as breaking": a documented-behaviour change was unsignalled — evidence: `RELEASING.md` breaking-change log — reason: fixed in this diff (`0.27.0` entry, and the commit carries the `fix(prune_cleanup)!:` marker)
-- **violation** — docs accurate against code: README and rustdoc presented the Safe probe as unconditional and omitted `prune_neuron` / `prune_synapse` as probe-less callers, and the README did not mention the rescale's `f32` drift — evidence: `README.md` "Every rewrite is exact" table and constant-cap paragraph, `neat-core/src/prune_cleanup.rs` (`enforce_constant_cap` rustdoc) — reason: fixed in this diff
-- **violation** — untested documented behaviour: no fixture combines a constant kept at its own bias (#819) with a `MEAN` merge, though the docs say its edge is rescaled too — evidence: `README.md` constant-cap paragraph, `RELEASING.md` `0.27.0` entry — reason: not fixed; named under Remaining risk for the reviewer
-- **clean** — rescale correctness against `MEAN`'s `Σ w·a / n + bias`; one owner per rule (`merge_rule`, `merge_weights`, `insert_edge` and the fold path unchanged); no `pub` surface changed; hand-derived oracles independent of cleanup (2/3, 1.525, 1.4, 0.375); test names describe behaviour; fixed-point and second-compaction `NoOp` checks
+- **violation** — TDD / oracle rule 2: the host-absent re-point branch, the
+  `removed_synapses` record, and the overflow guard each survived mutation —
+  evidence: `neat-core/src/prune_cleanup.rs` (`merge_onto_mean_rescaled`) —
+  reason: fixed in this diff
+  (`a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds`,
+  `a_mean_merge_whose_summed_weight_overflows_is_refused`; each mutant now red)
+- **violation** — dead defensive code: an `is_finite` guard after the `(n-1)/n`
+  scaling could never fire — evidence: `neat-core/src/prune_cleanup.rs`
+  (`merge_onto_mean_rescaled`) — reason: fixed in this diff (removed, with the
+  `[1/2, 1)` bound stated beside the loop)
+- **violation** — oracle rule 2: the role on the reported `removed_synapses` key
+  survived mutation — evidence: `neat-core/src/prune_cleanup.rs`
+  (`canonical_role(SquashType::Mean, …)` in `merge_onto_mean_rescaled`) —
+  reason: fixed in this diff (the absorbed edge in the two-`MEAN` fixture
+  carries a stray `positive` role; the raw-role mutant is red)
+- **violation** — untested documented behaviour: `HYPOTv2` collisions were
+  documented as refused but only `HYPOT` was pinned — evidence:
+  `neat-core/tests/prune_cleanup.rs::surplus_constants_on_a_hypot_are_still_reported_rather_than_forced`
+  — reason: fixed in this diff (swept over `HYPOT` and `HYPOTv2`)
+- **violation** — RELEASING.md "What counts as breaking": a documented-behaviour
+  change was unsignalled — evidence: `RELEASING.md` breaking-change log —
+  reason: fixed in this diff (`0.27.0` entry, and the commit carries the
+  `fix(prune_cleanup)!:` marker)
+- **violation** — docs accurate against code: README and rustdoc presented the
+  Safe probe as unconditional and omitted `prune_neuron` / `prune_synapse` as
+  probe-less callers, and the README did not mention the rescale's `f32` drift —
+  evidence: `README.md` "Every rewrite is exact" table and constant-cap
+  paragraph, `neat-core/src/prune_cleanup.rs` (`enforce_constant_cap` rustdoc) —
+  reason: fixed in this diff
+- **violation** — untested documented behaviour: no fixture combines a constant
+  kept at its own bias (#819) with a `MEAN` merge, though the docs say its edge
+  is rescaled too — evidence: `README.md` constant-cap paragraph, `RELEASING.md`
+  `0.27.0` entry — reason: not fixed; named under Remaining risk for the
+  reviewer
+- **clean** — rescale correctness against `MEAN`'s `Σ w·a / n + bias`; one owner
+  per rule (`merge_rule`, `merge_weights`, `insert_edge` and the fold path
+  unchanged); no `pub` surface changed; hand-derived oracles independent of
+  cleanup (2/3, 1.525, 1.4, 0.375); test names describe behaviour; fixed-point
+  and second-compaction `NoOp` checks
