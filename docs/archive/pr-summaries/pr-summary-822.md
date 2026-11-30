@@ -2,12 +2,11 @@
 
 ## Summary
 
-In a recurrent creature, the forward pass reads a back edge (source listed at
-or after its target) one tick late. That read is 0 on a fresh or reset
-network, and the previous record's value after that. `fixed_activation` treats
-a source with no inward edge as fixed at its empty-input value and does not
-look at listing order. Three callers acted on that value as if it were read on
-every tick:
+In a recurrent creature, the forward pass reads a back edge (source listed at or
+after its target) one tick late. That read is 0 on a fresh or reset network, and
+the previous record's value after that. `fixed_activation` treats a source with
+no inward edge as fixed at its empty-input value and does not look at listing
+order. Three callers acted on that value as if it were read on every tick:
 
 - cleanup's `IF` static-condition rewrite (`static_condition_branch`), which
   flattened the `IF` to the wrong branch (the issue);
@@ -26,14 +25,14 @@ Closes #822.
 
 ### Intent and Rationale
 
-- The issue's suggested fix is to treat a condition source as not fixed when
-  its edge into the `IF` is not a forward edge, and to reuse `listing_positions`
-  and `is_forward_edge`. The comment reports the same defect in the two prune
-  folds. All three ask the same question, so the rule lives in one helper,
+- The issue's suggested fix is to treat a condition source as not fixed when its
+  edge into the `IF` is not a forward edge, and to reuse `listing_positions` and
+  `is_forward_edge`. The comment reports the same defect in the two prune folds.
+  All three ask the same question, so the rule lives in one helper,
   `prune_cleanup::fixed_read`, instead of three separate checks.
-- The value `0` is the one exception. A neuron that is `0` on every tick is
-  also `0` a tick late, which is the reasoning `fold_zero_inward_hidden` already
-  uses (Issue #815). This keeps exact folds of a zero source.
+- The value `0` is the one exception. A neuron that is `0` on every tick is also
+  `0` a tick late, which is the reasoning `fold_zero_inward_hidden` already uses
+  (Issue #815). This keeps exact folds of a zero source.
 
 ### Essential Design Decisions
 
@@ -78,10 +77,10 @@ code.
 
 - `neat-core/tests/prune_synapse.rs`:
   - `a_condition_source_read_late_is_not_treated_as_fixed_by_the_if_rewrite`,
-    the issue's fixture: prune `input-0 -> z`. It was red on
-    `static_if_neurons` (`[if-0 Positive]` against `[]`). It now asserts that
-    the `IF` is kept, reset outputs are `2x` before and after, and stateful
-    outputs are `[1.0, 0.5, 0.5]`.
+    the issue's fixture: prune `input-0 -> z`. It was red on `static_if_neurons`
+    (`[if-0 Positive]` against `[]`). It now asserts that the `IF` is kept,
+    reset outputs are `2x` before and after, and stateful outputs are
+    `[1.0, 0.5, 0.5]`.
   - `a_condition_source_listed_before_the_if_is_still_flattened`, an allowed
     control with a forward edge. It passes on both the unfixed and fixed code.
   - `a_zero_condition_source_read_late_is_still_flattened`, which covers the
@@ -93,14 +92,14 @@ code.
     `a_zero_removed_edge_read_late_is_folded_exactly`, the controls. They pass
     on both.
 - `neat-core/tests/prune_neuron.rs`:
-  - `a_condition_source_read_late_is_not_treated_as_fixed_by_the_if_rewrite`.
-    It removes an unrelated `spare` neuron, because `prune_neuron` cannot cut
-    the `input-0 -> z` edge. It was red on `static_if_neurons`.
+  - `a_condition_source_read_late_is_not_treated_as_fixed_by_the_if_rewrite`. It
+    removes an unrelated `spare` neuron, because `prune_neuron` cannot cut the
+    `input-0 -> z` edge. It was red on `static_if_neurons`.
   - `a_removed_neuron_read_late_is_not_folded_exactly`. It was red with `Exact`
     against `Approximate`.
   - `a_removed_neuron_read_early_is_folded_exactly` and
-    `a_zero_removed_neuron_read_late_is_folded_exactly`, the controls. They
-    pass on both.
+    `a_zero_removed_neuron_read_late_is_folded_exactly`, the controls. They pass
+    on both.
 - No existing test was edited or removed.
 
 Results on the final code:
