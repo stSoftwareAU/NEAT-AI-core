@@ -26,6 +26,11 @@ use neat_core::{
 };
 use serde_json::Value;
 
+#[path = "common/compact_wasm_golden.rs"]
+mod compact_wasm_golden;
+
+use compact_wasm_golden::{GoldenCase, check_or_update};
+
 /// The NEAT-AI revision every capture was taken at.
 const REVISION: &str = "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab";
 
@@ -551,6 +556,22 @@ fn trace_dependent_json(record: &Value, unity_uuid: &str) -> Value {
     })
 }
 
+/// The survivor UUID a capture's removal mints, or the default when it mints none.
+fn survivor_uuid(record: &Value) -> String {
+    expected_unity_constant(record)
+        .map_or_else(|| "unity-constant-0".to_string(), |constant| constant.uuid)
+}
+
+/// The JSON request a capture sends through the ABI, shared by the replay and
+/// the golden record so both send the identical request.
+fn trace_dependent_request(record: &Value) -> Value {
+    serde_json::json!({
+        "creature": serde_json::to_value(creature_from_aligned(record)).unwrap(),
+        "mode": "traceDependent",
+        "traceDependent": trace_dependent_json(record, &survivor_uuid(record)),
+    })
+}
+
 /// Issue #779: every frozen `compactUnused` capture replays through
 /// `CompactMode::TraceDependent` of the canonical entry point, natively and
 /// through the JSON ABI the WASM export wraps. The oracle is the TypeScript
@@ -560,8 +581,7 @@ fn frozen_compact_unused_captures_replay_through_the_trace_dependent_mode() {
     for record in &golden() {
         let name = record["name"].as_str().unwrap();
         let creature = creature_from_aligned(record);
-        let survivor = expected_unity_constant(record)
-            .map_or_else(|| "unity-constant-0".to_string(), |constant| constant.uuid);
+        let survivor = survivor_uuid(record);
         let pass = TraceDependentPass {
             candidates: candidates_from_aligned(record),
             shuffled: usize_list(&record["shuffled"]),
@@ -581,11 +601,7 @@ fn frozen_compact_unused_captures_replay_through_the_trace_dependent_mode() {
             "{name}: provenance"
         );
 
-        let request = serde_json::json!({
-            "creature": serde_json::to_value(&creature).unwrap(),
-            "mode": "traceDependent",
-            "traceDependent": trace_dependent_json(record, &survivor),
-        });
+        let request = trace_dependent_request(record);
         let answer: Value =
             serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
         assert_eq!(answer["ok"], true, "{name}: JSON answer {answer}");
@@ -645,14 +661,34 @@ fn frozen_compact_unused_captures_replay_through_the_trace_dependent_mode() {
     }
 }
 
+/// The capture whose removal draws a reconnect target, the one that can run short of draws.
+fn drawing_record() -> Value {
+    golden()
+        .into_iter()
+        .find(|record| !f64_list(&record["removalDraws"]).is_empty())
+        .expect("a capture that draws")
+}
+
+/// A request for `record` that supplies only `draws` as reconnect draws.
+fn short_draws_request(record: &Value, draws: &[f64]) -> Value {
+    serde_json::json!({
+        "creature": serde_json::to_value(creature_from_aligned(record)).unwrap(),
+        "mode": "traceDependent",
+        "traceDependent": {
+            "candidates": trace_dependent_json(record, "u")["candidates"],
+            "shuffled": usize_list(&record["shuffled"]),
+            "plankConstant": record["plankConstant"].as_f64().unwrap(),
+            "unityUuid": "u",
+            "reconnectDraws": draws,
+        },
+    })
+}
+
 /// A capture whose removal draws must reconnect a target refuses to answer
 /// from a short draw list, rather than reconnecting from an invented input.
 #[test]
 fn a_trace_dependent_removal_with_too_few_draws_is_refused() {
-    let record = golden()
-        .into_iter()
-        .find(|record| !f64_list(&record["removalDraws"]).is_empty())
-        .expect("a capture that draws");
+    let record = drawing_record();
     let creature = creature_from_aligned(&record);
     let mut pass = TraceDependentPass {
         candidates: candidates_from_aligned(&record),
@@ -682,17 +718,7 @@ fn a_trace_dependent_removal_with_too_few_draws_is_refused() {
         Err(CompactError::ReconnectDrawsExhausted { supplied: s }) if s == supplied
     ));
 
-    let request = serde_json::json!({
-        "creature": serde_json::to_value(&creature).unwrap(),
-        "mode": "traceDependent",
-        "traceDependent": {
-            "candidates": trace_dependent_json(&record, "u")["candidates"],
-            "shuffled": usize_list(&record["shuffled"]),
-            "plankConstant": record["plankConstant"].as_f64().unwrap(),
-            "unityUuid": "u",
-            "reconnectDraws": pass.reconnect_draws,
-        },
-    });
+    let request = short_draws_request(&record, &pass.reconnect_draws);
     let answer: Value = serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["failure"]["reason"], "RECONNECT_DRAWS_EXHAUSTED");
@@ -823,5 +849,79 @@ fn the_trace_dependent_block_and_its_mode_need_each_other() {
     assert_eq!(
         answer["failure"]["reason"], "UNUSED_CHOICE_REFUSED",
         "{answer}"
+    );
+}
+
+const WASM_GOLDEN_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/golden/compact_unused_wasm_parity.json"
+);
+
+fn trace_dependent_golden_cases() -> Vec<GoldenCase> {
+    let mut cases: Vec<GoldenCase> = golden()
+        .iter()
+        .map(|record| {
+            let name = record["name"].as_str().unwrap();
+            GoldenCase {
+                name: format!("traceDependent/{name}"),
+                note: format!("frozen TypeScript compactUnused capture {name}"),
+                request: trace_dependent_request(record),
+            }
+        })
+        .collect();
+    let record = drawing_record();
+    let mut draws = f64_list(&record["removalDraws"]);
+    draws.pop();
+    cases.push(GoldenCase {
+        name: "refused/reconnect_draws_exhausted".to_string(),
+        note: "a removal that must reconnect a target, given one draw too few, is refused"
+            .to_string(),
+        request: short_draws_request(&record, &draws),
+    });
+    cases
+}
+
+#[test]
+fn the_trace_dependent_wasm_golden_record_is_what_the_native_abi_answers_today() {
+    check_or_update(
+        WASM_GOLDEN_PATH,
+        "compact_legacy_unused",
+        &trace_dependent_golden_cases(),
+    );
+}
+
+#[test]
+fn the_trace_dependent_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
+    let record: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(WASM_GOLDEN_PATH).unwrap()).unwrap();
+    let responses: Vec<&Value> = record.iter().map(|entry| &entry["response"]).collect();
+    let oks: Vec<&&Value> = responses.iter().filter(|r| r["ok"] == true).collect();
+
+    assert!(
+        oks.iter()
+            .all(|r| r["provenance"]["mode"] == "traceDependent"),
+        "an ok answer was recorded outside traceDependent mode"
+    );
+    for outcome in ["changed", "noOp"] {
+        assert!(
+            oks.iter().any(|r| r["outcome"] == outcome),
+            "no answer with outcome {outcome} was recorded"
+        );
+    }
+    assert!(
+        oks.iter().any(|r| r.get("unityConstant").is_some()),
+        "no answer minting a unity constant was recorded"
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|r| r["ok"] == false && r["failure"]["reason"] == "RECONNECT_DRAWS_EXHAUSTED"),
+        "no RECONNECT_DRAWS_EXHAUSTED failure was recorded"
+    );
+    assert!(
+        responses
+            .iter()
+            .all(|r| r["provenance"].get("crateVersion").is_none()),
+        "a recorded response still carries provenance.crateVersion"
     );
 }

@@ -76,6 +76,24 @@ the wire, because the JSON ABI carries no deadline. JSON has no `NaN`, so
 WASM export: `compact_creature(request: string) -> string`, a rename over
 `compact_creature_json`.
 
+The wasm answer is graded against the native one. Two golden records,
+`neat-core/tests/golden/compact_wasm_parity.json` and
+`compact_unused_wasm_parity.json`, hold requests and the answers the native
+`compact_creature_json` gives them, with `provenance.crateVersion` removed
+because it changes on every version bump. The first covers every frozen
+TypeScript capture in `safe`, `aggressive` and `postPrune` modes plus malformed
+and refused requests; the second covers every frozen `compactUnused` capture in
+`traceDependent` mode plus a `RECONNECT_DRAWS_EXHAUSTED` refusal.
+`scripts/check_wasm_compact_parity.ts` drives the built bundle's
+`compact_creature` export through every recorded request and compares the
+answer with the record: structure exactly, floats within the pruning gate's
+`FLOAT_TOLERANCE` (`1e-9` relative), and `crateVersion` must be present before
+it is dropped. `wasm-bundle.yml` runs it against the wasm32 and wasm64 bundles
+before the Release is created, on push to `Develop`; the native tests
+`compact_creature_json` and `compact_legacy_unused` fail when the native answer drifts from the
+record. Regenerate with
+`UPDATE_COMPACT_GOLDEN=1 cargo test -p neat-core --test compact_creature_json --test compact_legacy_unused`.
+
 ## Known divergences from the TypeScript captures
 
 `neat-core/tests/compact_creature.rs` compares each frozen capture's structure
