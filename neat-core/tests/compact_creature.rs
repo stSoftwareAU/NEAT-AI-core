@@ -2012,3 +2012,47 @@ fn safe_compaction_of_an_exact_step_creature_is_still_changed() {
     assert_eq!(report.outcome, CompactOutcome::Changed);
     assert!((output_at(&report.creature, 0.5) - 1.5).abs() <= 1e-6);
 }
+
+/// Two inputs feed hidden `m` (`input-1` weight exactly 0), then an IDENTITY output.
+fn zero_edge_into(squash: &str) -> CreatureExport {
+    CreatureExport {
+        input: 2,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "m", 0.0, squash),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "m", 1.0),
+            edge("input-1", "m", 0.0),
+            edge("m", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+fn first_output(creature: &CreatureExport, record: &[f32]) -> f32 {
+    compile_creature(creature)
+        .unwrap()
+        .activate(record, creature.output)[0]
+}
+
+#[test]
+fn a_zero_edge_into_a_maximum_keeps_its_output_in_safe_mode() {
+    // max(-1, 0) = 0 originally; dropping the zero term would give -1.
+    let original = zero_edge_into("MAXIMUM");
+    assert_eq!(first_output(&original, &[-1.0, 5.0]), 0.0);
+    let report = compact(&original, &safe_options(false));
+    assert_eq!(first_output(&report.creature, &[-1.0, 5.0]), 0.0);
+}
+
+#[test]
+fn a_zero_edge_into_a_mean_keeps_its_output_in_safe_mode() {
+    // (2 + 0) / 2 = 1 originally; dropping the zero term would give 2.
+    let original = zero_edge_into("MEAN");
+    assert_eq!(first_output(&original, &[2.0, 5.0]), 1.0);
+    let report = compact(&original, &safe_options(false));
+    assert_eq!(first_output(&report.creature, &[2.0, 5.0]), 1.0);
+}
