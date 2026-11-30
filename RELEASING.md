@@ -230,6 +230,75 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.26.0` — `compact_creature` folds IDENTITY chains and removes backward synapses (Issue #779)
+
+Two breaking counts, both consequences of the same port:
+
+1. **New public enum variants.** `CompactRule` gains `IdentityChainFold` (wire
+   name `identityChainFold`) and `BackwardSynapseRemoval` (wire name
+   `backwardSynapseRemoval`). The enum is not `#[non_exhaustive]`, so a consumer
+   that matches on `CompactRule` exhaustively stops compiling until it names the
+   new arms. No repository in `scripts/downstream-consumers.txt` calls
+   `compact_creature` yet.
+2. **Documented runtime behaviour.** `CompactMode::Safe` now runs the last two
+   `buildSafeCompact` steps.
+   - `fold_identity_chain` (step 2) runs after the COMPLEMENT bypass and before
+     `collapse_constant_if`. It folds at most one hidden IDENTITY relay per call:
+     one untyped inbound and one untyped outbound synapse, a listed IDENTITY
+     source (an observation input is not listed) and a non-aggregate consumer.
+     The two synapses become one untyped synapse of weight `w_in·w_out`, and
+     `w_out·b` is added to the consumer's bias. It is skipped when an untyped
+     from-to synapse already exists, on a self loop, and when the combined weight
+     or consumer bias is not finite (TypeScript throws; core leaves the creature
+     unchanged). It is stricter than TypeScript in two ways: source, relay and
+     consumer must be listed in that order (Issue #815), and a relay or consumer
+     that reaches an `IF` condition is skipped, since an `f32` ulp difference can
+     flip the selector at zero (Issue #814); the same holds for a relay or
+     consumer that is, or reaches, a neuron with a discontinuous squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`).
+   - `remove_backward_synapses` (step 7) runs after `merge_parallel_bridges` and
+     before `simplify_large_weights`, and only when `feedback_loop` is `false`,
+     which declares stateless activation where a backward edge reads 0. A synapse
+     whose source is listed strictly after its target is dropped; a self loop is
+     kept and an input is never backward. It is stricter than TypeScript in
+     three ways: a backward edge into an aggregate target (MAXIMUM, MINIMUM,
+     MEAN, HYPOT, HYPOTv2, IF or an unparsable squash) is kept, a non-finite
+     weight is kept, and the last inbound synapse of an output is kept.
+
+   The memetic record is dropped when either step changes the creature, as for
+   the other steps. A caller that reads the structure, or counts `steps` and
+   synapses, sees a different creature.
+
+**Migration** — name the new rules where you match on them:
+
+```rust
+let label = match step.rule {
+    CompactRule::IdentityChainFold => "identityChainFold",
+    CompactRule::BackwardSynapseRemoval => "backwardSynapseRemoval",
+    // ...the existing arms, unchanged...
+};
+```
+
+A caller that only reads `report.creature` or `report.outcome` needs no change.
+
+The same release also adds a trace-dependent mode and a deadline, which are
+breaking for the same reason (new variants on enums that are not
+`#[non_exhaustive]`, and a new field on a struct):
+
+- `CompactMode::TraceDependent(TraceDependentPass)` (provenance mode
+  `"traceDependent"`, JSON mode `"traceDependent"` with a `traceDependent`
+  block), `CompactRule::UnusedNeuronRemoval` (wire name `unusedNeuronRemoval`),
+  and `CompactReport::unity_constant`, which names the unity constant a
+  removal added so the caller can write its slot tag back.
+- `compact_creature_until(creature, &options, expired)`, and the
+  `CompactError` variants `UnusedChoice`, `NeuronRemoval`,
+  `ReconnectDrawsExhausted` and `DeadlineExceeded`. The JSON ABI maps them to
+  `UNUSED_CHOICE_REFUSED`, `NEURON_REMOVAL_REFUSED`,
+  `RECONNECT_DRAWS_EXHAUSTED` and `DEADLINE_EXCEEDED`. The JSON ABI carries no
+  deadline, so the last of those cannot be reached over the wire.
+
+A consumer that builds a `CompactReport` literal adds `unity_constant: None`,
+and an exhaustive `match` on `CompactMode` or `CompactError` names the new arms.
+
 ### `0.25.0` — `compact_creature` merges redundant constants (Issue #779)
 
 Two breaking counts, both consequences of the same port:
