@@ -8,11 +8,22 @@
 //!
 //! ```json
 //! { "creature": <CreatureExport>,
-//!   "mode": "safe" | "aggressive" | "postPrune",
+//!   "mode": "safe" | "aggressive" | "postPrune" | "traceDependent",
 //!   "feedbackLoop": false,
 //!   "weightThreshold": 0.001,
-//!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }] }
+//!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }],
+//!   "traceDependent": {
+//!     "candidates": [{ "trace": { "count": 4, "maximumActivation": 1.0,
+//!                                 "minimumActivation": 0.0, "totalActivation": 2.0 },
+//!                      "newbornGraceRemaining": 0 }],
+//!     "shuffled": [0], "plankConstant": 0.25,
+//!     "unitySlots": [{ "uuid": "c", "slot": 0 }], "unityUuid": "new-unity",
+//!     "reconnectDraws": [0.5] } }
 //! ```
+//!
+//! `traceDependent` is required in `"traceDependent"` mode and refused in every
+//! other mode. Its `candidates[i].trace` may be `null`, its `totalActivation`
+//! may be omitted, and `unitySlots` and `reconnectDraws` default to empty.
 //!
 //! `mode` defaults to `"safe"` and `feedbackLoop` to `false`. `weightThreshold`
 //! defaults to [`AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`] and `frozenSynapses` to
@@ -38,7 +49,10 @@
 //! `malformed: true` means the payload never reached the compaction. Its
 //! reason is `MALFORMED_REQUEST`. Any other failure is a verdict on the
 //! creature: `INVALID_CREATURE`, `NON_FINITE_MERGE`, `INVALID_THRESHOLD` or
-//! `CLEANUP_REFUSED`. The native `NaN` refusal maps to `INVALID_THRESHOLD`,
+//! `CLEANUP_REFUSED`, and in `"traceDependent"` mode `UNUSED_CHOICE_REFUSED`,
+//! `NEURON_REMOVAL_REFUSED` or `RECONNECT_DRAWS_EXHAUSTED`. A successful
+//! `"traceDependent"` answer carries `"unityConstant": { "uuid", "slot" }` when
+//! the removal added a unity constant. The native `NaN` refusal maps to `INVALID_THRESHOLD`,
 //! but a JSON number cannot be `NaN`, so that code is unreachable over the wire.
 //!
 //! A payload that is not a request, or that declares more neurons than the
@@ -51,8 +65,10 @@ use serde::{Deserialize, Serialize};
 use crate::compact_aggressive_prune::AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD;
 use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactStep,
-    compact_creature,
+    TraceDependentPass, compact_creature,
 };
+use crate::compact_unity_constant::UnitySlot;
+use crate::compact_unused_choice::{NeuronTraceStats, UnusedNeuronCandidate};
 use crate::creature::{CreatureExport, declared_node_count};
 use crate::creature_validate_json::{MALFORMED_REQUEST, oversized_detail};
 use crate::prune_cleanup::SynapseKey;
@@ -68,6 +84,15 @@ const REASON_NON_FINITE_MERGE: &str = "NON_FINITE_MERGE";
 const REASON_INVALID_THRESHOLD: &str = "INVALID_THRESHOLD";
 /// Reason: cleanup refused the creature.
 const REASON_CLEANUP_REFUSED: &str = "CLEANUP_REFUSED";
+/// Reason: the trace-dependent choice refused its candidates or visit order.
+const REASON_UNUSED_CHOICE_REFUSED: &str = "UNUSED_CHOICE_REFUSED";
+/// Reason: the trace-dependent removal refused the chosen neuron or its slots.
+const REASON_NEURON_REMOVAL_REFUSED: &str = "NEURON_REMOVAL_REFUSED";
+/// Reason: the removal needed more reconnect draws than were supplied.
+const REASON_RECONNECT_DRAWS_EXHAUSTED: &str = "RECONNECT_DRAWS_EXHAUSTED";
+/// Reason: a deadline expired. The JSON ABI carries no deadline, so this is
+/// unreachable over the wire.
+const REASON_DEADLINE_EXCEEDED: &str = "DEADLINE_EXCEEDED";
 
 /// A compaction request as it arrives on the wire.
 #[derive(Debug, Deserialize)]
@@ -82,6 +107,81 @@ struct CompactRequest {
     weight_threshold: Option<f64>,
     #[serde(default)]
     frozen_synapses: Option<Vec<SynapseKeyJson>>,
+    #[serde(default)]
+    trace_dependent: Option<TraceDependentJson>,
+}
+
+/// The `traceDependent` block on the wire.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TraceDependentJson {
+    candidates: Vec<CandidateJson>,
+    shuffled: Vec<usize>,
+    plank_constant: f64,
+    #[serde(default)]
+    unity_slots: Vec<UnitySlotJson>,
+    unity_uuid: String,
+    #[serde(default)]
+    reconnect_draws: Vec<f64>,
+}
+
+/// One `candidates` entry on the wire.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CandidateJson {
+    trace: Option<TraceJson>,
+    newborn_grace_remaining: u32,
+}
+
+/// One trace on the wire.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TraceJson {
+    count: u64,
+    maximum_activation: f64,
+    minimum_activation: f64,
+    #[serde(default)]
+    total_activation: Option<f64>,
+}
+
+/// One unity slot on the wire, in both directions.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UnitySlotJson {
+    uuid: String,
+    slot: u8,
+}
+
+impl From<&TraceDependentJson> for TraceDependentPass {
+    fn from(json: &TraceDependentJson) -> Self {
+        Self {
+            candidates: json
+                .candidates
+                .iter()
+                .map(|candidate| UnusedNeuronCandidate {
+                    trace: candidate.trace.as_ref().map(|trace| NeuronTraceStats {
+                        count: trace.count,
+                        maximum_activation: trace.maximum_activation,
+                        minimum_activation: trace.minimum_activation,
+                        total_activation: trace.total_activation,
+                    }),
+                    newborn_grace_remaining: candidate.newborn_grace_remaining,
+                })
+                .collect(),
+            shuffled: json.shuffled.clone(),
+            plank_constant: json.plank_constant,
+            unity_slots: json
+                .unity_slots
+                .iter()
+                .map(|slot| UnitySlot {
+                    uuid: slot.uuid.clone(),
+                    slot: slot.slot,
+                })
+                .collect(),
+            unity_uuid: json.unity_uuid.clone(),
+            reconnect_draws: json.reconnect_draws.clone(),
+        }
+    }
 }
 
 /// Translate a request's mode and aggressive-only keys into native options.
@@ -89,6 +189,9 @@ struct CompactRequest {
 /// Returns the malformed detail when the request names a mode this crate does
 /// not carry, a key outside its mode, or a role it does not recognise.
 fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
+    if request.trace_dependent.is_some() && request.mode.as_deref() != Some("traceDependent") {
+        return Err("traceDependent is read only in traceDependent mode".to_string());
+    }
     let mode = match request.mode.as_deref() {
         Some("aggressive") => CompactMode::Aggressive {
             weight_threshold: request
@@ -106,9 +209,16 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
             match named {
                 None | Some("safe") => CompactMode::Safe,
                 Some("postPrune") => CompactMode::PostPrune,
+                Some("traceDependent") => CompactMode::TraceDependent(
+                    request
+                        .trace_dependent
+                        .as_ref()
+                        .map(TraceDependentPass::from)
+                        .ok_or("traceDependent mode needs a traceDependent block")?,
+                ),
                 Some(other) => {
                     return Err(format!(
-                        "mode '{other}' is not one of safe, aggressive, postPrune"
+                        "mode '{other}' is not one of safe, aggressive, postPrune, traceDependent"
                     ));
                 }
             }
@@ -191,6 +301,8 @@ struct CompactResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     provenance: Option<ProvenanceJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    unity_constant: Option<UnitySlotJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<FailureJson>,
 }
 
@@ -223,6 +335,10 @@ impl CompactResponse {
             CompactError::ParallelBridge(_) => REASON_NON_FINITE_MERGE,
             CompactError::Aggressive(_) => REASON_INVALID_THRESHOLD,
             CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
+            CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
+            CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
+            CompactError::ReconnectDrawsExhausted { .. } => REASON_RECONNECT_DRAWS_EXHAUSTED,
+            CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,
         };
         Self::failed(reason, error.to_string(), false)
     }
@@ -243,6 +359,10 @@ impl From<&CompactReport> for CompactResponse {
                 crate_version: report.provenance.crate_version,
                 source_revision: report.provenance.source_revision,
                 mode: report.provenance.mode,
+            }),
+            unity_constant: report.unity_constant.as_ref().map(|slot| UnitySlotJson {
+                uuid: slot.uuid.clone(),
+                slot: slot.slot,
             }),
             failure: None,
         }

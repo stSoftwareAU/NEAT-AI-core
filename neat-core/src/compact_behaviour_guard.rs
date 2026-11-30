@@ -6,7 +6,8 @@
 //! `src/compact/CompactCreature.ts` runs at its end.
 //!
 //! When the input creature carries a role-typed `IF` structure, or a threshold
-//! squash neuron (`STEP` or `BIPOLAR`), the safe
+//! squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`
+//! or `TAN`), the safe
 //! candidate is run over a deterministic probe matrix next to the original.
 //! If its outputs move beyond `max(1e-5, 1e-4 * scale)`, the whole safe result
 //! is discarded. The probe exists because a rewrite can be exact in real
@@ -75,26 +76,25 @@ pub(crate) fn has_role_typed_if_structure(creature: &CreatureExport) -> bool {
     })
 }
 
-/// Whether `neuron` has a threshold squash (`STEP` or `BIPOLAR`, Issue #820).
+/// Whether `neuron` has a discontinuous squash
+/// ([`crate::squash::SquashType::is_discontinuous`], Issue #820).
 ///
-/// The one home of that test: such a neuron jumps at zero, so a rewrite that
-/// moves its pre-activation across zero by an ulp changes its output by a whole
-/// unit.
-pub(crate) fn is_threshold_neuron(neuron: &NeuronExport) -> bool {
+/// The one home of that test: such a neuron jumps, so a rewrite that moves its
+/// pre-activation across the jump by an ulp changes its output by a whole level.
+pub(crate) fn is_discontinuous_neuron(neuron: &NeuronExport) -> bool {
     neuron
         .squash
         .as_deref()
         .and_then(|name| parse_squash_name(name).ok())
-        .is_some_and(|squash| squash.is_threshold())
+        .is_some_and(|squash| squash.is_discontinuous())
 }
 
-/// Whether the creature has a neuron with a threshold squash (`STEP` or
-/// `BIPOLAR`, Issue #820).
+/// Whether the creature has a neuron with a discontinuous squash (Issue #820).
 ///
-/// Such a neuron jumps at zero, so a rewrite that moves its pre-activation
-/// across zero by an ulp changes its output by a whole unit.
-pub(crate) fn has_threshold_squash(creature: &CreatureExport) -> bool {
-    creature.neurons.iter().any(is_threshold_neuron)
+/// Such a neuron jumps, so a rewrite that moves its pre-activation across the
+/// jump by an ulp changes its output by a whole level.
+pub(crate) fn has_discontinuous_squash(creature: &CreatureExport) -> bool {
+    creature.neurons.iter().any(is_discontinuous_neuron)
 }
 
 /// Whether `candidate` behaves exactly like `original` on the probe matrix.

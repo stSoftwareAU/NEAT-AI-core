@@ -157,14 +157,35 @@ impl SquashType {
         matches!(self, aggregate_squash_patterns!())
     }
 
-    /// Whether this is a threshold squash: `Step` or `Bipolar`.
+    /// Whether this squash jumps: its output moves by a whole level across a
+    /// point that an `f32` ulp in the pre-activation can straddle (Issues #820
+    /// and #779).
     ///
-    /// These scalar squashes jump at 0, so an ulp in the pre-activation can move
-    /// the output by a whole unit (Issue #820). This is the one home of that
+    /// The members, each read from `apply_squash`:
+    ///
+    /// - `Step` and `Bipolar` jump at `x = 0`;
+    /// - `StdInverse` is `+1e10` for `0 <= x < 1e-10` and `-1e10` just below zero;
+    /// - `Exponential` is capped at `JS_MAX_SAFE_INTEGER` from `x >= 36`, where
+    ///   `e^36` is about `4.3e15`;
+    /// - `LogSigmoid` is capped at `-JS_MAX_SAFE_INTEGER` from `x <= -709`, where
+    ///   the true value is about `-709`;
+    /// - `Tan` swings between its two clamp values across the asymptote at
+    ///   `pi / 2`, which no `f32` lands on.
+    ///
+    /// Softplus also changes behaviour at 709, but its output range clamps both
+    /// sides to the same `100`, so it is not a jump. This is the one home of the
     /// membership.
     #[must_use]
-    pub(crate) const fn is_threshold(self) -> bool {
-        matches!(self, SquashType::Step | SquashType::Bipolar)
+    pub(crate) const fn is_discontinuous(self) -> bool {
+        matches!(
+            self,
+            SquashType::Step
+                | SquashType::Bipolar
+                | SquashType::StdInverse
+                | SquashType::Exponential
+                | SquashType::LogSigmoid
+                | SquashType::Tan
+        )
     }
 }
 
