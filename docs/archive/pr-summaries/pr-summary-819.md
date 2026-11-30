@@ -1,0 +1,114 @@
+## Summary
+
+`cleanup_creature`'s constant rescale no longer flips an `IF` branch.
+`Engine::normalise_constants` (`neat-core/src/prune_cleanup.rs`) now leaves a
+constant at its own bias when two things hold: its value reaches an `IF`
+condition, and moving the value into any of its outbound weights would change
+the `f32` term the forward pass computes. Every other constant is rescaled as
+before. `enforce_constant_cap` no longer merges such a kept constant at scale
+one. The README section "Every rewrite is exact" no longer says the rescale is
+exact in `f32`. Closes #819.
+
+## Spec
+
+### Intent and Rationale
+
+- Before this fix, the guard lived only in `compact_creature`'s `Safe` and
+  `Aggressive` exactness probe. Calling `cleanup_creature` directly, through a
+  prune operation or `CompactMode::PostPrune`, returned the flipped creature with
+  no signal. The guard now sits in the cleanup primitive, so every caller gets it.
+- The guard is a per-term check (`rescale_term_is_exact`). It needs no compile
+  and no probe records, and it covers the case where the consumer's other inputs
+  vary across records. That case is why the issue's "compare the consumer's
+  activation" option could not be used as written: the consumer `if-1` depends
+  on `input-0`.
+
+### Essential Design Decisions
+
+- The bit-exactness test compares exact products: `limit(1) · f32(w·b)` against
+  `limit(f32(b)) · f32(w)`, each widened to `f64`. A product of two `f32`s is
+  exact in `f64`, so one test covers the scalar multiply in
+  `CompiledNetwork::activate` and the fused multiply-add in the SIMD kernels.
+- The guard is limited to constants in `reaches_if_condition`, which is the same
+  set `fold_constants` guards. It is now `pub(crate)` and reused, not copied. A
+  constant that reaches no `IF` condition is still rescaled even when a term moves
+  by one ulp. This keeps the bias-1 support invariant for everything except the
+  `IF` case.
+- A kept constant (bias ≠ 1) is never a surplus or a host in
+  `enforce_constant_cap`, because `repoint_outward(.., 1.0)` is only exact
+  between bias-1 constants. It still counts towards `MAX_SUPPORT_CONSTANTS`, so
+  `surplus_constants` names any constant left over.
+- No field was added to `CleanupOutcome`: adding a public field is a public-API
+  change (AGENTS.md three-phase flow). A kept constant shows as an absence from
+  `rescaled_constants`, and its own bias remains in the creature.
+
+### Undiscoverable Facts
+
+- The issue's fixture (`const-a` bias 0.1, weight 0.9, `if-1` bias
+  -0.08999999612569809) gives 0.6000000238418579 at x = 0.5 on the base branch
+  and 1.1 after the fix. This was observed through the new test.
+
+## Evidence
+
+Backend-only change, with no UI files. The red-then-green record for the new tests:
+
+- Before the fix, `cargo test -p neat-core --test prune_cleanup` gave 54
+  passed and 2 failed:
+  - `a_constant_whose_rescale_would_flip_an_if_arm_keeps_its_bias` failed with
+    `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
+  - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
+    failed with `no neuron const-a`.
+- After the fix, `prune_cleanup` gave 56 passed, `compact_creature` gave 38
+  passed, and the full `cargo test -p neat-core` had no failures.
+- To check the cap guard, only the two `is_support_constant` skips in
+  `enforce_constant_cap` were removed. The cap test went red (`no neuron
+  const-a`), and the guard was then restored.
+
+```mermaid
+flowchart TD
+    C["constant, bias b ≠ 1"] --> R{"value reaches an IF condition?"}
+    R -- no --> S["rescale: bias 1, weights × b"]
+    R -- yes --> E{"every outbound term bit-identical<br/>limit(1)·f32(w·b) == limit(f32 b)·f32 w"}
+    E -- yes --> S
+    E -- no --> K["keep bias b, weights unchanged<br/>never merged by the cap"]
+```
+
+## Test Plan
+
+- Added in `neat-core/tests/prune_cleanup.rs`:
+  - `a_constant_whose_rescale_would_flip_an_if_arm_keeps_its_bias` is the
+    issue's fixture. Outputs stay at 1.1 (x = 0.5) and 4.1 (x = 2.0), `const-a`
+    keeps bias 0.1 and weight 0.9, and it is absent from `rescaled_constants`.
+    The original creature is also asserted to give 1.1, which shows the fixture
+    really takes the negative arm.
+  - `an_if_reaching_constant_whose_rescale_is_exact_is_still_rescaled` is the
+    allowed case. With 0.25 · 2.0 = 0.5 exactly, the constant reaches an `IF`
+    condition and is still rescaled to bias 1 and weight 0.5.
+  - `a_constant_that_reaches_no_if_condition_is_rescaled_even_when_the_product_rounds`
+    is the scope control. The same rounding product into an `IDENTITY` output is
+    still rescaled.
+  - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` has
+    more than three constants, with the kept one listed past the cap. Outputs are
+    unchanged and the kept constant survives with bias 0.1.
+- Edited `neat-core/tests/compact_creature.rs`: the test
+  `a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode` is renamed
+  `a_constant_rescale_that_would_flip_an_if_arm_is_not_made`.
+  - The removed expectation is that `cleanup_creature` alone moves the x = 0.5
+    output to 0.6. The issue calls that the defect, so the assertion now expects
+    1.1, plus 4.1 at x = 2.0.
+  - These safe-mode assertions are kept unchanged: 1.1 and 4.1,
+    `CompactOutcome::NoOp`, and `report.creature == input`.
+  - Added: a `CompactMode::PostPrune` run of the same fixture keeps 1.1 and 4.1.
+- The full `./quality.sh < /dev/null` gate passed on the final source commit
+  (`✅ All quality checks passed!`). It covers fmt, clippy, deny, lockfile
+  freshness, tests, docs and the release build.
+
+## Not done / remaining risk
+
+- Not changed: cleanup's other rewrites (the zero-inward hidden fold, the
+  two-edge merge and the `IDENTITY` splice) also round a rewritten weight once
+  in `f32`. They can therefore move a term by one ulp, including into an `IF`
+  condition. They are outside this issue's scope. The README intro now states
+  the general real-arithmetic caveat rather than claiming `f32` exactness.
+- `cargo check -p neat-core --target wasm32-unknown-unknown` was not run. The
+  change touches no wasm-gated code.
