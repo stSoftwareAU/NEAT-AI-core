@@ -1705,7 +1705,9 @@ impl Engine {
     /// A constant kept at its own bias (Issue #819) is neither a surplus nor a
     /// host: `repoint_outward(.., 1.0)` is only exact between bias-1 constants.
     /// It still counts towards the cap, so [`CleanupOutcome::surplus_constants`]
-    /// names any constant left over.
+    /// names any constant left over. Surplus and host are both chosen from the
+    /// bias-1 constants alone, so a kept constant listed anywhere never stops an
+    /// exact merge between two support constants.
     ///
     /// A merge that could not be made exactly — an edge landing on a `MEAN` or
     /// `HYPOT` target that already reads the host constant — is skipped and its
@@ -1725,22 +1727,29 @@ impl Engine {
                 return Ok(changed);
             }
 
+            // Only bias-1 support constants move or host: `repoint_outward(.., 1.0)`
+            // is exact between those alone. A kept constant counts in the total
+            // above but never takes either role, so the hosts are the first
+            // `MAX_SUPPORT_CONSTANTS - kept` supports (at least one) and every
+            // later support is a surplus candidate. With no kept constant this is
+            // the positional rule (first three host, the rest are surplus).
+            let supports: Vec<&String> = constants
+                .iter()
+                .filter(|uuid| self.is_support_constant(uuid))
+                .collect();
+            let kept = constants.len() - supports.len();
+            let host_slots = MAX_SUPPORT_CONSTANTS.saturating_sub(kept).max(1);
+
             let squashes = self.squash_map()?;
             let mut merged = false;
-            'surplus: for surplus in constants.iter().skip(MAX_SUPPORT_CONSTANTS) {
-                // A kept constant (bias != 1) cannot be merged at scale 1.
-                if !self.is_support_constant(surplus) {
-                    continue;
-                }
-                for host in constants.iter().take(MAX_SUPPORT_CONSTANTS) {
-                    if !self.is_support_constant(host)
-                        || !self.can_repoint_onto(surplus, host, &squashes)
-                    {
+            'surplus: for surplus in supports.iter().skip(host_slots) {
+                for host in supports.iter().take(host_slots) {
+                    if !self.can_repoint_onto(surplus, host, &squashes) {
                         continue;
                     }
                     self.repoint_outward(surplus, host, 1.0)?;
-                    self.creature.neurons.retain(|n| &n.uuid != surplus);
-                    self.merged_constants.push(surplus.clone());
+                    self.creature.neurons.retain(|n| &n.uuid != *surplus);
+                    self.merged_constants.push((*surplus).clone());
                     merged = true;
                     changed = true;
                     break 'surplus;

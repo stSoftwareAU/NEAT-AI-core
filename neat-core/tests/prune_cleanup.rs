@@ -2028,6 +2028,70 @@ fn a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one() {
     for x in [-1.5_f32, 0.0, 0.5, 2.0] {
         assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
     }
+    // Listing position must not decide the result: the kept constant takes no
+    // part, so `const-d` still merges exactly onto a bias-1 host, leaving the
+    // kept constant plus two support constants (three) and nothing over the cap.
+    assert_eq!(outcome.merged_constants, vec!["const-d".to_string()]);
+    assert!(!has_neuron(&outcome.creature, "const-d"));
+    assert_eq!(constants(&outcome.creature).len(), MAX_SUPPORT_CONSTANTS);
+    assert!(outcome.surplus_constants.is_empty());
+}
+
+#[test]
+fn three_kept_constants_do_not_stop_ordinary_constants_merging() {
+    // Three kept constants (bias 0.1, each feeding the `IF` positive port at
+    // weight 0.9, a term that rounds) list ahead of three ordinary constants
+    // that all feed only `output-0`. The cap is over by three; the ordinary
+    // constants merge into one (bias-1 support constants, two moves), so four
+    // constants remain: the three kept ones and one support constant. One over
+    // the cap is all that is left, and `surplus_constants` names it.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-k1","bias":0.1},
+    {"type":"constant","uuid":"const-k2","bias":0.1},
+    {"type":"constant","uuid":"const-k3","bias":0.1},
+    {"type":"constant","uuid":"const-b","bias":0.5},
+    {"type":"constant","uuid":"const-c","bias":0.25},
+    {"type":"constant","uuid":"const-d","bias":2.0},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-k1","toUUID":"if-1","type":"positive"},
+    {"weight":0.9,"fromUUID":"const-k2","toUUID":"if-1","type":"positive"},
+    {"weight":0.9,"fromUUID":"const-k3","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":0.75,"fromUUID":"const-b","toUUID":"output-0"},
+    {"weight":-1.5,"fromUUID":"const-c","toUUID":"output-0"},
+    {"weight":0.125,"fromUUID":"const-d","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    for x in [-1.5_f32, 0.0, 0.5, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
+    }
+    for kept in ["const-k1", "const-k2", "const-k3"] {
+        assert_eq!(neuron(&outcome.creature, kept).bias, 0.1, "{kept} is kept");
+    }
+    // Two of the three ordinary constants merged into the first.
+    assert_eq!(
+        outcome.merged_constants,
+        vec!["const-c".to_string(), "const-d".to_string()]
+    );
+    assert_eq!(
+        constants(&outcome.creature).len(),
+        MAX_SUPPORT_CONSTANTS + 1
+    );
+    assert_eq!(outcome.surplus_constants.len(), 1);
 }
 
 /// The issue's chain with a kept `const-a` that also feeds a `MINIMUM` and a

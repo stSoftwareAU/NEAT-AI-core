@@ -51,7 +51,13 @@ exception. Closes #819.
 - A kept constant (bias ≠ 1) is never a surplus or a host in
   `enforce_constant_cap`, because `repoint_outward(.., 1.0)` is only exact
   between bias-1 constants. It still counts towards `MAX_SUPPORT_CONSTANTS`, so
-  `surplus_constants` names any constant left over.
+  `surplus_constants` names any constant left over. Surplus and host are both
+  taken from the bias-1 support constants alone: the hosts are the first
+  `max(1, MAX_SUPPORT_CONSTANTS - kept)` of them and every later support
+  constant is a surplus candidate. A kept constant listed anywhere therefore
+  never stops an exact merge between two support constants, and with no kept
+  constant the rule is the old positional one (first three host, the rest
+  merge).
 - No field was added to `CleanupOutcome`: adding a public field is a public-API
   change (AGENTS.md three-phase flow). A kept constant shows as an absence from
   `rescaled_constants`, and its own bias remains in the creature.
@@ -73,8 +79,9 @@ tests:
     `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
     failed with `no neuron const-a`.
-- After the fix, `prune_cleanup` gives 60 passed and `compact_creature` 51
-  passed (counts at the head, with the later Develop merges and the tests below).
+- After the fix, `prune_cleanup` gives 61 passed and `compact_creature` 53
+  passed (counts on the commit that carries this summary, after the Develop
+  merge of #837 and the tests below).
 - Mutation evidence for the review-round additions, each reverted after its run:
   - `constant_bias` filtered to bias 1 (the old `is_support_constant` meaning
     in the merge): `a_kept_constant_with_two_edges_into_extremes_merges_exactly`
@@ -87,19 +94,19 @@ tests:
   - The decision guard in `normalise_constants` forced off (always rescale):
     the `STEP` test, the `IF` test, both merge tests and both cap tests went
     red.
-- The cap has two `is_support_constant` skips, and each one has its own test:
-  - Surplus half: with both skips removed,
-    `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` went
-    red (`no neuron const-a`).
-  - Host half: with only the host skip removed
-    (`!self.is_support_constant(host)
-    ||`),
-    `a_surplus_constant_is_never_merged_onto_a_kept_constant` went red with
-    `capped: x = -1.5 gave -2.875, want -2.6500000953674316`. The 0.225 gap is
-    `0.25 - 0.1 · 0.25`, which is the surplus term delivered through the kept
-    constant's bias 0.1. The rest of `prune_cleanup` stayed green under this
-    mutation, so before this test the host skip was not covered.
-  - Both guards were restored after each run.
+- The cap picks surplus and host from the bias-1 support constants only, and
+  that selection is covered by three tests:
+  - With the support filter removed (every constant eligible, as before the
+    selection moved to support constants), `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`,
+    `a_surplus_constant_is_never_merged_onto_a_kept_constant` and
+    `three_kept_constants_do_not_stop_ordinary_constants_merging` went red.
+  - With the previous positional rule restored (`skip` / `take` over all
+    constants with the two `is_support_constant` skips), the first and third
+    went red: the kept constant listed fourth was the only surplus, so
+    `const-d` was not merged and `merged_constants` was empty
+    (`a_kept_constant_...` at its `merged_constants` assertion), and three kept
+    constants listed first left every ordinary constant unmerged.
+  - Both mutations were reverted after each run.
 
 ```mermaid
 flowchart TD
@@ -126,7 +133,15 @@ flowchart TD
     still rescaled.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` has
     more than three constants, with the kept one listed past the cap. Outputs
-    are unchanged and the kept constant survives with bias 0.1.
+    are unchanged and the kept constant survives with bias 0.1. `const-d` still
+    merges exactly onto a bias-1 host (`merged_constants` is `[const-d]`), three
+    constants remain and `surplus_constants` is empty, so the result does not
+    depend on listing order.
+  - `three_kept_constants_do_not_stop_ordinary_constants_merging` lists three
+    kept constants (bias 0.1, weight 0.9 each into an `IF` positive port) ahead
+    of three ordinary constants. Outputs are unchanged, the kept constants keep
+    bias 0.1, `const-c` and `const-d` merge (`merged_constants`), four constants
+    remain and `surplus_constants` names the one still over the cap.
   - `a_kept_constant_with_two_edges_into_extremes_merges_exactly` is a kept
     `const-a` (bias 0.1) with a positive (2.0) and a negative (0.5) edge into
     both a `MINIMUM` and a `MAXIMUM`. Cleanup succeeds, `const-a` keeps bias 0.1,
