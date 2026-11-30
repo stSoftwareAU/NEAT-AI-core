@@ -317,7 +317,7 @@ pub(crate) fn reaches_discontinuous_squash(creature: &CreatureExport) -> HashSet
 ///
 /// A decision is an `IF` condition or a discontinuous squash (Issue #820): the union
 /// of [`reaches_if_condition`] and [`reaches_discontinuous_squash`].
-fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
+pub(crate) fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
     let mut reaching = reaches_if_condition(creature);
     reaching.extend(reaches_discontinuous_squash(creature));
     reaching
