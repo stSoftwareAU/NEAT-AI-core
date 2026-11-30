@@ -1391,21 +1391,30 @@ flowchart TD
 `PruneResult::transform` is the honest label on what came back. It is `Exact`
 only where the creature itself proves the removal changed nothing: either
 nothing read the neuron, or the neuron had **no inward edge**, so it activated to
-one value on every record and that value folds into each target's bias. A
-supplied mean never buys the label and never overrides the structural value —
-though a bad one is still *refused*, so the same request cannot succeed here and
-fail on every other neuron. "Same number" means to the `f32` precision the
-forward pass itself works in: the folded value is the very value that pass would
-have produced, but the fold re-associates the sum.
+one value on every record and that value folds into each target's bias. In a
+recurrent creature that holds only where every target reads it through a
+forward edge (or the value is `0`): a target listed at or before it reads it
+one tick late, so the fold is not offered and the removal is not `Exact`
+(Issue #822). A supplied mean never buys the label and never overrides the
+structural value — though a bad one is still *refused*, so the same request
+cannot succeed here and fail on every other neuron. "Same number" means to the
+`f32` precision the forward pass itself works in: the folded value is the very
+value that pass would have produced, but the fold re-associates the sum.
 There is one further route to the label, and it is a proof about an `IF` rather
 than a fold (Ockham #198). A shortfall named on `uncompensated` normally ends any
 `Exact` claim, but where the rewrite flattened an `IF` **onto the arm the
 caller's own creature always took** — because that creature decided its condition
-itself, and the cut left the decision where it was — the term the removal took
+itself, on every tick, and the cut left the decision where it was — the term the removal took
 away was never read: a condition term only picks an arm, and a term out of the
 arm the pick discards is read on no record at all. `shortfall_costs_nothing` is
 the single home of that proof and both entry points ask it, so a neuron removal
 and the synapse removal that takes the same term away can never disagree.
+"Every tick" matters in a recurrent creature: a fixed condition source read
+through a back edge is `0` on a fresh or reset tick and its fixed value after,
+so the creature decided the arm only when both readings pick it. A `-0.5` source
+read late picks the negative arm both ways, and cutting it is `Exact`; a `0.5`
+source read late picks the negative arm first and the positive arm after, so
+cutting it is `Approximate` (Issue #822).
 Everything else is `Approximate` — including an `IF` whose condition varied, so
 that the arm it now flattens onto is not the arm the forward pass used to read.
 
@@ -1484,7 +1493,7 @@ the **same number on every record**:
 
 | What the removal left | Rewrite | Why it is exact |
 |---|---|---|
-| no condition edge, or every condition source structurally fixed | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade | the forward pass could never take the other branch |
+| no condition edge, or every condition source structurally fixed and the condition picking the same branch on every tick — a source read through a back edge (listed at or after the `IF`) reads `0` on a fresh or reset tick and its fixed value after, so both readings must pick that branch (Issue #822) | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade | the forward pass could never take the other branch |
 | a `positive` / `negative` branch with nothing left in it, condition still varying | a **zero-weight** edge from a support constant into that role | an empty branch sum is `0`, and so is `0 · 1` |
 
 Both are reported, on `CleanupOutcome` and again on `PruneResult`:
@@ -1506,7 +1515,8 @@ activation, so the same compensation table as Issue #590 applies with `W = w`:
 
 | Case | What happens |
 |---|---|
-| the creature fixes `a` (a constant, or a source with nothing to sum) | `target.bias += w · a`, exactly; no statistic is needed and a supplied mean never overrides it — `TransformClass::Exact` |
+| the creature fixes `a` (a constant, or a source with nothing to sum) and the target reads it through a forward edge, or `a` is `0` | `target.bias += w · a`, exactly; no statistic is needed and a supplied mean never overrides it — `TransformClass::Exact` |
+| the creature fixes a non-zero `a` but the target reads it through a back edge (the source listed at or after the target) | the target reads `0` on a fresh or reset tick and `a` after, so no single bias stands in for it: the row below applies (statistics, or `uncompensated` with `NoStatistics`), and the removal is not `Exact` (Issue #822) |
 | `a` varies and `PruneStats` are supplied | `w · μ` folds into the bias, and a supplied correlated survivor takes `β · w` on its own edge |
 | the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
 | the cut leaves the target with **no inward edge at all** | the forward pass reads it from its bias alone, so it takes the fold after all — the prune itself still folds whatever the target's outward edges are; only cleanup's next step changes when the target is read through a back edge, where it keeps the neuron hidden with a zero-weight edge instead of turning it into a support constant (Issue #815) — see [A target left with no inward edge takes the fold](#a-target-left-with-no-inward-edge-takes-the-fold-ockham-196). `IF` is still excluded |

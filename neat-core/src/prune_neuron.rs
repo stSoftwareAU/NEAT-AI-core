@@ -41,7 +41,8 @@
 //!   on every record**. **Three** cases reach it, each provable from the
 //!   creature alone: nothing read the neuron; the neuron had no inward edge, so
 //!   it activated to one value on every record and that value folds into each
-//!   target's bias; or every shortfall the removal left is one the `IF` rewrite
+//!   target's bias (only where every target reads it through a forward edge,
+//!   or the value is `0` — a back edge reads it a tick late, Issue #822); or every shortfall the removal left is one the `IF` rewrite
 //!   proves cost nothing, which is the third case and is spelled out under
 //!   "An `IF` short a role is rewritten, not downgraded" below. No statistic can
 //!   buy this label, and a supplied mean never overrides the structural value.
@@ -171,7 +172,11 @@
 //! way. `shortfall_costs_nothing` is where that is proved, and it is the only
 //! route by which an aggregate shortfall still reaches
 //! [`TransformClass::Exact`]: a condition term the creature itself fixed, whose
-//! loss leaves the branch where it was, was never read for anything else.
+//! loss leaves the branch where it was, was never read for anything else. In a
+//! recurrent creature "fixed" covers every tick: a condition source read
+//! through a back edge is `0` on a fresh or reset tick and its fixed value
+//! after, and `static_condition_branch` decides the arm only when both
+//! readings pick it (Issue #822).
 //!
 //! # The memetic record is pruned, not dropped
 //!
@@ -186,10 +191,11 @@
 
 use std::collections::HashMap;
 
+use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type, squash_name_from};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, SynapseKey,
-    cleanup_creature_with, fixed_activation, is_observation_uuid, static_condition_branch,
+    cleanup_creature_with, fixed_read, is_observation_uuid, static_condition_branch,
 };
 use crate::prune_rewrite::{SquashConversion, convert_single_edge_aggregates};
 use crate::squash::SquashType;
@@ -838,6 +844,11 @@ pub(crate) fn transform_class(
 /// took away was never read for anything else — and a term it took out of the
 /// arm the pick *discards* was never read at all. Both cost nothing, and the
 /// flattened `IDENTITY` computes what the `IF` computed on every record.
+/// [`static_condition_branch`] answers an arm for a recurrent creature only when
+/// the condition picks it on every tick — with a back-edge source read as `0`
+/// on a fresh or reset tick and at its fixed value after — so a late-read
+/// source that never moves the arm keeps the label, and one that does loses it
+/// (Issue #822).
 ///
 /// A term the removal took out of the **surviving** arm is a real loss, and so
 /// is every other shortfall: a point-wise target left without statistics, a
@@ -1211,12 +1222,15 @@ fn classify_target(creature: &CreatureExport, uuid: &str) -> Result<(), PruneErr
 /// The value the neuron activates to on **every** record, when the creature
 /// alone proves there is one.
 ///
-/// [`fixed_activation`] is the single home of that question (Issue #591), asked
-/// here rather than restated so a fold and an `IF` rewrite can never disagree
-/// about what "fixed" means. A neuron that *is* fed varies with the record, and
-/// no amount of structure says otherwise.
+/// [`fixed_read`] is the single home of that question (Issue #591), asked here
+/// rather than restated so a fold and an `IF` rewrite can never disagree about
+/// what "fixed" means. A neuron that *is* fed varies with the record, and no
+/// amount of structure says otherwise. All its outward edges go with it, so one
+/// target reading it through a back edge is enough for a non-zero value to
+/// stop being what every reader sees (Issue #822).
 fn structural_activation(creature: &CreatureExport, uuid: &str) -> Result<Option<f64>, PruneError> {
-    Ok(fixed_activation(creature, uuid)?.map(f64::from))
+    let read_late = is_read_late(creature, &listing_positions(creature), uuid);
+    Ok(fixed_read(creature, uuid, read_late)?.map(f64::from))
 }
 
 /// The squash a target activates with, by UUID.
