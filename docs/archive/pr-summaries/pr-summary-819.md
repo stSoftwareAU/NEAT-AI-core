@@ -15,8 +15,9 @@ exact in `f32`. Closes #819.
 
 - Before this fix, the guard lived only in `compact_creature`'s `Safe` and
   `Aggressive` exactness probe. Calling `cleanup_creature` directly, through a
-  prune operation or `CompactMode::PostPrune`, returned the flipped creature with
-  no signal. The guard now sits in the cleanup primitive, so every caller gets it.
+  prune operation or `CompactMode::PostPrune`, returned the flipped creature
+  with no signal. The guard now sits in the cleanup primitive, so every caller
+  gets it.
 - The guard is a per-term check (`rescale_term_is_exact`). It needs no compile
   and no probe records, and it covers the case where the consumer's other inputs
   vary across records. That case is why the issue's "compare the consumer's
@@ -31,9 +32,9 @@ exact in `f32`. Closes #819.
   `CompiledNetwork::activate` and the fused multiply-add in the SIMD kernels.
 - The guard is limited to constants in `reaches_if_condition`, which is the same
   set `fold_constants` guards. It is now `pub(crate)` and reused, not copied. A
-  constant that reaches no `IF` condition is still rescaled even when a term moves
-  by one ulp. This keeps the bias-1 support invariant for everything except the
-  `IF` case.
+  constant that reaches no `IF` condition is still rescaled even when a term
+  moves by one ulp. This keeps the bias-1 support invariant for everything
+  except the `IF` case.
 - A kept constant (bias ≠ 1) is never a surplus or a host in
   `enforce_constant_cap`, because `repoint_outward(.., 1.0)` is only exact
   between bias-1 constants. It still counts towards `MAX_SUPPORT_CONSTANTS`, so
@@ -50,10 +51,11 @@ exact in `f32`. Closes #819.
 
 ## Evidence
 
-Backend-only change, with no UI files. The red-then-green record for the new tests:
+Backend-only change, with no UI files. The red-then-green record for the new
+tests:
 
-- Before the fix, `cargo test -p neat-core --test prune_cleanup` gave 54
-  passed and 2 failed:
+- Before the fix, `cargo test -p neat-core --test prune_cleanup` gave 54 passed
+  and 2 failed:
   - `a_constant_whose_rescale_would_flip_an_if_arm_keeps_its_bias` failed with
     `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
@@ -61,7 +63,8 @@ Backend-only change, with no UI files. The red-then-green record for the new tes
 - After the fix, `prune_cleanup` gave 56 passed, `compact_creature` gave 38
   passed, and the full `cargo test -p neat-core` had no failures.
 - To check the cap guard, only the two `is_support_constant` skips in
-  `enforce_constant_cap` were removed. The cap test went red (`no neuron
+  `enforce_constant_cap` were removed. The cap test went red
+  (`no neuron
   const-a`), and the guard was then restored.
 
 ```mermaid
@@ -88,8 +91,8 @@ flowchart TD
     is the scope control. The same rounding product into an `IDENTITY` output is
     still rescaled.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` has
-    more than three constants, with the kept one listed past the cap. Outputs are
-    unchanged and the kept constant survives with bias 0.1.
+    more than three constants, with the kept one listed past the cap. Outputs
+    are unchanged and the kept constant survives with bias 0.1.
 - Edited `neat-core/tests/compact_creature.rs`: the test
   `a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode` is renamed
   `a_constant_rescale_that_would_flip_an_if_arm_is_not_made`.
