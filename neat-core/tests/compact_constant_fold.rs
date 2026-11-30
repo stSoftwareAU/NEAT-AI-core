@@ -336,7 +336,7 @@ fn a_partly_varying_consumer_that_feeds_only_an_if_arm_still_folds() {
 }
 
 #[test]
-fn a_fold_two_neurons_upstream_of_an_if_condition_is_refused() {
+fn a_fold_two_neurons_upstream_of_an_if_condition_keeps_the_branch() {
     // `hidden-h` now feeds the condition through `hidden-g`, not directly.
     let mut input = issue_creature();
     // Listed between `hidden-h` and `if-0`, so every edge stays forwards.
@@ -356,9 +356,14 @@ fn a_fold_two_neurons_upstream_of_an_if_condition_is_refused() {
     assert_output_at(&input, 0.5, 1.1);
     assert_output_at(&input, 2.0, 4.1);
 
+    // The fold of `const-a` into `hidden-h` (bias `0.35 + 0.01` in f64 compiles to
+    // `0.36000001`, an ulp above the forward value) is still refused, because
+    // `hidden-h` reaches the condition through `hidden-g`. If it were folded, the
+    // selector would turn positive and the outputs asserted below would move.
+    // Folding `hidden-h`'s forward value into `hidden-g` is bit-identical, so it
+    // is allowed.
     let folded = fold_constants(&input);
-    assert!(!folded.changed());
-    assert_eq!(folded.creature, input);
+    assert!(folded.changed());
     assert_output_at(&folded.creature, 0.5, 1.1);
     assert_output_at(&folded.creature, 2.0, 4.1);
 }
@@ -509,4 +514,122 @@ fn the_same_chain_with_forward_edges_still_folds() {
         &[0.75, 0.75],
         "folded reset",
     );
+}
+
+// ---------------------------------------------------------------------------
+// Folds upstream of a threshold squash (Issue #820).
+// ---------------------------------------------------------------------------
+
+/// The issue's chain: `h = 0.1 * 1.0 + 0.1 * 1.3` feeds `s`, whose bias
+/// `-0.22999998927116394` is `-f32(h)`, so the forward pass sees a pre-activation
+/// of exactly 0 and `STEP` answers 0. An f64 sum of the same terms lands an ulp
+/// away from that and flips the step.
+fn step_chain(s_squash: &str) -> CreatureExport {
+    creature_with(
+        vec![
+            neuron("constant", "const-a", 0.1, None),
+            neuron("constant", "const-b", 0.1, None),
+            neuron("hidden", "h", 0.0, Some("IDENTITY")),
+            neuron("hidden", "s", -0.22999998927116394, Some(s_squash)),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "h", 1.0, None),
+            synapse("const-b", "h", 1.3, None),
+            synapse("h", "s", 1.0, None),
+            synapse("s", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+fn assert_close(actual: f32, expected: f32, what: &str) {
+    assert!(
+        (actual - expected).abs() <= 1e-6,
+        "{what}: {actual} != {expected}"
+    );
+}
+
+#[test]
+fn a_constant_chain_into_a_step_neuron_keeps_the_step_closed() {
+    let input = step_chain("STEP");
+    assert_close(outputs_at(&input, 0.5), 0.5, "original at 0.5");
+    let folded = fold_constants(&input);
+    for x in [0.5_f32, -0.3] {
+        assert_close(outputs_at(&folded.creature, x), x, "folded");
+    }
+}
+
+#[test]
+fn a_constant_chain_into_a_bipolar_neuron_keeps_it_negative() {
+    let input = step_chain("BIPOLAR");
+    assert_close(outputs_at(&input, 0.5), -0.5, "original at 0.5");
+    let folded = fold_constants(&input);
+    for x in [0.5_f32, -0.3] {
+        assert_close(outputs_at(&folded.creature, x), x - 1.0, "folded");
+    }
+}
+
+#[test]
+fn a_step_neuron_fed_by_an_exact_constant_chain_folds_away() {
+    // h = 0.5 * 1.0 + 0.25 * 2.0 = 1.0 exactly, so s sees 1.0 - 0.5 > 0 and
+    // answers 1: every term is exact in f32, so the guard has nothing to refuse.
+    let input = creature_with(
+        vec![
+            neuron("constant", "const-a", 0.5, None),
+            neuron("constant", "const-b", 0.25, None),
+            neuron("hidden", "h", 0.0, Some("IDENTITY")),
+            neuron("hidden", "s", -0.5, Some("STEP")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("const-a", "h", 1.0, None),
+            synapse("const-b", "h", 2.0, None),
+            synapse("h", "s", 1.0, None),
+            synapse("s", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    let folded = fold_constants(&input);
+    assert!(folded.changed());
+    assert!(
+        !folded
+            .creature
+            .neurons
+            .iter()
+            .any(|n| n.uuid == "h" || n.uuid == "s")
+    );
+    for x in [0.5_f32, -0.3] {
+        assert_close(outputs_at(&folded.creature, x), x + 1.0, "folded");
+    }
+}
+
+#[test]
+fn a_fold_into_a_step_neuron_that_reads_an_input_is_refused() {
+    let build = |squash: &str| {
+        creature_with(
+            vec![
+                neuron("constant", "const-c", 0.5, None),
+                neuron("hidden", "s", -0.25, Some(squash)),
+                neuron("output", "output-0", 0.0, Some("IDENTITY")),
+            ],
+            vec![
+                synapse("const-c", "s", 1.0, None),
+                synapse("input-0", "s", 1.0, None),
+                synapse("s", "output-0", 1.0, None),
+            ],
+        )
+    };
+    let has_edge = |creature: &CreatureExport| {
+        creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "const-c" && s.to_uuid == "s")
+    };
+    let step = fold_constants(&build("STEP"));
+    assert!(has_edge(&step.creature));
+
+    let identity = fold_constants(&build("IDENTITY"));
+    assert!(identity.changed());
+    assert!(!has_edge(&identity.creature));
 }

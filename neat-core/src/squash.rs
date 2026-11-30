@@ -156,6 +156,16 @@ impl SquashType {
     pub const fn is_aggregate(self) -> bool {
         matches!(self, aggregate_squash_patterns!())
     }
+
+    /// Whether this is a threshold squash: `Step` or `Bipolar`.
+    ///
+    /// These scalar squashes jump at 0, so an ulp in the pre-activation can move
+    /// the output by a whole unit (Issue #820). This is the one home of that
+    /// membership.
+    #[must_use]
+    pub(crate) const fn is_threshold(self) -> bool {
+        matches!(self, SquashType::Step | SquashType::Bipolar)
+    }
 }
 
 impl From<u8> for SquashType {
