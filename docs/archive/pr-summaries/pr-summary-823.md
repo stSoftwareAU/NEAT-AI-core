@@ -11,11 +11,10 @@ no-op in the forward pass (`CompiledNetwork::activate`):
 - `MEAN` divides by the inward edge count;
 - `HYPOTv2` computes `sqrt(Σ(bias + w·a)²)`, so each synapse adds `bias²`.
 
-Dropping such an edge changed the neuron's activation, and `compact_creature`
-in `Safe` mode reported the changed creature as `Changed`. The prune now keeps
-an exact-zero untyped edge into an `IF`, `MINIMUM`, `MAXIMUM`, `MEAN` or
-`HYPOTv2` target. `HYPOT` (`sqrt(Σ(w·a)²) + bias`) and point-wise squashes still
-lose it.
+Dropping such an edge changed the neuron's activation, and `compact_creature` in
+`Safe` mode reported the changed creature as `Changed`. The prune now keeps an
+exact-zero untyped edge into an `IF`, `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2`
+target. `HYPOT` (`sqrt(Σ(w·a)²) + bias`) and point-wise squashes still lose it.
 
 Closes #823.
 
@@ -32,7 +31,8 @@ Closes #823.
 ### Essential Design Decisions
 
 - `HYPOT` is deliberately left out, as the issue says, so a zero edge into it is
-  still pruned. `an_exact_zero_into_a_hypot_is_still_removed_and_the_output_is_unchanged`
+  still pruned.
+  `an_exact_zero_into_a_hypot_is_still_removed_and_the_output_is_unchanged`
   shows that the guard does not cover every aggregate.
 - A target's squash is read through `parse_squash_name` (a missing squash is
   `IDENTITY`). An unparseable name is not in the set, as before.
