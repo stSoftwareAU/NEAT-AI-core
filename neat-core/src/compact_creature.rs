@@ -20,20 +20,22 @@
 //! | TypeScript step | Here |
 //! |---|---|
 //! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`] |
-//! | 2. IDENTITY chain fold loop | **not ported** |
+//! | 2. IDENTITY chain fold, one relay per call | [`fold_identity_chain`] |
 //! | 3. `collapseConstantIf` | [`collapse_constant_if`] |
 //! | 4. `foldConstants` | [`fold_constants`] |
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`] |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
-//! | 7. `removeBackwardSynapses` when not in a feedback loop | **not ported** |
+//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
 //! | role-typed `IF` exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
 //!
-//! The not-ported steps are not implemented here. Each is a rewrite this
-//! crate has not yet proved against its TypeScript tests, and the port
-//! records the gap rather than filling it with a guess.
+//! Every safe step of the frozen `buildSafeCompact` is composed here. Steps 2
+//! and 7 carry guards stricter than TypeScript (listing order and `IF`
+//! reachability for the chain fold; aggregate targets, non-finite weights and
+//! the last inbound of an output for the backward removal), each documented on
+//! its primitive.
 //!
 //! # What the caller keeps
 //!
@@ -59,10 +61,12 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
+use crate::compact_backward_synapse::remove_backward_synapses;
 use crate::compact_behaviour_guard::{exact_behaviour_preserved, has_role_typed_if_structure};
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
 use crate::compact_constant_merge::merge_redundant_constants;
+use crate::compact_identity_chain::fold_identity_chain;
 use crate::compact_if_collapse::collapse_constant_if;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
 use crate::compact_simplify_large_weights::simplify_large_weights;
@@ -99,7 +103,9 @@ pub enum CompactMode {
 pub struct CompactOptions {
     /// Which pass to run.
     pub mode: CompactMode,
-    /// The caller's training flag. Only the COMPLEMENT bypass reads it.
+    /// The caller's training flag. The COMPLEMENT bypass reads it in its
+    /// forward-only guard; the backward-synapse removal runs only when it is
+    /// `false` (which declares stateless activation).
     pub feedback_loop: bool,
 }
 
@@ -117,6 +123,8 @@ impl Default for CompactOptions {
 pub enum CompactRule {
     /// [`bypass_complement`].
     ComplementBypass,
+    /// [`fold_identity_chain`].
+    IdentityChainFold,
     /// [`collapse_constant_if`].
     ConstantIfCollapse,
     /// [`fold_constants`].
@@ -125,6 +133,8 @@ pub enum CompactRule {
     ConstantMerge,
     /// [`merge_parallel_bridges`].
     ParallelBridgeMerge,
+    /// [`remove_backward_synapses`].
+    BackwardSynapseRemoval,
     /// [`simplify_large_weights`].
     SimplifyLargeWeights,
     /// [`prune_zero_weight_synapses`].
@@ -141,10 +151,12 @@ impl CompactRule {
     pub fn name(self) -> &'static str {
         match self {
             Self::ComplementBypass => "complementBypass",
+            Self::IdentityChainFold => "identityChainFold",
             Self::ConstantIfCollapse => "constantIfCollapse",
             Self::ConstantFold => "constantFold",
             Self::ConstantMerge => "constantMerge",
             Self::ParallelBridgeMerge => "parallelBridgeMerge",
+            Self::BackwardSynapseRemoval => "backwardSynapseRemoval",
             Self::SimplifyLargeWeights => "simplifyLargeWeights",
             Self::ZeroWeightPrune => "zeroWeightPrune",
             Self::AggressivePrune => "aggressivePrune",
@@ -370,6 +382,17 @@ fn safe_pass(
         );
     }
 
+    let chain = fold_identity_chain(&current);
+    if chain.changed() {
+        advance(
+            steps,
+            CompactRule::IdentityChainFold,
+            &mut current,
+            chain.creature,
+            0,
+        );
+    }
+
     let collapsed = collapse_constant_if(&current);
     if collapsed.changed() {
         advance(
@@ -412,6 +435,19 @@ fn safe_pass(
             merged.creature,
             0,
         );
+    }
+
+    if !feedback_loop {
+        let backward = remove_backward_synapses(&current);
+        if backward.changed() {
+            advance(
+                steps,
+                CompactRule::BackwardSynapseRemoval,
+                &mut current,
+                backward.creature,
+                0,
+            );
+        }
     }
 
     let rescaled = simplify_large_weights(&current, None);

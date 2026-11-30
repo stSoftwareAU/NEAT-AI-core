@@ -19,12 +19,12 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | TypeScript step | Core |
 |---|---|
 | 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
-| 2. IDENTITY chain fold loop | not ported |
+| 2. IDENTITY chain fold loop (at most one fold per call) | `fold_identity_chain` |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
-| 7. `removeBackwardSynapses` when not in a feedback loop | not ported |
+| 7. `removeBackwardSynapses`, when `feedbackLoop` is false | `remove_backward_synapses` |
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
@@ -47,7 +47,9 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune",
 "feedbackLoop", "weightThreshold", "frozenSynapses" }`. `weightThreshold` and
 `frozenSynapses` are read only in `aggressive` mode. Elsewhere they are
-malformed.
+malformed. `feedbackLoop` is read by the COMPLEMENT bypass and by the
+backward-synapse removal; `false` declares stateless activation, where a
+backward edge reads 0, and is the only setting under which step 7 runs.
 
 Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
 "provenance" }`, or `{ "ok": false, "failure": { "reason", "message",
@@ -126,6 +128,24 @@ late, so the fold neither treats a neuron fed through one as constant nor folds
 along one (Issue #815). This is a departure from TypeScript, whose
 `ConstantFold.ts` ignores listing order.
 
+Every `buildSafeCompact` step is now composed. The two last ports are stricter
+than TypeScript in these ways.
+
+- `fold_identity_chain` (step 2) folds at most one hidden IDENTITY relay per
+  call, as TypeScript's `break` does. It also requires source, relay and
+  consumer to be listed in that order (the back-edge guard, Issue #815), and
+  skips a relay or consumer that reaches an `IF` condition (Issue #814): the
+  forward pass forms `w_out·(b + w_in·x)` in `f32` and the fold forms
+  `(w_in·w_out)·x + w_out·b`, which can differ by an ulp at an `IF` selector's
+  zero. A non-finite combined weight or consumer bias leaves the creature
+  unchanged where TypeScript asserts and throws. An observation input is not
+  listed, so a relay fed straight by an input is not folded.
+- `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.
+  It keeps a backward edge into an aggregate target (MAXIMUM, MINIMUM, MEAN,
+  HYPOT, HYPOTv2, IF, or an unparsable squash), because the aggregate reads its
+  0 input on its own; keeps a non-finite weight (`inf·0` is NaN); and keeps the
+  last inbound synapse of an output.
+
 ## Large creatures
 
 The frozen captures top out at 37 neurons, so `tests/compact_creature_large.rs`
@@ -149,6 +169,10 @@ Release build, one aarch64 cloud host, 10 samples each, 2026-11-29:
 | `medium` (1,000 hidden) | ~14k | 42 ms | 51 ms |
 | `production` (5,288 hidden) | ~92k | 650 ms | 859 ms |
 
+These timings were measured before the identity-chain fold and the
+backward-synapse removal were composed, and were not re-measured with them. The
+generator uses TANH neurons and forward edges, so neither new step fires on it.
+
 These numbers describe this run only. They are not a regression threshold.
 They are also **not** a speed-up claim against the TypeScript 9.1 s in
 [compaction-synthetic-performance.md](compaction-synthetic-performance.md).
@@ -166,7 +190,7 @@ Scoring and choosing between safe and aggressive results; tags;
 ```mermaid
 flowchart LR
     R["creature and options"] --> V["validate width, refuse NaN threshold"]
-    V --> S["safe pass: rules 1, 3, 4, 5, 6, 8, 9, 10"]
+    V --> S["safe pass: rules 1 to 10, rule 7 only without a feedback loop"]
     S -->|"no step recorded"| N["NoOp: input unchanged"]
     S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
     S -->|"safe changed"| C["Changed: memetic dropped"]

@@ -20,6 +20,7 @@
 pub mod accumulate;
 pub mod batch_scoring;
 pub mod compact_aggressive_prune;
+pub mod compact_backward_synapse;
 // Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
 // `compact_creature`.
 mod compact_behaviour_guard;
@@ -28,6 +29,7 @@ pub mod compact_constant_fold;
 pub mod compact_constant_merge;
 pub mod compact_creature;
 pub mod compact_creature_json;
+pub mod compact_identity_chain;
 pub mod compact_if_collapse;
 pub mod compact_parallel_bridge;
 pub mod compact_remove_neuron;
@@ -128,6 +130,9 @@ pub use if_graft::{
     graft_if_node, graft_if_nodes, graft_if_tree, graft_relay_node, validate_creature_topology,
 };
 pub use network::{CompiledNetwork, NetworkError, NeuronData, SynapseData, hot_synapse_soa};
+// Issue #779 — IDENTITY relay fold and backward-synapse removal from the safe compact pass.
+pub use compact_backward_synapse::{BackwardSynapseRemoval, remove_backward_synapses};
+pub use compact_identity_chain::{IdentityChainFold, fold_identity_chain};
 // Issue #777 — exact parallel-bridge merging from the safe compact pass.
 pub use compact_parallel_bridge::{
     ParallelBridgeMerge, ParallelBridgeMergeError, merge_parallel_bridges,
