@@ -2030,6 +2030,117 @@ fn a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one() {
     }
 }
 
+/// The issue's chain with a kept `const-a` that also feeds a `MINIMUM` and a
+/// `MAXIMUM` neuron twice each, under both roles. `canonicalise` strips the
+/// roles there, so the two edges collide and must merge. Cleanup accepts the
+/// fixture as wreckage, but it does not compile as written (a typed duplicate
+/// is refused), so the tests below assert hand-derived values on the result.
+fn kept_constant_with_two_edges_into_extremes(const_bias: f64, if_weight: f64) -> CreatureExport {
+    creature(&format!(
+        r#"{{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {{"type":"constant","uuid":"const-a","bias":{const_bias}}},
+    {{"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"}},
+    {{"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"}},
+    {{"type":"hidden","uuid":"min-1","bias":0.0,"squash":"MINIMUM"}},
+    {{"type":"hidden","uuid":"max-1","bias":0.0,"squash":"MAXIMUM"}},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+  ],
+  "synapses":[
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"}},
+    {{"weight":{if_weight},"fromUUID":"const-a","toUUID":"if-1","type":"positive"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"}},
+    {{"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"min-1"}},
+    {{"weight":2.0,"fromUUID":"const-a","toUUID":"min-1","type":"positive"}},
+    {{"weight":0.5,"fromUUID":"const-a","toUUID":"min-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"min-1","toUUID":"output-0"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"max-1"}},
+    {{"weight":2.0,"fromUUID":"const-a","toUUID":"max-1","type":"positive"}},
+    {{"weight":0.5,"fromUUID":"const-a","toUUID":"max-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"max-1","toUUID":"output-0"}}
+  ]
+}}"#
+    ))
+}
+
+#[test]
+fn a_kept_constant_with_two_edges_into_extremes_merges_exactly() {
+    // `const-a` is kept at 0.1 (its `0.9` term rounds), then two edges from it
+    // reach `min-1` and `max-1`. Each term is `0.1 * w`, monotone in `w`: the
+    // `MINIMUM` keeps the smaller weight (0.5) and the `MAXIMUM` the larger
+    // (2.0). Before the merge accepted any bias this was `InexactMerge`.
+    let original = kept_constant_with_two_edges_into_extremes(0.1, 0.9);
+    let outcome = cleanup_creature(&original).expect("a kept constant merges exactly");
+    // Terms at `min-1`: `x`, `0.1 * 2.0 = 0.2`, `0.1 * 0.5 = 0.05`; at `max-1`
+    // the same. The `IF` pair gives 1.1 at x = 0.5 and 4.1 at x = 2.0 (the
+    // issue's fixture), so the output is `if-0 + min(x, 0.05) + max(x, 0.2)`.
+    assert_value_at(&outcome.creature, 0.5, 1.1 + 0.05 + 0.5, "merged");
+    assert_value_at(&outcome.creature, 2.0, 4.1 + 0.05 + 2.0, "merged");
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    assert!(!outcome.rescaled_constants.contains(&"const-a".to_string()));
+    assert_eq!(weight(&outcome.creature, "const-a", "min-1"), 0.5);
+    assert_eq!(weight(&outcome.creature, "const-a", "max-1"), 2.0);
+    // Both edges at each extreme became one.
+    assert_eq!(outward(&outcome.creature, "const-a"), 3);
+}
+
+#[test]
+fn a_kept_negative_constant_merges_with_the_extremes_swapped() {
+    // For `b = -0.1` the terms are `-0.1 * w`, so the order reverses: the
+    // `MINIMUM` keeps the larger weight (2.0, term -0.2) and the `MAXIMUM` the
+    // smaller (0.5, term -0.05).
+    let original = kept_constant_with_two_edges_into_extremes(-0.1, -0.9);
+    let outcome = cleanup_creature(&original).expect("a kept constant merges exactly");
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, -0.1);
+    assert_eq!(weight(&outcome.creature, "const-a", "min-1"), 2.0);
+    assert_eq!(weight(&outcome.creature, "const-a", "max-1"), 0.5);
+    // Terms: `-0.1 * 2.0 = -0.2` and `-0.1 * 0.5 = -0.05`, so the output is
+    // `if-0 + min(x, -0.2) + max(x, -0.05)`.
+    assert_value_at(&outcome.creature, 0.5, 1.1 - 0.2 + 0.5, "merged");
+    assert_value_at(&outcome.creature, 2.0, 4.1 - 0.2 + 2.0, "merged");
+}
+
+// --- Issue #820: a constant reaching a STEP neuron keeps its bias -------------
+
+#[test]
+fn a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias() {
+    // `h = max(f32(0.7) * f32(0.3), x) = 0.21000000477` at x = 0, which clears
+    // `s`'s bias of -0.20999999344 so STEP answers 1. Rescaling to bias 1 with
+    // weight `f32(0.7 * 0.3) = 0.20999999344` makes the pre-activation 0, so
+    // STEP would answer 0.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-a","bias":0.7},
+    {"type":"hidden","uuid":"h","bias":0.0,"squash":"MAXIMUM"},
+    {"type":"hidden","uuid":"s","bias":-0.20999999344348907,"squash":"STEP"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":0.3,"fromUUID":"const-a","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"h","toUUID":"s"},
+    {"weight":1.0,"fromUUID":"s","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    assert_value_at(&original, 0.0, 1.0, "original");
+
+    let outcome = cleaned(&original);
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.7);
+    assert_eq!(weight(&outcome.creature, "const-a", "h"), 0.3);
+    assert!(!outcome.rescaled_constants.contains(&"const-a".to_string()));
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_value_at(&outcome.creature, x, 1.0, "cleaned");
+    }
+}
+
 #[test]
 fn a_surplus_constant_is_never_merged_onto_a_kept_constant() {
     // The kept constant lists first, inside the cap, so the cap offers it as a

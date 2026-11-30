@@ -1619,8 +1619,61 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     );
     assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
     let report = compact(&input, &safe_options(false));
-    // The threshold-squash probe trigger is what discards the moved result.
+    // Cleanup keeps `const-a` at its own bias because its rescale would round a
+    // term that reaches a threshold neuron (Issues #819, #820), so no safe step
+    // rewrites anything. The probe does not run here; the sibling test below
+    // is the one that reaches its discard branch.
     assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
+    }
+}
+
+/// The same chain with `const-a` replaced by a hidden `IDENTITY` neuron of bias
+/// 0.7 and no inward edge. Cleanup's zero-inward fold, which the Issue #819
+/// guard does not cover (Issue #826), gives its edge to `h` the weight
+/// `0.3 * f32(0.7)`, which rounds to `0.20999999344348907`. `h` then equals
+/// `s`'s bias exactly at `x <= 0.21`, so the pre-activation is 0 and `STEP`
+/// answers 0 where the original answered 1.
+fn zero_inward_step_fixture() -> CreatureExport {
+    step_creature(
+        vec![
+            neuron("hidden", "const-a", 0.7, "IDENTITY"),
+            neuron("hidden", "h", 0.0, "MAXIMUM"),
+            neuron("hidden", "s", -0.20999999344348907, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("const-a", "h", 0.3),
+            edge("input-0", "h", 1.0),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+        ],
+    )
+}
+
+#[test]
+fn the_threshold_probe_discards_a_safe_result_whose_step_output_moved() {
+    let input = zero_inward_step_fixture();
+    assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
+
+    // Control: cleanup alone folds the neuron and closes the step. Without this
+    // the probe would have nothing to discard.
+    let cleaned = cleanup_creature(&input)
+        .expect("cleanup accepts the fixture")
+        .creature;
+    assert_eq!(
+        output_at(&cleaned, 0.0),
+        0.0,
+        "the unguarded zero-inward fold closes the step"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
     for x in [-1.0_f32, 0.0, 0.1, 0.5] {
         assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
     }

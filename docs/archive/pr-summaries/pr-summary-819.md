@@ -3,11 +3,15 @@
 `cleanup_creature`'s constant rescale no longer flips an `IF` branch.
 `Engine::normalise_constants` (`neat-core/src/prune_cleanup.rs`) now leaves a
 constant at its own bias when two things hold: its value reaches an `IF`
-condition, and moving the value into any of its outbound weights would change
+condition or a `STEP`/`BIPOLAR` neuron (`reaches_decision`, which Issue #820
+widened), and moving the value into any of its outbound weights would change
 the `f32` term the forward pass computes. Every other constant is rescaled as
 before. `enforce_constant_cap` no longer merges such a kept constant at scale
-one. The README section "Every rewrite is exact" no longer says the rescale is
-exact in `f32`. Closes #819.
+one, and the `MINIMUM`/`MAXIMUM` two-edge merge now accepts a constant of any
+bias, so a kept constant does not turn a merge that succeeded before into
+`InexactMerge`. The README section "Every rewrite is exact" no longer says the
+rescale is exact in `f32`, and "Constants are support nodes" states the
+exception. Closes #819.
 
 ## Spec
 
@@ -30,11 +34,18 @@ exact in `f32`. Closes #819.
   `limit(f32(b)) · f32(w)`, each widened to `f64`. A product of two `f32`s is
   exact in `f64`, so one test covers the scalar multiply in
   `CompiledNetwork::activate` and the fused multiply-add in the SIMD kernels.
-- The guard is limited to constants in `reaches_if_condition`, which is the same
-  set `fold_constants` guards. It is now `pub(crate)` and reused, not copied. A
-  constant that reaches no `IF` condition is still rescaled even when a term
-  moves by one ulp. This keeps the bias-1 support invariant for everything
-  except the `IF` case.
+- The guard is limited to constants in `reaches_decision`, which is the same
+  set `fold_constants` guards: sources of an `IF` condition and everything
+  reaching a `STEP`/`BIPOLAR` neuron (Issue #820). It is `pub(crate)` and
+  reused, not copied. A constant that reaches no decision is still rescaled even
+  when a term moves by one ulp. This keeps the bias-1 support invariant for
+  everything except the decision case.
+- The `MINIMUM`/`MAXIMUM` merge in `merge_weights` takes the constant's bias
+  `b` instead of a "is a bias-1 constant" flag. Both terms are `b · w`, which is
+  monotone in `w`, so at a `MINIMUM` the smaller weight survives for `b >= 0`
+  and the larger one for `b < 0` (mirrored at a `MAXIMUM`). At bias 1 this is
+  the old rule. `is_support_constant` keeps its bias-1 meaning for the cap, and
+  its doc now says it rejects a kept constant.
 - A kept constant (bias ≠ 1) is never a surplus or a host in
   `enforce_constant_cap`, because `repoint_outward(.., 1.0)` is only exact
   between bias-1 constants. It still counts towards `MAX_SUPPORT_CONSTANTS`, so
@@ -60,8 +71,19 @@ tests:
     `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
     failed with `no neuron const-a`.
-- After the fix, `prune_cleanup` gave 57 passed, `compact_creature` gave 38
-  passed, and the full `cargo test -p neat-core` had no failures.
+- After the fix, `prune_cleanup` gives 60 passed and `compact_creature` 43
+  passed (counts at the head, with the later Develop merges and the tests below).
+- Mutation evidence for the review-round additions, each reverted after its run:
+  - `constant_bias` filtered to bias 1 (the old `is_support_constant` meaning
+    in the merge): `a_kept_constant_with_two_edges_into_extremes_merges_exactly`
+    and `a_kept_negative_constant_merges_with_the_extremes_swapped` went red.
+  - `|| has_threshold_squash(input)` removed from `exactness_probe`:
+    `the_threshold_probe_discards_a_safe_result_whose_step_output_moved` and
+    `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`
+    went red.
+  - The decision guard in `normalise_constants` forced off (always rescale):
+    the `STEP` test, the `IF` test, both merge tests and both cap tests went
+    red.
 - The cap has two `is_support_constant` skips, and each one has its own test:
   - Surplus half: with both skips removed,
     `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` went
@@ -78,7 +100,7 @@ tests:
 
 ```mermaid
 flowchart TD
-    C["constant, bias b ≠ 1"] --> R{"value reaches an IF condition?"}
+    C["constant, bias b ≠ 1"] --> R{"value reaches an IF condition<br/>or a STEP/BIPOLAR neuron?"}
     R -- no --> S["rescale: bias 1, weights × b"]
     R -- yes --> E{"every outbound term bit-identical<br/>limit(1)·f32(w·b) == limit(f32 b)·f32 w"}
     E -- yes --> S
@@ -102,6 +124,21 @@ flowchart TD
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one` has
     more than three constants, with the kept one listed past the cap. Outputs
     are unchanged and the kept constant survives with bias 0.1.
+  - `a_kept_constant_with_two_edges_into_extremes_merges_exactly` is a kept
+    `const-a` (bias 0.1) with a positive (2.0) and a negative (0.5) edge into
+    both a `MINIMUM` and a `MAXIMUM`. Cleanup succeeds, `const-a` keeps bias 0.1,
+    `min-1` keeps weight 0.5 and `max-1` weight 2.0, and the outputs are the
+    hand-derived `if-0 + min(x, 0.05) + max(x, 0.2)` (1.65 at x = 0.5, 6.15 at
+    x = 2.0). The fixture does not compile as written (a typed duplicate), which
+    is why the expected values are derived by hand rather than read off the
+    original.
+  - `a_kept_negative_constant_merges_with_the_extremes_swapped` is the same shape
+    at bias -0.1: `min-1` keeps weight 2.0 and `max-1` weight 0.5 (terms -0.2 and
+    -0.05), outputs 1.4 and 5.9.
+  - `a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias` is
+    the `STEP` case: `const-a` (0.7, weight 0.3 into a `MAXIMUM` feeding a `STEP`)
+    keeps bias and weight, is absent from `rescaled_constants`, and the output
+    stays 1.0.
   - `a_surplus_constant_is_never_merged_onto_a_kept_constant` covers the host
     half. The kept `const-a` is listed first, inside the cap, so the cap offers
     it as a host for the surplus `const-d` (bias 2.0, weight 0.125). Outputs are
@@ -128,6 +165,15 @@ flowchart TD
     `0.9 · f32(0.1)`, which rounds, so cleanup alone returns 0.6 at x = 0.5.
     The test asserts that, then asserts Safe mode returns `NoOp`, no steps, the
     unchanged creature and the original outputs (1.1 and 4.1).
+  - `neat-core/tests/compact_creature.rs::the_threshold_probe_discards_a_safe_result_whose_step_output_moved`
+    covers the threshold trigger of the probe. It replaces `const-a` of the
+    `STEP` fixture with a hidden `IDENTITY` neuron of bias 0.7 and no inward
+    edge. Cleanup alone closes the step (output 0.0 against 1.0), and Safe mode
+    returns `NoOp`, no steps, the unchanged creature and output 1.0.
+    `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant` now
+    asserts no steps and an unchanged creature, and its comment no longer claims
+    the probe discards that result: cleanup keeps the constant, so nothing is
+    rewritten.
   - `a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too` is
     retargeted to the same fixture, so it again proves that Aggressive mode
     returns `NoOp` with no steps after the safe stage is discarded.
