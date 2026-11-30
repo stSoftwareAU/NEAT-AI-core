@@ -35,7 +35,7 @@ Closes #823.
   `an_exact_zero_into_a_hypot_is_still_removed_and_the_output_is_unchanged`
   shows that the guard does not cover every aggregate.
 - A target's squash is read through `parse_squash_name` (a missing squash is
-  `IDENTITY`). An unparseable name is not in the set, as before.
+  `IDENTITY`). An unparsable name is not in the set, as before.
 - Keeping these edges is a departure from TypeScript `shouldAlwaysKeep`, which
   guards only `IF`. It is recorded in the module rustdoc, the README's
   canonical-compaction section and `docs/research/compaction-native-api.md`.
