@@ -1204,9 +1204,9 @@ There is one exception (Issues #819, #820). A constant whose value reaches an
 `IF` condition or a `STEP`/`BIPOLAR` neuron keeps its **own bias** when its
 rescale would not be bit-identical in `f32`, because rounding one term by an
 ulp can flip a branch or a threshold. Such a constant is never merged by the
-cap, is not listed on `rescaledConstants`, and is named on `surplusConstants`
-when it is left over, so a consumer must read its edge weight as `w`, with the
-constant still delivering its own bias.
+cap, is not listed on `CleanupOutcome::rescaled_constants`, and is named on
+`CleanupOutcome::surplus_constants` when it is left over, so a consumer must
+read its edge weight as `w`, with the constant still delivering its own bias.
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*

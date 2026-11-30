@@ -77,7 +77,8 @@ tests:
   - `constant_bias` filtered to bias 1 (the old `is_support_constant` meaning
     in the merge): `a_kept_constant_with_two_edges_into_extremes_merges_exactly`
     and `a_kept_negative_constant_merges_with_the_extremes_swapped` went red.
-  - `|| has_threshold_squash(input)` removed from `exactness_probe`:
+  - `|| has_discontinuous_squash(input)` (the threshold-squash trigger) removed
+    from `exactness_probe`:
     `the_threshold_probe_discards_a_safe_result_whose_step_output_moved` and
     `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`
     went red.
@@ -170,10 +171,13 @@ flowchart TD
     `STEP` fixture with a hidden `IDENTITY` neuron of bias 0.7 and no inward
     edge. Cleanup alone closes the step (output 0.0 against 1.0), and Safe mode
     returns `NoOp`, no steps, the unchanged creature and output 1.0.
-    `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant` now
-    asserts no steps and an unchanged creature, and its comment no longer claims
-    the probe discards that result: cleanup keeps the constant, so nothing is
-    rewritten.
+    `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`
+    keeps its assertions (`NoOp`, no steps, unchanged creature, output 1.0).
+    Cleanup alone keeps `const-a`, but compaction's constant merge still
+    rewires `const-a -> h` onto `constant-0` (`h` is an aggregate, judged on
+    sign alone) and moves `h` by one ulp, which records a `ConstantMerge` step.
+    The threshold-squash trigger of the probe is what discards that result, which
+    is why that test went red when the trigger was removed.
   - `a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too` is
     retargeted to the same fixture, so it again proves that Aggressive mode
     returns `NoOp` with no steps after the safe stage is discarded.

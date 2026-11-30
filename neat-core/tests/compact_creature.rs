@@ -1943,10 +1943,13 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     );
     assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
     let report = compact(&input, &safe_options(false));
-    // Cleanup keeps `const-a` at its own bias because its rescale would round a
-    // term that reaches a threshold neuron (Issues #819, #820), so no safe step
-    // rewrites anything. The probe does not run here; the sibling test below
-    // is the one that reaches its discard branch.
+    // Cleanup alone keeps `const-a` at its own bias, because its rescale would
+    // round a term that reaches a threshold neuron (Issues #819, #820); that is
+    // pinned by `a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias`.
+    // Compaction's constant merge still rewires `const-a -> h` onto `constant-0`
+    // (`h` is an aggregate, so the merge is judged on sign alone) and moves `h`
+    // by one ulp, which records a `ConstantMerge` step. The threshold-squash
+    // trigger of the exactness probe is what discards that result here.
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
