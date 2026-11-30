@@ -818,13 +818,8 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
     );
 
     let report = compact(&input, &safe_options(false));
-    assert!(
-        !report
-            .steps
-            .iter()
-            .any(|step| step.rule == CompactRule::ConstantIfCollapse),
-        "the collapse must not fire when the forward selector is exactly zero"
-    );
+    // Issue #820: the hidden source is read from the forward pass, so the collapse
+    // to the negative branch is exact; the output must not move either way.
     assert!((at(&report.creature) - 1.1).abs() <= 1e-6);
 }
 
@@ -1471,4 +1466,113 @@ fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
+}
+
+// ---------------------------------------------------------------------------
+// Threshold squashes (Issue #820).
+// ---------------------------------------------------------------------------
+
+fn step_creature(neurons: Vec<NeuronExport>, synapses: Vec<SynapseExport>) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons,
+        synapses,
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+fn constant(uuid: &str, bias: f64) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: None,
+    }
+}
+
+fn exact_step_chain() -> CreatureExport {
+    // h = 0.5 + 0.25 * 2.0 = 1.0 exactly in f32, so s (bias -0.5) answers 1.
+    step_creature(
+        vec![
+            constant("const-a", 0.5),
+            constant("const-b", 0.25),
+            neuron("hidden", "h", 0.0, "IDENTITY"),
+            neuron("hidden", "s", -0.5, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("const-a", "h", 1.0),
+            edge("const-b", "h", 2.0),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+            edge("input-0", "output-0", 1.0),
+        ],
+    )
+}
+
+#[test]
+fn safe_compaction_keeps_a_step_neuron_closed_after_folding_its_constant_chain() {
+    // The pre-activation of `s` is exactly 0 in the forward pass, so STEP gives 0.
+    let input = step_creature(
+        vec![
+            constant("const-a", 0.1),
+            constant("const-b", 0.1),
+            neuron("hidden", "h", 0.0, "IDENTITY"),
+            neuron("hidden", "s", -0.22999998927116394, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("const-a", "h", 1.0),
+            edge("const-b", "h", 1.3),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+            edge("input-0", "output-0", 1.0),
+        ],
+    );
+    let report = compact(&input, &safe_options(false));
+    for x in [0.5_f32, -0.3] {
+        assert!(
+            (output_at(&report.creature, x) - f64::from(x)).abs() <= 1e-6,
+            "x = {x}"
+        );
+    }
+}
+
+#[test]
+fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
+    // h = f32(0.7) * f32(0.3) = 0.21000000834 at x <= 0.21, and the pre-activation
+    // of `s` is 1.49e-8 > 0, so STEP answers 1. Rescaling the constant in f64
+    // moves h by an ulp and closes the step.
+    let input = step_creature(
+        vec![
+            constant("const-a", 0.7),
+            neuron("hidden", "h", 0.0, "MAXIMUM"),
+            neuron("hidden", "s", -0.20999999344348907, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("const-a", "h", 0.3),
+            edge("input-0", "h", 1.0),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+        ],
+    );
+    assert_eq!(output_at(&input, 0.0), 1.0, "oracle");
+    let report = compact(&input, &safe_options(false));
+    // The threshold-squash probe trigger is what discards the moved result.
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
+    }
+}
+
+#[test]
+fn safe_compaction_of_an_exact_step_creature_is_still_changed() {
+    let report = compact(&exact_step_chain(), &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert!((output_at(&report.creature, 0.5) - 1.5).abs() <= 1e-6);
 }
