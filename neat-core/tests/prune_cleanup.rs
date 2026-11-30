@@ -1888,3 +1888,374 @@ fn a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
         records.to_vec()
     );
 }
+
+// --- Issue #819: a rescale that would move an IF-reaching term keeps its bias --
+
+/// Two chained `IF`s. `if-1` selects `const-a * positive_weight + if_one_bias`
+/// (positive arm) or `x` (negative arm); in exact arithmetic the positive arm is
+/// zero, so `if-1` is a zero selector and `if-0` takes its negative arm.
+fn if_reaching_constant(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> CreatureExport {
+    creature(&format!(
+        r#"{{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {{"type":"constant","uuid":"const-a","bias":{const_bias}}},
+    {{"type":"hidden","uuid":"if-1","bias":{if_one_bias},"squash":"IF"}},
+    {{"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"}},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+  ],
+  "synapses":[
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"}},
+    {{"weight":{positive_weight},"fromUUID":"const-a","toUUID":"if-1","type":"positive"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"}},
+    {{"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}}
+  ]
+}}"#
+    ))
+}
+
+fn value_at(creature: &CreatureExport, x: f32) -> f64 {
+    f64::from(outputs(creature, &[x])[0])
+}
+
+fn assert_value_at(creature: &CreatureExport, x: f32, want: f64, what: &str) {
+    let got = value_at(creature, x);
+    assert!(
+        (got - want).abs() <= 1e-6,
+        "{what}: x = {x} gave {got}, want {want}"
+    );
+}
+
+#[test]
+fn a_constant_whose_rescale_would_flip_an_if_arm_keeps_its_bias() {
+    let original = if_reaching_constant(0.1, -0.08999999612569809, 0.9);
+    // The negative arm of `if-0` is `2x + 0.1`: 1.1 at x = 0.5 and 4.1 at x = 2.0.
+    assert_value_at(&original, 0.5, 1.1, "original");
+    assert_value_at(&original, 2.0, 4.1, "original");
+
+    let outcome = cleaned(&original);
+    assert_value_at(&outcome.creature, 0.5, 1.1, "cleaned");
+    assert_value_at(&outcome.creature, 2.0, 4.1, "cleaned");
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.9);
+    assert!(!outcome.rescaled_constants.contains(&"const-a".to_string()));
+}
+
+#[test]
+fn an_if_reaching_constant_whose_rescale_is_exact_is_still_rescaled() {
+    // 0.25 * 2.0 = 0.5 exactly, cancelling the -0.5 bias to a condition of 0.
+    let original = if_reaching_constant(0.25, -0.5, 2.0);
+    let outcome = cleaned(&original);
+    assert_eq!(
+        neuron(&outcome.creature, "const-a").bias,
+        SUPPORT_CONSTANT_BIAS
+    );
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.5);
+    assert_eq!(outcome.rescaled_constants, vec!["const-a".to_string()]);
+    for x in [0.5_f32, 2.0] {
+        assert_value_at(
+            &outcome.creature,
+            x,
+            value_at(&original, x),
+            "exact rescale",
+        );
+    }
+}
+
+#[test]
+fn a_constant_that_reaches_no_if_condition_is_rescaled_even_when_the_product_rounds() {
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-a","bias":0.1},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"output-0"},
+    {"weight":0.9,"fromUUID":"const-a","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    assert_eq!(
+        neuron(&outcome.creature, "const-a").bias,
+        SUPPORT_CONSTANT_BIAS
+    );
+    assert_eq!(outcome.rescaled_constants, vec!["const-a".to_string()]);
+    assert_eq!(
+        weight(&outcome.creature, "const-a", "output-0"),
+        0.9_f64 * 0.1
+    );
+}
+
+#[test]
+fn a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one() {
+    // Three ordinary constants fill the cap and the kept one lists last, so the
+    // cap sees it as the surplus. Merging it at scale 1 would deliver `0.9`
+    // where `0.1 * 0.9` was.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-b","bias":0.5},
+    {"type":"constant","uuid":"const-c","bias":0.25},
+    {"type":"constant","uuid":"const-d","bias":2.0},
+    {"type":"constant","uuid":"const-a","bias":0.1},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-a","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":0.75,"fromUUID":"const-b","toUUID":"output-0"},
+    {"weight":-1.5,"fromUUID":"const-c","toUUID":"output-0"},
+    {"weight":0.125,"fromUUID":"const-d","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    for x in [-1.5_f32, 0.0, 0.5, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
+    }
+    // Listing position must not decide the result: the kept constant takes no
+    // part, so `const-d` still merges exactly onto a bias-1 host, leaving the
+    // kept constant plus two support constants (three) and nothing over the cap.
+    assert_eq!(outcome.merged_constants, vec!["const-d".to_string()]);
+    assert!(!has_neuron(&outcome.creature, "const-d"));
+    assert_eq!(constants(&outcome.creature).len(), MAX_SUPPORT_CONSTANTS);
+    assert!(outcome.surplus_constants.is_empty());
+}
+
+#[test]
+fn three_kept_constants_do_not_stop_ordinary_constants_merging() {
+    // Three kept constants (bias 0.1, each feeding the `IF` positive port at
+    // weight 0.9, a term that rounds) list ahead of three ordinary constants
+    // that all feed only `output-0`. The cap is over by three; the ordinary
+    // constants merge into one (bias-1 support constants, two moves), so four
+    // constants remain: the three kept ones and one support constant. One over
+    // the cap is all that is left, and `surplus_constants` names it.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-k1","bias":0.1},
+    {"type":"constant","uuid":"const-k2","bias":0.1},
+    {"type":"constant","uuid":"const-k3","bias":0.1},
+    {"type":"constant","uuid":"const-b","bias":0.5},
+    {"type":"constant","uuid":"const-c","bias":0.25},
+    {"type":"constant","uuid":"const-d","bias":2.0},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-k1","toUUID":"if-1","type":"positive"},
+    {"weight":0.9,"fromUUID":"const-k2","toUUID":"if-1","type":"positive"},
+    {"weight":0.9,"fromUUID":"const-k3","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":0.75,"fromUUID":"const-b","toUUID":"output-0"},
+    {"weight":-1.5,"fromUUID":"const-c","toUUID":"output-0"},
+    {"weight":0.125,"fromUUID":"const-d","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    for x in [-1.5_f32, 0.0, 0.5, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
+    }
+    for kept in ["const-k1", "const-k2", "const-k3"] {
+        assert_eq!(neuron(&outcome.creature, kept).bias, 0.1, "{kept} is kept");
+    }
+    // Two of the three ordinary constants merged into the first.
+    assert_eq!(
+        outcome.merged_constants,
+        vec!["const-c".to_string(), "const-d".to_string()]
+    );
+    assert_eq!(
+        constants(&outcome.creature).len(),
+        MAX_SUPPORT_CONSTANTS + 1
+    );
+    assert_eq!(outcome.surplus_constants.len(), 1);
+}
+
+/// The issue's chain with a kept `const-a` that also feeds a `MINIMUM` and a
+/// `MAXIMUM` neuron twice each, under both roles. `canonicalise` strips the
+/// roles there, so the two edges collide and must merge. Cleanup accepts the
+/// fixture as wreckage, but it does not compile as written (a typed duplicate
+/// is refused), so the tests below assert hand-derived values on the result.
+fn kept_constant_with_two_edges_into_extremes(const_bias: f64, if_weight: f64) -> CreatureExport {
+    creature(&format!(
+        r#"{{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {{"type":"constant","uuid":"const-a","bias":{const_bias}}},
+    {{"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"}},
+    {{"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"}},
+    {{"type":"hidden","uuid":"min-1","bias":0.0,"squash":"MINIMUM"}},
+    {{"type":"hidden","uuid":"max-1","bias":0.0,"squash":"MAXIMUM"}},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+  ],
+  "synapses":[
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"}},
+    {{"weight":{if_weight},"fromUUID":"const-a","toUUID":"if-1","type":"positive"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"}},
+    {{"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"min-1"}},
+    {{"weight":2.0,"fromUUID":"const-a","toUUID":"min-1","type":"positive"}},
+    {{"weight":0.5,"fromUUID":"const-a","toUUID":"min-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"min-1","toUUID":"output-0"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"max-1"}},
+    {{"weight":2.0,"fromUUID":"const-a","toUUID":"max-1","type":"positive"}},
+    {{"weight":0.5,"fromUUID":"const-a","toUUID":"max-1","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"max-1","toUUID":"output-0"}}
+  ]
+}}"#
+    ))
+}
+
+#[test]
+fn a_kept_constant_with_two_edges_into_extremes_merges_exactly() {
+    // `const-a` is kept at 0.1 (its `0.9` term rounds), then two edges from it
+    // reach `min-1` and `max-1`. Each term is `0.1 * w`, monotone in `w`: the
+    // `MINIMUM` keeps the smaller weight (0.5) and the `MAXIMUM` the larger
+    // (2.0). Before the merge accepted any bias this was `InexactMerge`.
+    let original = kept_constant_with_two_edges_into_extremes(0.1, 0.9);
+    let outcome = cleanup_creature(&original).expect("a kept constant merges exactly");
+    // Terms at `min-1`: `x`, `0.1 * 2.0 = 0.2`, `0.1 * 0.5 = 0.05`; at `max-1`
+    // the same. The `IF` pair gives 1.1 at x = 0.5 and 4.1 at x = 2.0 (the
+    // issue's fixture), so the output is `if-0 + min(x, 0.05) + max(x, 0.2)`.
+    assert_value_at(&outcome.creature, 0.5, 1.1 + 0.05 + 0.5, "merged");
+    assert_value_at(&outcome.creature, 2.0, 4.1 + 0.05 + 2.0, "merged");
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    assert!(!outcome.rescaled_constants.contains(&"const-a".to_string()));
+    assert_eq!(weight(&outcome.creature, "const-a", "min-1"), 0.5);
+    assert_eq!(weight(&outcome.creature, "const-a", "max-1"), 2.0);
+    // Both edges at each extreme became one.
+    assert_eq!(outward(&outcome.creature, "const-a"), 3);
+}
+
+#[test]
+fn a_kept_negative_constant_merges_with_the_extremes_swapped() {
+    // For `b = -0.1` the terms are `-0.1 * w`, so the order reverses: the
+    // `MINIMUM` keeps the larger weight (2.0, term -0.2) and the `MAXIMUM` the
+    // smaller (0.5, term -0.05).
+    let original = kept_constant_with_two_edges_into_extremes(-0.1, -0.9);
+    let outcome = cleanup_creature(&original).expect("a kept constant merges exactly");
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, -0.1);
+    assert_eq!(weight(&outcome.creature, "const-a", "min-1"), 2.0);
+    assert_eq!(weight(&outcome.creature, "const-a", "max-1"), 0.5);
+    // Terms: `-0.1 * 2.0 = -0.2` and `-0.1 * 0.5 = -0.05`, so the output is
+    // `if-0 + min(x, -0.2) + max(x, -0.05)`.
+    assert_value_at(&outcome.creature, 0.5, 1.1 - 0.2 + 0.5, "merged");
+    assert_value_at(&outcome.creature, 2.0, 4.1 - 0.2 + 2.0, "merged");
+}
+
+// --- Issue #820: a constant reaching a STEP neuron keeps its bias -------------
+
+#[test]
+fn a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias() {
+    // `h = max(f32(0.7) * f32(0.3), x) = 0.21000000477` at x = 0, which clears
+    // `s`'s bias of -0.20999999344 so STEP answers 1. Rescaling to bias 1 with
+    // weight `f32(0.7 * 0.3) = 0.20999999344` makes the pre-activation 0, so
+    // STEP would answer 0.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-a","bias":0.7},
+    {"type":"hidden","uuid":"h","bias":0.0,"squash":"MAXIMUM"},
+    {"type":"hidden","uuid":"s","bias":-0.20999999344348907,"squash":"STEP"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":0.3,"fromUUID":"const-a","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"h","toUUID":"s"},
+    {"weight":1.0,"fromUUID":"s","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    assert_value_at(&original, 0.0, 1.0, "original");
+
+    let outcome = cleaned(&original);
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.7);
+    assert_eq!(weight(&outcome.creature, "const-a", "h"), 0.3);
+    assert!(!outcome.rescaled_constants.contains(&"const-a".to_string()));
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_value_at(&outcome.creature, x, 1.0, "cleaned");
+    }
+}
+
+#[test]
+fn a_surplus_constant_is_never_merged_onto_a_kept_constant() {
+    // The kept constant lists first, inside the cap, so the cap offers it as a
+    // host. `const-d` is the surplus; merged onto `const-a` at scale 1 its
+    // `2.0 * 0.125 = 0.25` term would be delivered as `0.1 * 0.25 = 0.025`.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"const-a","bias":0.1},
+    {"type":"constant","uuid":"const-b","bias":0.5},
+    {"type":"constant","uuid":"const-c","bias":0.25},
+    {"type":"constant","uuid":"const-d","bias":2.0},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-a","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":0.75,"fromUUID":"const-b","toUUID":"output-0"},
+    {"weight":-1.5,"fromUUID":"const-c","toUUID":"output-0"},
+    {"weight":0.125,"fromUUID":"const-d","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    for x in [-1.5_f32, 0.0, 0.5, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "capped");
+    }
+    // The kept constant keeps its bias and still feeds only `if-1`.
+    assert_eq!(neuron(&outcome.creature, "const-a").bias, 0.1);
+    assert_eq!(outward(&outcome.creature, "const-a"), 1);
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.9);
+    // The surplus was merged, and onto a bias-1 host: every other surviving
+    // constant is a support constant.
+    assert_eq!(outcome.merged_constants, vec!["const-d".to_string()]);
+    assert!(!has_neuron(&outcome.creature, "const-d"));
+    for constant in constants(&outcome.creature) {
+        if constant.uuid != "const-a" {
+            assert_eq!(
+                constant.bias, 1.0,
+                "{} is a support constant",
+                constant.uuid
+            );
+        }
+    }
+    assert!(outcome.surplus_constants.is_empty());
+}

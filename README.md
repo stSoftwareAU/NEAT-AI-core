@@ -1086,7 +1086,7 @@ pub fn cleanup_creature(creature: &CreatureExport)
 flowchart TD
     I["creature, straight after<br/>the caller's deletion"] --> R["repair: an IF short a role<br/>→ IDENTITY, roles stripped"]
     R --> D["remove dead structure:<br/>non-output nodes with<br/>no outward edge"]
-    D --> C["constant support invariants:<br/>bias 1, at most three,<br/>none unreferenced"]
+    D --> C["constant support invariants:<br/>bias 1, at most three,<br/>none unreferenced<br/>(a constant reaching an IF condition or a discontinuous-squash neuron (STEP, BIPOLAR, StdInverse, Exponential, LogSigmoid or TAN) whose rescale would round keeps its bias)"]
     C --> F["fold: hidden with no inward edge<br/>→ bias-1 support constant,<br/>squash(bias) into its weights<br/>(not if read through a back edge)"]
     F --> N["canonicalise: constants, hiddens,<br/>outputs; edges sorted by (from, to, role)"]
     N --> S["splice (opt-in): hidden IDENTITY<br/>→ sources wired into targets,<br/>bias folded as w_out · bias"]
@@ -1115,7 +1115,9 @@ repair.
 #### Every rewrite is exact
 
 Cleanup removes only structure nothing reads, or rewrites structure into a form
-that computes the **same number on every record**. It never approximates — the
+that computes the **same number on every record** in real arithmetic (the `f32`
+forward pass can round a rewritten term differently by one ulp, which is why the
+constant rescale below is guarded). It never approximates — the
 one deliberate exception is the `IF` repair, where a neuron that has lost a
 required role can no longer branch at all.
 
@@ -1124,8 +1126,8 @@ required role can no longer branch at all.
 | dead structure removed | nothing reads it, so no output depends on it |
 | hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights** |
 | hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a neuron that is `0` on every record, such as `HYPOTv2`, is `0` a tick late too and takes the ordinary fold. a zero-inward `IF` never gets here: cleanup's own `IF` repair flattens it to `IDENTITY` first, which is then fed or folded like any `IDENTITY`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
-| constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was |
-| two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM`, where a constant term is the weight itself |
+| constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was in real arithmetic; in `f32` it can move a term by one ulp, so a constant whose value reaches an `IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its bias unless every rescaled term is bit-identical (Issues #819, #820) |
+| two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM` for a constant of bias `b >= 0` (the terms are `b · w`), swapped for `b < 0`, so a constant kept at its own bias merges exactly too (Issue #819) |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
 | hidden `IDENTITY` spliced out | it forwards `bias + Σ w·a` and nothing else, so each `(source → target)` pair it sat between is the one edge `w_in · w_out` and the constant it added is `w_out · bias` at each target |
 
@@ -1197,6 +1199,14 @@ optimised (Ockham #180). Cleanup holds four invariants: every constant has bias
 exactly `SUPPORT_CONSTANT_BIAS` (`1.0`), a fold **reuses** an existing
 compatible constant rather than minting one, a constant nothing references is
 removed, and a creature carries at most `MAX_SUPPORT_CONSTANTS` (`3`) of them.
+
+There is one exception (Issues #819, #820). A constant whose value reaches an
+`IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its **own bias** when its
+rescale would not be bit-identical in `f32`, because rounding one term by an
+ulp can flip a branch or a threshold. Such a constant is never merged by the
+cap, is not listed on `CleanupOutcome::rescaled_constants`, and is named on
+`CleanupOutcome::surplus_constants` when it is left over, so a consumer must
+read its edge weight as `w`, with the constant still delivering its own bias.
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*
