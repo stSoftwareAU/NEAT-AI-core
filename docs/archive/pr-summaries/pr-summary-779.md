@@ -37,10 +37,10 @@ Acceptance Criteria). Part of #779.
   refused (`Forbidden` from `release-assets.githubusercontent.com`). The bundle
   is built and executed in `wasm-bundle.yml`, so the gate lives there, as the
   #592 pruning gate does.
-- The oracle is the native answer recorded in the repository. The native
-  answers are graded separately against the TypeScript captures by
-  `compact_creature.rs` and `compact_legacy_unused.rs`, so the two gates
-  together link TypeScript, native and WASM.
+- The oracle is the native answer recorded in the repository. The native answers
+  are graded separately against the TypeScript captures by `compact_creature.rs`
+  and `compact_legacy_unused.rs`, so the two gates together link TypeScript,
+  native and WASM.
 
 ### Essential Design Decisions
 
@@ -64,10 +64,10 @@ Acceptance Criteria). Part of #779.
 
 ### Undiscoverable Facts
 
-- `gh release list` shows `v0.26.0` and `wasm-bundle-bc5541095177…` published
-  on 2026-11-30. `wasm-bundle.yml` run 46386926905 for `bc55410` passed
-  "Verify published bundle (wasm32)" and "(wasm64)", which re-download and
-  re-check the published assets.
+- `gh release list` shows `v0.26.0` and `wasm-bundle-bc5541095177…` published on
+  2026-11-30. `wasm-bundle.yml` run 46386926905 for `bc55410` passed "Verify
+  published bundle (wasm32)" and "(wasm64)", which re-download and re-check the
+  published assets.
 - On #824, the `Downstream consumers` check (every registered consumer compiled
   against the change) passed.
 
@@ -101,8 +101,8 @@ flowchart LR
   comparison was run. `scripts/benchmark_compaction_scorer.py` needs the frozen
   scorer checkout and its artefacts, and neither is available here.
 - **missing** — deadlines and large-creature performance — reason: the deadline
-  exists natively only (`compact_creature_until`), and the JSON/WASM ABI
-  carries none. The large-creature bench regression recorded in
+  exists natively only (`compact_creature_until`), and the JSON/WASM ABI carries
+  none. The large-creature bench regression recorded in
   `docs/research/compaction-native-api.md` is still unexplained.
 - **missing** — Publish additive core release using standard version/pin
   mechanism; verify package artifacts and latest-compatible family CI before
@@ -141,8 +141,9 @@ flowchart LR
     with `drawing_record` and `short_draws_request`. Both still pass.
 - New `tests/wasm_compact_parity_test.ts`, 17 tests:
   - Comparator: a differing `crateVersion` value is ignored; a missing one is a
-    failure; a weight moved by 1e-3 fails and names its path, while 1e-12 passes;
-    a non-JSON answer fails; a bundle without `compact_creature` is refused.
+    failure; a weight moved by 1e-3 fails and names its path, while 1e-12
+    passes; a non-JSON answer fails; a bundle without `compact_creature` is
+    refused.
   - Record parsing: an empty, nameless, request-less or response-less record is
     refused, and so is a name used in two files.
   - Coverage of the real records: all four modes, both outcomes, both failure
