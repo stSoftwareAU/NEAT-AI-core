@@ -1664,7 +1664,11 @@ inputs (Issues #814, #820). The values it folds are read from the forward pass, 
 boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back
-edge (Issue #815). Until the two steps
+edge (Issue #815). The zero-weight prune also keeps an exact-zero untyped
+edge into a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` target as well as an
+`IF`, because a zero term still counts there (it is an extreme, a divisor
+term, or adds `bias²`); TypeScript guards only `IF`, so this is a deliberate
+departure (Issue #823). Until the two steps
 are ported, the safe result is not yet TypeScript-equivalent for every creature,
 and no consumer has switched to it. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).

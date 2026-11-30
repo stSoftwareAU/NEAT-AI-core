@@ -128,6 +128,15 @@ late, so the fold neither treats a neuron fed through one as constant nor folds
 along one (Issue #815). This is a departure from TypeScript, whose
 `ConstantFold.ts` ignores listing order.
 
+`prune_zero_weight_synapses` keeps an exact-zero untyped synapse whose target
+is an `IF`, `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2`, because a zero term is
+not a no-op there: `MINIMUM` and `MAXIMUM` take the extreme over every term,
+`MEAN` divides by the inward edge count, and `HYPOTv2` squares
+`bias + w·a` per synapse, so each synapse adds `bias²`. `HYPOT`
+(`sqrt(Σ(w·a)²) + bias`) and point-wise squashes still lose the edge. This is
+a departure from TypeScript, whose `shouldAlwaysKeep` guards only `IF`
+(Issue #823).
+
 ## Large creatures
 
 The frozen captures top out at 37 neurons, so `tests/compact_creature_large.rs`
