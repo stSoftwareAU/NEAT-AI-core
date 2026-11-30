@@ -50,7 +50,7 @@ Acceptance Criteria). Part of #779.
   folded); a non-aggregate consumer; no self loop; no untyped source-to-consumer
   edge already present. A non-finite merged weight or consumer bias is skipped
   and leaves the creature unchanged, where TypeScript asserts and throws.
-- **Chain fold departures.** The chain fold has two guards stricter than
+- **Chain fold departures.** The chain fold has three guards stricter than
   TypeScript:
   - Source, relay and consumer must be listed in that order. This is the #815
     back-edge boundary.
@@ -58,6 +58,11 @@ Acceptance Criteria). Part of #779.
     `reaches_if_condition` from `fold_constants` is reused (#814), because
     `w_out·(b + w_in·x)` and `(w_in·w_out)·x + w_out·b` can differ by an `f32`
     ulp at a selector's zero.
+  - A relay or consumer that is, or reaches, a `STEP` or `BIPOLAR` neuron is not
+    folded. Those squashes flip on `x > 0`, and the exactness probe does not run
+    for them, so the same ulp can move the output from 0 to 1 at an input of
+    zero. `reaches_threshold_squash` (in `compact_constant_fold.rs`) seeds the
+    same backward walk as `reaches_if_condition` with the threshold neurons.
 - **Backward removal.** The rule is TypeScript's: strict `from > to` by listing
   position, so a self loop is kept and an input is never backward. It is exact
   only under stateless activation, which `feedback_loop: false` declares: a
@@ -155,7 +160,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_identity_chain.rs` (12 tests):
+- Added `neat-core/tests/compact_identity_chain.rs` (14 tests):
   - `the_frozen_identity_chain_capture_folds_to_the_typescript_candidate`
     replays the capture. `id-b` is removed, the synapses are exactly
     `input-0→id-a 1.5` and `id-a→output-0 1.0` (`2 · 0.5`), the output bias
@@ -171,6 +176,12 @@ flowchart LR
     - `an_existing_untyped_edge_from_source_to_consumer_blocks_the_fold`
     - `a_relay_listed_after_its_consumer_is_not_folded`
     - `a_consumer_that_feeds_an_if_condition_is_not_folded`
+    - `a_threshold_consumer_is_not_folded_so_its_output_at_zero_is_kept`: the
+      reviewer's fixture (relay bias 0.1, output bias -0.3, weights 1, 2, 3)
+      with a STEP and a BIPOLAR output, refused; IDENTITY and TANH consumers
+      are the controls that fold.
+    - `a_consumer_that_feeds_a_threshold_neuron_is_not_folded`: STEP and BIPOLAR
+      one edge past the consumer, with an IDENTITY control.
     - `a_non_finite_merged_weight_leaves_the_creature_unchanged`
   - Each refusal is paired with an allowed case that folds. The non-finite case
     pairs `1e200·1e200` with a finite `1e200·0.5`.
@@ -192,6 +203,10 @@ flowchart LR
   removed or changed. The new tests are:
   - `the_identity_chain_capture_folds_through_safe_compaction`: `Changed`, steps
     exactly `["identityChainFold"]`, and the TypeScript candidate structure.
+  - `safe_compaction_does_not_fold_a_relay_into_a_step_consumer`: Safe mode
+    leaves the reviewer's STEP fixture alone and its output at x = 0 stays 0,
+    paired with an IDENTITY consumer that still folds. Mutation: disabling the
+    threshold guard turned it red, and the mutation was reverted.
   - `the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`:
     steps exactly `["backwardSynapseRemoval"]`, and the back edge is gone.
   - `the_backward_repair_capture_keeps_its_back_edge_in_a_feedback_loop`, the
@@ -208,7 +223,7 @@ flowchart LR
 - The first implementation of `fold_identity_chain` scanned every synapse for
   each hidden neuron, O(neurons × synapses). It now builds the inbound and
   outbound counts in one pass. Behaviour is unchanged, and the same tests pass.
-- Targeted runs on the final code passed: `compact_identity_chain` (12),
+- Targeted runs on the final code passed: `compact_identity_chain` (14),
   `compact_backward_synapse` (10), `compact_creature` (41),
   `compact_creature_json` (22), `compact_creature_large` (5),
   `compact_constant_fold` (14), `compact_zero_weight` (10), `prune_cleanup`
@@ -256,7 +271,7 @@ flowchart LR
     red run before implementation. The mutations above are the evidence that
     the tests can fail.
   - Re-run on the final tree: `compact_legacy_unused` (7), `compact_creature`
-    (44), `compact_creature_json` (22), `compact_creature_large` (5), the
+    (45), `compact_identity_chain` (14), `compact_creature_json` (22), `compact_creature_large` (5), the
     `compact` doctests (13), and `./quality.sh < /dev/null` (exit 0, "All
     quality checks passed!").
   - `cargo bench -p neat-core --bench compact_creature` was re-measured twice.

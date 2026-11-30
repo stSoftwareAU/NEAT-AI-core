@@ -1197,6 +1197,43 @@ fn the_identity_chain_capture_folds_through_safe_compaction() {
 }
 
 #[test]
+fn safe_compaction_does_not_fold_a_relay_into_a_step_consumer() {
+    // The fold would move the STEP output at x = 0 from 0 to 1 (a one-ulp bias shift).
+    let build = |output_squash: &str| CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "a", 0.0, "IDENTITY"),
+            neuron("hidden", "b", 0.1, "IDENTITY"),
+            neuron("output", "output-0", -0.3, output_squash),
+        ],
+        synapses: vec![
+            edge("input-0", "a", 1.0),
+            edge("a", "b", 2.0),
+            edge("b", "output-0", 3.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let step = build("STEP");
+    let report = compact(&step, &safe_options(false));
+    assert!(
+        !step_names(&report).contains(&"identityChainFold"),
+        "{:?}",
+        step_names(&report)
+    );
+    let mut before = compile_creature(&step).unwrap();
+    let mut after = compile_creature(&report.creature).unwrap();
+    assert_eq!(before.activate(&[0.0], 1), vec![0.0]);
+    assert_eq!(after.activate(&[0.0], 1), vec![0.0]);
+
+    // Control: an IDENTITY consumer still folds.
+    let control = compact(&build("IDENTITY"), &safe_options(false));
+    assert!(step_names(&control).contains(&"identityChainFold"));
+}
+
+#[test]
 fn the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop() {
     let input = backward_repair_input();
     let report = compact(&input, &safe_options(false));

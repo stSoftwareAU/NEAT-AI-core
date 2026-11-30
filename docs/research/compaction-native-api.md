@@ -153,7 +153,9 @@ than TypeScript in these ways.
   skips a relay or consumer that reaches an `IF` condition (Issue #814): the
   forward pass forms `w_out·(b + w_in·x)` in `f32` and the fold forms
   `(w_in·w_out)·x + w_out·b`, which can differ by an ulp at an `IF` selector's
-  zero. A non-finite combined weight or consumer bias leaves the creature
+  zero. It likewise skips a relay or consumer that is, or reaches, a threshold
+  squash (`STEP` or `BIPOLAR`), which flips on `x > 0`, so the same ulp moves its
+  output between levels at an input of zero. A non-finite combined weight or consumer bias leaves the creature
   unchanged where TypeScript asserts and throws. An observation input is not
   listed, so a relay fed straight by an input is not folded.
 - `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.

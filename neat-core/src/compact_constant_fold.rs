@@ -235,6 +235,46 @@ pub(crate) fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String>
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
+    let seeds: Vec<&str> = creature
+        .synapses
+        .iter()
+        .filter(|synapse| {
+            parse_synapse_type(synapse.synapse_type.as_deref()) == SynapseType::Condition
+                && if_uuids.contains(synapse.to_uuid.as_str())
+        })
+        .map(|synapse| synapse.from_uuid.as_str())
+        .collect();
+    reach_backwards(creature, seeds)
+}
+
+/// Neurons whose value reaches a threshold squash (`STEP` or `BIPOLAR`), the
+/// threshold neurons themselves included.
+///
+/// A threshold squash flips on whether its summed input is above zero, so an
+/// `f32` ulp of difference in a neuron that feeds one (directly or through
+/// other neurons) can move the output from one level to the other. The seeds are
+/// the threshold neurons; the walk follows every edge backwards, once per
+/// neuron, so a cycle terminates.
+pub(crate) fn reaches_threshold_squash(creature: &CreatureExport) -> HashSet<String> {
+    let seeds: Vec<&str> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| {
+            matches!(
+                neuron
+                    .squash
+                    .as_deref()
+                    .and_then(|name| parse_squash_name(name).ok()),
+                Some(SquashType::Step | SquashType::Bipolar)
+            )
+        })
+        .map(|neuron| neuron.uuid.as_str())
+        .collect();
+    reach_backwards(creature, seeds)
+}
+
+/// The seeds and every neuron with a path of edges leading into one of them.
+fn reach_backwards<'a>(creature: &'a CreatureExport, seeds: Vec<&'a str>) -> HashSet<String> {
     let mut sources: HashMap<&str, Vec<&str>> = HashMap::new();
     for synapse in &creature.synapses {
         sources
@@ -245,12 +285,9 @@ pub(crate) fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String>
 
     let mut reaching: HashSet<&str> = HashSet::new();
     let mut worklist: Vec<&str> = Vec::new();
-    for synapse in &creature.synapses {
-        let is_condition_of_if = parse_synapse_type(synapse.synapse_type.as_deref())
-            == SynapseType::Condition
-            && if_uuids.contains(synapse.to_uuid.as_str());
-        if is_condition_of_if && reaching.insert(synapse.from_uuid.as_str()) {
-            worklist.push(synapse.from_uuid.as_str());
+    for seed in seeds {
+        if reaching.insert(seed) {
+            worklist.push(seed);
         }
     }
     while let Some(uuid) = worklist.pop() {

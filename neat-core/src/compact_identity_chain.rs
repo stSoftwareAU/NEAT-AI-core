@@ -45,7 +45,10 @@
 //! - *(departure, Issue #814)* neither the relay nor the consumer reaches an
 //!   `IF` condition. The `f32` forward pass forms `w_out * (b + w_in * x)` while
 //!   the fold forms `(w_in * w_out) * x + w_out * b`; the two can differ by an
-//!   ulp, which can flip an `IF` selector sitting at zero.
+//!   ulp, which can flip an `IF` selector sitting at zero;
+//! - *(departure)* neither the relay nor the consumer is, or reaches, a
+//!   threshold squash (`STEP` or `BIPOLAR`). Those flip on `x > 0`, so the same
+//!   one-ulp difference moves their output between levels at an input of zero.
 //!
 //! The new synapse is appended at the **end** of `synapses`, as TypeScript
 //! pushes it. Synapse **tags** are not carried by
@@ -54,7 +57,9 @@
 
 use std::collections::HashMap;
 
-use crate::compact_constant_fold::{listing_positions, reaches_if_condition};
+use crate::compact_constant_fold::{
+    listing_positions, reaches_if_condition, reaches_threshold_squash,
+};
 use crate::creature::{CreatureExport, NeuronExport, SynapseExport, parse_squash_name};
 
 /// Result of [`fold_identity_chain`].
@@ -132,6 +137,7 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
         .map(|neuron| (neuron.uuid.as_str(), neuron))
         .collect();
     let reaching = reaches_if_condition(creature);
+    let reaching_threshold = reaches_threshold_squash(creature);
 
     // One pass: per uuid, (count, index of the first synapse) in each direction.
     let mut inbound: HashMap<&str, (usize, usize)> = HashMap::new();
@@ -191,6 +197,9 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
             continue;
         }
         if reaching.contains(&to.uuid) || reaching.contains(&neuron.uuid) {
+            continue;
+        }
+        if reaching_threshold.contains(&to.uuid) || reaching_threshold.contains(&neuron.uuid) {
             continue;
         }
         let already_wired = creature.synapses.iter().any(|s| {

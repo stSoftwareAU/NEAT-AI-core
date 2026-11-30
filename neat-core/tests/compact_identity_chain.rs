@@ -295,3 +295,60 @@ fn a_non_finite_merged_weight_leaves_the_creature_unchanged() {
     input.synapses[2].weight = 1e200;
     assert_refused(&input, "1e200 * 1e200 overflows to infinity");
 }
+
+/// `input-0 -> a -> b -> output-0` with relay bias 0.1, weights 1, 2, 3 and the
+/// output bias -0.3. In `f32` the output sum at `x = 0` is exactly 0, while the
+/// folded bias `-0.3 + 3 * 0.1` is about `5.55e-17` in `f64`.
+fn threshold_consumer(output_squash: &str) -> CreatureExport {
+    creature(
+        vec![
+            neuron("hidden", "a", 0.0, "IDENTITY"),
+            neuron("hidden", "b", 0.1, "IDENTITY"),
+            neuron("output", "output-0", -0.3, output_squash),
+        ],
+        vec![
+            edge("input-0", "a", 1.0),
+            edge("a", "b", 2.0),
+            edge("b", "output-0", 3.0),
+        ],
+    )
+}
+
+#[test]
+fn a_threshold_consumer_is_not_folded_so_its_output_at_zero_is_kept() {
+    for squash in ["STEP", "BIPOLAR"] {
+        let input = threshold_consumer(squash);
+        assert_refused(&input, "a threshold squash flips on one ulp at zero");
+    }
+    assert_eq!(output(&threshold_consumer("STEP"), 0.0), 0.0);
+    // Controls: a summing consumer without a threshold still folds.
+    for squash in ["IDENTITY", "TANH"] {
+        let folded = fold_identity_chain(&threshold_consumer(squash));
+        assert_eq!(folded.removed_neuron.as_deref(), Some("b"), "{squash}");
+    }
+}
+
+#[test]
+fn a_consumer_that_feeds_a_threshold_neuron_is_not_folded() {
+    // a -> b -> c -> output-0 (STEP): c reaches the threshold through one more edge.
+    let build = |output_squash: &str| {
+        creature(
+            vec![
+                neuron("hidden", "a", 0.0, "IDENTITY"),
+                neuron("hidden", "b", 0.1, "IDENTITY"),
+                neuron("hidden", "c", -0.3, "IDENTITY"),
+                neuron("output", "output-0", 0.0, output_squash),
+            ],
+            vec![
+                edge("input-0", "a", 1.0),
+                edge("a", "b", 2.0),
+                edge("b", "c", 3.0),
+                edge("c", "output-0", 1.0),
+            ],
+        )
+    };
+    assert_refused(&build("STEP"), "c reaches a STEP neuron");
+    assert_refused(&build("BIPOLAR"), "c reaches a BIPOLAR neuron");
+    let control = fold_identity_chain(&build("IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}
