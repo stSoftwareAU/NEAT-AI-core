@@ -508,10 +508,16 @@ fn no_creature_comes_back_with_more_than_three_constants() {
 }
 
 #[test]
-fn a_budget_the_maths_will_not_allow_is_reported_rather_than_forced() {
-    // Five constants all reading one MEAN: merging any two would change the
-    // divisor, so cleanup keeps them and *names* the surplus. Silently leaving
-    // the budget broken is the failure this test exists to prevent.
+fn surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights() {
+    // Issue #810. Five constants and input-0 all read one MEAN, so n = 6 and the
+    // MEAN computes (x + 0.1 + 0.2 + 0.3 + 0.4 + 0.5) / 6 = (x + 1.5) / 6.
+    // Hosts are c-1..c-3 (positional), so c-4 then c-5 merge onto c-1:
+    //   merge c-4 (n = 6): c-1 = 0.1 + 0.4 = 0.5, then every weight x 5/6;
+    //   merge c-5 (n = 5): c-1 = 0.5 * 5/6 + 0.5 * 5/6 = 5/6 (c-5 was also
+    //     scaled by 5/6), then every weight x 4/5.
+    // Overall factor 5/6 * 4/5 = 2/3, so: input-0 = 2/3, c-1 = 1.0 * 2/3,
+    // c-2 = 0.2 * 2/3, c-3 = 0.3 * 2/3, and four edges remain (n = 4):
+    // (2/3)(x + 1.0 + 0.2 + 0.3) / 4 = (x + 1.5) / 6, the original value.
     let five_on_a_mean = creature(
         r#"{
       "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
@@ -536,18 +542,88 @@ fn a_budget_the_maths_will_not_allow_is_reported_rather_than_forced() {
     }"#,
     );
     let outcome = cleaned(&five_on_a_mean);
+    let out = &outcome.creature;
+
+    assert_eq!(
+        constants(out).len(),
+        3,
+        "the cap was not enforced on a MEAN"
+    );
+    for constant in constants(out) {
+        assert_eq!(constant.bias, 1.0, "constant {} lost bias 1", constant.uuid);
+    }
+    assert_eq!(
+        outcome.merged_constants,
+        vec!["c-4".to_string(), "c-5".to_string()]
+    );
+    assert!(
+        outcome.surplus_constants.is_empty(),
+        "a MEAN merge must no longer leave a surplus: {:?}",
+        outcome.surplus_constants
+    );
+    assert_eq!(inward(out, "mean-1"), 4);
+    let two_thirds = 2.0 / 3.0;
+    let close = |a: f64, b: f64, what: &str| {
+        assert!((a - b).abs() <= 1e-12, "{what}: {a} vs {b}");
+    };
+    close(weight(out, "input-0", "mean-1"), two_thirds, "input-0");
+    close(weight(out, "c-1", "mean-1"), two_thirds, "c-1");
+    close(weight(out, "c-2", "mean-1"), 0.2 * two_thirds, "c-2");
+    close(weight(out, "c-3", "mean-1"), 0.3 * two_thirds, "c-3");
+
+    // The MEAN value (x + 1.5) / 6 at x = 0.75 is 0.375, read from the cleaned net.
+    let at = outputs(out, &[0.75])[0];
+    assert!(
+        (f64::from(at) - 0.375).abs() <= 1e-6,
+        "MEAN value moved: {at}"
+    );
+    assert_same_function("five_on_a_mean", &five_on_a_mean, out);
+
+    let again = cleaned(out);
+    assert!(!again.changed, "the rewrite is not a fixed point");
+}
+
+#[test]
+fn surplus_constants_on_a_hypot_are_still_reported_rather_than_forced() {
+    // HYPOT is not a mean: merging two of its inward edges changes the root of
+    // the sum of squares, so cleanup keeps the constants and names the surplus.
+    let five_on_a_hypot = creature(
+        r#"{
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+      "neurons":[
+        {"type":"constant","uuid":"c-1","bias":1.0},
+        {"type":"constant","uuid":"c-2","bias":1.0},
+        {"type":"constant","uuid":"c-3","bias":1.0},
+        {"type":"constant","uuid":"c-4","bias":1.0},
+        {"type":"constant","uuid":"c-5","bias":1.0},
+        {"type":"hidden","uuid":"hyp-1","bias":0.0,"squash":"HYPOT"},
+        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses":[
+        {"weight":1.0,"fromUUID":"input-0","toUUID":"hyp-1"},
+        {"weight":0.1,"fromUUID":"c-1","toUUID":"hyp-1"},
+        {"weight":0.2,"fromUUID":"c-2","toUUID":"hyp-1"},
+        {"weight":0.3,"fromUUID":"c-3","toUUID":"hyp-1"},
+        {"weight":0.4,"fromUUID":"c-4","toUUID":"hyp-1"},
+        {"weight":0.5,"fromUUID":"c-5","toUUID":"hyp-1"},
+        {"weight":1.0,"fromUUID":"hyp-1","toUUID":"output-0"}
+      ]
+    }"#,
+    );
+    let outcome = cleaned(&five_on_a_hypot);
 
     assert_eq!(
         constants(&outcome.creature).len(),
         5,
-        "cleanup forced the budget and changed what the MEAN computes"
+        "cleanup forced the budget and changed what the HYPOT computes"
     );
     assert_eq!(
         outcome.surplus_constants,
         vec!["c-4".to_string(), "c-5".to_string()],
         "the constants over budget were not named"
     );
-    assert_same_function("five_on_a_mean", &five_on_a_mean, &outcome.creature);
+    assert!(outcome.merged_constants.is_empty());
+    assert_same_function("five_on_a_hypot", &five_on_a_hypot, &outcome.creature);
 }
 
 #[test]

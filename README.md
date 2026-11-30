@@ -1133,7 +1133,8 @@ required role can no longer branch at all.
 
 A `MEAN` target divides by its inward **count** and a `HYPOT` squares each term,
 so merging two edges there would change the value — cleanup refuses, keeps the
-constants apart, and never trades correctness for the constant budget.
+constants apart, and never trades correctness for the constant budget. The
+constant cap alone merges onto a `MEAN`, with a rescale (see below).
 
 #### Two `IF` repair policies (Issue #591)
 
@@ -1207,6 +1208,13 @@ ulp can flip a branch or a threshold. Such a constant is never merged by the
 cap, is not listed on `CleanupOutcome::rescaled_constants`, and is named on
 `CleanupOutcome::surplus_constants` when it is left over, so a consumer must
 read its edge weight as `w`, with the constant still delivering its own bias.
+
+The cap also merges a surplus constant onto a `MEAN` target that both constants
+already feed (Issue #810): the two edges' weights are summed, then every inward
+weight of that `MEAN` is multiplied by `(n - 1) / n`, `n` being its inward edge
+count before the merge, which keeps the output unchanged in real arithmetic. Only
+a `HYPOT` / `HYPOTv2` collision (or a constant kept under Issue #819) still
+leaves a surplus, named on `CleanupOutcome::surplus_constants`.
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*

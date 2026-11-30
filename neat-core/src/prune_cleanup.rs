@@ -61,9 +61,12 @@
 //! `MINIMUM` / `MAXIMUM` target instead takes the smaller / larger of the two
 //! constant terms, which is exact because a constant contributes the same term
 //! on every record; a `MEAN` divides by its edge **count** and a `HYPOT`
-//! squares each term, so merging there would change the value and cleanup
+//! squares each term, so a plain merge there would change the value and cleanup
 //! refuses to do it — it keeps the constants apart instead, and never trades
-//! correctness for the constant budget.
+//! correctness for the constant budget. The one exception is the constant cap
+//! (Issue #810): it merges onto a `MEAN` by summing the two edges and scaling
+//! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
+//! arithmetic. A `HYPOT` collision still keeps the constants apart.
 //!
 //! # Constants are support nodes
 //!
@@ -206,10 +209,11 @@ pub struct CleanupOutcome {
     /// would have been exact, named rather than left for a caller to discover.
     ///
     /// Empty in the canonical case. It fills only where a surplus constant
-    /// lands on a target whose squash reads its inward **count** (`MEAN`) or
-    /// squares each term (`HYPOT`), where one edge cannot carry what two did —
-    /// cleanup keeps the constants apart rather than change what the creature
-    /// computes, and says so here. It also fills when a constant kept at its
+    /// lands on a target that squares each term (`HYPOT` / `HYPOTv2`), where
+    /// one edge cannot carry what two did — cleanup keeps the constants apart
+    /// rather than change what the creature computes, and says so here. A
+    /// `MEAN` no longer fills it: the cap merges there and rescales the `MEAN`'s
+    /// inward weights (Issue #810). It also fills when a constant kept at its
     /// own bias (Issue #819) cannot be merged at scale one.
     pub surplus_constants: Vec<String>,
     /// `IF` neurons downgraded to `IDENTITY` because a required role was gone.
@@ -663,6 +667,15 @@ enum MergeRule {
     /// The target reads its inward **count** (`MEAN`) or squares each term
     /// (`HYPOT`, `HYPOTv2`), so no single edge carries the same value.
     Never,
+}
+
+/// How [`Engine::can_repoint_onto`] treats a second edge landing on a `MEAN`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MeanCollision {
+    /// Refuse: a fold or rewire has no way to restore the divisor.
+    Refuse,
+    /// Allow: the caller merges with a `(n - 1) / n` rescale (Issue #810).
+    Rescale,
 }
 
 fn merge_rule(squash: SquashType) -> MergeRule {
@@ -1259,7 +1272,7 @@ impl Engine {
             .collect();
 
         for candidate in candidates {
-            if self.can_repoint_onto(uuid, &candidate, &squashes) {
+            if self.can_repoint_onto(uuid, &candidate, &squashes, MeanCollision::Refuse) {
                 return Ok(Some(candidate));
             }
         }
@@ -1267,11 +1280,17 @@ impl Engine {
     }
 
     /// Would moving every outward edge of `from` onto `onto` stay exact?
+    ///
+    /// A second edge landing on a `HYPOT` / `HYPOTv2` is always refused. One
+    /// landing on a `MEAN` is refused under [`MeanCollision::Refuse`] and allowed
+    /// under [`MeanCollision::Rescale`], where the caller then makes the merge
+    /// exact with [`Engine::merge_onto_mean_rescaled`] (Issue #810).
     fn can_repoint_onto(
         &self,
         from: &str,
         onto: &str,
         squashes: &HashMap<String, SquashType>,
+        mean: MeanCollision,
     ) -> bool {
         let mut landing: HashSet<(String, SynapseType)> = self
             .creature
@@ -1300,10 +1319,89 @@ impl Engine {
             );
             let collides = !landing.insert(key);
             if collides && merge_rule(*target_squash) == MergeRule::Never {
-                return false;
+                let rescalable =
+                    mean == MeanCollision::Rescale && *target_squash == SquashType::Mean;
+                if !rescalable {
+                    return false;
+                }
             }
         }
         true
+    }
+
+    /// Merge `from`'s edges into `MEAN` targets onto `onto`, exactly (Issue #810).
+    ///
+    /// A `MEAN` computes `Σ w·a / n + bias` with `n` its inward edge count.
+    /// Where both constants already feed one `MEAN`, the two edges become one
+    /// (their weights add, the constants being equal at bias 1), so `n` drops by
+    /// one; multiplying every inward weight by `(n - 1) / n` restores the
+    /// divisor's effect, and the output is unchanged in real arithmetic. Edges
+    /// are handled one at a time, so a `from` with duplicate edges to one `MEAN`
+    /// stays exact. An edge with no counterpart on `onto` is simply re-pointed.
+    /// Everything else is left for [`Engine::repoint_outward`].
+    fn merge_onto_mean_rescaled(
+        &mut self,
+        from: &str,
+        onto: &str,
+        squashes: &HashMap<String, SquashType>,
+    ) -> Result<(), CleanupError> {
+        loop {
+            let Some(index) = self.creature.synapses.iter().position(|s| {
+                s.from_uuid == from && squashes.get(&s.to_uuid) == Some(&SquashType::Mean)
+            }) else {
+                return Ok(());
+            };
+            let target = self.creature.synapses[index].to_uuid.clone();
+            let host = self
+                .creature
+                .synapses
+                .iter()
+                .position(|s| s.from_uuid == onto && s.to_uuid == target);
+            let Some(host) = host else {
+                self.creature.synapses[index].from_uuid = onto.to_string();
+                continue;
+            };
+
+            let n = self
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.to_uuid == target)
+                .count();
+            let moved = self.creature.synapses[index].weight;
+            let summed = self.creature.synapses[host].weight + moved;
+            if !summed.is_finite() {
+                return Err(CleanupError::NonFiniteWeight {
+                    from_uuid: onto.to_string(),
+                    to_uuid: target,
+                    weight: summed,
+                });
+            }
+            self.creature.synapses[host].weight = summed;
+            let removed = self.creature.synapses.remove(index);
+            self.removed_synapses.push(SynapseKey {
+                from_uuid: removed.from_uuid.clone(),
+                to_uuid: removed.to_uuid.clone(),
+                role: canonical_role(SquashType::Mean, role_of(&removed)),
+            });
+
+            let factor = (n - 1) as f64 / n as f64;
+            for synapse in self
+                .creature
+                .synapses
+                .iter_mut()
+                .filter(|s| s.to_uuid == target)
+            {
+                synapse.weight *= factor;
+                if !synapse.weight.is_finite() {
+                    return Err(CleanupError::NonFiniteWeight {
+                        from_uuid: synapse.from_uuid.clone(),
+                        to_uuid: synapse.to_uuid.clone(),
+                        weight: synapse.weight,
+                    });
+                }
+            }
+        }
     }
 
     /// Multiply every outward weight of `uuid` by `scale`.
@@ -1709,10 +1807,15 @@ impl Engine {
     /// bias-1 constants alone, so a kept constant listed anywhere never stops an
     /// exact merge between two support constants.
     ///
-    /// A merge that could not be made exactly — an edge landing on a `MEAN` or
-    /// `HYPOT` target that already reads the host constant — is skipped and its
-    /// constant survives. The budget is an invariant of the canonical form, not
-    /// a licence to change what the creature computes.
+    /// Where both constants already feed one `MEAN`, the merge sums the two
+    /// edges and multiplies every inward weight of that `MEAN` by `(n - 1) / n`
+    /// (`n` its inward count before the merge), which is exact in real
+    /// arithmetic (Issue #810); `f32` may drift by a few ulps, and
+    /// `compact_creature`'s Safe exactness probe (Issue #814) remains the guard.
+    /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
+    /// `HYPOTv2` target that already reads the host constant — is skipped and
+    /// its constant survives. The budget is an invariant of the canonical form,
+    /// not a licence to change what the creature computes.
     fn enforce_constant_cap(&mut self) -> Result<bool, CleanupError> {
         let mut changed = false;
         loop {
@@ -1744,9 +1847,10 @@ impl Engine {
             let mut merged = false;
             'surplus: for surplus in supports.iter().skip(host_slots) {
                 for host in supports.iter().take(host_slots) {
-                    if !self.can_repoint_onto(surplus, host, &squashes) {
+                    if !self.can_repoint_onto(surplus, host, &squashes, MeanCollision::Rescale) {
                         continue;
                     }
+                    self.merge_onto_mean_rescaled(surplus, host, &squashes)?;
                     self.repoint_outward(surplus, host, 1.0)?;
                     self.creature.neurons.retain(|n| &n.uuid != *surplus);
                     self.merged_constants.push((*surplus).clone());
