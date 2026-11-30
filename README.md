@@ -1666,6 +1666,13 @@ its own beyond the recorded deviations. The report carries `outcome`
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
+The published bundle's `compact_creature` export is graded against the native
+answers by `scripts/check_wasm_compact_parity.ts`, run from `wasm-bundle.yml`
+against both arches over the golden records in
+`neat-core/tests/golden/compact_wasm_parity.json` and
+`compact_unused_wasm_parity.json`. See
+[`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md#json-and-wasm).
+
 Every TypeScript `buildSafeCompact` step is now composed. `fold_identity_chain`
 folds at most one hidden IDENTITY relay per call and, beyond TypeScript, skips a
 back edge (Issue #815) and a relay or consumer that reaches an `IF` condition

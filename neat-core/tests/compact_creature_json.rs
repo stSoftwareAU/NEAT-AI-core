@@ -16,6 +16,11 @@ use neat_core::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "common/compact_wasm_golden.rs"]
+mod compact_wasm_golden;
+
+use compact_wasm_golden::{GoldenCase, check_or_update};
+
 #[derive(Deserialize)]
 struct Capture {
     name: String,
@@ -577,4 +582,151 @@ fn the_default_threshold_is_exactly_the_aggressive_prune_constant() {
     };
     assert!(!keeps_edge(0.9 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
     assert!(keeps_edge(1.1 * AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD));
+}
+
+// The golden record a later gate replays against the built WASM bundle, whose
+// `compact_creature` export is a rename over `compact_creature_json`.
+
+const WASM_GOLDEN_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/golden/compact_wasm_parity.json"
+);
+
+fn wasm_golden_cases() -> Vec<GoldenCase> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/compact_legacy.json"
+    );
+    let captures: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let wire = |body: String| -> Value { serde_json::from_str(&body).unwrap() };
+
+    let mut cases = Vec::new();
+    for mode in ["safe", "aggressive", "postPrune"] {
+        for capture in &captures {
+            let name = capture["name"].as_str().unwrap();
+            let creature: CreatureExport = serde_json::from_value(capture["before"].clone())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            cases.push(GoldenCase {
+                name: format!("{mode}/{name}"),
+                note: format!("frozen TypeScript capture {name} in {mode} mode"),
+                request: wire(request(
+                    &creature,
+                    json!({ "mode": mode, "feedbackLoop": capture["feedbackLoop"] }),
+                )),
+            });
+        }
+    }
+
+    let tiny = changed_with_tiny_edge();
+    cases.push(GoldenCase {
+        name: "aggressive/explicit_threshold_and_frozen_synapse".to_string(),
+        note: "an explicit weightThreshold prunes a heavier edge while a frozen synapse keeps the tiny one"
+            .to_string(),
+        request: wire(request(
+            &tiny,
+            json!({
+                "mode": "aggressive",
+                "feedbackLoop": true,
+                "weightThreshold": 0.01,
+                "frozenSynapses": [
+                    { "fromUUID": "input-0", "toUUID": "output-0", "type": "standard" }
+                ],
+            }),
+        )),
+    });
+
+    let complement = capture("complement_bypass").before;
+    cases.push(GoldenCase {
+        name: "malformed/unknown_key".to_string(),
+        note: "an unknown top-level key is a malformed request".to_string(),
+        request: wire(request(&complement, json!({ "statz": 1 }))),
+    });
+    cases.push(GoldenCase {
+        name: "malformed/trace_block_outside_trace_mode".to_string(),
+        note: "a traceDependent block in safe mode is a malformed request".to_string(),
+        request: wire(request(
+            &complement,
+            json!({
+                "mode": "safe",
+                "traceDependent": {
+                    "candidates": [],
+                    "shuffled": [],
+                    "plankConstant": 0.0,
+                    "unityUuid": "u",
+                },
+            }),
+        )),
+    });
+    let mut widthless = complement;
+    widthless.input = 0;
+    cases.push(GoldenCase {
+        name: "refused/invalid_creature".to_string(),
+        note: "a zero input width is refused as INVALID_CREATURE, not as malformed".to_string(),
+        request: wire(request(&widthless, json!({}))),
+    });
+    cases
+}
+
+#[test]
+fn the_wasm_golden_record_is_what_the_native_abi_answers_today() {
+    check_or_update(
+        WASM_GOLDEN_PATH,
+        "compact_creature_json",
+        &wasm_golden_cases(),
+    );
+}
+
+#[test]
+fn the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
+    let record: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(WASM_GOLDEN_PATH).unwrap()).unwrap();
+    let responses: Vec<&Value> = record.iter().map(|entry| &entry["response"]).collect();
+    let oks: Vec<&&Value> = responses.iter().filter(|r| r["ok"] == true).collect();
+
+    for mode in ["safe", "aggressive", "postPrune"] {
+        assert!(
+            oks.iter().any(|r| r["provenance"]["mode"] == mode),
+            "no ok answer was recorded in {mode} mode"
+        );
+    }
+    for outcome in ["changed", "noOp"] {
+        assert!(
+            oks.iter().any(|r| r["outcome"] == outcome),
+            "no answer with outcome {outcome} was recorded"
+        );
+    }
+    assert!(
+        oks.iter()
+            .any(|r| r["steps"].as_array().is_some_and(|s| !s.is_empty())),
+        "no ok answer with steps was recorded"
+    );
+    let failures: Vec<&&Value> = responses.iter().filter(|r| r["ok"] == false).collect();
+    assert!(
+        failures.iter().any(|r| r["failure"]["malformed"] == true),
+        "no malformed failure was recorded"
+    );
+    assert!(
+        failures.iter().any(|r| r["failure"]["malformed"] == false),
+        "no non-malformed failure was recorded"
+    );
+    assert!(
+        responses
+            .iter()
+            .all(|r| r["provenance"].get("crateVersion").is_none()),
+        "a recorded response still carries provenance.crateVersion"
+    );
+
+    let names: Vec<&str> = record
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    for name in [
+        "aggressive/explicit_threshold_and_frozen_synapse",
+        "malformed/unknown_key",
+        "malformed/trace_block_outside_trace_mode",
+        "refused/invalid_creature",
+    ] {
+        assert!(names.contains(&name), "the case {name} is missing");
+    }
 }
