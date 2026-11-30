@@ -40,14 +40,13 @@ Closes #820.
   `compact_behaviour_guard::is_threshold_neuron` is the one neuron-level check,
   used by both the fold's `reaches_decision` and the probe trigger
   `has_threshold_squash`.
-- As with the `IF` rule from #814, a fold into a threshold-reaching neuron
-  whose value depends on the inputs is refused. A fold into a constant one is
-  allowed only when its `f32` activation stays bit-identical. This is
-  conservative: some exact-in-reals folds upstream of a `STEP` are now left in
-  place.
-- A creature that does not compile has no forward pass to match. Its values
-  keep the previous `f64` emulation. `constant`-type neurons keep their `f64`
-  bias as their value.
+- As with the `IF` rule from #814, a fold into a threshold-reaching neuron whose
+  value depends on the inputs is refused. A fold into a constant one is allowed
+  only when its `f32` activation stays bit-identical. This is conservative: some
+  exact-in-reals folds upstream of a `STEP` are now left in place.
+- A creature that does not compile has no forward pass to match. Its values keep
+  the previous `f64` emulation. `constant`-type neurons keep their `f64` bias as
+  their value.
 - Running the probe for a threshold squash is a deliberate departure from
   TypeScript `buildSafeCompact`, which runs it only for role-typed `IF`
   structure. It is documented in the module docs, the README and
@@ -55,17 +54,17 @@ Closes #820.
 
 ### Undiscoverable Facts
 
-- The issue comment was truncated after its failure scenario. The suggested
-  fix for the cleanup instance was not visible, so the probe trigger is this
-  run's choice.
-- `cleanup_creature` called directly, outside `compact_creature`, still
-  rescales constants in `f64`. Only the compaction entry point is protected
-  against the flip.
+- The issue comment was truncated after its failure scenario. The suggested fix
+  for the cleanup instance was not visible, so the probe trigger is this run's
+  choice.
+- `cleanup_creature` called directly, outside `compact_creature`, still rescales
+  constants in `f64`. Only the compaction entry point is protected against the
+  flip.
 
 ## Evidence
 
-Backend-only change, with no UI files. On the unfixed code, the issue's
-fixture compacted to `x + 1`. It now stays `x`.
+Backend-only change, with no UI files. On the unfixed code, the issue's fixture
+compacted to `x + 1`. It now stays `x`.
 
 ```mermaid
 flowchart LR
@@ -95,23 +94,22 @@ New tests:
 - `neat-core/tests/compact_creature.rs`:
   - `safe_compaction_keeps_a_step_neuron_closed_after_folding_its_constant_chain`.
     It failed at `x = 0.5`.
-  - `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`,
-    the comment's cleanup fixture. It failed at `x = -1` with `0.0` against
-    `1.0`. It now asserts `NoOp`, which is the threshold probe discarding the
-    result.
+  - `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`, the
+    comment's cleanup fixture. It failed at `x = -1` with `0.0` against `1.0`.
+    It now asserts `NoOp`, which is the threshold probe discarding the result.
   - `safe_compaction_of_an_exact_step_creature_is_still_changed`, an allowed
     control showing the probe keeps an exact result. It is green on both.
 
-Edited existing tests. Each now goes through an exact rewrite because the
-values come from the forward pass:
+Edited existing tests. Each now goes through an exact rewrite because the values
+come from the forward pass:
 
 - `neat-core/tests/compact_constant_fold.rs::a_fold_two_neurons_upstream_of_an_if_condition_keeps_the_branch`,
   renamed from `..._is_refused`. The old assertion that nothing folds no longer
-  holds: folding `hidden-h`'s forward value into `hidden-g` is bit-identical,
-  so it is allowed. What it still protects: the non-exact fold of `const-a`
-  into `hidden-h` is refused. If it went through, the selector would turn
-  positive and the kept output assertions at x = 0.5 and 2.0 would fail. It
-  now also asserts `changed()`.
+  holds: folding `hidden-h`'s forward value into `hidden-g` is bit-identical, so
+  it is allowed. What it still protects: the non-exact fold of `const-a` into
+  `hidden-h` is refused. If it went through, the selector would turn positive
+  and the kept output assertions at x = 0.5 and 2.0 would fail. It now also
+  asserts `changed()`.
 - `neat-core/tests/compact_if_collapse.rs::a_hidden_source_whose_f32_activation_rounds_the_selector_to_zero_collapses_to_the_negative_branch`,
   renamed from `..._leaves_the_if_in_place`. The collapse's value route and the
   forward pass now agree, so collapsing to the negative branch is exact. It now
@@ -124,11 +122,10 @@ values come from the forward pass:
   `constant` sources, so this change does not affect it. It is unchanged and
   still asserts the refusal.
 
-Copies and callers checked: `constant_values` has two callers,
-`fold_constants` and `collapse_constant_if`, and both suites pass.
-`collapse_constant_if` keeps its own `forward_constants` check, because
-`constant`-type sources are still valued at their `f64` bias. No second copy of
-the threshold membership exists.
+Copies and callers checked: `constant_values` has two callers, `fold_constants`
+and `collapse_constant_if`, and both suites pass. `collapse_constant_if` keeps
+its own `forward_constants` check, because `constant`-type sources are still
+valued at their `f64` bias. No second copy of the threshold membership exists.
 
 Results on the final code (head `HEAD`):
 
@@ -136,9 +133,9 @@ Results on the final code (head `HEAD`):
   passed (18, 41 and 14 tests).
 - `cargo test -p neat-core --lib` passed (300 tests).
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
-- `./quality.sh < /dev/null` exited 0 ("All quality checks passed!"). The
-  first run failed on markdownlint MD018 in the research doc, which is fixed in
-  this diff.
+- `./quality.sh < /dev/null` exited 0 ("All quality checks passed!"). The first
+  run failed on markdownlint MD018 in the research doc, which is fixed in this
+  diff.
 
 Not checked:
 
