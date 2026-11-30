@@ -29,7 +29,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
-| role-typed `IF` or threshold-squash (`STEP`/`BIPOLAR`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
+| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
 
@@ -137,7 +137,7 @@ it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `1e-6` in `tests/compact_constant_fold.rs`. Alongside the `IF` exactness probe,
 which discards a safe result whose outputs move, `fold_constants` refuses a fold
 that would change the f32 activation of a neuron feeding an `IF` condition
-or reaching a `STEP`/`BIPOLAR` neuron, directly or through other neurons, and
+or reaching a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`, `TAN`), directly or through other neurons, and
 refuses any fold into such a neuron whose value depends on the inputs
 (Issues #814, #820). Folded values are read from the forward pass, not emulated
 in `f64` (Issue #820). It also respects the back-edge
@@ -155,9 +155,12 @@ than TypeScript in these ways.
   skips a relay or consumer that reaches an `IF` condition (Issue #814): the
   forward pass forms `w_out·(b + w_in·x)` in `f32` and the fold forms
   `(w_in·w_out)·x + w_out·b`, which can differ by an ulp at an `IF` selector's
-  zero. It likewise skips a relay or consumer that is, or reaches, a threshold
-  squash (`STEP` or `BIPOLAR`), which flips on `x > 0`, so the same ulp moves its
-  output between levels at an input of zero. A non-finite combined weight or consumer bias leaves the creature
+  zero. It likewise skips a relay or consumer that is, or reaches, a discontinuous
+  squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`).
+  Each jumps at a point an `f32` ulp can straddle (`STEP`/`BIPOLAR` at `x > 0`,
+  `StdInverse` at zero, `Exponential` at its cap from 36, `LogSigmoid` at its cap
+  from -709, `TAN` across its asymptote), so the same ulp moves the output
+  between levels. A non-finite combined weight or consumer bias leaves the creature
   unchanged where TypeScript asserts and throws. An observation input is not
   listed, so a relay fed straight by an input is not folded.
 - `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.

@@ -352,3 +352,95 @@ fn a_consumer_that_feeds_a_threshold_neuron_is_not_folded() {
     let control = fold_identity_chain(&build("IDENTITY"));
     assert_eq!(control.removed_neuron.as_deref(), Some("b"));
 }
+
+/// `input-0 -> a -> b -> output-0` with weights 1, 2, `w_out`, relay bias
+/// `relay_bias` and output bias `output_bias`. The pair is chosen so the `f32`
+/// pre-activation of `output-0` at `x = 0` sits exactly on the squash's jump,
+/// while the folded `f64` bias `output_bias + w_out * relay_bias` lands an ulp to
+/// one side of it.
+fn jump_consumer(
+    relay_bias: f64,
+    output_bias: f64,
+    w_out: f64,
+    output_squash: &str,
+) -> CreatureExport {
+    creature(
+        vec![
+            neuron("hidden", "a", 0.0, "IDENTITY"),
+            neuron("hidden", "b", relay_bias, "IDENTITY"),
+            neuron("output", "output-0", output_bias, output_squash),
+        ],
+        vec![
+            edge("input-0", "a", 1.0),
+            edge("a", "b", 2.0),
+            edge("b", "output-0", w_out),
+        ],
+    )
+}
+
+#[test]
+fn a_std_inverse_consumer_is_not_folded_so_its_output_at_zero_is_kept() {
+    // f32 sum at x = 0 is f32(0.3) + f32(f32(-0.1) * 3) = 0, so StdInverse gives
+    // +1e10; the folded bias 0.3 + 3 * -0.1 = -5.55e-17 would give -1e10.
+    let input = jump_consumer(-0.1, 0.3, 3.0, "StdInverse");
+    assert_refused(&input, "StdInverse jumps from +1e10 to -1e10 at zero");
+    assert_eq!(output(&input, 0.0), 1e10);
+    let control = fold_identity_chain(&jump_consumer(-0.1, 0.3, 3.0, "IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}
+
+#[test]
+fn an_exponential_consumer_is_not_folded_so_its_cap_is_not_crossed() {
+    // The f32 sum at x = 0 is 35.999996, below the cap at 36; the folded bias
+    // reaches 36 and Exponential jumps from about 4.3e15 to 9.007e15.
+    let input = jump_consumer(3.6, 3.6, 9.0, "Exponential");
+    assert_refused(&input, "Exponential jumps to its cap at 36");
+    let control = fold_identity_chain(&jump_consumer(3.6, 3.6, 9.0, "IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_log_sigmoid_consumer_is_not_folded_so_its_cap_is_not_crossed() {
+    // The f32 sum at x = 0 is -708.99994, above the cap at -709; the folded bias
+    // reaches -709 and LogSigmoid jumps from about -709 to -9.007e15.
+    let input = jump_consumer(-64.6, -127.6, 9.0, "LogSigmoid");
+    assert_refused(&input, "LogSigmoid jumps to its cap at -709");
+    let control = fold_identity_chain(&jump_consumer(-64.6, -127.6, 9.0, "IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_tan_consumer_is_not_folded_so_it_stays_on_its_side_of_the_asymptote() {
+    // TAN swings between its two clamp values either side of pi / 2, so an ulp
+    // in the pre-activation can move the output by 2000.
+    let input = jump_consumer(0.1, -0.3, 3.0, "TAN");
+    assert_refused(&input, "TAN swings across its asymptote");
+    let control = fold_identity_chain(&jump_consumer(0.1, -0.3, 3.0, "IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_consumer_that_feeds_a_std_inverse_neuron_is_not_folded() {
+    // a -> b -> c -> output-0 (StdInverse): c reaches the jump through one edge.
+    let build = |output_squash: &str| {
+        creature(
+            vec![
+                neuron("hidden", "a", 0.0, "IDENTITY"),
+                neuron("hidden", "b", 0.1, "IDENTITY"),
+                neuron("hidden", "c", -0.3, "IDENTITY"),
+                neuron("output", "output-0", 0.0, output_squash),
+            ],
+            vec![
+                edge("input-0", "a", 1.0),
+                edge("a", "b", 2.0),
+                edge("b", "c", 3.0),
+                edge("c", "output-0", 1.0),
+            ],
+        )
+    };
+    for squash in ["StdInverse", "Exponential", "LogSigmoid", "TAN"] {
+        assert_refused(&build(squash), &format!("c reaches a {squash} neuron"));
+    }
+    let control = fold_identity_chain(&build("IDENTITY"));
+    assert_eq!(control.removed_neuron.as_deref(), Some("b"));
+}

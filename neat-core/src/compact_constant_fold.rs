@@ -29,9 +29,9 @@
 //! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
 //! regardless and relies on the role-typed `IF` exactness probe. That probe is
 //! ported as `exact_behaviour_preserved` (Issue #814) and runs in `compact_creature`.
-//! A `STEP` or `BIPOLAR` neuron jumps at zero in the same way, so the same guard
-//! covers every neuron that reaches one (Issue #820), the threshold neuron
-//! included. The values folded are read from the forward pass rather than
+//! A `STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`
+//! neuron jumps in the same way, so the same guard covers every neuron that
+//! reaches one (Issue #820), the discontinuous neuron included. The values folded are read from the forward pass rather than
 //! emulated in `f64`, so a constant hidden neuron's value is the activation the
 //! network really computes.
 //!
@@ -47,7 +47,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_behaviour_guard::is_threshold_neuron;
+use crate::compact_behaviour_guard::is_discontinuous_neuron;
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
     parse_synapse_type,
@@ -117,7 +117,7 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 /// neuron's activation slot is its value. Such a neuron reads only forward edges
 /// from constants, so its activation does not depend on the input or on state.
 /// An f64 emulation of the sum can sit an ulp away from the real `f32` sum, which
-/// is a whole unit for a `STEP` or `BIPOLAR` consumer. When the creature does
+/// is a whole unit for a consumer with a discontinuous squash. When the creature does
 /// not compile there is no forward pass to match, so the f64 emulation stands.
 /// A `constant` neuron's value is its bias in both cases.
 ///
@@ -294,19 +294,20 @@ pub(crate) fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String>
     reach_backwards(creature, seeds)
 }
 
-/// Neurons whose value reaches a threshold squash (`STEP` or `BIPOLAR`), the
-/// threshold neurons themselves included.
+/// Neurons whose value reaches a discontinuous squash
+/// ([`SquashType::is_discontinuous`]), the discontinuous neurons themselves
+/// included.
 ///
-/// A threshold squash flips on whether its summed input is above zero, so an
-/// `f32` ulp of difference in a neuron that feeds one (directly or through
-/// other neurons) can move the output from one level to the other. The seeds are
-/// the threshold neurons; the walk follows every edge backwards, once per
+/// Such a squash jumps across a point an `f32` ulp can straddle, so an ulp of
+/// difference in a neuron that feeds one (directly or through other neurons) can
+/// move the output from one level to the other. The seeds are the discontinuous
+/// neurons; the walk follows every edge backwards, once per
 /// neuron, so a cycle terminates.
-pub(crate) fn reaches_threshold_squash(creature: &CreatureExport) -> HashSet<String> {
+pub(crate) fn reaches_discontinuous_squash(creature: &CreatureExport) -> HashSet<String> {
     let seeds: Vec<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| is_threshold_neuron(neuron))
+        .filter(|neuron| is_discontinuous_neuron(neuron))
         .map(|neuron| neuron.uuid.as_str())
         .collect();
     reach_backwards(creature, seeds)
@@ -314,11 +315,11 @@ pub(crate) fn reaches_threshold_squash(creature: &CreatureExport) -> HashSet<Str
 
 /// Neurons whose value reaches a decision, directly or through other neurons.
 ///
-/// A decision is an `IF` condition or a threshold squash (Issue #820): the union
-/// of [`reaches_if_condition`] and [`reaches_threshold_squash`].
+/// A decision is an `IF` condition or a discontinuous squash (Issue #820): the union
+/// of [`reaches_if_condition`] and [`reaches_discontinuous_squash`].
 fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
     let mut reaching = reaches_if_condition(creature);
-    reaching.extend(reaches_threshold_squash(creature));
+    reaching.extend(reaches_discontinuous_squash(creature));
     reaching
 }
 

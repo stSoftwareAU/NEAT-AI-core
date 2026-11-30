@@ -77,7 +77,7 @@ use std::fmt;
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
 use crate::compact_backward_synapse::remove_backward_synapses;
 use crate::compact_behaviour_guard::{
-    exact_behaviour_preserved, has_role_typed_if_structure, has_threshold_squash,
+    exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
@@ -615,8 +615,9 @@ fn safe_pass(
 /// The role-typed `IF` exactness probe (Issue #814), the last check of
 /// `buildSafeCompact`.
 ///
-/// When the input carries a role-typed `IF` structure or a threshold squash
-/// neuron (`STEP` or `BIPOLAR`, a departure from TypeScript, Issue #820) and the
+/// When the input carries a role-typed `IF` structure or a discontinuous squash
+/// neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or
+/// `TAN`, a departure from TypeScript, Issue #820) and the
 /// safe pass changed it, a safe result whose probe outputs move is discarded as
 /// a whole: the steps are cleared and the input is returned unchanged, so the
 /// pass reports `NoOp`.
@@ -628,7 +629,7 @@ fn exactness_probe(
     steps: &mut Vec<CompactStep>,
 ) -> CreatureExport {
     if !steps.is_empty()
-        && (has_role_typed_if_structure(input) || has_threshold_squash(input))
+        && (has_role_typed_if_structure(input) || has_discontinuous_squash(input))
         && !exact_behaviour_preserved(input, &safe)
     {
         steps.clear();

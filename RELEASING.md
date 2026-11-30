@@ -254,7 +254,7 @@ Two breaking counts, both consequences of the same port:
      consumer must be listed in that order (Issue #815), and a relay or consumer
      that reaches an `IF` condition is skipped, since an `f32` ulp difference can
      flip the selector at zero (Issue #814); the same holds for a relay or
-     consumer that is, or reaches, a `STEP` or `BIPOLAR` neuron.
+     consumer that is, or reaches, a neuron with a discontinuous squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`).
    - `remove_backward_synapses` (step 7) runs after `merge_parallel_bridges` and
      before `simplify_large_weights`, and only when `feedback_loop` is `false`,
      which declares stateless activation where a backward edge reads 0. A synapse

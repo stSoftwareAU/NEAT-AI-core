@@ -58,11 +58,17 @@ Acceptance Criteria). Part of #779.
     `reaches_if_condition` from `fold_constants` is reused (#814), because
     `w_out·(b + w_in·x)` and `(w_in·w_out)·x + w_out·b` can differ by an `f32`
     ulp at a selector's zero.
-  - A relay or consumer that is, or reaches, a `STEP` or `BIPOLAR` neuron is not
-    folded. Those squashes flip on `x > 0`, and the exactness probe does not run
-    for them, so the same ulp can move the output from 0 to 1 at an input of
-    zero. `reaches_threshold_squash` (in `compact_constant_fold.rs`) seeds the
-    same backward walk as `reaches_if_condition` with the threshold neurons.
+  - A relay or consumer that is, or reaches, a neuron with a discontinuous
+    squash is not folded. The set is `SquashType::is_discontinuous`, the one home
+    of the list: `STEP` and `BIPOLAR` (jump at `x > 0`), `StdInverse` (+1e10 /
+    -1e10 at zero), `Exponential` (capped from 36), `LogSigmoid` (capped from
+    -709) and `TAN` (clamp swing across its asymptote). The same ulp can move the
+    output across the jump, and the exactness probe does not run for them in
+    TypeScript. `reaches_discontinuous_squash` (in `compact_constant_fold.rs`)
+    seeds the same backward walk as `reaches_if_condition` with those neurons.
+    Widening the predicate also widens the `fold_constants` guard and the
+    exactness-probe trigger, which read it too (Issue #820). `Softplus` is left
+    out: its output range clamps both sides of its jump to 100.
 - **Backward removal.** The rule is TypeScript's: strict `from > to` by listing
   position, so a self loop is kept and an input is never backward. It is exact
   only under stateless activation, which `feedback_loop: false` declares: a
@@ -160,7 +166,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_identity_chain.rs` (14 tests):
+- Added `neat-core/tests/compact_identity_chain.rs` (19 tests):
   - `the_frozen_identity_chain_capture_folds_to_the_typescript_candidate`
     replays the capture. `id-b` is removed, the synapses are exactly
     `input-0→id-a 1.5` and `id-a→output-0 1.0` (`2 · 0.5`), the output bias
@@ -182,6 +188,20 @@ flowchart LR
       are the controls that fold.
     - `a_consumer_that_feeds_a_threshold_neuron_is_not_folded`: STEP and BIPOLAR
       one edge past the consumer, with an IDENTITY control.
+    - `a_std_inverse_consumer_is_not_folded_so_its_output_at_zero_is_kept`: the
+      reviewer's fixture (relay bias -0.1, output bias 0.3, weights 1, 2, 3),
+      refused, output at x = 0 stays 1e10 (the f32 sum is exactly 0; the folded
+      f64 bias is -5.55e-17 and would give -1e10). IDENTITY control folds.
+    - `an_exponential_consumer_is_not_folded_so_its_cap_is_not_crossed` (relay
+      and output bias 3.6, `w_out` 9) and
+      `a_log_sigmoid_consumer_is_not_folded_so_its_cap_is_not_crossed` (relay
+      bias -64.6, output bias -127.6, `w_out` 9), each with an IDENTITY control.
+    - `a_tan_consumer_is_not_folded_so_it_stays_on_its_side_of_the_asymptote`:
+      refused, IDENTITY control folds. No f32 trigger was built for `TAN`; the
+      guard follows the reviewer's reading of the clamp swing.
+    - `a_consumer_that_feeds_a_std_inverse_neuron_is_not_folded`: StdInverse,
+      Exponential, LogSigmoid and TAN one edge past the consumer, with an
+      IDENTITY control.
     - `a_non_finite_merged_weight_leaves_the_creature_unchanged`
   - Each refusal is paired with an allowed case that folds. The non-finite case
     pairs `1e200·1e200` with a finite `1e200·0.5`.
@@ -207,6 +227,12 @@ flowchart LR
     leaves the reviewer's STEP fixture alone and its output at x = 0 stays 0,
     paired with an IDENTITY consumer that still folds. Mutation: disabling the
     threshold guard turned it red, and the mutation was reverted.
+  - `safe_compaction_does_not_fold_a_relay_into_a_std_inverse_consumer`: Safe
+    mode leaves the StdInverse fixture alone, the output at x = 0 stays 1e10
+    before and after, with an IDENTITY control that still folds. Mutation:
+    narrowing `is_discontinuous` back to STEP and BIPOLAR turned it red, and the
+    five new `compact_identity_chain` tests red as well; the mutation was
+    reverted.
   - `the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`:
     steps exactly `["backwardSynapseRemoval"]`, and the back edge is gone.
   - `the_backward_repair_capture_keeps_its_back_edge_in_a_feedback_loop`, the
@@ -223,8 +249,8 @@ flowchart LR
 - The first implementation of `fold_identity_chain` scanned every synapse for
   each hidden neuron, O(neurons × synapses). It now builds the inbound and
   outbound counts in one pass. Behaviour is unchanged, and the same tests pass.
-- Targeted runs on the final code passed: `compact_identity_chain` (14),
-  `compact_backward_synapse` (10), `compact_creature` (48),
+- Targeted runs on the final code passed: `compact_identity_chain` (19),
+  `compact_backward_synapse` (10), `compact_creature` (49),
   `compact_creature_json` (22), `compact_creature_large` (5),
   `compact_constant_fold` (18), `compact_zero_weight` (10), `prune_cleanup`
   (52), `compact_legacy_behaviour` (2), `compact_legacy_helpers` (1), and the
@@ -271,7 +297,7 @@ flowchart LR
     red run before implementation. The mutations above are the evidence that
     the tests can fail.
   - Re-run on the final tree: `compact_legacy_unused` (7), `compact_creature`
-    (48), `compact_identity_chain` (14), `compact_creature_json` (22), `compact_creature_large` (5), the
+    (49), `compact_identity_chain` (19), `compact_creature_json` (22), `compact_creature_large` (5), the
     `compact` doctests (13), and `./quality.sh < /dev/null` (exit 0, "All
     quality checks passed!").
   - `cargo bench -p neat-core --bench compact_creature` was re-measured twice.
@@ -280,15 +306,19 @@ flowchart LR
 - Merge with `Develop` (Issue #820, threshold squashes): `fold_constants` now
   guards every neuron that reaches an `IF` condition or a threshold squash. The
   identity-chain fold keeps its own two reachability sets, so
-  `reaches_if_condition` and `reaches_threshold_squash` stay `pub(crate)` in
+  `reaches_if_condition` and `reaches_discontinuous_squash` stay `pub(crate)` in
   `compact_constant_fold.rs`, and `fold_constants` takes their union (seeds from
-  `is_threshold_neuron`). `compact_creature` runs the exactness probe for a
-  role-typed `IF` or a threshold squash (`has_threshold_squash`). After the
-  merge, `compact_creature` (48), `compact_constant_fold` (18),
-  `compact_identity_chain` (14), `compact_backward_synapse` (10),
+  `is_discontinuous_neuron`). `compact_creature` runs the exactness probe for a
+  role-typed `IF` or a discontinuous squash (`has_discontinuous_squash`). After the
+  merge, `compact_creature` (49), `compact_constant_fold` (18),
+  `compact_identity_chain` (19), `compact_backward_synapse` (10),
   `compact_if_collapse` (14) and the `compact` library tests (11) pass, and
   `cargo clippy --workspace --all-targets -- -D warnings` is clean. The full
   `./quality.sh` was not re-run after the merge.
+- Review round (discontinuous squashes): `is_threshold` became
+  `SquashType::is_discontinuous` and the chain fold, `fold_constants` and the
+  exactness probe read it. `./quality.sh < /dev/null` passed (exit 0) on the
+  final tree.
 - Docs updated: the `compact_creature.rs` module doc and `feedback_loop` doc,
   the README #779 section, `docs/research/compaction-native-api.md` (rule table,
   departures, the traceDependent mode, request, response and reason list, a note that the large-creature timings were not re-measured, and

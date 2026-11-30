@@ -1659,17 +1659,17 @@ its own beyond the recorded deviations. The report carries `outcome`
 Every TypeScript `buildSafeCompact` step is now composed. `fold_identity_chain`
 folds at most one hidden IDENTITY relay per call and, beyond TypeScript, skips a
 back edge (Issue #815) and a relay or consumer that reaches an `IF` condition
-(Issue #814) or is, or reaches, a `STEP` or `BIPOLAR` neuron. `remove_backward_synapses` runs only when `feedback_loop` is
+(Issue #814) or is, or reaches, a neuron with a discontinuous squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`). `remove_backward_synapses` runs only when `feedback_loop` is
 `false` (stateless activation, where a backward edge reads 0) and, beyond
 TypeScript, keeps a backward edge into an aggregate target, a non-finite weight
 and the last inbound synapse of an output. `feedback_loop` is read by the
 COMPLEMENT bypass and by that removal. The role-typed `IF` exactness probe is ported
 (Issue #814). When the input has a role-typed `IF`
-structure, or a threshold-squash (`STEP` or `BIPOLAR`) neuron (a deliberate
+structure, or a discontinuous-squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`) neuron (a deliberate
 departure from TypeScript, Issue #820), `Safe`, and the safe stage of
 `Aggressive`, discard the whole safe result if its probe outputs move, and report it as `NoOp`. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
-`IF` condition or a `STEP`/`BIPOLAR` neuron, directly or through other
+`IF` condition or a discontinuous-squash neuron, directly or through other
 neurons, and refuses any fold into such a neuron whose value depends on the
 inputs (Issues #814, #820). The values it folds are read from the forward pass, not emulated in `f64`
 (Issue #820). It also respects the back-edge
