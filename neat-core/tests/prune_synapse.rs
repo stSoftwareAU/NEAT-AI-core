@@ -2709,3 +2709,101 @@ fn a_zero_removed_edge_read_late_is_folded_exactly() {
         &RECORDS,
     );
 }
+
+/// The verifier's fixture for Issue #822: `z` (identity, `z_bias`, no inward
+/// edge) is the only condition source of `if-0` and is listed **after** it, so
+/// the `IF` reads it a tick late: `0` on a fresh or reset tick, `z_bias` after.
+fn late_condition_fixture(z_bias: f64) -> CreatureExport {
+    creature(&format!(
+        r#"{{"semanticVersion":"4.0.0","forwardOnly":false,"input":1,"output":1,
+  "neurons":[
+    {{"type":"hidden","uuid":"if-0","bias":0.0,"squash":"IF"}},
+    {{"type":"hidden","uuid":"z","bias":{z_bias},"squash":"IDENTITY"}},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}],
+  "synapses":[
+    {{"weight":1.0,"fromUUID":"z","toUUID":"if-0","type":"condition"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"}},
+    {{"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"}},
+    {{"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}}
+  ]}}"#
+    ))
+}
+
+#[test]
+fn a_late_read_condition_that_never_moves_the_arm_is_removed_exactly() {
+    let before = late_condition_fixture(-0.5);
+    let result = pruned(&before, &key("z", "if-0", SynapseType::Condition), None);
+
+    // The selector is `0` on the first tick and `-0.5` after: neither is
+    // `> 0`, so the IF always took the negative arm, `2x`, and the flatten
+    // onto that arm changes nothing.
+    assert_eq!(
+        result.static_if_neurons,
+        vec![StaticIfRewrite {
+            uuid: "if-0".to_string(),
+            branch: SynapseType::Negative
+        }]
+    );
+    assert_eq!(result.transform, TransformClass::Exact);
+    let expected = [1.0, -2.0, 4.0];
+    for (name, creature) in [("original", &before), ("result", &result.creature)] {
+        assert_all_close(
+            &format!("{name} reset"),
+            &reset_outputs(creature, &RECORDS),
+            &expected,
+        );
+        assert_all_close(
+            &format!("{name} stateful"),
+            &stateful_outputs(creature, &RECORDS),
+            &expected,
+        );
+    }
+}
+
+#[test]
+fn a_late_read_condition_that_moves_the_arm_is_not_removed_exactly() {
+    let before = late_condition_fixture(0.5);
+    let result = pruned(&before, &key("z", "if-0", SynapseType::Condition), None);
+
+    // The selector is `0` on the first tick (negative arm) and `0.5 > 0` after
+    // (positive arm), so the condition did pick between arms and losing it is
+    // a real change.
+    assert_eq!(result.transform, TransformClass::Approximate);
+    assert_all_close(
+        "original stateful",
+        &stateful_outputs(&before, &RECORDS),
+        &[1.0, -1.0, 2.0],
+    );
+    assert_all_close(
+        "result stateful",
+        &stateful_outputs(&result.creature, &RECORDS),
+        &[1.0, -2.0, 4.0],
+    );
+}
+
+#[test]
+fn a_late_read_condition_source_on_the_arm_zero_picks_is_still_flattened() {
+    let before = if_condition_fixture(-0.5, false);
+    let result = pruned(&before, &key("input-0", "z", SynapseType::Standard), None);
+
+    // `z` is fixed at `-0.5` once its input is cut and read a tick late:
+    // selector `0` then `-0.5`, the negative arm on every tick, `2x`.
+    assert_eq!(
+        result.static_if_neurons,
+        vec![StaticIfRewrite {
+            uuid: "if-0".to_string(),
+            branch: SynapseType::Negative
+        }]
+    );
+    let expected = [1.0, -2.0, 4.0];
+    assert_all_close(
+        "reset",
+        &reset_outputs(&result.creature, &RECORDS),
+        &expected,
+    );
+    assert_all_close(
+        "stateful",
+        &stateful_outputs(&result.creature, &RECORDS),
+        &expected,
+    );
+}

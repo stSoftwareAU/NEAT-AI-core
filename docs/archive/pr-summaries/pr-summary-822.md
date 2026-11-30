@@ -14,10 +14,21 @@ order. Three callers acted on that value as if it were read on every tick:
   and labelled it `Exact` (the issue comment);
 - `prune_neuron`'s structural fold, which did the same (the issue comment).
 
-All three now ask a new `fixed_read`. It treats a fixed source read through a
-back edge as fixed only when its value is exactly `0`. Otherwise the `IF` keeps
-branching, and the prune falls back to the caller's statistics, or names the
-target on `uncompensated`, so the result is not `Exact`.
+The two folds now ask a new `fixed_read`. It treats a fixed source read
+through a back edge as fixed only when its value is exactly `0`. Otherwise the
+prune falls back to the caller's statistics, or names the target on
+`uncompensated`, so the result is not `Exact`.
+
+`static_condition_branch` computes the selector twice. The first reading takes
+a back-edge source as `0`, which is what a fresh or reset tick sees. The second
+takes it at its fixed value, which is what every later tick sees. The function
+decides the arm only when both readings pick the same one. A `0.5` source
+listed after its `IF` picks the negative arm first and the positive arm after,
+so the `IF` keeps branching (the issue). A `-0.5` source picks the negative arm
+both times, so the `IF` is still flattened. `prune_neuron`'s
+`shortfall_costs_nothing` asks the same function about the caller's creature.
+Cutting a late-read condition that never moves the arm is therefore still
+`Exact`, as it was on the base.
 
 Closes #822.
 
@@ -28,8 +39,11 @@ Closes #822.
 - The issue's suggested fix is to treat a condition source as not fixed when its
   edge into the `IF` is not a forward edge, and to reuse `listing_positions` and
   `is_forward_edge`. The comment reports the same defect in the two prune folds.
-  All three ask the same question, so the rule lives in one helper,
-  `prune_cleanup::fixed_read`, instead of three separate checks.
+  The two folds ask the same question, so that rule lives in one helper,
+  `prune_cleanup::fixed_read`, instead of two separate checks. The `IF` asks a
+  wider question: which arm does the condition pick on every tick? That rule
+  lives in `static_condition_branch`, which both the cleanup rewrite and
+  `shortfall_costs_nothing` call.
 - The value `0` is the one exception. A neuron that is `0` on every tick is also
   `0` a tick late, which is the reasoning `fold_zero_inward_hidden` already uses
   (Issue #815). This keeps exact folds of a zero source.
@@ -45,9 +59,24 @@ Closes #822.
   because every one of those edges goes with the neuron. This is conservative:
   targets the neuron feeds through forward edges also lose the structural fold
   in that case.
-- `prune_neuron::shortfall_costs_nothing` checks the caller's creature with
-  `static_condition_branch`, so it now refuses the `Exact` route too when a
-  condition source is read late.
+- `static_condition_branch` does not use `fixed_read`. Refusing every non-zero
+  late-read source, as an earlier revision of this branch did, also took the
+  `Exact` label off a cut that provably changes nothing (the pre-PR verifier's
+  finding). A fixed source changes value only once, from `0` to its fixed
+  value, so two readings cover every tick, and the arm is decided only when
+  they agree. `prune_neuron::shortfall_costs_nothing` calls it unchanged.
+
+### Documentation
+
+- README: the `prune_neuron` exactness paragraph and its "one further route to
+  the label" paragraph now say that the condition must pick the arm on every
+  tick, with the `-0.5` and `0.5` examples. In the `prune_synapse` tables, the
+  static-condition row states the both-readings rule. The "What the removal
+  cost" fixed-source row is limited to a forward edge or a value of `0`, and a
+  new row covers a non-zero fixed source read through a back edge.
+- The module rustdoc of `prune_synapse` and `prune_neuron`, and the docs on
+  `fixed_activation`, `condition_selector`, `static_condition_branch` and
+  `shortfall_costs_nothing`, say the same.
 
 ### Undiscoverable Facts
 
@@ -62,12 +91,15 @@ Backend-only change, with no UI files.
 ```mermaid
 flowchart LR
     S["source with no inward edge"] --> F["fixed_activation<br/>(neuron alone)"]
-    F --> R{"fixed_read:<br/>reader's edge is a back edge?"}
+    F --> R{"fold, fixed_read:<br/>reader's edge is a back edge?"}
     R -- no --> V["fixed value"]
     R -- "yes, value is 0" --> V
     R -- "yes, value is not 0" --> N["None: varies"]
-    V --> U1["IF flattened / bias fold, Exact"]
-    N --> U2["IF keeps branching /<br/>statistics or uncompensated"]
+    V --> U1["bias fold, Exact"]
+    N --> U2["statistics or uncompensated"]
+    F --> C{"IF, static_condition_branch:<br/>same arm with back edges<br/>read as 0 and as the value?"}
+    C -- yes --> FL["IF flattened;<br/>shortfall may stay Exact"]
+    C -- no --> BR["IF keeps branching;<br/>shortfall Approximate"]
 ```
 
 ## Test Plan
@@ -91,6 +123,19 @@ code.
   - `a_removed_edge_read_early_is_folded_exactly` and
     `a_zero_removed_edge_read_late_is_folded_exactly`, the controls. They pass
     on both.
+  - `a_late_read_condition_that_never_moves_the_arm_is_removed_exactly`, the
+    verifier's fixture: `z` (bias `-0.5`, listed after `if-0`) is the only
+    condition source. It prunes `z -> if-0` and asserts that `if-0` is
+    flattened onto `Negative`, that the result is `Exact`, and that the reset
+    and stateful outputs are `2x` before and after. It was red on the previous
+    head of this branch (`Approximate`) and passes on the base.
+  - `a_late_read_condition_that_moves_the_arm_is_not_removed_exactly`, the
+    control with `z` at `0.5`. It asserts `Approximate`, stateful outputs of
+    `[1, -1, 2]` before and `[1, -2, 4]` after.
+  - `a_late_read_condition_source_on_the_arm_zero_picks_is_still_flattened`:
+    the issue's fixture with `z` at `-0.5`. It asserts that cleanup flattens
+    `if-0` onto `Negative` and that the outputs are `2x`. It was red on the
+    previous head.
 - `neat-core/tests/prune_neuron.rs`:
   - `a_condition_source_read_late_is_not_treated_as_fixed_by_the_if_rewrite`. It
     removes an unrelated `spare` neuron, because `prune_neuron` cannot cut the
@@ -100,15 +145,19 @@ code.
   - `a_removed_neuron_read_early_is_folded_exactly` and
     `a_zero_removed_neuron_read_late_is_folded_exactly`, the controls. They pass
     on both.
+  - `a_late_read_condition_neuron_that_never_moves_the_arm_is_removed_exactly`
+    and `a_late_read_condition_neuron_that_moves_the_arm_is_not_removed_exactly`
+    remove `z` itself from the verifier's fixture and assert the same as the
+    `prune_synapse` pair. The first was red on the previous head.
 - No existing test was edited or removed.
 
 Results on the final code:
 
-- `cargo test -p neat-core` with `--test prune_synapse`, `--test prune_neuron`,
-  `--test prune_cleanup`, `--test compact_if_collapse` and
-  `--test compact_creature` passed (66, 59, 52, 14 and 38 tests).
-- `cargo test -p neat-core --lib` passed (300 tests).
+- `cargo test --workspace` passed, including `--test prune_synapse` (69
+  tests) and `--test prune_neuron` (61 tests).
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
+- `RUSTDOCFLAGS="-D warnings" cargo doc -p neat-core --no-deps` was clean.
+- `scripts/check_mermaid.ts` passed.
 - `./quality.sh < /dev/null` exited 0 ("All quality checks passed!").
 
 Not checked:

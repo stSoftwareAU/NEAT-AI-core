@@ -61,7 +61,7 @@
 //!
 //! | What the removal left | Rewrite |
 //! |---|---|
-//! | no condition edge, or every condition source structurally fixed | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade |
+//! | no condition edge, or every condition source structurally fixed and the condition picking the same branch on every tick — a source read through a back edge reads `0` on a fresh or reset tick and its fixed value after, so both readings must pick it (Issue #822) | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade |
 //! | a `positive` / `negative` branch with nothing left in it, condition still varying | a **zero-weight** edge from a support constant into that role — an empty branch sum is `0`, and so is `0 · 1` |
 //!
 //! A third rewrite sits beside them and is exact for the same reason — it
@@ -83,8 +83,12 @@
 //! activation. So:
 //!
 //! - where the creature fixes `a` — the source is a constant, or has nothing
-//!   to sum — `w · a` folds into the target's bias exactly, with no statistic
-//!   needed and none allowed to override it;
+//!   to sum — and the target reads it through a forward edge (or `a` is `0`),
+//!   `w · a` folds into the target's bias exactly, with no statistic needed
+//!   and none allowed to override it. A non-zero `a` read through a back edge
+//!   (the source listed at or after the target) is `0` on a fresh or reset tick
+//!   and `a` after, so no bias stands in for it and the next case applies
+//!   (Issue #822);
 //! - where it does not, the caller's [`PruneStats`] fold `w · μ` (and hand the
 //!   correlated part to a supplied survivor), exactly as Issue #590's neuron
 //!   removal does. A survivor that stands in for the source cannot *be* the
@@ -111,7 +115,7 @@
 //! A shortfall normally ends any
 //! [`TransformClass::Exact`](crate::prune_neuron::TransformClass::Exact) claim,
 //! and one shape is the exception: an `IF` whose condition **the creature
-//! itself decided the same way before and after the cut** never read the term
+//! itself decided the same way before and after the cut**, on every tick, never read the term
 //! that went, so the flatten costs nothing. `prune_neuron::transform_class`
 //! (Ockham #198) is the single home of that whole rule, and both entry points
 //! ask it in the same terms, so a synapse removal and the neuron removal that
@@ -193,7 +197,8 @@ pub fn prune_synapse(
         check_stats(&key.from_uuid, stats)?;
     }
 
-    // A source the creature fixes is worth the same number on every record, so
+    // A source the creature fixes, read through a forward edge (or fixed at
+    // `0`), is worth the same number on every record, so
     // the fold is provable from the structure alone — no statistic is needed
     // for it, and none may override it. Supplied statistics are still checked
     // above: a request this crate cannot make sense of is refused either way.

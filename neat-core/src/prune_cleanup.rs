@@ -1851,7 +1851,8 @@ pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
 ///
 /// It answers for the neuron alone and ignores listing order. A reader that
 /// sits at or before the neuron in a recurrent creature sees it one tick late,
-/// so a caller acting on the value asks [`fixed_read`] instead (Issue #822).
+/// so a caller folding the value asks [`fixed_read`] instead, and
+/// [`static_condition_branch`] takes both readings (Issue #822).
 ///
 /// # Errors
 ///
@@ -1949,8 +1950,9 @@ pub(crate) fn flatten_static_if(
 ///
 /// `activation` is handed each condition edge and answers what its source
 /// emits as that edge reads it, `None` when it varies (the whole question is
-/// then `None`). The cleanup asks [`fixed_read`] of the edge;
-/// the compaction collapse asks the compiled forward activations. Everything
+/// then `None`). The cleanup asks [`fixed_activation`], reading a back edge
+/// both ways ([`static_condition_branch`]); the compaction collapse asks the
+/// compiled forward activations. Everything
 /// else - the role reading, the `f32` accumulation and its order - lives here.
 pub(crate) fn condition_selector<E>(
     creature: &CreatureExport,
@@ -1984,10 +1986,15 @@ pub(crate) fn branch_of_selector(selector: f32) -> SynapseType {
 /// The branch an `IF` always takes, when the creature alone decides it.
 ///
 /// `None` means at least one condition source varies with the record, so the
-/// branch is genuinely dynamic and no rewrite may assume one. A fixed source
-/// read through a back edge (listed at or after the `IF`) is read a tick late,
-/// so it counts as varying unless it is exactly `0.0` ([`fixed_read`],
-/// Issue #822).
+/// branch is genuinely dynamic and no rewrite may assume one.
+///
+/// A fixed source read through a back edge (listed at or after the `IF`) is
+/// read a tick late: `0` on a fresh or reset tick, its fixed value on every
+/// tick after. The selector is therefore taken both ways, and the branch is
+/// decided only when the two readings pick the **same** arm - a fixed `0.0`
+/// always does, and so does a non-zero value on the arm `0` already picks
+/// (Issue #822). Where they pick different arms, the `IF` genuinely branches
+/// on the tick, so the answer is `None`.
 ///
 /// `> 0` chooses the positive arm, and an untyped edge belongs to it: both
 /// readings are [`crate::network::CompiledNetwork::activate`]'s, restated here
@@ -2025,14 +2032,28 @@ pub(crate) fn static_condition_branch(
     uuid: &str,
 ) -> Result<Option<SynapseType>, CleanupError> {
     let position = listing_positions(creature);
-    Ok(condition_selector(creature, uuid, |synapse| {
-        fixed_read(
-            creature,
-            &synapse.from_uuid,
-            !is_forward_edge(&position, synapse),
-        )
-    })?
-    .map(branch_of_selector))
+    // Later ticks: every fixed source is read at its fixed value, early or
+    // late, because a neuron with no inward edge emits it on every tick.
+    let settled = condition_selector(creature, uuid, |synapse| {
+        fixed_activation(creature, &synapse.from_uuid)
+    })?;
+    // A fresh or reset tick: a back edge still reads the `0` the network
+    // started from, so only forward-edge sources are at their fixed value.
+    let first_tick = condition_selector(creature, uuid, |synapse| {
+        if is_forward_edge(&position, synapse) {
+            fixed_activation(creature, &synapse.from_uuid)
+        } else {
+            Ok(Some(0.0))
+        }
+    })?;
+    Ok(match (settled, first_tick) {
+        (Some(settled), Some(first_tick))
+            if branch_of_selector(settled) == branch_of_selector(first_tick) =>
+        {
+            Some(branch_of_selector(settled))
+        }
+        _ => None,
+    })
 }
 
 /// Is this the wire UUID of one of the creature's observation neurons?

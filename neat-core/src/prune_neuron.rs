@@ -41,7 +41,8 @@
 //!   on every record**. **Three** cases reach it, each provable from the
 //!   creature alone: nothing read the neuron; the neuron had no inward edge, so
 //!   it activated to one value on every record and that value folds into each
-//!   target's bias; or every shortfall the removal left is one the `IF` rewrite
+//!   target's bias (only where every target reads it through a forward edge,
+//!   or the value is `0` — a back edge reads it a tick late, Issue #822); or every shortfall the removal left is one the `IF` rewrite
 //!   proves cost nothing, which is the third case and is spelled out under
 //!   "An `IF` short a role is rewritten, not downgraded" below. No statistic can
 //!   buy this label, and a supplied mean never overrides the structural value.
@@ -171,7 +172,11 @@
 //! way. `shortfall_costs_nothing` is where that is proved, and it is the only
 //! route by which an aggregate shortfall still reaches
 //! [`TransformClass::Exact`]: a condition term the creature itself fixed, whose
-//! loss leaves the branch where it was, was never read for anything else.
+//! loss leaves the branch where it was, was never read for anything else. In a
+//! recurrent creature "fixed" covers every tick: a condition source read
+//! through a back edge is `0` on a fresh or reset tick and its fixed value
+//! after, and `static_condition_branch` decides the arm only when both
+//! readings pick it (Issue #822).
 //!
 //! # The memetic record is pruned, not dropped
 //!
@@ -839,6 +844,11 @@ pub(crate) fn transform_class(
 /// took away was never read for anything else — and a term it took out of the
 /// arm the pick *discards* was never read at all. Both cost nothing, and the
 /// flattened `IDENTITY` computes what the `IF` computed on every record.
+/// [`static_condition_branch`] answers an arm for a recurrent creature only when
+/// the condition picks it on every tick — with a back-edge source read as `0`
+/// on a fresh or reset tick and at its fixed value after — so a late-read
+/// source that never moves the arm keeps the label, and one that does loses it
+/// (Issue #822).
 ///
 /// A term the removal took out of the **surviving** arm is a real loss, and so
 /// is every other shortfall: a point-wise target left without statistics, a
