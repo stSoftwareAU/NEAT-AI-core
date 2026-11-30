@@ -33,6 +33,38 @@ pub const SQUARE_OUTPUT_CLAMP: f64 = 1e6;
 pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 
 /// Squash function identifiers - must match TypeScript enum
+///
+/// `Hypotenuse` and `HypotenuseV2` are deprecated (Issue #829): phase 1 of
+/// their removal under #817, which issue #832 completes. The gate is a doctest
+/// pair per variant. A doctest compiles as its own crate linking `neat_core`,
+/// so it is an out-of-crate caller. The `compile_fail` half denies the
+/// `deprecated` lint and must not compile; the passing half is the identical
+/// snippet with the lint allowed, so a mistyped path cannot satisfy the failing
+/// half for the wrong reason.
+///
+/// ```
+/// #[allow(deprecated)]
+/// let squash = neat_core::squash::SquashType::Hypotenuse;
+/// assert_eq!(squash as u8, 35);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let squash = neat_core::squash::SquashType::Hypotenuse;
+/// assert_eq!(squash as u8, 35);
+/// ```
+///
+/// ```
+/// #[allow(deprecated)]
+/// let squash = neat_core::squash::SquashType::HypotenuseV2;
+/// assert_eq!(squash as u8, 36);
+/// ```
+///
+/// ```compile_fail
+/// #![deny(deprecated)]
+/// let squash = neat_core::squash::SquashType::HypotenuseV2;
+/// assert_eq!(squash as u8, 36);
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SquashType {
@@ -109,8 +141,14 @@ pub enum SquashType {
     If = 34,
     // Deprecated aggregate functions (implemented for WASM parity, remove when possible)
     /// Deprecated: hypotenuse of the weighted inputs, then add bias.
+    #[deprecated(
+        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
+    )]
     Hypotenuse = 35, // HYPOT: hypot(weighted_inputs) + bias
     /// Deprecated: hypotenuse of `bias + weighted_inputs`.
+    #[deprecated(
+        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
+    )]
     HypotenuseV2 = 36, // HYPOTv2: hypot(bias + weighted_inputs)
     /// Deprecated: mean of the weighted inputs, then add bias.
     Mean = 37, // MEAN: (sum of weighted_inputs) / n + bias
@@ -152,6 +190,7 @@ impl SquashType {
     /// assert!(SquashType::Mean.is_aggregate());
     /// assert!(!SquashType::Relu.is_aggregate());
     /// ```
+    #[allow(deprecated)] // #832: the aggregate set contains the deprecated pair via aggregate_squash_patterns!
     #[must_use]
     pub const fn is_aggregate(self) -> bool {
         matches!(self, aggregate_squash_patterns!())
@@ -228,7 +267,9 @@ impl From<u8> for SquashType {
             32 => SquashType::Minimum,
             33 => SquashType::Maximum,
             34 => SquashType::If,
+            #[allow(deprecated)] // #832: u8 decoding of the deprecated Hypotenuse variant
             35 => SquashType::Hypotenuse,
+            #[allow(deprecated)] // #832: u8 decoding of the deprecated HypotenuseV2 variant
             36 => SquashType::HypotenuseV2,
             37 => SquashType::Mean,
             _ => SquashType::Identity,
@@ -390,6 +431,7 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         // Return identity as a fallback if they're ever called directly.
         SquashType::Minimum | SquashType::Maximum | SquashType::If => x,
         // Deprecated aggregates: single-value fallback (hypot(x)=|x|, mean(x)=x)
+        #[allow(deprecated)] // #832: single-value fallback for the deprecated pair
         SquashType::Hypotenuse | SquashType::HypotenuseV2 => x.abs(),
         SquashType::Mean => x,
     }

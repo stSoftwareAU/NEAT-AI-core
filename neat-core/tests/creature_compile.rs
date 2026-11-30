@@ -7,6 +7,7 @@ use neat_core::{
 };
 
 #[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn test_parse_squash_names() {
     // Standard activations
     assert_eq!(parse_squash_name("IDENTITY").unwrap(), SquashType::Identity);
@@ -671,6 +672,7 @@ fn test_parse_creature_json_ignores_extra_fields() {
 }
 
 #[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn test_compile_creature_deprecated_squash() {
     // Test deprecated aggregate functions
     for (name, expected_squash) in [

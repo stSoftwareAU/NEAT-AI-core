@@ -19,6 +19,7 @@ use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 /// The six aggregate squashes.
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 const AGGREGATES: [SquashType; 6] = [
     SquashType::Minimum,
     SquashType::Maximum,

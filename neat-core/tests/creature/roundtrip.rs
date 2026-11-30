@@ -13,6 +13,7 @@ use neat_core::{
 };
 use neat_core::{SquashType, SynapseType};
 
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
