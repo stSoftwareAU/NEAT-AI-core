@@ -120,7 +120,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_constant_fold::{is_read_late, listing_positions, reaches_if_condition};
+use crate::compact_constant_fold::{is_read_late, listing_positions, reaches_decision};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, parse_squash_name, parse_synapse_type, squash_name_from,
@@ -1635,7 +1635,7 @@ impl Engine {
         // A constant whose value reaches an `IF` condition keeps its bias when
         // any rescaled term would not be bit-identical in f32 (Issue #819): a
         // term that cancels exactly can flip the branch on one ulp.
-        let reaching = reaches_if_condition(&self.creature);
+        let reaching = reaches_decision(&self.creature);
         let rescale: Vec<(String, f64)> = self
             .creature
             .neurons

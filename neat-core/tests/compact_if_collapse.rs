@@ -340,12 +340,14 @@ fn a_selector_that_rounds_to_zero_in_f32_leaves_the_if_in_place() {
 
 /// The second review's fixture: the condition source `hidden-h` is an
 /// effectively constant hidden neuron. `const-a` (0.1) feeds it with weight 0.1
-/// and its bias is 0.35. `constant_values` sums that in f64 and rounds once, to
-/// `0.36000001430511475`; the forward pass sums in f32 with the bias first and
-/// reads `0.35999998450279236`. Against `const-c` (bias 0.35999999) x -1.0 both
-/// widths of the source-value route see a positive selector (`+2.43e-8` wide,
-/// `+2.98e-8` narrow from the rounded value), yet the forward pass's own
-/// selector is exactly `0`, so the original takes the negative branch.
+/// and its bias is 0.35. The forward pass sums in f32 with the bias first and
+/// reads `hidden-h` as `0.35999998450279236`, which an f64 sum would place at
+/// `0.36000001430511475`. Against `const-c` (bias 0.35999999) x -1.0 the
+/// forward pass's own selector is therefore not positive, so the original takes
+/// the negative branch. Since Issue #820, `constant_values` reads the forward
+/// value, so the collapse's value route and the forward pass both see a
+/// selector that is not positive, and the collapse to the negative branch is
+/// exact.
 fn hidden_source_creature() -> CreatureExport {
     CreatureExport {
         input: 1,
@@ -372,14 +374,24 @@ fn hidden_source_creature() -> CreatureExport {
 }
 
 #[test]
-fn a_hidden_source_whose_f32_activation_rounds_the_selector_to_zero_leaves_the_if_in_place() {
+fn a_hidden_source_whose_f32_activation_rounds_the_selector_to_zero_collapses_to_the_negative_branch()
+ {
     let original = hidden_source_creature();
     // The original takes the negative branch: output = 2.0 * x + 0.1.
     assert_outputs(&original, &NEGATIVE_PROBES);
 
+    // The forward pass and the collapse's value route both read `hidden-h` as
+    // `0.35999998450279236`, so the selector is not positive and the collapse to
+    // the negative branch is exact.
     let collapsed = collapse_constant_if(&original);
-    assert!(!collapsed.changed());
-    assert_eq!(collapsed.creature, original);
+    assert!(collapsed.changed());
+    assert!(
+        collapsed
+            .creature
+            .neurons
+            .iter()
+            .all(|neuron| neuron.squash.as_deref() != Some("IF"))
+    );
     assert_outputs(&collapsed.creature, &NEGATIVE_PROBES);
 }
 
