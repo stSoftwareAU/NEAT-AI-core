@@ -111,12 +111,29 @@ flowchart TD
 - Edited `neat-core/tests/compact_creature.rs`: the test
   `a_constant_rescale_that_flips_an_if_arm_is_discarded_in_safe_mode` is renamed
   `a_constant_rescale_that_would_flip_an_if_arm_is_not_made`.
-  - The removed expectation is that `cleanup_creature` alone moves the x = 0.5
-    output to 0.6. The issue calls that the defect, so the assertion now expects
-    1.1, plus 4.1 at x = 2.0.
-  - These safe-mode assertions are kept unchanged: 1.1 and 4.1,
-    `CompactOutcome::NoOp`, and `report.creature == input`.
-  - Added: a `CompactMode::PostPrune` run of the same fixture keeps 1.1 and 4.1.
+  - Obsolete base behaviour: `cleanup_creature` alone moves the x = 0.5 output
+    to 0.6, and the exactness probe is what discards that result in Safe mode.
+    The issue calls the 0.6 the defect, so the assertion now expects 1.1, plus
+    4.1 at x = 2.0.
+  - Remaining behaviour: Safe mode still returns 1.1 and 4.1,
+    `CompactOutcome::NoOp` and `report.creature == input`. On this fixture
+    cleanup now rewrites nothing, so these assertions no longer reach the
+    probe's discard branch. A `CompactMode::PostPrune` run of the same fixture
+    is added and keeps 1.1 and 4.1.
+  - Covering path::test for the discard branch:
+    `neat-core/tests/compact_creature.rs::the_exactness_probe_discards_a_safe_result_whose_outputs_moved`.
+    It uses the issue's chain with `const-a` replaced by a hidden `IDENTITY`
+    neuron of bias 0.1 and no inward edge. Cleanup's zero-inward fold (not
+    covered here, tracked as #826) gives its edge the weight
+    `0.9 · f32(0.1)`, which rounds, so cleanup alone returns 0.6 at x = 0.5.
+    The test asserts that, then asserts Safe mode returns `NoOp`, no steps, the
+    unchanged creature and the original outputs (1.1 and 4.1).
+  - `a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too` is
+    retargeted to the same fixture, so it again proves that Aggressive mode
+    returns `NoOp` with no steps after the safe stage is discarded.
+  - Mutation evidence: with the probe unwired (`&& false` in
+    `exactness_probe`), both tests above went red on the `report.outcome`
+    assertion. The mutation was reverted.
 - The full `./quality.sh < /dev/null` gate passed on the final source commit
   (`✅ All quality checks passed!`). It covers fmt, clippy, deny, lockfile
   freshness, tests, docs and the release build.

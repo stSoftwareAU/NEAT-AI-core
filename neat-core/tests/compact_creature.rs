@@ -1476,9 +1476,52 @@ fn a_role_typed_if_creature_whose_safe_rewrite_is_exact_is_still_compacted() {
     }
 }
 
+/// The issue's chain with `const-a` replaced by a hidden `IDENTITY` neuron of
+/// bias 0.1 and no inward edge. Cleanup's zero-inward fold, which Issue #819's
+/// guard does not cover (Issue #826), gives its edge to `if-1` the weight
+/// `0.9 * f32(0.1)`, which rounds to `0.09000000357627869`. `if-1`'s residual
+/// then moves off zero and `if-0` takes its positive arm: `0.6` at `x = 0.5`.
+/// A safe step therefore really moves an output, so only the exactness probe
+/// stands between the input and a flipped creature.
+fn zero_inward_fold_fixture() -> CreatureExport {
+    let mut input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+    input.neurons[0] = neuron("hidden", "const-a", 0.1, "IDENTITY");
+    input
+}
+
+#[test]
+fn the_exactness_probe_discards_a_safe_result_whose_outputs_moved() {
+    let input = zero_inward_fold_fixture();
+    assert!(
+        (output_at(&input, 0.5) - 1.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 0.5"
+    );
+    assert!(
+        (output_at(&input, 2.0) - 4.1).abs() <= 1e-6,
+        "the original takes the negative arm at x = 2.0"
+    );
+
+    // Control: cleanup alone does fold the neuron, and that moves the output.
+    // Without this the probe would have nothing to discard.
+    let cleaned = cleanup_creature(&input)
+        .expect("cleanup accepts the fixture")
+        .creature;
+    assert!(
+        (output_at(&cleaned, 0.5) - 0.6).abs() <= 1e-6,
+        "the unguarded zero-inward fold flips the arm at x = 0.5"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    assert!((output_at(&report.creature, 0.5) - 1.1).abs() <= 1e-6);
+    assert!((output_at(&report.creature, 2.0) - 4.1).abs() <= 1e-6);
+}
+
 #[test]
 fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
-    let input = rescale_fixture(0.1, -0.08999999612569809, 0.9);
+    let input = zero_inward_fold_fixture();
 
     let report = compact(&input, &aggressive(1e-9, vec![]));
     assert_eq!(report.outcome, CompactOutcome::NoOp);
