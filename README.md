@@ -1648,10 +1648,16 @@ rounding fails loudly.
 
 `neat-core/src/compact_creature.rs` exposes
 `compact_creature(creature, &CompactOptions) -> Result<CompactReport, CompactError>`
-with three modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }` and
-`PostPrune`. It composes the already-ported primitives (`bypass_complement`,
-`collapse_constant_if`, `fold_constants`, `merge_redundant_constants`,
-`merge_parallel_bridges`,
+with four modes: `Safe`, `Aggressive { weight_threshold, frozen_synapses }`,
+`PostPrune` and `TraceDependent(TraceDependentPass)`. `TraceDependent` is
+`compactUnused`: `choose_unused_neuron` over the caller's traces and visit order,
+then `remove_neuron` with the caller's unity slots and reconnect draws, recorded
+as one `unusedNeuronRemoval` step. `compact_creature_until(creature, &options,
+expired)` is the same pass with a deadline: `expired` is consulted before every
+rule, and once it answers `true` the pass returns
+`CompactError::DeadlineExceeded` and no creature. It composes the already-ported primitives (`bypass_complement`,
+`fold_identity_chain`, `collapse_constant_if`, `fold_constants`, `merge_redundant_constants`,
+`merge_parallel_bridges`, `remove_backward_synapses`,
 `simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,
 `cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
@@ -1660,23 +1666,29 @@ its own beyond the recorded deviations. The report carries `outcome`
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
-Two TypeScript safe steps are not ported yet: the IDENTITY chain fold loop and
-the backward-synapse removal. The role-typed `IF` exactness probe is ported
+Every TypeScript `buildSafeCompact` step is now composed. `fold_identity_chain`
+folds at most one hidden IDENTITY relay per call and, beyond TypeScript, skips a
+back edge (Issue #815) and a relay or consumer that reaches an `IF` condition
+(Issue #814) or is, or reaches, a neuron with a discontinuous squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`). `remove_backward_synapses` runs only when `feedback_loop` is
+`false` (stateless activation, where a backward edge reads 0) and, beyond
+TypeScript, keeps a backward edge into an aggregate target, a non-finite weight
+and the last inbound synapse of an output. `feedback_loop` is read by the
+COMPLEMENT bypass and by that removal. The role-typed `IF` exactness probe is ported
 (Issue #814). When the input has a role-typed `IF`
-structure, or a threshold-squash (`STEP` or `BIPOLAR`) neuron (a deliberate
+structure, or a discontinuous-squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`) neuron (a deliberate
 departure from TypeScript, Issue #820), `Safe`, and the safe stage of
 `Aggressive`, discard the whole safe result if its probe outputs move, and report it as `NoOp`. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
-`IF` condition or a `STEP`/`BIPOLAR` neuron, directly or through other
+`IF` condition or a discontinuous-squash neuron, directly or through other
 neurons, and refuses any fold into such a neuron whose value depends on the
 inputs (Issues #814, #820). The values it folds are read from the forward pass, not emulated in `f64`
 (Issue #820). It also respects the back-edge
 boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back
-edge (Issue #815). Until the two steps
-are ported, the safe result is not yet TypeScript-equivalent for every creature,
-and no consumer has switched to it. The rule table and parity captures are in
+edge (Issue #815). The recorded deviations mean the safe
+result is not byte-identical to TypeScript for every creature, and no consumer
+has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
 ### Creature validation contract (Issue #559)

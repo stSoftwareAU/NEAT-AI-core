@@ -29,9 +29,9 @@
 //! is a deliberate departure from the frozen `ConstantFold.ts`, which folds
 //! regardless and relies on the role-typed `IF` exactness probe. That probe is
 //! ported as `exact_behaviour_preserved` (Issue #814) and runs in `compact_creature`.
-//! A `STEP` or `BIPOLAR` neuron jumps at zero in the same way, so the same guard
-//! covers every neuron that reaches one (Issue #820), the threshold neuron
-//! included. The values folded are read from the forward pass rather than
+//! A `STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`
+//! neuron jumps in the same way, so the same guard covers every neuron that
+//! reaches one (Issue #820), the discontinuous neuron included. The values folded are read from the forward pass rather than
 //! emulated in `f64`, so a constant hidden neuron's value is the activation the
 //! network really computes.
 //!
@@ -47,7 +47,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_behaviour_guard::is_threshold_neuron;
+use crate::compact_behaviour_guard::is_discontinuous_neuron;
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
     parse_synapse_type,
@@ -117,7 +117,7 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 /// neuron's activation slot is its value. Such a neuron reads only forward edges
 /// from constants, so its activation does not depend on the input or on state.
 /// An f64 emulation of the sum can sit an ulp away from the real `f32` sum, which
-/// is a whole unit for a `STEP` or `BIPOLAR` consumer. When the creature does
+/// is a whole unit for a consumer with a discontinuous squash. When the creature does
 /// not compile there is no forward pass to match, so the f64 emulation stands.
 /// A `constant` neuron's value is its bias in both cases.
 ///
@@ -272,11 +272,9 @@ fn is_if(neuron: &NeuronExport) -> bool {
 
 /// Neurons whose value reaches a decision, directly or through other neurons.
 ///
-/// A decision is an `IF` condition or a threshold squash (Issue #820). The seeds
-/// are the sources of `condition` edges into an `IF`, and every neuron whose
-/// squash [`is_threshold`](SquashType::is_threshold), the neuron itself. The walk
-/// follows every edge backwards, once per neuron, so a cycle terminates.
-pub(crate) fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
+/// The seeds are the sources of `condition` edges into an `IF`. The walk follows
+/// every edge backwards, once per neuron, so a cycle terminates.
+pub(crate) fn reaches_if_condition(creature: &CreatureExport) -> HashSet<String> {
     let if_uuids: HashSet<&str> = creature
         .neurons
         .iter()
@@ -284,6 +282,49 @@ pub(crate) fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
+    let seeds: Vec<&str> = creature
+        .synapses
+        .iter()
+        .filter(|synapse| {
+            parse_synapse_type(synapse.synapse_type.as_deref()) == SynapseType::Condition
+                && if_uuids.contains(synapse.to_uuid.as_str())
+        })
+        .map(|synapse| synapse.from_uuid.as_str())
+        .collect();
+    reach_backwards(creature, seeds)
+}
+
+/// Neurons whose value reaches a discontinuous squash
+/// ([`SquashType::is_discontinuous`]), the discontinuous neurons themselves
+/// included.
+///
+/// Such a squash jumps across a point an `f32` ulp can straddle, so an ulp of
+/// difference in a neuron that feeds one (directly or through other neurons) can
+/// move the output from one level to the other. The seeds are the discontinuous
+/// neurons; the walk follows every edge backwards, once per
+/// neuron, so a cycle terminates.
+pub(crate) fn reaches_discontinuous_squash(creature: &CreatureExport) -> HashSet<String> {
+    let seeds: Vec<&str> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| is_discontinuous_neuron(neuron))
+        .map(|neuron| neuron.uuid.as_str())
+        .collect();
+    reach_backwards(creature, seeds)
+}
+
+/// Neurons whose value reaches a decision, directly or through other neurons.
+///
+/// A decision is an `IF` condition or a discontinuous squash (Issue #820): the union
+/// of [`reaches_if_condition`] and [`reaches_discontinuous_squash`].
+pub(crate) fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
+    let mut reaching = reaches_if_condition(creature);
+    reaching.extend(reaches_discontinuous_squash(creature));
+    reaching
+}
+
+/// The seeds and every neuron with a path of edges leading into one of them.
+fn reach_backwards<'a>(creature: &'a CreatureExport, seeds: Vec<&'a str>) -> HashSet<String> {
     let mut sources: HashMap<&str, Vec<&str>> = HashMap::new();
     for synapse in &creature.synapses {
         sources
@@ -294,17 +335,9 @@ pub(crate) fn reaches_decision(creature: &CreatureExport) -> HashSet<String> {
 
     let mut reaching: HashSet<&str> = HashSet::new();
     let mut worklist: Vec<&str> = Vec::new();
-    for neuron in &creature.neurons {
-        if is_threshold_neuron(neuron) && reaching.insert(neuron.uuid.as_str()) {
-            worklist.push(neuron.uuid.as_str());
-        }
-    }
-    for synapse in &creature.synapses {
-        let is_condition_of_if = parse_synapse_type(synapse.synapse_type.as_deref())
-            == SynapseType::Condition
-            && if_uuids.contains(synapse.to_uuid.as_str());
-        if is_condition_of_if && reaching.insert(synapse.from_uuid.as_str()) {
-            worklist.push(synapse.from_uuid.as_str());
+    for seed in seeds {
+        if reaching.insert(seed) {
+            worklist.push(seed);
         }
     }
     while let Some(uuid) = worklist.pop() {

@@ -13,8 +13,9 @@ use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, COMPACT_SOURCE_REVISION, CleanupError,
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactRule,
     CompactStep, CreatureError, CreatureExport, NeuronExport, ParallelBridgeMergeError,
-    SynapseExport, SynapseKey, SynapseType, cleanup_creature, compact_creature, compile_creature,
-    fold_constants, merge_redundant_constants, prune_zero_weight_synapses,
+    SynapseExport, SynapseKey, SynapseType, TraceDependentPass, cleanup_creature, compact_creature,
+    compact_creature_until, compile_creature, fold_constants, merge_redundant_constants,
+    parse_creature_json, prune_zero_weight_synapses,
 };
 use serde::Deserialize;
 
@@ -1096,6 +1097,11 @@ fn each_rule_has_its_camel_case_wire_name() {
     assert_eq!(CompactRule::ConstantIfCollapse.name(), "constantIfCollapse");
     assert_eq!(CompactRule::ConstantMerge.name(), "constantMerge");
     assert_eq!(CompactRule::ConstantFold.name(), "constantFold");
+    assert_eq!(CompactRule::IdentityChainFold.name(), "identityChainFold");
+    assert_eq!(
+        CompactRule::BackwardSynapseRemoval.name(),
+        "backwardSynapseRemoval"
+    );
     assert_eq!(
         CompactRule::ParallelBridgeMerge.name(),
         "parallelBridgeMerge"
@@ -1107,6 +1113,198 @@ fn each_rule_has_its_camel_case_wire_name() {
     assert_eq!(CompactRule::ZeroWeightPrune.name(), "zeroWeightPrune");
     assert_eq!(CompactRule::AggressivePrune.name(), "aggressivePrune");
     assert_eq!(CompactRule::Cleanup.name(), "cleanup");
+}
+
+// ---------------------------------------------------------------------------
+// Identity-chain fold and backward-synapse removal (Issue #779).
+// ---------------------------------------------------------------------------
+
+/// The `before` creature of a frozen legacy behaviour capture.
+fn behaviour_input(name: &str) -> CreatureExport {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/compact_legacy_behaviour.json"
+    );
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = cases
+        .iter()
+        .find(|case| case["name"] == name)
+        .unwrap_or_else(|| panic!("missing behaviour capture {name}"));
+    parse_creature_json(&case["before"].to_string()).unwrap()
+}
+
+/// The `input` creature of the frozen `backward_repair` helper capture.
+fn backward_repair_input() -> CreatureExport {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/compact_legacy_helpers.json"
+    );
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = cases
+        .iter()
+        .find(|case| case["name"] == "backward_repair")
+        .expect("the helper capture exists");
+    parse_creature_json(&case["input"].to_string()).unwrap()
+}
+
+fn step_names(report: &CompactReport) -> Vec<&'static str> {
+    report.steps.iter().map(|step| step.rule.name()).collect()
+}
+
+fn row(synapse: &SynapseExport) -> (&str, &str, f64) {
+    (&synapse.from_uuid, &synapse.to_uuid, synapse.weight)
+}
+
+#[test]
+fn the_identity_chain_capture_folds_through_safe_compaction() {
+    let input = behaviour_input("identity_chain");
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    // The fold is the only rewrite: id-a is fed by an input (not listed), so no second
+    // fold applies, and nothing else in the pipeline touches the folded creature.
+    assert_eq!(step_names(&report), vec!["identityChainFold"]);
+    assert_eq!(report.steps[0].removed_neurons, vec!["id-b".to_string()]);
+    assert_eq!(report.steps[0].synapses_before, 3);
+    assert_eq!(report.steps[0].synapses_after, 2);
+
+    // The TypeScript candidate: id-b gone, 2 * 0.5 = 1 from id-a to the output.
+    let uuids: Vec<&str> = report
+        .creature
+        .neurons
+        .iter()
+        .map(|n| n.uuid.as_str())
+        .collect();
+    assert_eq!(uuids, vec!["id-a", "output-0"]);
+    let rows: Vec<_> = report.creature.synapses.iter().map(row).collect();
+    assert_eq!(
+        rows,
+        vec![("input-0", "id-a", 1.5), ("id-a", "output-0", 1.0)]
+    );
+    assert_eq!(report.creature.neurons[1].bias, 0.25);
+
+    // x = 0.5: before 0.25 + 0.5 * (2 * 1.5 * 0.5) = 1.0; after 0.25 + 1 * 1.5 * 0.5 = 1.0.
+    let mut before = compile_creature(&input).unwrap();
+    let mut after = compile_creature(&report.creature).unwrap();
+    assert_eq!(before.activate(&[0.5], 1), vec![1.0]);
+    assert_eq!(after.activate(&[0.5], 1), vec![1.0]);
+}
+
+#[test]
+fn safe_compaction_does_not_fold_a_relay_into_a_step_consumer() {
+    // The fold would move the STEP output at x = 0 from 0 to 1 (a one-ulp bias shift).
+    let build = |output_squash: &str| CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "a", 0.0, "IDENTITY"),
+            neuron("hidden", "b", 0.1, "IDENTITY"),
+            neuron("output", "output-0", -0.3, output_squash),
+        ],
+        synapses: vec![
+            edge("input-0", "a", 1.0),
+            edge("a", "b", 2.0),
+            edge("b", "output-0", 3.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let step = build("STEP");
+    let report = compact(&step, &safe_options(false));
+    assert!(
+        !step_names(&report).contains(&"identityChainFold"),
+        "{:?}",
+        step_names(&report)
+    );
+    let mut before = compile_creature(&step).unwrap();
+    let mut after = compile_creature(&report.creature).unwrap();
+    assert_eq!(before.activate(&[0.0], 1), vec![0.0]);
+    assert_eq!(after.activate(&[0.0], 1), vec![0.0]);
+
+    // Control: an IDENTITY consumer still folds.
+    let control = compact(&build("IDENTITY"), &safe_options(false));
+    assert!(step_names(&control).contains(&"identityChainFold"));
+}
+
+#[test]
+fn safe_compaction_does_not_fold_a_relay_into_a_std_inverse_consumer() {
+    // At x = 0 the f32 sum is f32(0.3) + f32(f32(-0.1) * 3) = 0, so STD_INVERSE
+    // answers +1e10; the folded f64 bias 0.3 + 3 * -0.1 = -5.55e-17 would answer -1e10.
+    let build = |output_squash: &str| CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "a", 0.0, "IDENTITY"),
+            neuron("hidden", "b", -0.1, "IDENTITY"),
+            neuron("output", "output-0", 0.3, output_squash),
+        ],
+        synapses: vec![
+            edge("input-0", "a", 1.0),
+            edge("a", "b", 2.0),
+            edge("b", "output-0", 3.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let inverse = build("StdInverse");
+    let report = compact(&inverse, &safe_options(false));
+    assert!(
+        !step_names(&report).contains(&"identityChainFold"),
+        "{:?}",
+        step_names(&report)
+    );
+    let mut before = compile_creature(&inverse).unwrap();
+    let mut after = compile_creature(&report.creature).unwrap();
+    assert_eq!(before.activate(&[0.0], 1), vec![1e10]);
+    assert_eq!(after.activate(&[0.0], 1), vec![1e10]);
+
+    // Control: an IDENTITY consumer still folds.
+    let control = compact(&build("IDENTITY"), &safe_options(false));
+    assert!(step_names(&control).contains(&"identityChainFold"));
+}
+
+#[test]
+fn the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop() {
+    let input = backward_repair_input();
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(step_names(&report), vec!["backwardSynapseRemoval"]);
+    assert_eq!(report.steps[0].synapses_before, 4);
+    assert_eq!(report.steps[0].synapses_after, 3);
+    let rows: Vec<_> = report.creature.synapses.iter().map(row).collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("input-0", "hidden-0", 1.0),
+            ("hidden-0", "hidden-1", 0.5),
+            ("hidden-1", "output-0", 1.0),
+        ]
+    );
+    assert!(
+        !rows.contains(&("hidden-1", "hidden-0", 0.25)),
+        "the back edge hidden-1 -> hidden-0 is gone"
+    );
+}
+
+#[test]
+fn the_backward_repair_capture_keeps_its_back_edge_in_a_feedback_loop() {
+    let input = backward_repair_input();
+    let report = compact(&input, &safe_options(true));
+    assert!(
+        !step_names(&report).contains(&"backwardSynapseRemoval"),
+        "feedback_loop keeps the removal from running"
+    );
+    assert!(
+        report
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "hidden-1" && s.to_uuid == "hidden-0"),
+        "the back edge survives"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1524,6 +1722,78 @@ fn a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too() {
     assert_eq!(report.creature, input);
 }
 
+/// Issue #779: the safe rules in the order `compact_creature_until` consults
+/// the deadline before each of them, with `feedback_loop: false`.
+const SAFE_RULE_ORDER: [CompactRule; 10] = [
+    CompactRule::ComplementBypass,
+    CompactRule::IdentityChainFold,
+    CompactRule::ConstantIfCollapse,
+    CompactRule::ConstantFold,
+    CompactRule::ConstantMerge,
+    CompactRule::ParallelBridgeMerge,
+    CompactRule::BackwardSynapseRemoval,
+    CompactRule::SimplifyLargeWeights,
+    CompactRule::ZeroWeightPrune,
+    CompactRule::Cleanup,
+];
+
+/// A deadline that never expires must not change the answer. The oracle is the
+/// frozen TypeScript capture (structure and probe outputs), not `compact`, which
+/// shares the code path under test.
+#[test]
+fn a_deadline_that_never_expires_matches_the_typescript_captures() {
+    let mut mismatches = Vec::new();
+    for case in captures() {
+        let report =
+            compact_creature_until(&case.before, &safe_options(case.feedback_loop), || false)
+                .expect("the capture is a valid creature");
+        assert_outputs(&report.creature, &case);
+        if !matches_typescript(&report, &case) {
+            mismatches.push(case.name.clone());
+        }
+    }
+    let expected: Vec<&str> = KNOWN_DIVERGENCES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        mismatches, expected,
+        "only the known divergences differ from the TypeScript `after`"
+    );
+}
+
+#[test]
+fn an_expired_deadline_returns_no_creature_in_any_mode() {
+    let creature = case("complement_bypass").before;
+    let modes = [
+        CompactMode::Safe,
+        CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: Vec::new(),
+        },
+        CompactMode::PostPrune,
+        CompactMode::TraceDependent(TraceDependentPass {
+            candidates: Vec::new(),
+            shuffled: Vec::new(),
+            plank_constant: 0.0,
+            unity_slots: Vec::new(),
+            unity_uuid: "u".to_string(),
+            reconnect_draws: Vec::new(),
+        }),
+    ];
+    for mode in modes {
+        let options = CompactOptions {
+            mode: mode.clone(),
+            feedback_loop: false,
+        };
+        let answer = compact_creature_until(&creature, &options, || true);
+        assert!(
+            matches!(
+                answer,
+                Err(CompactError::DeadlineExceeded { steps_completed: 0 })
+            ),
+            "{mode:?}: {answer:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Threshold squashes (Issue #820).
 // ---------------------------------------------------------------------------
@@ -1596,6 +1866,60 @@ fn safe_compaction_keeps_a_step_neuron_closed_after_folding_its_constant_chain()
             "x = {x}"
         );
     }
+}
+
+/// Expiring before the k-th rule must stop the pass with exactly the steps the
+/// rules ahead of it recorded. The expected count is derived from the full
+/// report and the documented rule order, not from the deadline code.
+#[test]
+fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
+    let mut armed = 0;
+    for case in captures().into_iter().filter(|case| !case.feedback_loop) {
+        let options = safe_options(false);
+        let full = compact(&case.before, &options);
+        if full.steps.len() < 2 {
+            continue;
+        }
+        armed += 1;
+
+        for k in 0..SAFE_RULE_ORDER.len() {
+            let expected = full
+                .steps
+                .iter()
+                .filter(|step| {
+                    SAFE_RULE_ORDER
+                        .iter()
+                        .position(|rule| *rule == step.rule)
+                        .unwrap()
+                        < k
+                })
+                .count();
+            let mut seen = 0;
+            let answer = compact_creature_until(&case.before, &options, || {
+                seen += 1;
+                seen > k
+            });
+            assert!(
+                matches!(answer, Err(CompactError::DeadlineExceeded { steps_completed }) if steps_completed == expected),
+                "{}: expiring before rule {k} ({:?}) should report {expected} steps, got {answer:?}",
+                case.name,
+                SAFE_RULE_ORDER[k]
+            );
+        }
+
+        // Expiring only after the last rule has run leaves nothing to stop.
+        let mut seen = 0;
+        let late = compact_creature_until(&case.before, &options, || {
+            seen += 1;
+            seen > SAFE_RULE_ORDER.len()
+        })
+        .expect("a deadline that expires after the last rule returns the report");
+        assert_eq!(late, full, "{}: late expiry changes nothing", case.name);
+    }
+    assert!(
+        armed > 0,
+        "at least one capture records two or more safe steps"
+    );
 }
 
 #[test]
