@@ -130,7 +130,9 @@ pub fn squash_name(ty: SquashType) -> &'static str {
         SquashType::Minimum => "MINIMUM",
         SquashType::Maximum => "MAXIMUM",
         SquashType::If => "IF",
+        #[allow(deprecated)] // #832: export name for the deprecated variant
         SquashType::Hypotenuse => "HYPOT",
+        #[allow(deprecated)] // #832: export name for the deprecated variant
         SquashType::HypotenuseV2 => "HYPOTv2",
         SquashType::Mean => "MEAN",
     }

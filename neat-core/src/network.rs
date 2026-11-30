@@ -781,6 +781,8 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated Hypotenuse variant
                     SquashType::Hypotenuse => {
                         // Issue #1178 - Use SIMD-optimised sum of squares
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -795,6 +797,8 @@ impl CompiledNetwork {
                         };
                         sum_sq.sqrt() + neuron.bias
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
                     SquashType::HypotenuseV2 => {
                         // Issue #1178 - Use SIMD-optimised sum of squares V2
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -956,6 +960,8 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated Hypotenuse variant
                     SquashType::Hypotenuse => {
                         // Issue #1178 - Use SIMD-optimised sum of squares
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -970,6 +976,8 @@ impl CompiledNetwork {
                         };
                         sum_sq.sqrt() + neuron.bias
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
                     SquashType::HypotenuseV2 => {
                         // Issue #1178 - Use SIMD-optimised sum of squares V2
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -1205,6 +1213,8 @@ impl CompiledNetwork {
                         // For aggregate functions, hintValue is the same as activation
                         (result, result)
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated Hypotenuse variant
                     SquashType::Hypotenuse => {
                         // Issue #1178 - Use SIMD-optimised sum of squares
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -1222,6 +1232,8 @@ impl CompiledNetwork {
                         self.trace_data_buffer.push(0.0f32);
                         (result, result)
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
                     SquashType::HypotenuseV2 => {
                         // Issue #1178 - Use SIMD-optimised sum of squares V2
                         // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
@@ -1450,6 +1462,8 @@ impl CompiledNetwork {
                             trace3,
                         );
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated Hypotenuse variant
                     SquashType::Hypotenuse => {
                         // Hypotenuse needs per-record processing (sum of squares)
                         Self::process_hypotenuse_4way(
@@ -1473,6 +1487,8 @@ impl CompiledNetwork {
                             trace3,
                         );
                     }
+                    #[allow(deprecated)]
+                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
                     SquashType::HypotenuseV2 => {
                         Self::process_hypotenuse_v2_4way(
                             &self.synapses,
@@ -1964,6 +1980,7 @@ impl CompiledNetwork {
             sq3 += v3 * v3;
         }
 
+        #[allow(deprecated)] // #832: test fixture for the deprecated Hypotenuse variant
         let squash = SquashType::Hypotenuse;
         let results = [
             sq0.sqrt() + bias,
@@ -2031,6 +2048,7 @@ impl CompiledNetwork {
             sq3 += v3 * v3;
         }
 
+        #[allow(deprecated)] // #832: test fixture for the deprecated HypotenuseV2 variant
         let squash = SquashType::HypotenuseV2;
         let results = [sq0.sqrt(), sq1.sqrt(), sq2.sqrt(), sq3.sqrt()];
 

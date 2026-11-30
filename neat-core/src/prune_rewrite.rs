@@ -198,9 +198,11 @@ fn replacement(squash: SquashType, bias: f64) -> Option<SquashType> {
             (SquashType::Identity, false)
         }
         // `sqrt((bias + w·a)²)` over one term is `|bias + w·a|`.
+        #[allow(deprecated)] // #832: single-term rule for the deprecated HypotenuseV2 variant
         SquashType::HypotenuseV2 => (SquashType::Absolute, true),
         // `sqrt((w·a)²) + bias` is `|w·a| + bias`, which `ABSOLUTE` computes
         // only where the bias it would fold inside the root is zero.
+        #[allow(deprecated)] // #832: single-term rule for the deprecated Hypotenuse variant
         SquashType::Hypotenuse if bias == 0.0 => (SquashType::Absolute, true),
         _ => return None,
     };
@@ -229,6 +231,7 @@ mod tests {
     use super::*;
 
     /// The answer the table gives for each aggregate, by name.
+    #[allow(deprecated)] // #832: rule table names the deprecated pair
     const TABLE: [(SquashType, f64, Option<SquashType>); 7] = [
         (SquashType::Minimum, 0.25, Some(SquashType::Identity)),
         (SquashType::Maximum, 0.25, Some(SquashType::Identity)),
@@ -289,6 +292,7 @@ mod tests {
     /// The clamp guard is what makes the table safe to extend, so it has to
     /// actually refuse a mismatch.
     #[test]
+    #[allow(deprecated)] // #832: exercises the deprecated Hypotenuse variant
     fn a_replacement_whose_clamp_moved_is_refused() {
         // `LOGISTIC` bounds at `(0, 1)` where `MEAN` is unbounded, so the guard
         // refuses it however the rule table were written.

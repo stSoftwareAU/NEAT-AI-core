@@ -564,6 +564,20 @@ let outputs = net.score_records_flat(&inputs, stride, num_outputs);
 let outputs = net.score_records_parallel_flat(&inputs, stride, num_outputs);
 ```
 
+### `HYPOT` and `HYPOTv2` squashes are deprecated (Issue #829)
+
+`SquashType::Hypotenuse` (`HYPOT`) and `SquashType::HypotenuseV2` (`HYPOTv2`)
+are `#[deprecated]` in `neat-core/src/squash.rs` and scheduled for removal under
+Issue #817; issue #832 deletes them. This is phase 1 of the
+[three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow):
+behaviour is unchanged and it ships as a patch bump.
+
+- In-repo uses carry `#[allow(deprecated)]` naming #832; downstream consumers
+  compile without `-D warnings`, so they see a warning rather than a break.
+- To migrate, write your `match` on `SquashType` without naming either variant
+  (for example, with a wildcard arm).
+- `SquashType::Mean` is **not** deprecated.
+
 ### Flat record input (Issue #386)
 
 Both the input and the output of a scoring batch have a flat, contiguous

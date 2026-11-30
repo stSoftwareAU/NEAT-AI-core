@@ -323,6 +323,7 @@ pub(crate) fn neuron_activation_scalar(
                 negative_sum + neuron.bias
             }
         }
+        #[allow(deprecated)] // #832: aggregate arm for the deprecated Hypotenuse variant
         SquashType::Hypotenuse => {
             // SAFETY: this function's documented precondition is the load-time
             // `CompiledNetwork::new` invariant — see the `# Preconditions` note above.
@@ -330,6 +331,7 @@ pub(crate) fn neuron_activation_scalar(
                 unsafe { weighted_sum_of_squares_simd_unchecked(synapses, act, start, end) };
             sum_sq.sqrt() + neuron.bias
         }
+        #[allow(deprecated)] // #832: aggregate arm for the deprecated HypotenuseV2 variant
         SquashType::HypotenuseV2 => {
             // SAFETY: this function's documented precondition is the load-time
             // `CompiledNetwork::new` invariant — see the `# Preconditions` note above.
