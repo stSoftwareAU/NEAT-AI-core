@@ -574,8 +574,9 @@ behaviour is unchanged and it ships as a patch bump.
 
 - In-repo uses carry `#[allow(deprecated)]` naming #832; downstream consumers
   compile without `-D warnings`, so they see a warning rather than a break.
-- To migrate, write your `match` on `SquashType` without naming either variant
-  (for example, with a wildcard arm).
+- To migrate, stop naming either variant. Where a `match` lists them to
+  classify aggregates, call `SquashType::is_aggregate()` instead; a bare
+  wildcard arm would route them down the weighted-sum path without warning.
 - `SquashType::Mean` is **not** deprecated.
 
 ### Flat record input (Issue #386)

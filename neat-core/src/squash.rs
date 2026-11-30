@@ -142,12 +142,12 @@ pub enum SquashType {
     // Deprecated aggregate functions (implemented for WASM parity, remove when possible)
     /// Deprecated: hypotenuse of the weighted inputs, then add bias.
     #[deprecated(
-        note = "scheduled for removal under #832 (part of #817); match on SquashType without naming this variant"
+        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
     )]
     Hypotenuse = 35, // HYPOT: hypot(weighted_inputs) + bias
     /// Deprecated: hypotenuse of `bias + weighted_inputs`.
     #[deprecated(
-        note = "scheduled for removal under #832 (part of #817); match on SquashType without naming this variant"
+        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
     )]
     HypotenuseV2 = 36, // HYPOTv2: hypot(bias + weighted_inputs)
     /// Deprecated: mean of the weighted inputs, then add bias.
