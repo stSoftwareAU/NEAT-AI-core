@@ -1,0 +1,371 @@
+[
+  {
+    "name": "absolute_rescale",
+    "testName": "simplifyLargeWeights: rescales imbalanced ABSOLUTE bridge and reduces penalty",
+    "input": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "ABSOLUTE",
+          "bias": 1000000
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1000000
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 0.000001
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/SimplifyLargeWeights.ts",
+    "operation": "simplifyLargeWeights",
+    "preparation": "normaliseCreatureExport(input)",
+    "mcmcTemperature": null,
+    "before": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "ABSOLUTE",
+          "bias": 1000000,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1000000,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 0.000001,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "beforeJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"ABSOLUTE\",\"bias\":1000000,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1000000,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":0.000001,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "beforePenalty": 0.24975,
+    "beforeMax": 1000000,
+    "changed": true,
+    "after": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "ABSOLUTE",
+          "bias": 1,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 1,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "afterJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"ABSOLUTE\",\"bias\":1,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":1,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "afterPenalty": 0,
+    "afterMax": 1
+  },
+  {
+    "name": "balanced_noop",
+    "testName": "simplifyLargeWeights: no-op for balanced weights",
+    "input": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1.5
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -0.75
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/SimplifyLargeWeights.ts",
+    "operation": "simplifyLargeWeights",
+    "preparation": "normaliseCreatureExport(input)",
+    "mcmcTemperature": null,
+    "before": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1.5,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -0.75,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "beforeJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"IDENTITY\",\"bias\":0.25,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1.5,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":-0.75,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "beforePenalty": 0.0036648993290963657,
+    "beforeMax": 1.5,
+    "changed": false,
+    "after": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "bias": 0.25,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1.5,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": -0.75,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "afterJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"IDENTITY\",\"bias\":0.25,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1.5,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":-0.75,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "afterPenalty": 0.0036648993290963657,
+    "afterMax": 1.5
+  },
+  {
+    "name": "tanh_refusal",
+    "testName": "simplifyLargeWeights: non-homogeneous squash (TANH) is left alone",
+    "input": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "TANH",
+          "bias": 1000000
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1000000
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 0.000001
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/SimplifyLargeWeights.ts",
+    "operation": "simplifyLargeWeights",
+    "preparation": "normaliseCreatureExport(input)",
+    "mcmcTemperature": null,
+    "before": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "TANH",
+          "bias": 1000000,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1000000,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 0.000001,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "beforeJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"TANH\",\"bias\":1000000,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1000000,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":0.000001,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "beforePenalty": 0.24975,
+    "beforeMax": 1000000,
+    "changed": false,
+    "after": {
+      "neurons": [
+        {
+          "uuid": "hidden-0",
+          "type": "hidden",
+          "squash": "TANH",
+          "bias": 1000000,
+          "id": 1775329651
+        },
+        {
+          "uuid": "output-0",
+          "type": "output",
+          "squash": "IDENTITY",
+          "bias": 0,
+          "id": -1
+        }
+      ],
+      "synapses": [
+        {
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0",
+          "weight": 1000000,
+          "fromId": 0,
+          "toId": 1775329651
+        },
+        {
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0",
+          "weight": 0.000001,
+          "fromId": 1775329651,
+          "toId": -1
+        }
+      ],
+      "input": 1,
+      "output": 1
+    },
+    "afterJson": "{\"neurons\":[{\"uuid\":\"hidden-0\",\"type\":\"hidden\",\"squash\":\"TANH\",\"bias\":1000000,\"id\":1775329651},{\"uuid\":\"output-0\",\"type\":\"output\",\"squash\":\"IDENTITY\",\"bias\":0,\"id\":-1}],\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-0\",\"weight\":1000000,\"fromId\":0,\"toId\":1775329651},{\"fromUUID\":\"hidden-0\",\"toUUID\":\"output-0\",\"weight\":0.000001,\"fromId\":1775329651,\"toId\":-1}],\"input\":1,\"output\":1}",
+    "afterPenalty": 0.24975,
+    "afterMax": 1000000
+  },
+  {
+    "name": "empty_penalty",
+    "testName": "calculateWeightBiasPenalty: returns 0 for an empty creature export",
+    "revision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab",
+    "test": "test/compact/SimplifyLargeWeights.ts",
+    "input": {
+      "neurons": [],
+      "synapses": [],
+      "input": 0,
+      "output": 0
+    },
+    "operation": "calculateWeightBiasPenalty",
+    "preparation": "raw export; penalty only",
+    "penalty": 0
+  }
+]
