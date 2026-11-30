@@ -14,33 +14,49 @@
 //! | `Safe` | `buildSafeCompact` |
 //! | `Aggressive` | `compactCreatureVariants`: `aggressivePrune` on the safe result, then cleanup; no variant at all when the safe pass changed nothing |
 //! | `PostPrune` | the cleanup tail of `buildSafeCompact` (step 10), run alone |
+//! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`] |
 //!
 //! # Rule order
 //!
 //! | TypeScript step | Here |
 //! |---|---|
 //! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`] |
-//! | 2. IDENTITY chain fold loop | **not ported** |
+//! | 2. IDENTITY chain fold, one relay per call | [`fold_identity_chain`] |
 //! | 3. `collapseConstantIf` | [`collapse_constant_if`] |
 //! | 4. `foldConstants` | [`fold_constants`] |
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`] |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
-//! | 7. `removeBackwardSynapses` when not in a feedback loop | **not ported** |
+//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
 //! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
 //!
-//! The not-ported steps are not implemented here. Each is a rewrite this
-//! crate has not yet proved against its TypeScript tests, and the port
-//! records the gap rather than filling it with a guess.
+//! Every safe step of the frozen `buildSafeCompact` is composed here. Steps 2
+//! and 7 carry guards stricter than TypeScript (listing order and `IF`
+//! reachability for the chain fold; aggregate targets, non-finite weights and
+//! the last inbound of an output for the backward removal), each documented on
+//! its primitive.
+//!
+//! # Trace-dependent mode and deadlines
+//!
+//! [`CompactMode::TraceDependent`] runs `compactUnused`'s choice and removal as
+//! one recorded [`CompactRule::UnusedNeuronRemoval`] step. The caller supplies
+//! what TypeScript drew from the run: the traced statistics, the shuffled visit
+//! order, the unity slots held by tags, the UUID a new unity constant takes, and
+//! the reconnect draws. No safe rule runs in this mode, as in TypeScript.
+//!
+//! [`compact_creature_until`] takes a caller-supplied `expired` check, consulted
+//! before every rule. Once it answers `true` the pass stops with
+//! [`CompactError::DeadlineExceeded`] and returns no creature, so a caller keeps
+//! its original. The check is a closure rather than an `Instant`, because
+//! `Instant::now` panics on `wasm32-unknown-unknown`.
 //!
 //! # What the caller keeps
 //!
 //! Scoring and selection between the safe and aggressive results, tags,
-//! `compactUnused`'s trace-dependent choice (see
-//! [`crate::compact_unused_choice`] and [`crate::compact_remove_neuron`]), and
-//! deadlines all stay with the host.
+//! collecting the traces and drawing the shuffle, and the clock behind a
+//! deadline all stay with the host.
 //!
 //! # Outcome and memetic data
 //!
@@ -59,15 +75,21 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
+use crate::compact_backward_synapse::remove_backward_synapses;
 use crate::compact_behaviour_guard::{
-    exact_behaviour_preserved, has_role_typed_if_structure, has_threshold_squash,
+    exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
 use crate::compact_complement_bypass::bypass_complement;
 use crate::compact_constant_fold::fold_constants;
 use crate::compact_constant_merge::merge_redundant_constants;
+use crate::compact_identity_chain::fold_identity_chain;
 use crate::compact_if_collapse::collapse_constant_if;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
 use crate::compact_simplify_large_weights::simplify_large_weights;
+use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron};
+use crate::compact_unused_choice::{
+    UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
+};
 use crate::compact_zero_weight::prune_zero_weight_synapses;
 use crate::creature::{CreatureError, CreatureExport, parse_synapse_type, validate_creature_width};
 use crate::prune_cleanup::{CleanupError, SynapseKey, cleanup_creature};
@@ -94,6 +116,29 @@ pub enum CompactMode {
     },
     /// Cleanup alone, for a creature some other pass already pruned.
     PostPrune,
+    /// `compactUnused`: choose one traced hidden neuron and remove it.
+    TraceDependent(TraceDependentPass),
+}
+
+/// The caller's inputs to [`CompactMode::TraceDependent`].
+///
+/// Everything TypeScript's `compactUnused` drew from the run is passed in, so
+/// the pass is deterministic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraceDependentPass {
+    /// One entry per `creature.neurons` entry, in the same order. See
+    /// [`choose_unused_neuron`].
+    pub candidates: Vec<UnusedNeuronCandidate>,
+    /// The visit order, a permutation of `0..creature.neurons.len()`.
+    pub shuffled: Vec<usize>,
+    /// The plank constant the effect subtracts per inbound synapse.
+    pub plank_constant: f64,
+    /// The constants a `compact-unity-slot` tag marks. See [`remove_neuron`].
+    pub unity_slots: Vec<UnitySlot>,
+    /// The UUID a unity constant takes if the removal has to add one.
+    pub unity_uuid: String,
+    /// The uniform reconnect draws in `[0, 1)`, consumed in order.
+    pub reconnect_draws: Vec<f64>,
 }
 
 /// Options for one [`compact_creature`] call.
@@ -101,7 +146,9 @@ pub enum CompactMode {
 pub struct CompactOptions {
     /// Which pass to run.
     pub mode: CompactMode,
-    /// The caller's training flag. Only the COMPLEMENT bypass reads it.
+    /// The caller's training flag. The COMPLEMENT bypass reads it in its
+    /// forward-only guard; the backward-synapse removal runs only when it is
+    /// `false` (which declares stateless activation).
     pub feedback_loop: bool,
 }
 
@@ -119,6 +166,8 @@ impl Default for CompactOptions {
 pub enum CompactRule {
     /// [`bypass_complement`].
     ComplementBypass,
+    /// [`fold_identity_chain`].
+    IdentityChainFold,
     /// [`collapse_constant_if`].
     ConstantIfCollapse,
     /// [`fold_constants`].
@@ -127,6 +176,8 @@ pub enum CompactRule {
     ConstantMerge,
     /// [`merge_parallel_bridges`].
     ParallelBridgeMerge,
+    /// [`remove_backward_synapses`].
+    BackwardSynapseRemoval,
     /// [`simplify_large_weights`].
     SimplifyLargeWeights,
     /// [`prune_zero_weight_synapses`].
@@ -135,6 +186,8 @@ pub enum CompactRule {
     AggressivePrune,
     /// [`cleanup_creature`].
     Cleanup,
+    /// [`choose_unused_neuron`] then [`remove_neuron`].
+    UnusedNeuronRemoval,
 }
 
 impl CompactRule {
@@ -143,14 +196,17 @@ impl CompactRule {
     pub fn name(self) -> &'static str {
         match self {
             Self::ComplementBypass => "complementBypass",
+            Self::IdentityChainFold => "identityChainFold",
             Self::ConstantIfCollapse => "constantIfCollapse",
             Self::ConstantFold => "constantFold",
             Self::ConstantMerge => "constantMerge",
             Self::ParallelBridgeMerge => "parallelBridgeMerge",
+            Self::BackwardSynapseRemoval => "backwardSynapseRemoval",
             Self::SimplifyLargeWeights => "simplifyLargeWeights",
             Self::ZeroWeightPrune => "zeroWeightPrune",
             Self::AggressivePrune => "aggressivePrune",
             Self::Cleanup => "cleanup",
+            Self::UnusedNeuronRemoval => "unusedNeuronRemoval",
         }
     }
 }
@@ -187,7 +243,7 @@ pub struct CompactProvenance {
     pub crate_version: &'static str,
     /// The NEAT-AI revision the rules mirror, [`COMPACT_SOURCE_REVISION`].
     pub source_revision: &'static str,
-    /// `"safe"`, `"aggressive"` or `"postPrune"`.
+    /// `"safe"`, `"aggressive"`, `"postPrune"` or `"traceDependent"`.
     pub mode: &'static str,
 }
 
@@ -204,6 +260,10 @@ pub struct CompactReport {
     pub old_neurons: usize,
     /// Crate version, source revision and mode.
     pub provenance: CompactProvenance,
+    /// The unity constant a [`CompactMode::TraceDependent`] removal added, so
+    /// the caller can write its `compact-unity-slot` tag back. `None` in every
+    /// other mode.
+    pub unity_constant: Option<UnitySlot>,
 }
 
 /// Why [`compact_creature`] refused to run.
@@ -219,6 +279,21 @@ pub enum CompactError {
     Aggressive(AggressivePruneError),
     /// Cleanup refused the creature, so no creature was returned.
     Cleanup(CleanupError),
+    /// The trace-dependent choice refused its candidates or visit order.
+    UnusedChoice(UnusedChoiceError),
+    /// The trace-dependent removal refused the chosen neuron or its slots.
+    NeuronRemoval(NeuronRemovalError),
+    /// The removal needed more reconnect draws than the caller supplied.
+    ReconnectDrawsExhausted {
+        /// How many draws were supplied.
+        supplied: usize,
+    },
+    /// The caller's deadline expired before the pass finished. No creature is
+    /// returned.
+    DeadlineExceeded {
+        /// The steps recorded before the deadline was seen.
+        steps_completed: usize,
+    },
 }
 
 impl fmt::Display for CompactError {
@@ -228,6 +303,16 @@ impl fmt::Display for CompactError {
             Self::ParallelBridge(e) => e.fmt(f),
             Self::Aggressive(e) => e.fmt(f),
             Self::Cleanup(e) => e.fmt(f),
+            Self::UnusedChoice(e) => e.fmt(f),
+            Self::NeuronRemoval(e) => e.fmt(f),
+            Self::ReconnectDrawsExhausted { supplied } => write!(
+                f,
+                "The removal needed more than the {supplied} reconnect draws supplied"
+            ),
+            Self::DeadlineExceeded { steps_completed } => write!(
+                f,
+                "The compaction deadline expired after {steps_completed} steps"
+            ),
         }
     }
 }
@@ -239,6 +324,9 @@ impl std::error::Error for CompactError {
             Self::ParallelBridge(e) => Some(e),
             Self::Aggressive(e) => Some(e),
             Self::Cleanup(e) => Some(e),
+            Self::UnusedChoice(e) => Some(e),
+            Self::NeuronRemoval(e) => Some(e),
+            Self::ReconnectDrawsExhausted { .. } | Self::DeadlineExceeded { .. } => None,
         }
     }
 }
@@ -284,6 +372,45 @@ pub fn compact_creature(
     creature: &CreatureExport,
     options: &CompactOptions,
 ) -> Result<CompactReport, CompactError> {
+    compact_creature_until(creature, options, || false)
+}
+
+/// [`compact_creature`] with a deadline.
+///
+/// `expired` is consulted before every rule. When it answers `true`, the pass
+/// stops and no creature is returned. A pass whose deadline never expires is
+/// identical to [`compact_creature`].
+///
+/// # Errors
+///
+/// Every [`compact_creature`] error, and [`CompactError::DeadlineExceeded`]
+/// when `expired` answers `true`.
+///
+/// # Examples
+///
+/// ```
+/// use neat_core::{CompactError, CompactOptions, CreatureExport, NeuronExport, compact_creature_until};
+///
+/// let creature = CreatureExport {
+///     input: 1,
+///     output: 1,
+///     neurons: vec![NeuronExport { id: None, neuron_type: "output".into(), uuid: "output-0".into(), bias: 0.0, squash: Some("IDENTITY".into()) }],
+///     synapses: vec![],
+///     semantic_version: None,
+///     forward_only: false,
+///     memetic: None,
+/// };
+/// let expired = compact_creature_until(&creature, &CompactOptions::default(), || true);
+/// assert!(matches!(expired, Err(CompactError::DeadlineExceeded { steps_completed: 0 })));
+/// ```
+pub fn compact_creature_until(
+    creature: &CreatureExport,
+    options: &CompactOptions,
+    mut expired: impl FnMut() -> bool,
+) -> Result<CompactReport, CompactError> {
+    let clock = &mut Deadline {
+        expired: &mut expired,
+    };
     validate_creature_width(creature).map_err(CompactError::Creature)?;
     let nan_threshold = matches!(
         &options.mode,
@@ -295,23 +422,29 @@ pub fn compact_creature(
 
     let input_forward_only = creature.forward_only;
     let mut steps = Vec::new();
+    let mut unity_constant = None;
     let pruned = match &options.mode {
-        CompactMode::PostPrune => cleanup_step(creature.clone(), &mut steps)?,
+        CompactMode::PostPrune => cleanup_step(creature.clone(), &mut steps, clock)?,
         CompactMode::Safe => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps)?;
+            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
             exactness_probe(creature, safe, &mut steps)
         }
         CompactMode::Aggressive {
             weight_threshold,
             frozen_synapses,
         } => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps)?;
+            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
             let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
             } else {
-                aggressive_pass(safe, *weight_threshold, frozen_synapses, &mut steps)?
+                aggressive_pass(safe, *weight_threshold, frozen_synapses, &mut steps, clock)?
             }
+        }
+        CompactMode::TraceDependent(pass) => {
+            let (next, slot) = trace_dependent_pass(creature.clone(), pass, &mut steps, clock)?;
+            unity_constant = slot;
+            next
         }
     };
 
@@ -334,6 +467,7 @@ pub fn compact_creature(
             steps,
             old_neurons,
             provenance,
+            unity_constant: None,
         });
     }
 
@@ -350,6 +484,7 @@ pub fn compact_creature(
         steps,
         old_neurons,
         provenance,
+        unity_constant,
     })
 }
 
@@ -358,9 +493,11 @@ fn safe_pass(
     creature: CreatureExport,
     feedback_loop: bool,
     steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
     let mut current = creature;
 
+    clock.check(steps)?;
     let bypass = bypass_complement(&current, feedback_loop);
     if bypass.changed() {
         advance(
@@ -372,6 +509,19 @@ fn safe_pass(
         );
     }
 
+    clock.check(steps)?;
+    let chain = fold_identity_chain(&current);
+    if chain.changed() {
+        advance(
+            steps,
+            CompactRule::IdentityChainFold,
+            &mut current,
+            chain.creature,
+            0,
+        );
+    }
+
+    clock.check(steps)?;
     let collapsed = collapse_constant_if(&current);
     if collapsed.changed() {
         advance(
@@ -383,6 +533,7 @@ fn safe_pass(
         );
     }
 
+    clock.check(steps)?;
     let folded = fold_constants(&current);
     if folded.changed() {
         advance(
@@ -394,6 +545,7 @@ fn safe_pass(
         );
     }
 
+    clock.check(steps)?;
     let merged_constants = merge_redundant_constants(&current);
     if merged_constants.changed() {
         advance(
@@ -405,6 +557,7 @@ fn safe_pass(
         );
     }
 
+    clock.check(steps)?;
     let merged = merge_parallel_bridges(&current).map_err(CompactError::ParallelBridge)?;
     if merged.removed_neurons > 0 {
         advance(
@@ -416,6 +569,21 @@ fn safe_pass(
         );
     }
 
+    if !feedback_loop {
+        clock.check(steps)?;
+        let backward = remove_backward_synapses(&current);
+        if backward.changed() {
+            advance(
+                steps,
+                CompactRule::BackwardSynapseRemoval,
+                &mut current,
+                backward.creature,
+                0,
+            );
+        }
+    }
+
+    clock.check(steps)?;
     let rescaled = simplify_large_weights(&current, None);
     if rescaled.changed() {
         let count = rescaled.rescaled_neurons;
@@ -428,6 +596,7 @@ fn safe_pass(
         );
     }
 
+    clock.check(steps)?;
     let zero = prune_zero_weight_synapses(&current);
     if zero.changed() {
         advance(
@@ -439,15 +608,16 @@ fn safe_pass(
         );
     }
 
-    cleanup_step_into(&mut current, steps)?;
+    cleanup_step_into(&mut current, steps, clock)?;
     Ok(current)
 }
 
 /// The role-typed `IF` exactness probe (Issue #814), the last check of
 /// `buildSafeCompact`.
 ///
-/// When the input carries a role-typed `IF` structure or a threshold squash
-/// neuron (`STEP` or `BIPOLAR`, a departure from TypeScript, Issue #820) and the
+/// When the input carries a role-typed `IF` structure or a discontinuous squash
+/// neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or
+/// `TAN`, a departure from TypeScript, Issue #820) and the
 /// safe pass changed it, a safe result whose probe outputs move is discarded as
 /// a whole: the steps are cleared and the input is returned unchanged, so the
 /// pass reports `NoOp`.
@@ -459,7 +629,7 @@ fn exactness_probe(
     steps: &mut Vec<CompactStep>,
 ) -> CreatureExport {
     if !steps.is_empty()
-        && (has_role_typed_if_structure(input) || has_threshold_squash(input))
+        && (has_role_typed_if_structure(input) || has_discontinuous_squash(input))
         && !exact_behaviour_preserved(input, &safe)
     {
         steps.clear();
@@ -477,6 +647,7 @@ fn aggressive_pass(
     weight_threshold: f64,
     frozen_synapses: &[SynapseKey],
     steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
     let frozen_indices: Vec<usize> = safe
         .synapses
@@ -493,6 +664,7 @@ fn aggressive_pass(
         .map(|(index, _)| index)
         .collect();
 
+    clock.check(steps)?;
     let pruned = aggressive_prune(&safe, weight_threshold, &frozen_indices)
         .map_err(CompactError::Aggressive)?;
     if !pruned.changed() {
@@ -507,7 +679,7 @@ fn aggressive_pass(
         pruned.creature,
         0,
     );
-    cleanup_step_into(&mut current, steps)?;
+    cleanup_step_into(&mut current, steps, clock)?;
     Ok(current)
 }
 
@@ -515,9 +687,10 @@ fn aggressive_pass(
 fn cleanup_step(
     creature: CreatureExport,
     steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
     let mut current = creature;
-    cleanup_step_into(&mut current, steps)?;
+    cleanup_step_into(&mut current, steps, clock)?;
     Ok(current)
 }
 
@@ -529,7 +702,9 @@ fn cleanup_step(
 fn cleanup_step_into(
     current: &mut CreatureExport,
     steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
 ) -> Result<(), CompactError> {
+    clock.check(steps)?;
     let outcome = cleanup_creature(current).map_err(CompactError::Cleanup)?;
     if outcome.changed && !same_content(current, &outcome.creature) {
         advance(steps, CompactRule::Cleanup, current, outcome.creature, 0);
@@ -567,6 +742,81 @@ fn canonical_order(creature: &CreatureExport) -> CreatureExport {
     sorted
 }
 
+/// The caller's deadline check, consulted before every rule.
+struct Deadline<'a> {
+    expired: &'a mut dyn FnMut() -> bool,
+}
+
+impl Deadline<'_> {
+    /// Refuse to start another rule once the deadline has expired.
+    fn check(&mut self, steps: &[CompactStep]) -> Result<(), CompactError> {
+        if (self.expired)() {
+            return Err(CompactError::DeadlineExceeded {
+                steps_completed: steps.len(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// `compactUnused`: choose one traced hidden neuron, then remove it.
+///
+/// Returns the input unchanged, with no step, when no neuron is eligible or the
+/// removal declines a non-finite bias. A unity constant the removal added is
+/// returned so the caller can write its slot tag back.
+fn trace_dependent_pass(
+    creature: CreatureExport,
+    pass: &TraceDependentPass,
+    steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
+) -> Result<(CreatureExport, Option<UnitySlot>), CompactError> {
+    clock.check(steps)?;
+    let choice = choose_unused_neuron(
+        &creature,
+        &pass.candidates,
+        &pass.shuffled,
+        pass.plank_constant,
+    )
+    .map_err(CompactError::UnusedChoice)?;
+    let Some(choice) = choice else {
+        return Ok((creature, None));
+    };
+
+    let mut draws = pass.reconnect_draws.iter().copied();
+    let mut exhausted = false;
+    let removal = remove_neuron(
+        &creature,
+        &choice.uuid,
+        choice.activation,
+        &pass.unity_slots,
+        || pass.unity_uuid.clone(),
+        || {
+            draws.next().unwrap_or_else(|| {
+                exhausted = true;
+                f64::NAN
+            })
+        },
+    );
+    if exhausted {
+        return Err(CompactError::ReconnectDrawsExhausted {
+            supplied: pass.reconnect_draws.len(),
+        });
+    }
+    let Some(removal) = removal.map_err(CompactError::NeuronRemoval)? else {
+        return Ok((creature, None));
+    };
+
+    let mut current = creature;
+    advance(
+        steps,
+        CompactRule::UnusedNeuronRemoval,
+        &mut current,
+        removal.creature,
+        0,
+    );
+    Ok((current, removal.unity_constant))
+}
+
 /// Replace `current` with `next`, recording the step that did it.
 fn advance(
     steps: &mut Vec<CompactStep>,
@@ -598,5 +848,6 @@ fn mode_name(mode: &CompactMode) -> &'static str {
         CompactMode::Safe => "safe",
         CompactMode::Aggressive { .. } => "aggressive",
         CompactMode::PostPrune => "postPrune",
+        CompactMode::TraceDependent(_) => "traceDependent",
     }
 }

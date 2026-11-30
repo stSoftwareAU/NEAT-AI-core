@@ -95,7 +95,7 @@ values are literals, with the derivation written beside each one.
 Results on the final code:
 
 - `cargo test -p neat-core --test compact_zero_weight --test compact_creature --test compact_creature_large`:
-  15, 43 and 5 tests passed.
+  15, 51 and 5 tests passed (after merging the latest `Develop`).
 - `cargo test -p neat-core --doc prune_zero_weight_synapses` passed.
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
 - markdownlint and `scripts/check_mermaid.ts` passed on the edited docs.

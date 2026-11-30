@@ -13,22 +13,23 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup |
 | `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup. Nothing at all when the safe pass is a no-op |
 | `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone |
+| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below) |
 
 ## Rule order
 
 | TypeScript step | Core |
 |---|---|
 | 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
-| 2. IDENTITY chain fold loop | not ported |
+| 2. IDENTITY chain fold loop (at most one fold per call) | `fold_identity_chain` |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
-| 7. `removeBackwardSynapses` when not in a feedback loop | not ported |
+| 7. `removeBackwardSynapses`, when `feedbackLoop` is false | `remove_backward_synapses` |
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
-| role-typed `IF` or threshold-squash (`STEP`/`BIPOLAR`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
+| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
 
@@ -39,21 +40,38 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 - `NoOp` returns a clone of the input, memetic record included, with no steps.
 - `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
-  (input neurons that are not outputs) and `provenance` (crate version, source
-  revision, mode).
+  (input neurons that are not outputs), `provenance` (crate version, source
+  revision, mode) and `unity_constant` (the unity constant a `TraceDependent`
+  removal added, so the caller can write its slot tag back; `None` in every
+  other mode).
 
 ## JSON and WASM
 
-Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune",
-"feedbackLoop", "weightThreshold", "frozenSynapses" }`. `weightThreshold` and
-`frozenSynapses` are read only in `aggressive` mode. Elsewhere they are
-malformed.
+Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune" |
+"traceDependent", "feedbackLoop", "weightThreshold", "frozenSynapses",
+"traceDependent" }`. `weightThreshold` and `frozenSynapses` are read only in
+`aggressive` mode. Elsewhere they are malformed. `traceDependent` is required in
+`traceDependent` mode and malformed in every other mode. Its shape is
+`{ "candidates": [{ "trace": { "count", "maximumActivation",
+"minimumActivation", "totalActivation" } | null, "newbornGraceRemaining" }],
+"shuffled": [index], "plankConstant", "unitySlots": [{ "uuid", "slot" }],
+"unityUuid", "reconnectDraws": [number] }`. `totalActivation` may be omitted,
+and `unitySlots` and `reconnectDraws` default to empty. `feedbackLoop` is read by the COMPLEMENT bypass and by the
+backward-synapse removal; `false` declares stateless activation, where a
+backward edge reads 0, and is the only setting under which step 7 runs.
 
 Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
-"provenance" }`, or `{ "ok": false, "failure": { "reason", "message",
-"malformed" } }`. Reasons: `MALFORMED_REQUEST`, `INVALID_CREATURE`,
-`NON_FINITE_MERGE`, `INVALID_THRESHOLD`, `CLEANUP_REFUSED`. JSON has no `NaN`,
-so `INVALID_THRESHOLD` cannot arrive over the wire.
+"provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
+"message", "malformed" } }`. `unityConstant` (`{ "uuid", "slot" }`) is present
+only when a `traceDependent` removal added a unity constant. Reasons:
+`MALFORMED_REQUEST`, `INVALID_CREATURE`, `NON_FINITE_MERGE`,
+`INVALID_THRESHOLD`, `CLEANUP_REFUSED`, and in `traceDependent` mode
+`UNUSED_CHOICE_REFUSED` (the candidates or visit order were refused),
+`NEURON_REMOVAL_REFUSED` (the removal refused the chosen neuron or the unity
+slots, for example a `unityUuid` that names a listed neuron) and
+`RECONNECT_DRAWS_EXHAUSTED`. `DEADLINE_EXCEEDED` is mapped but unreachable over
+the wire, because the JSON ABI carries no deadline. JSON has no `NaN`, so
+`INVALID_THRESHOLD` cannot arrive over the wire either.
 
 WASM export: `compact_creature(request: string) -> string`, a rename over
 `compact_creature_json`.
@@ -119,7 +137,7 @@ it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `1e-6` in `tests/compact_constant_fold.rs`. Alongside the `IF` exactness probe,
 which discards a safe result whose outputs move, `fold_constants` refuses a fold
 that would change the f32 activation of a neuron feeding an `IF` condition
-or reaching a `STEP`/`BIPOLAR` neuron, directly or through other neurons, and
+or reaching a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`, `TAN`), directly or through other neurons, and
 refuses any fold into such a neuron whose value depends on the inputs
 (Issues #814, #820). Folded values are read from the forward pass, not emulated
 in `f64` (Issue #820). It also respects the back-edge
@@ -136,6 +154,29 @@ not a no-op there: `MINIMUM` and `MAXIMUM` take the extreme over every term,
 (`sqrt(Σ(w·a)²) + bias`) and point-wise squashes still lose the edge. This is
 a departure from TypeScript, whose `shouldAlwaysKeep` guards only `IF`
 (Issue #823).
+
+Every `buildSafeCompact` step is now composed. The two last ports are stricter
+than TypeScript in these ways.
+
+- `fold_identity_chain` (step 2) folds at most one hidden IDENTITY relay per
+  call, as TypeScript's `break` does. It also requires source, relay and
+  consumer to be listed in that order (the back-edge guard, Issue #815), and
+  skips a relay or consumer that reaches an `IF` condition (Issue #814): the
+  forward pass forms `w_out·(b + w_in·x)` in `f32` and the fold forms
+  `(w_in·w_out)·x + w_out·b`, which can differ by an ulp at an `IF` selector's
+  zero. It likewise skips a relay or consumer that is, or reaches, a discontinuous
+  squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`).
+  Each jumps at a point an `f32` ulp can straddle (`STEP`/`BIPOLAR` at `x > 0`,
+  `StdInverse` at zero, `Exponential` at its cap from 36, `LogSigmoid` at its cap
+  from -709, `TAN` across its asymptote), so the same ulp moves the output
+  between levels. A non-finite combined weight or consumer bias leaves the creature
+  unchanged where TypeScript asserts and throws. An observation input is not
+  listed, so a relay fed straight by an input is not folded.
+- `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.
+  It keeps a backward edge into an aggregate target (MAXIMUM, MINIMUM, MEAN,
+  HYPOT, HYPOTv2, IF, or an unparsable squash), because the aggregate reads its
+  0 input on its own; keeps a non-finite weight (`inf·0` is NaN); and keeps the
+  last inbound synapse of an output.
 
 ## Large creatures
 
@@ -160,6 +201,27 @@ Release build, one aarch64 cloud host, 10 samples each, 2026-11-29:
 | `medium` (1,000 hidden) | ~14k | 42 ms | 51 ms |
 | `production` (5,288 hidden) | ~92k | 650 ms | 859 ms |
 
+These timings were measured before the identity-chain fold and the
+backward-synapse removal were composed. The generator uses TANH neurons and
+forward edges, so neither new step fires on it.
+
+Re-measured on 2026-11-30 with both steps composed and the deadline checks in
+place, same bench and aarch64 cloud host, 10 samples each, in two runs that
+each overlapped other cargo builds on the host:
+
+| Creature | Safe (median, runs 1 / 2) | Aggressive (median, runs 1 / 2) |
+|---|---:|---:|
+| `medium` | 107 ms / 137 ms | 121 ms / 145 ms |
+| `production` | 3.62 s / 4.32 s | — / 3.82 s |
+
+That is about 2.5–3× slower on `medium` and about 5.5× slower on `production`
+than the 2026-11-29 run. The cause is not isolated. Host contention explains
+part of it, because the two runs differ by up to 35% from each other. The two
+new steps are linear scans plus `listing_positions` and `reaches_if_condition`
+passes, which have not been profiled at this size. Until a quiet-host run
+bisects the regression, treat these numbers as an open performance question,
+not as a baseline.
+
 These numbers describe this run only. They are not a regression threshold.
 They are also **not** a speed-up claim against the TypeScript 9.1 s in
 [compaction-synthetic-performance.md](compaction-synthetic-performance.md).
@@ -168,16 +230,31 @@ different host, and runs TS rules this core pass does not port. Time grows
 faster than size (about 6× the elements took about 15× the time), so a profile
 of the rules at production scale is still open work.
 
+## Trace-dependent mode and deadlines
+
+`CompactMode::TraceDependent(TraceDependentPass)` runs `compactUnused` as one
+`unusedNeuronRemoval` step: `choose_unused_neuron` over the caller's traces,
+visit order and plank constant, then `remove_neuron` with the caller's unity
+slots, the UUID a new unity constant takes, and the reconnect draws. No safe
+rule runs in this mode. `tests/compact_legacy_unused.rs` replays all fourteen
+frozen `compactUnused` captures through it, natively and through
+`compact_creature_json`, and checks the captured creature bit for bit.
+
+`compact_creature_until(creature, &options, expired)` consults `expired` before
+every rule and returns `CompactError::DeadlineExceeded { steps_completed }`, with
+no creature, once it answers `true`. It takes a closure, not an `Instant`,
+because `Instant::now` panics on `wasm32-unknown-unknown`. The JSON ABI carries
+no deadline.
+
 ## Left to the caller
 
-Scoring and choosing between safe and aggressive results; tags;
-`compactUnused`'s trace-dependent neuron choice (`choose_unused_neuron`,
-`remove_neuron_by_bias_fold`); deadlines.
+Scoring and choosing between safe and aggressive results; tags; collecting
+the traces and drawing the shuffle; the clock behind a deadline.
 
 ```mermaid
 flowchart LR
     R["creature and options"] --> V["validate width, refuse NaN threshold"]
-    V --> S["safe pass: rules 1, 3, 4, 5, 6, 8, 9, 10"]
+    V --> S["safe pass: rules 1 to 10, rule 7 only without a feedback loop"]
     S -->|"no step recorded"| N["NoOp: input unchanged"]
     S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
     S -->|"safe changed"| C["Changed: memetic dropped"]
