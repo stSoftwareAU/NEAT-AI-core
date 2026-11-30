@@ -9,8 +9,7 @@ created. It is the compaction sibling of the #592 pruning gate and reuses that
 gate's comparator.
 
 - Two golden records hold each request, the exact wire string native answered
-  (`requestText`) and the native answer, with `provenance.crateVersion`
-  removed:
+  (`requestText`) and the native answer, with `provenance.crateVersion` removed:
   - `neat-core/tests/golden/compact_wasm_parity.json` (79 cases): every
     `compact_legacy.json` capture in `safe`, `aggressive` and `postPrune` modes,
     an aggressive request with an explicit threshold and a frozen synapse, two
@@ -61,13 +60,13 @@ Acceptance Criteria). Part of #779.
   (`trace_dependent_request`).
 - The gate sends each case's recorded `requestText` verbatim and never
   re-serialises `request`. A malformed-request answer quotes serde's message,
-  which ends in a byte column into the request
-  (`malformed/unknown_key`: `at line 1 column 477`). `JSON.stringify` writes
-  that request's `-2.0` weights as `-2`, so a re-serialised request moves the
-  column to 475, and a correct bundle would fail the gate. The native side
-  writes `requestText` from `request.to_string()` and answers from that same
-  string. The drift test checks that `requestText` is still that string and
-  parses back to `request`. The Deno parser refuses a case without it.
+  which ends in a byte column into the request (`malformed/unknown_key`:
+  `at line 1 column 477`). `JSON.stringify` writes that request's `-2.0` weights
+  as `-2`, so a re-serialised request moves the column to 475, and a correct
+  bundle would fail the gate. The native side writes `requestText` from
+  `request.to_string()` and answers from that same string. The drift test checks
+  that `requestText` is still that string and parses back to `request`. The Deno
+  parser refuses a case without it.
 - No `INVALID_THRESHOLD` case. A negative `weightThreshold` is accepted over the
   wire, and the ABI doc already says `INVALID_THRESHOLD` cannot arrive by JSON
   (no `NaN`).
@@ -110,13 +109,13 @@ flowchart LR
   `neat-core/tests/compact_creature_json.rs::the_wasm_golden_record_is_what_the_native_abi_answers_today`,
   `neat-core/tests/compact_legacy_unused.rs::the_trace_dependent_wasm_golden_record_is_what_the_native_abi_answers_today`,
   `tests/wasm_compact_parity_test.ts`,
-  `tests/scripts/wasm_bundle_compact_parity.bats` — reviewer: partial —
-  reason: the TS fixtures run natively and through the JSON ABI, and the built
-  WASM bundle is gated on them. That gate has only run against fake bundles
-  here, and its first real run is the post-merge `wasm-bundle.yml` job. No
-  Ockham fixture goes through `compact_creature`.
-- **missing** — scorer original-vs-candidate non-regression — reviewer:
-  missing — reason: no comparison of the native candidate was run.
+  `tests/scripts/wasm_bundle_compact_parity.bats` — reviewer: partial — reason:
+  the TS fixtures run natively and through the JSON ABI, and the built WASM
+  bundle is gated on them. That gate has only run against fake bundles here, and
+  its first real run is the post-merge `wasm-bundle.yml` job. No Ockham fixture
+  goes through `compact_creature`.
+- **missing** — scorer original-vs-candidate non-regression — reviewer: missing
+  — reason: no comparison of the native candidate was run.
   `scripts/benchmark_compaction_scorer.py` needs the frozen scorer checkout and
   its artefacts, which are not on this host. The #776 scorer note is a
   TypeScript baseline, not this comparison.
@@ -126,41 +125,41 @@ flowchart LR
   `neat-core/tests/compact_deadline_boundary.rs`,
   `neat-core/tests/compact_creature_large.rs::safe_compaction_holds_at_the_production_size_class`
   — reviewer: partial — reason: the deadline is native only
-  (`compact_creature_until`), and the JSON/WASM ABI carries none.
-  Large-creature correctness is tested, but no wall-clock bound is asserted.
-  The 2.5–5.5× `production` bench slowdown in
-  `docs/research/compaction-native-api.md` is still unexplained.
+  (`compact_creature_until`), and the JSON/WASM ABI carries none. Large-creature
+  correctness is tested, but no wall-clock bound is asserted. The 2.5–5.5×
+  `production` bench slowdown in `docs/research/compaction-native-api.md` is
+  still unexplained.
 - **missing** — Publish additive core release using standard version/pin
   mechanism; verify package artifacts and latest-compatible family CI before
   consumers switch — reviewer: missing — reason: the #779 PRs shipped three
-  signalled breaks (0.24.0, 0.25.0, 0.26.0), not an additive release. Only
-  CI's re-check of the published bundle assets is evidenced. No consumer pin
-  was moved, and no family CI against `v0.26.0` was checked.
+  signalled breaks (0.24.0, 0.25.0, 0.26.0), not an additive release. Only CI's
+  re-check of the published bundle assets is evidenced. No consumer pin was
+  moved, and no family CI against `v0.26.0` was checked.
 - **unrequested** — `export` on `loadBundle` in
   `scripts/check_wasm_prune_parity.ts`, and the extraction of the request
-  builders in `neat-core/tests/compact_legacy_unused.rs` — reviewer:
-  unrequested — reason: these let the new gate reuse the existing loader and
-  one request builder instead of copying them. Behaviour is unchanged.
+  builders in `neat-core/tests/compact_legacy_unused.rs` — reviewer: unrequested
+  — reason: these let the new gate reuse the existing loader and one request
+  builder instead of copying them. Behaviour is unchanged.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-The repository has no `CODING-STANDARDS.md`, so the reviewer read `AGENTS.md`
-as the standards document.
+The repository has no `CODING-STANDARDS.md`, so the reviewer read `AGENTS.md` as
+the standards document.
 
 - **violation** — oracle rule 3 (no vacuous oracles), and the bats file's own
   "assert on the YAML the runner will execute" contract — evidence:
   `tests/scripts/wasm_bundle_compact_parity.bats:85-93` — reason: not fixed in
   this diff. The CI and `quality.sh` wiring tests `grep -F` the whole raw file,
   so a comment naming `tests/wasm_compact_parity_test.ts` would satisfy them
-  after the real step was deleted. They pass today for the right reason,
-  because no comment names the path. The fix is to read `ci.yml` step `run`
-  values via `yaml.safe_load`, as `publish_runs` in the same file does, and to
-  match only non-comment lines of `quality.sh`.
+  after the real step was deleted. They pass today for the right reason, because
+  no comment names the path. The fix is to read `ci.yml` step `run` values via
+  `yaml.safe_load`, as `publish_runs` in the same file does, and to match only
+  non-comment lines of `quality.sh`.
 - **clean** — oracle independence (WASM is graded against native answers, and
-  native against the frozen TS captures); comparator and tolerance imported,
-  not copied; synthetic oracle self-tests (rule 5), including the
+  native against the frozen TS captures); comparator and tolerance imported, not
+  copied; synthetic oracle self-tests (rule 5), including the
   `requestText`/`request` mismatch and the serde-column check; "what" tests over
   the real records; `crateVersion` checked against `CARGO_PKG_VERSION` before it
   is dropped; extraction-only edits to existing tests; mutation evidence
@@ -210,8 +209,8 @@ as the standards document.
     points just past `"statz"` in `requestText`, which differs from
     `JSON.stringify(request)`.
   - Red check for the wire-string fix. Putting back
-    `JSON.stringify(testCase.request)` in `checkAnswers` turned 5 tests red:
-    the 4 synthetic comparator tests and the wire-string test. Rewriting the
+    `JSON.stringify(testCase.request)` in `checkAnswers` turned 5 tests red: the
+    4 synthetic comparator tests and the wire-string test. Rewriting the
     recorded `requestText` of `malformed/unknown_key` from `-2.0` to `-2` turned
     `the_wasm_golden_record_is_what_the_native_abi_answers_today` red, naming
     `requestText`. Both mutations were reverted.
