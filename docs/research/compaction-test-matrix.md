@@ -26,6 +26,11 @@ records both original `CloneCreatureExport.ts` tests, including live reference
 comparisons and optional-field reads that JSON snapshots alone cannot preserve.
 It covers rule U's selected tests; `Creature.shallowClone()` is a separate boundary.
 
+The [variant assertion and API map](compaction-variant-assertions.md) accounts
+for 35 assertion calls across the fifteen variant/aggressive originals. It
+distinguishes native helper replay from caller selection and records the
+deliberate MAXIMUM candidate-existence divergence after #823.
+
 ## Why declarations and executions differ
 
 `CompactCreatureSimplifyLargeWeightsSupportedSquashes.ts` has one registration
