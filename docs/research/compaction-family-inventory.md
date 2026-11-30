@@ -7,6 +7,9 @@ public family repositories. It is **not** the exhaustive test-to-rule matrix,
 a claim of whole-family compatibility, or acceptance of #776. No pins or
 production implementations are changed by this inventory.
 
+The [merged consumer audit supplement](#merged-consumer-audit-evidence-2026-11-30)
+below records later evidence without replacing this frozen source snapshot.
+
 ## Frozen source revisions
 
 Source links below resolve to these revisions, not moving branch heads. NEAT-AI
@@ -106,6 +109,48 @@ subset, not a guarantee that every indirect caller has been found.
 | NEAT-AI-Snapshot [README.md](https://github.com/stSoftwareAU/NEAT-AI-Snapshot/blob/bf8eb5445d78812fecb1d6d4a721ce42fdc874d0/README.md) | Publishes `docs/snapshot.json.gz` for consumers such as Explore. Artifact-format acceptance is separate from implementing a compaction engine. |
 | NEAT-AI-core [neat-core/src/lib.rs](https://github.com/stSoftwareAU/NEAT-AI-core/blob/f055a8b7067c52e988154b96a55c52d820b4b317/neat-core/src/lib.rs) | Exports existing pruning/cleanup APIs and JSON adapters. Reuse the documented pruning contracts; do not silently equate them with every legacy whole-creature policy. |
 
+## Merged consumer audit evidence (2026-11-30)
+
+Four closed consumer issues have merged audit records documenting that no local
+compaction implementation needed replacement. The records below were read at
+their **merge commits**, and their PR states and final-head workflow runs were
+checked on 2026-11-30. This reconciles existing evidence; it is not a fresh
+exhaustive audit of today's consumer source or a local rerun of their suites.
+The linked audits remain the owners of their detailed path/symbol inventories.
+
+| Consumer and closed issue | Merged evidence | Recorded boundary and limits |
+|---|---|---|
+| Backpropagation [#217](https://github.com/stSoftwareAU/NEAT-AI-Backpropagation/issues/217) | [PR #218](https://github.com/stSoftwareAU/NEAT-AI-Backpropagation/pull/218); [audit at `50e6965`](https://github.com/stSoftwareAU/NEAT-AI-Backpropagation/blob/50e69652fa00ed352987c07c122e7ae302d5d3cb/docs/audit/issue-217-shared-compaction.md) | Value-only training, topology/output validation and serialization paths; no local compactor to switch. The PR also updates dependency pins and adds a mutex around existing scorer-boundary tests, so it is **not documentation-only**. It does not establish compaction performance or a separate serialized-creature parity comparison. |
+| Refinery [#89](https://github.com/stSoftwareAU/NEAT-AI-Refinery/issues/89) | [PR #90](https://github.com/stSoftwareAU/NEAT-AI-Refinery/pull/90); [audit at `396c78b`](https://github.com/stSoftwareAU/NEAT-AI-Refinery/blob/396c78b7cb895507a5c61b26ff2b59ee13acfdef/docs/compaction-audit.md) | Corpus transforms, buffer movement and filesystem cleanup are not graph compaction. The evolution harness delegates to NEAT-AI; absence of a local rewrite does not establish upstream compaction, score or serialization acceptance. |
+| Explore [#680](https://github.com/stSoftwareAU/NEAT-AI-Explore/issues/680) | [PR #681](https://github.com/stSoftwareAU/NEAT-AI-Explore/pull/681); [audit at `7fc1443`](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/7fc1443a231b93dacbd4c13b0f8d0390e5ab7761/docs/archive/compaction-audit-680.md) | Aggregation, Sankey, DAG and subgraph reduction produce display models. The audit includes storage/export-sink review and finds no creature rewrite installed or exported. Its viewer scores are not candidate fitness acceptance. |
+| Snapshot [#56](https://github.com/stSoftwareAU/NEAT-AI-Snapshot/issues/56) | [PR #57](https://github.com/stSoftwareAU/NEAT-AI-Snapshot/pull/57); [audit at `b82c67b`](https://github.com/stSoftwareAU/NEAT-AI-Snapshot/blob/b82c67b95f5a03e3fab3bb721953da719411ac81/docs/audits/compaction-audit.md) | Static data and publishing, with no runtime compactor or runtime test suite. Discovery owns the producer and retains its separate [#2586](https://github.com/stSoftwareAU/NEAT-AI-Discovery/issues/2586) gate. The audit's graph counts describe its dated snapshot, not later daily replacements. |
+
+Workflow evidence is tied to the **PR head**, which differs from the squash
+merge commit in the table above. All returned runs for each listed head were
+completed successfully; the representative links identify the relevant gate,
+not a claim that all four repositories run the same tests.
+
+| Consumer | Final PR head checked | Representative successful workflow |
+|---|---|---|
+| Backpropagation | `584e4eaee692c0e5fdf1f9b2c4851812224f877a` | [CI](https://github.com/stSoftwareAU/NEAT-AI-Backpropagation/actions/runs/45941622199) |
+| Refinery | `3d1740c338002a41dfd8ff5026334becfe06245e` | [Cargo Quality](https://github.com/stSoftwareAU/NEAT-AI-Refinery/actions/runs/45810749715) |
+| Explore | `1e7f98c9ab83078ad3755ad10849fbc67ad8b00f` | [Deno Quality](https://github.com/stSoftwareAU/NEAT-AI-Explore/actions/runs/45883938994) |
+| Snapshot | `f97e758b5703a2b5b63f83b1f571d8a8ed2237bc` | [Markdown Lint](https://github.com/stSoftwareAU/NEAT-AI-Snapshot/actions/runs/46212876844) |
+
+These are the parent's permitted **audit-only outcomes**, not switches to the
+new compaction API. No compaction call should be added merely to make a
+non-compacting repository consume that API. The audit-only results do not
+waive compatibility checks against future resolved releases, indirect consumer
+checks, or the remaining rollout gates. A later path that rewrites or exports
+a creature needs a fresh ownership/caller audit.
+
+At this reconciliation, the ten linked issues for NEAT-AI cutover/retirement
+(#4196/#4197), Ockham (#295), Rebase (#144), Forests (#153), Lamarck (#297),
+Discovery (#2586), scorer (#690), Predict (#59) and Examples (#899) were still
+open. This is a dated state observation, not a substitute for their acceptance
+evidence. Neither the four closures nor their successful historical workflows
+complete core #775/#780, the #779 release gate, or private consumer acceptance.
+
 ## Verification gaps and next acceptance work
 
 The [registered downstream list](../../scripts/downstream-consumers.txt)
@@ -135,5 +180,6 @@ Remaining #776 work includes:
   inspection cannot prove private deployment or release acceptance.
 
 The [baseline's remaining gates](compaction-baseline.md#outstanding-before-accepting-776)
-still apply. #777/#778 wait for #776 acceptance; #779 and the final #775/#780
-tracker acceptance retain their later consumer, release and TS retirement gates.
+still apply. Closure of implementation issues does not establish exhaustive
+acceptance of #776. The #779 API/release gate and later consumer-cutover,
+TS-retirement and family-acceptance requirements remain in force.

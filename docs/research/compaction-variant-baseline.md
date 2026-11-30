@@ -77,9 +77,16 @@ Typed-edge, IF-target and non-finite-weight guards are now covered natively.
 empty-string roles, IF targets, non-finite weights, frozen indices and the
 threshold boundary. Core takes frozen synapses as indices, because
 `SynapseExport` has no `frozen` field. Choosing between the safe and
-aggressive variants stays a caller policy, and trace-based `compactUnused`
-is still TypeScript-only. Other trace and consumer acceptance cases remain
-open under #778.
+aggressive variants stays a caller policy. Core now exposes trace-dependent
+compaction too; see the [native API report](compaction-native-api.md). This is
+not evidence of the TS consumer cutover.
+
+The [assertion and API map](compaction-variant-assertions.md) accounts for all
+35 original assertion calls and separates capture integrity, direct native
+replay and caller obligations. In particular, #823's deliberate aggregate
+zero-edge guard makes both native modes return `NoOp` for the two original
+MAXIMUM pipeline inputs. Their frozen legacy candidate-existence assertions
+must not be reported as native parity.
 
 ## Integrity and reproduction
 

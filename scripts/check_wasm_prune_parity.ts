@@ -156,7 +156,7 @@ function show(value: any): string {
 }
 
 // deno-lint-ignore no-explicit-any
-async function loadBundle(pkgDir: string): Promise<any> {
+export async function loadBundle(pkgDir: string): Promise<any> {
   const gluePath = await Deno.realPath(`${pkgDir}/wasm_activation.js`);
   const wasmBytes = await Deno.readFile(`${pkgDir}/wasm_activation_bg.wasm`);
   const mod = await import(new URL(`file://${gluePath}`).href);
