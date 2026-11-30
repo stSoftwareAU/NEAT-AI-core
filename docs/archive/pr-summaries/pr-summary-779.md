@@ -51,8 +51,12 @@ Acceptance Criteria). Part of #779.
   compared.
 - Floats are compared within the pruning gate's `FLOAT_TOLERANCE` (1e-9
   relative), through its own `compareAnswer`, which is imported rather than
-  copied. Everything structural is compared exactly. The tolerance covers a
-  last-ulp `libm` difference between host and wasm.
+  copied. Everything structural is compared exactly. The tolerance
+  absorbs f64-level rounding only. Compaction folds f32 results widened to f64,
+  where one f32 ulp is about 6e-8, far above 1e-9. A one-ulp f32 `libm`
+  difference in a folded squash value (for example the LOGISTIC value behind
+  `safe/constant_transitive_fold`) would therefore turn the gate red, and the
+  record or the tolerance would need revisiting.
 - The record and its checks are test code only. No public API was added to
   `neat-core/src`. The two test targets share
   `neat-core/tests/common/compact_wasm_golden.rs`, and the trace-dependent
@@ -232,8 +236,9 @@ the standards document.
   - `scripts/check_wasm_compact_parity.ts` was never run against a built bundle.
     Its first run is the post-merge `wasm-bundle.yml` run.
   - The parity check is a gate on the build. If a wasm `libm` difference ever
-    flips a fold or probe decision, the build goes red and no bundle is
-    published.
+    flips a fold or probe decision, or moves a folded squash value by one f32
+    ulp (about 6e-8, above the 1e-9 tolerance), the build goes red and no
+    bundle is published.
   - Any later change to compaction behaviour must regenerate both records.
     Issue #823 (the zero-weight prune, PR #837) is already merged into this
     branch, and both golden drift tests pass unchanged against it.

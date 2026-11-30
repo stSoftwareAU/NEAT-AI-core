@@ -17,10 +17,11 @@
 // Everything a representation can carry exactly is compared exactly: keys,
 // array lengths, uuids, reason codes, messages, booleans and integers.
 // Floating-point values go through `compareAnswer`, so they agree to the prune
-// script's `FLOAT_TOLERANCE` rather than bit for bit — a transcendental is
-// resolved by the host libm natively and by the wasm implementation in the
-// bundle, and a bit-exact gate there would fail on the toolchain rather than a
-// defect.
+// script's `FLOAT_TOLERANCE` (1e-9, relative) rather than bit for bit. That
+// absorbs f64-level rounding only. Compaction folds f32 results widened to f64,
+// where one f32 ulp is about 6e-8, so a one-ulp f32 libm difference between the
+// host and the wasm bundle in a folded squash value is NOT absorbed: it turns
+// this gate red, and the golden record or the tolerance must then be revisited.
 //
 // # Why `provenance.crateVersion` is checked for presence, then dropped
 //
