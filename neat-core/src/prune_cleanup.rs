@@ -46,10 +46,11 @@
 //!   one ulp in `f32`: the forward pass computes `f32(b) · f32(w)`, while the
 //!   rescaled edge computes `1 · f32(w · b)`, whose f64 product rounds once to
 //!   `f32`. An `IF` whose selector cancels exactly would then take the other
-//!   arm, and a `STEP` / `BIPOLAR` neuron would flip the same way, so cleanup
+//!   arm, and a discontinuous-squash neuron would flip the same way, so cleanup
 //!   itself keeps the original bias of a constant whose value reaches an `IF`
-//!   condition or a threshold-squash neuron (`reaches_decision`, Issues #819 and
-//!   #820) when any rescaled term would not be bit-identical in `f32`. The
+//!   condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`,
+//!   `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`;
+//!   `reaches_decision`, Issues #819 and #820) when any rescaled term would not be bit-identical in `f32`. The
 //!   caller's exactness probe
 //!   (`exact_behaviour_preserved`, used by `compact_creature`, Issue #814) stays
 //!   as defence in depth.
@@ -138,8 +139,9 @@ use crate::synapse_type::SynapseType;
 use crate::topology_invariants::{IfRoles, if_neuron_fault};
 
 /// Bias every surviving constant carries, except a constant kept at its own
-/// bias because its value reaches an `IF` condition or a `STEP` / `BIPOLAR`
-/// neuron and its rescale would round a term (Issues #819 and #820).
+/// bias because its value reaches an `IF` condition or a discontinuous-squash
+/// neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or
+/// `TAN`; `SquashType::is_discontinuous`) and its rescale would round a term (Issues #819 and #820).
 ///
 /// A constant is a support node: it delivers `1`, and the value each consumer
 /// wants lives in the **weight** of the edge that reads it, which is what
@@ -194,8 +196,9 @@ pub struct CleanupOutcome {
     pub folded_neurons: Vec<String>,
     /// Constants whose value moved into their outward weights. A constant kept
     /// at its own bias because its rescale would round a term of a value that
-    /// reaches an `IF` condition or a `STEP` / `BIPOLAR` neuron (Issues #819 and
-    /// #820) is not listed.
+    /// reaches an `IF` condition or a discontinuous-squash neuron (`STEP`,
+    /// `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`;
+    /// `SquashType::is_discontinuous`; Issues #819 and #820) is not listed.
     pub rescaled_constants: Vec<String>,
     /// Surplus constants merged into a surviving support constant.
     pub merged_constants: Vec<String>,
@@ -807,7 +810,7 @@ impl Engine {
     /// Is `uuid` a **support** constant — a constant worth exactly 1?
     ///
     /// A constant kept at its own bias because its rescale would round an
-    /// `IF`-reaching or threshold-reaching term (Issue #819) is **not** one:
+    /// `IF`-reaching or discontinuous-squash-reaching term (Issue #819) is **not** one:
     /// it rejects it. The constant cap relies on that, since folding one
     /// constant's edges onto another at scale 1 is only exact between two
     /// bias-1 constants ([`Engine::enforce_constant_cap`]).
@@ -1642,7 +1645,7 @@ impl Engine {
     /// `b`. The rescale is exact in real arithmetic, but the rescaled edge rounds
     /// the f64 product `w · b` once to `f32`, where the forward pass rounded
     /// `f32(b) · f32(w)`, so a term can move by one ulp (Issue #814). A constant
-    /// whose value reaches an `IF` condition or a threshold-squash neuron keeps
+    /// whose value reaches an `IF` condition or a discontinuous-squash neuron keeps
     /// its bias unless every rescaled term is bit-identical (Issues #819 and
     /// #820); `compact_creature`'s
     /// exactness probe remains as defence in depth. Folding one constant's
@@ -1660,7 +1663,7 @@ impl Engine {
             }
         }
 
-        // A constant whose value reaches an `IF` condition or a threshold-squash
+        // A constant whose value reaches an `IF` condition or a discontinuous-squash
         // neuron keeps its bias when any rescaled term would not be
         // bit-identical in f32 (Issues #819 and #820): a term that cancels
         // exactly can flip the branch on one ulp.

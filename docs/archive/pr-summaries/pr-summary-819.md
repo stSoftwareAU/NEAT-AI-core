@@ -3,9 +3,10 @@
 `cleanup_creature`'s constant rescale no longer flips an `IF` branch.
 `Engine::normalise_constants` (`neat-core/src/prune_cleanup.rs`) now leaves a
 constant at its own bias when two things hold: its value reaches an `IF`
-condition or a `STEP`/`BIPOLAR` neuron (`reaches_decision`, which Issue #820
-widened), and moving the value into any of its outbound weights would change
-the `f32` term the forward pass computes. Every other constant is rescaled as
+condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`,
+`Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`), through
+`reaches_decision`, which Issue #820 widened, and moving the value into any of
+its outbound weights would change the `f32` term the forward pass computes. Every other constant is rescaled as
 before. `enforce_constant_cap` no longer merges such a kept constant at scale
 one, and the `MINIMUM`/`MAXIMUM` two-edge merge now accepts a constant of any
 bias, so a kept constant does not turn a merge that succeeded before into
@@ -36,7 +37,8 @@ exception. Closes #819.
   `CompiledNetwork::activate` and the fused multiply-add in the SIMD kernels.
 - The guard is limited to constants in `reaches_decision`, which is the same
   set `fold_constants` guards: sources of an `IF` condition and everything
-  reaching a `STEP`/`BIPOLAR` neuron (Issue #820). It is `pub(crate)` and
+  reaching a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`,
+  `Exponential`, `LogSigmoid` or `TAN`; Issue #820). It is `pub(crate)` and
   reused, not copied. A constant that reaches no decision is still rescaled even
   when a term moves by one ulp. This keeps the bias-1 support invariant for
   everything except the decision case.
@@ -71,7 +73,7 @@ tests:
     `cleaned: x = 0.5 gave 0.6000000238418579, want 1.1`.
   - `a_kept_constant_is_never_merged_into_a_support_constant_at_scale_one`
     failed with `no neuron const-a`.
-- After the fix, `prune_cleanup` gives 60 passed and `compact_creature` 43
+- After the fix, `prune_cleanup` gives 60 passed and `compact_creature` 51
   passed (counts at the head, with the later Develop merges and the tests below).
 - Mutation evidence for the review-round additions, each reverted after its run:
   - `constant_bias` filtered to bias 1 (the old `is_support_constant` meaning
@@ -101,7 +103,7 @@ tests:
 
 ```mermaid
 flowchart TD
-    C["constant, bias b ≠ 1"] --> R{"value reaches an IF condition<br/>or a STEP/BIPOLAR neuron?"}
+    C["constant, bias b ≠ 1"] --> R{"value reaches an IF condition<br/>or a discontinuous-squash neuron<br/>(STEP, BIPOLAR, StdInverse, Exponential, LogSigmoid, TAN)?"}
     R -- no --> S["rescale: bias 1, weights × b"]
     R -- yes --> E{"every outbound term bit-identical<br/>limit(1)·f32(w·b) == limit(f32 b)·f32 w"}
     E -- yes --> S
