@@ -1391,12 +1391,15 @@ flowchart TD
 `PruneResult::transform` is the honest label on what came back. It is `Exact`
 only where the creature itself proves the removal changed nothing: either
 nothing read the neuron, or the neuron had **no inward edge**, so it activated to
-one value on every record and that value folds into each target's bias. A
-supplied mean never buys the label and never overrides the structural value —
-though a bad one is still *refused*, so the same request cannot succeed here and
-fail on every other neuron. "Same number" means to the `f32` precision the
-forward pass itself works in: the folded value is the very value that pass would
-have produced, but the fold re-associates the sum.
+one value on every record and that value folds into each target's bias. In a
+recurrent creature that holds only where every target reads it through a
+forward edge (or the value is `0`): a target listed at or before it reads it
+one tick late, so the fold is not offered and the removal is not `Exact`
+(Issue #822). A supplied mean never buys the label and never overrides the
+structural value — though a bad one is still *refused*, so the same request
+cannot succeed here and fail on every other neuron. "Same number" means to the
+`f32` precision the forward pass itself works in: the folded value is the very
+value that pass would have produced, but the fold re-associates the sum.
 There is one further route to the label, and it is a proof about an `IF` rather
 than a fold (Ockham #198). A shortfall named on `uncompensated` normally ends any
 `Exact` claim, but where the rewrite flattened an `IF` **onto the arm the
@@ -1484,7 +1487,7 @@ the **same number on every record**:
 
 | What the removal left | Rewrite | Why it is exact |
 |---|---|---|
-| no condition edge, or every condition source structurally fixed | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade | the forward pass could never take the other branch |
+| no condition edge, or every condition source structurally fixed and read through a forward edge (or fixed at `0`; Issue #822) | the branch the condition always takes, as an `IDENTITY` sum; the condition edges and the unreachable branch go, and their feeders cascade | the forward pass could never take the other branch |
 | a `positive` / `negative` branch with nothing left in it, condition still varying | a **zero-weight** edge from a support constant into that role | an empty branch sum is `0`, and so is `0 · 1` |
 
 Both are reported, on `CleanupOutcome` and again on `PruneResult`:

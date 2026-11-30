@@ -117,9 +117,10 @@
 //! ask it in the same terms, so a synapse removal and the neuron removal that
 //! takes the same term away can never disagree about what it cost.
 
+use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_synapse_type, squash_name_from};
 use crate::prune_cleanup::{
-    CleanupOptions, IfRepair, SynapseKey, canonical_role, cleanup_creature_with, fixed_activation,
+    CleanupOptions, IfRepair, SynapseKey, canonical_role, cleanup_creature_with, fixed_read,
 };
 use crate::prune_neuron::{
     BiasFold, PruneError, PruneResult, PruneStats, TargetOutcome, UncompensatedReason,
@@ -196,7 +197,7 @@ pub fn prune_synapse(
     // the fold is provable from the structure alone — no statistic is needed
     // for it, and none may override it. Supplied statistics are still checked
     // above: a request this crate cannot make sense of is refused either way.
-    let invariant_value = source_activation(creature, &key.from_uuid)?;
+    let invariant_value = source_activation(creature, key)?;
     let effective_stats = if invariant_value.is_some() {
         None
     } else {
@@ -376,9 +377,22 @@ fn matched_weight(
 /// The value the **source** activates to on every record, when the creature
 /// alone proves there is one.
 ///
-/// [`fixed_activation`] is the single home of that question, asked here rather
-/// than restated so the source fold, `prune_neuron`'s structural fold and the
-/// `IF` static-condition rewrite cannot drift apart on what "fixed" means.
-fn source_activation(creature: &CreatureExport, uuid: &str) -> Result<Option<f64>, PruneError> {
-    Ok(fixed_activation(creature, uuid)?.map(f64::from))
+/// [`fixed_read`] is the single home of that question, asked here rather than
+/// restated so the source fold, `prune_neuron`'s structural fold and the `IF`
+/// static-condition rewrite cannot drift apart on what "fixed" means. The
+/// removed edge is what the target reads the source through, so a back edge
+/// (the source listed at or after the target) is read a tick late and only a
+/// fixed `0.0` stands (Issue #822). Every row of one `from -> to` pair shares
+/// its listing positions, so the first one answers for the pair.
+fn source_activation(
+    creature: &CreatureExport,
+    key: &SynapseKey,
+) -> Result<Option<f64>, PruneError> {
+    let position = listing_positions(creature);
+    let read_late = creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == key.from_uuid && s.to_uuid == key.to_uuid)
+        .is_some_and(|synapse| !is_forward_edge(&position, synapse));
+    Ok(fixed_read(creature, &key.from_uuid, read_late)?.map(f64::from))
 }

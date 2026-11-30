@@ -2156,3 +2156,151 @@ fn twelve_identity_neurons_prune_one_by_one_without_moving_the_mean_output() {
         "every hidden neuron should be gone after twelve steps"
     );
 }
+
+// --- Issue #822: a fixed source read through a back edge ---------------------
+
+/// Outputs of one compiled network over `records`, state carried between them.
+fn stateful_outputs(creature: &CreatureExport, records: &[f32]) -> Vec<f32> {
+    let mut net = compile_creature(creature).expect("creature compiles");
+    records
+        .iter()
+        .map(|x| net.activate(&[*x], creature.output)[0])
+        .collect()
+}
+
+/// Outputs of a freshly compiled network per record: no state carried.
+fn reset_outputs(creature: &CreatureExport, records: &[f32]) -> Vec<f32> {
+    records
+        .iter()
+        .map(|x| outputs(creature, &[*x])[0])
+        .collect()
+}
+
+fn assert_all_close(name: &str, actual: &[f32], expected: &[f32]) {
+    assert_eq!(actual.len(), expected.len(), "{name}: length");
+    for (a, e) in actual.iter().zip(expected) {
+        assert!(
+            (a - e).abs() <= 1e-5,
+            "{name}: expected {expected:?}, got {actual:?}"
+        );
+    }
+}
+
+/// The issue comment's fixture: `z` feeds `h1`, and `z` is listed `z_first`
+/// before it or after it.
+fn fold_fixture(z_bias: f64, z_first: bool) -> CreatureExport {
+    let h1 = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY"}"#;
+    let z_n = format!(r#"{{"type":"hidden","uuid":"z","bias":{z_bias},"squash":"IDENTITY"}}"#);
+    let (a, b) = if z_first {
+        (z_n.as_str(), h1)
+    } else {
+        (h1, z_n.as_str())
+    };
+    creature(&format!(
+        r#"{{"semanticVersion":"4.0.0","forwardOnly":false,"input":1,"output":1,
+  "neurons":[{a},{b},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}],
+  "synapses":[
+    {{"weight":1.0,"fromUUID":"z","toUUID":"h1"}},
+    {{"weight":1.0,"fromUUID":"input-0","toUUID":"h1"}},
+    {{"weight":1.0,"fromUUID":"h1","toUUID":"output-0"}}
+  ]}}"#
+    ))
+}
+
+const RECORDS: [f32; 3] = [0.5, -1.0, 2.0];
+
+#[test]
+fn a_condition_source_read_late_is_not_treated_as_fixed_by_the_if_rewrite() {
+    // `z` has no inward edge and is listed after the IF it conditions, so the
+    // IF reads it a tick late. `spare` is the neuron removed; the cleanup the
+    // prune runs afterwards must not flatten the IF.
+    let before = creature(
+        r#"{"semanticVersion":"4.0.0","forwardOnly":false,"input":1,"output":1,
+  "neurons":[
+    {"type":"hidden","uuid":"if-0","bias":0.0,"squash":"IF"},
+    {"type":"hidden","uuid":"z","bias":0.5,"squash":"IDENTITY"},
+    {"type":"hidden","uuid":"spare","bias":0.0,"squash":"IDENTITY"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"z","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"spare"},
+    {"weight":0.0,"fromUUID":"spare","toUUID":"output-0"}]}"#,
+    );
+    let result = pruned(&before, "spare", None);
+
+    assert_eq!(result.static_if_neurons, vec![]);
+    assert_eq!(
+        neuron(&result.creature, "if-0").squash.as_deref(),
+        Some("IF")
+    );
+    // z = 0.5 read a tick late: record 1 selector 0 -> 2x = 1.0, then
+    // 0.5 > 0 -> x = 0.5.
+    assert_all_close(
+        "stateful",
+        &stateful_outputs(&result.creature, &[0.5, 0.5, 0.5]),
+        &[1.0, 0.5, 0.5],
+    );
+}
+
+#[test]
+fn a_removed_neuron_read_late_is_not_folded_exactly() {
+    let before = fold_fixture(0.5, false);
+    let result = pruned(&before, "z", None);
+
+    assert_eq!(result.transform, TransformClass::Approximate);
+    assert_eq!(result.bias_folds, vec![]);
+    assert_close("h1 bias", neuron(&result.creature, "h1").bias, 0.0);
+    assert_eq!(result.uncompensated.len(), 1);
+    assert_eq!(result.uncompensated[0].target_uuid, "h1");
+    assert_eq!(
+        result.uncompensated[0].reason,
+        UncompensatedReason::NoStatistics
+    );
+    assert_all_close(
+        "original reset",
+        &reset_outputs(&before, &RECORDS),
+        &RECORDS,
+    );
+    assert_all_close(
+        "result reset",
+        &reset_outputs(&result.creature, &RECORDS),
+        &RECORDS,
+    );
+}
+
+#[test]
+fn a_removed_neuron_read_early_is_folded_exactly() {
+    let before = fold_fixture(0.5, true);
+    let result = pruned(&before, "z", None);
+
+    assert_eq!(result.transform, TransformClass::Exact);
+    assert_close("h1 bias", neuron(&result.creature, "h1").bias, 0.5);
+    assert_all_close(
+        "result",
+        &reset_outputs(&result.creature, &RECORDS),
+        &[1.0, -0.5, 2.5],
+    );
+}
+
+#[test]
+fn a_zero_removed_neuron_read_late_is_folded_exactly() {
+    let before = fold_fixture(0.0, false);
+    let result = pruned(&before, "z", None);
+
+    assert_eq!(result.transform, TransformClass::Exact);
+    assert_close("h1 bias", neuron(&result.creature, "h1").bias, 0.0);
+    assert_all_close(
+        "reset",
+        &reset_outputs(&result.creature, &RECORDS),
+        &RECORDS,
+    );
+    assert_all_close(
+        "stateful",
+        &stateful_outputs(&result.creature, &RECORDS),
+        &RECORDS,
+    );
+}

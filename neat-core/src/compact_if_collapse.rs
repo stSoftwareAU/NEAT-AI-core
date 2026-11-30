@@ -204,8 +204,8 @@ fn constant_branch(
 
     // The forward pass reads the source's compiled `f32` activation, which for a
     // hidden source need not equal `value as f32`.
-    let narrow = condition_selector(creature, uuid, |source| {
-        Ok::<_, Infallible>(forward.get(source).copied())
+    let narrow = condition_selector(creature, uuid, |synapse| {
+        Ok::<_, Infallible>(forward.get(synapse.from_uuid.as_str()).copied())
     })
     .ok()??;
     if !wide.is_finite() || !narrow.is_finite() {

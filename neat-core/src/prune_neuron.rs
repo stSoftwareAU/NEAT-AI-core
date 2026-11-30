@@ -186,10 +186,11 @@
 
 use std::collections::HashMap;
 
+use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type, squash_name_from};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, SynapseKey,
-    cleanup_creature_with, fixed_activation, is_observation_uuid, static_condition_branch,
+    cleanup_creature_with, fixed_read, is_observation_uuid, static_condition_branch,
 };
 use crate::prune_rewrite::{SquashConversion, convert_single_edge_aggregates};
 use crate::squash::SquashType;
@@ -1211,12 +1212,15 @@ fn classify_target(creature: &CreatureExport, uuid: &str) -> Result<(), PruneErr
 /// The value the neuron activates to on **every** record, when the creature
 /// alone proves there is one.
 ///
-/// [`fixed_activation`] is the single home of that question (Issue #591), asked
-/// here rather than restated so a fold and an `IF` rewrite can never disagree
-/// about what "fixed" means. A neuron that *is* fed varies with the record, and
-/// no amount of structure says otherwise.
+/// [`fixed_read`] is the single home of that question (Issue #591), asked here
+/// rather than restated so a fold and an `IF` rewrite can never disagree about
+/// what "fixed" means. A neuron that *is* fed varies with the record, and no
+/// amount of structure says otherwise. All its outward edges go with it, so one
+/// target reading it through a back edge is enough for a non-zero value to
+/// stop being what every reader sees (Issue #822).
 fn structural_activation(creature: &CreatureExport, uuid: &str) -> Result<Option<f64>, PruneError> {
-    Ok(fixed_activation(creature, uuid)?.map(f64::from))
+    let read_late = is_read_late(creature, &listing_positions(creature), uuid);
+    Ok(fixed_read(creature, uuid, read_late)?.map(f64::from))
 }
 
 /// The squash a target activates with, by UUID.
