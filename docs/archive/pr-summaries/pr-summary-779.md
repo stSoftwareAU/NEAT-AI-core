@@ -7,21 +7,20 @@ pipeline (revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`):
 - step 2, the IDENTITY chain fold, as `fold_identity_chain`
   (`neat-core/src/compact_identity_chain.rs`);
 - step 7, `removeBackwardSynapses`, as `remove_backward_synapses`
-  (`neat-core/src/compact_backward_synapse.rs`), run only when
-  `feedback_loop` is `false`.
+  (`neat-core/src/compact_backward_synapse.rs`), run only when `feedback_loop`
+  is `false`.
 
-`CompactRule` gains `IdentityChainFold` and `BackwardSynapseRemoval`. This builds
-on #812, #813 and #816. Several parts of the issue still remain (see Acceptance
-Criteria). Part of #779.
+`CompactRule` gains `IdentityChainFold` and `BackwardSynapseRemoval`. This
+builds on #812, #813 and #816. Several parts of the issue still remain (see
+Acceptance Criteria). Part of #779.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The previous summary listed both steps as the reason the safe mode was not
-  yet TypeScript-equivalent. Each is a separate primitive, and
-  `compact_creature` only calls it, so the entry point still adds no rewrite of
-  its own.
+- The previous summary listed both steps as the reason the safe mode was not yet
+  TypeScript-equivalent. Each is a separate primitive, and `compact_creature`
+  only calls it, so the entry point still adds no rewrite of its own.
 - Each port is proved against its own frozen captures: the `identity_chain`
   behaviour capture (`compact_legacy_behaviour.json`), and the `backward_repair`
   and `forward_noop` helper captures (`compact_legacy_helpers.json`).
@@ -29,10 +28,10 @@ Criteria). Part of #779.
 ### Essential Design Decisions
 
 - **One fold per call.** The chain fold folds at most one relay per call. The
-  TypeScript loop `break`s after the first fold (its comment says "restart",
-  but it does not restart), and the `identity_chain` capture shows exactly one
-  relay removed. Its guards are the TypeScript ones: a hidden neuron with one
-  inbound and one outbound synapse, both untyped; a listed IDENTITY source (an
+  TypeScript loop `break`s after the first fold (its comment says "restart", but
+  it does not restart), and the `identity_chain` capture shows exactly one relay
+  removed. Its guards are the TypeScript ones: a hidden neuron with one inbound
+  and one outbound synapse, both untyped; a listed IDENTITY source (an
   observation input is not listed, so a relay fed straight by an input is not
   folded); a non-aggregate consumer; no self loop; no untyped source-to-consumer
   edge already present. A non-finite merged weight or consumer bias is skipped
@@ -50,10 +49,10 @@ Criteria). Part of #779.
   only under stateless activation, which `feedback_loop: false` declares: a
   backward edge reads 0 on a reset network, and a `w·0` term changes no sum. It
   has three guards stricter than TypeScript. It keeps a backward edge into an
-  aggregate target, or into a missing or unparsable squash, because an
-  aggregate reads that 0 on its own (`MAXIMUM(-1, 0)` is 0, `MAXIMUM(-1)` is
-  -1). It keeps a non-finite weight, because `inf·0` is NaN. And it keeps the
-  first inbound of an output that would otherwise lose them all.
+  aggregate target, or into a missing or unparsable squash, because an aggregate
+  reads that 0 on its own (`MAXIMUM(-1, 0)` is 0, `MAXIMUM(-1)` is -1). It keeps
+  a non-finite weight, because `inf·0` is NaN. And it keeps the first inbound of
+  an output that would otherwise lose them all.
 - **Breaking signal.** The change is signalled as breaking (`feat(compact)!`
   plus a `BREAKING CHANGE:` footer, and a `0.26.0` entry in `RELEASING.md`).
   `CompactRule` is not `#[non_exhaustive]`, and `Safe` now rewrites these
@@ -106,8 +105,8 @@ flowchart LR
   `scripts/benchmark_compaction_scorer.py` drives.
 - **missing** — deadlines and large-creature performance — reason: there is no
   deadline option yet. `compact_creature_large` passes, but the bench timings in
-  `docs/research/compaction-native-api.md` were not re-measured with the two
-  new steps.
+  `docs/research/compaction-native-api.md` were not re-measured with the two new
+  steps.
 - **missing** — Publish additive core release using standard version/pin
   mechanism; verify package artifacts and latest-compatible family CI before
   consumers switch — reason: `release.yml` cuts the release on merge. The
@@ -150,9 +149,8 @@ flowchart LR
     - `a_self_loop_and_an_input_source_are_never_backward`
 - Edited `neat-core/tests/compact_creature.rs`. No existing assertion was
   removed or changed. The new tests are:
-  - `the_identity_chain_capture_folds_through_safe_compaction`: `Changed`,
-    steps exactly `["identityChainFold"]`, and the TypeScript candidate
-    structure.
+  - `the_identity_chain_capture_folds_through_safe_compaction`: `Changed`, steps
+    exactly `["identityChainFold"]`, and the TypeScript candidate structure.
   - `the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`:
     steps exactly `["backwardSynapseRemoval"]`, and the back edge is gone.
   - `the_backward_repair_capture_keeps_its_back_edge_in_a_feedback_loop`, the
@@ -174,8 +172,8 @@ flowchart LR
   `compact_creature_json` (22), `compact_creature_large` (5),
   `compact_constant_fold` (14), `compact_zero_weight` (10), `prune_cleanup`
   (52), `compact_legacy_behaviour` (2), `compact_legacy_helpers` (1), and the
-  `compact` doctests (12). `cargo clippy -p neat-core --all-targets -- -D warnings`
-  was clean.
+  `compact` doctests (12).
+  `cargo clippy -p neat-core --all-targets -- -D warnings` was clean.
 - `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") on
   the final code tree.
 - Docs updated: the `compact_creature.rs` module doc and `feedback_loop` doc,
