@@ -23,6 +23,9 @@ use crate::synapse_type::SynapseType;
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
+/// Squash codes a compiled network may no longer declare (`HYPOT`, `HYPOTv2`; Issue #831).
+const RETIRED_SQUASH_CODES: [u8; 2] = [35, 36];
+
 /// Errors that can occur when constructing a [`CompiledNetwork`] from serialised bytes.
 ///
 /// Replaces the previous `Result<_, String>` return on [`CompiledNetwork::new`]
@@ -89,6 +92,18 @@ pub enum NetworkError {
         /// Number of synapses actually present.
         len: usize,
     },
+    /// A neuron declares a retired squash code: 35 (`HYPOT`) or 36 (`HYPOTv2`).
+    ///
+    /// Issue #831 - `From<u8> for SquashType` maps an unknown code to `Identity`,
+    /// so once the deprecated variants go (Issue #832) a stored network carrying
+    /// either code would silently compute `IDENTITY`. [`CompiledNetwork::from_parts`]
+    /// — and therefore [`CompiledNetwork::new`] — refuses it on load instead.
+    RetiredSquash {
+        /// Index of the offending neuron within the non-input neuron list.
+        neuron: usize,
+        /// The retired squash code the neuron declared (35 or 36).
+        code: u8,
+    },
 }
 
 impl std::fmt::Display for NetworkError {
@@ -129,6 +144,18 @@ impl std::fmt::Display for NetworkError {
                     f,
                     "Neuron {neuron} declares synapses up to index {end}, past the \
                      {len} synapses present"
+                )
+            }
+            NetworkError::RetiredSquash { neuron, code } => {
+                let name = match code {
+                    35 => "HYPOT",
+                    36 => "HYPOTv2",
+                    _ => "unknown",
+                };
+                write!(
+                    f,
+                    "Neuron {neuron} declares retired squash code {code} ({name}); \
+                     core no longer loads HYPOT or HYPOTv2 networks"
                 )
             }
         }
@@ -387,6 +414,11 @@ impl CompiledNetwork {
     /// - every neuron's `start_synapse + num_synapses` is within the synapse
     ///   table ([`NetworkError::InvalidSynapseSpan`]), so the span walk is.
     ///
+    /// A neuron declaring retired squash code 35 (`HYPOT`) or 36 (`HYPOTv2`) is
+    /// refused with [`NetworkError::RetiredSquash`] (Issue #831), so it can never
+    /// silently fall back to `IDENTITY`; that check is separate from the kernels'
+    /// contract.
+    ///
     /// A node count past [`MAX_NODE_COUNT`] is rejected with
     /// [`NetworkError::TooManyNodes`], as in [`Self::new`].
     pub fn from_parts(
@@ -414,6 +446,12 @@ impl CompiledNetwork {
                     neuron,
                     end,
                     len: synapses.len(),
+                });
+            }
+            if RETIRED_SQUASH_CODES.contains(&data.squash_type) {
+                return Err(NetworkError::RetiredSquash {
+                    neuron,
+                    code: data.squash_type,
                 });
             }
         }
@@ -595,6 +633,9 @@ impl CompiledNetwork {
     ///     - u8: synapse_type
     ///     - u8: padding
     ///     - f64: weight
+    ///
+    /// Refuses squash codes 35 and 36 (retired `HYPOT` / `HYPOTv2`, Issue #831)
+    /// with [`NetworkError::RetiredSquash`], via [`Self::from_parts`].
     #[cfg_attr(target_family = "wasm", wasm_bindgen(constructor))]
     pub fn new(data: &[u8]) -> Result<CompiledNetwork, NetworkError> {
         if data.len() < 8 {
@@ -692,9 +733,10 @@ impl CompiledNetwork {
         // buffer (sized to num_neurons) with unchecked indexing keyed on from_index,
         // so an out-of-range index would be an out-of-bounds read (undefined
         // behaviour). Issue #625 - `from_parts` is the one home of that check and of
-        // the span check beside it; delegating keeps a single copy rather than
-        // re-inlining the scan here. `neurons.len()` is exactly `num_non_inputs`, so
-        // it re-derives the same `num_neurons` this loop read from the header.
+        // the span and retired-squash (Issue #831) checks beside it; delegating
+        // keeps a single copy rather than re-inlining the scan here.
+        // `neurons.len()` is exactly `num_non_inputs`, so it re-derives the same
+        // `num_neurons` this loop read from the header.
         Self::from_parts(num_inputs, neurons, synapses)
     }
 

@@ -230,6 +230,42 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.29.0` — a compiled network declaring squash code 35 or 36 is refused on load (Issue #831)
+
+`NetworkError` gains a variant. The enum is not `#[non_exhaustive]`, so a
+downstream exhaustive `match` on it stops compiling until it handles
+`RetiredSquash { neuron: usize, code: u8 }`.
+
+`CompiledNetwork::new` and `CompiledNetwork::from_parts` (`new` delegates to
+`from_parts`, so one check covers both) now return it for a neuron whose squash
+code is 35 (`HYPOT`, `SquashType::Hypotenuse`) or 36 (`HYPOTv2`,
+`SquashType::HypotenuseV2`). `neuron` is the index within the non-input neuron
+list, the convention `InvalidSynapseSpan` uses, and the error's `Display` names
+the code and the squash.
+
+**Why** — `From<u8> for SquashType` ends in `_ => SquashType::Identity`, so once
+Issue #832 removes the two variants a stored network carrying 35 or 36 would
+silently compute `IDENTITY`. Refusing on load is the numeric half of the
+reject-on-load decision recorded with Issue #830 (the `0.28.0` entry below).
+
+Every other code is unaffected, including 38 and above, which keep the
+`IDENTITY` fallback. `compile_creature` does not go through `from_parts`, but it
+already refuses the names `HYPOT` and `HYPOTv2`, so it cannot emit either code.
+
+**Migration** — add an arm (or a `_ =>` catch-all) for the new variant:
+
+```rust
+match err {
+    // … existing arms …
+    NetworkError::RetiredSquash { neuron, code } => {
+        eprintln!("neuron {neuron} declares retired squash code {code}");
+    }
+}
+```
+
+Recompile a stored network from its creature, after NEAT-AI's `upgradeTwo` (the
+Issue #830 migration), rather than loading a `.bin` that carries 35 or 36.
+
 ### `0.28.0` — core rejects the squash names `HYPOT` and `HYPOTv2` (Issue #830)
 
 No public item's signature changed: this is a **documented runtime behaviour**
@@ -255,8 +291,8 @@ here would silently change the function.
 - run a stored creature through NEAT-AI's `upgradeTwo` before handing it to core;
 - stop naming either squash in fixtures;
 - the `SquashType::Hypotenuse` / `HypotenuseV2` variants (codes 35 and 36) remain,
-  deprecated, until Issue #832 removes them, and a compiled `.bin` network
-  carrying either code still loads until Issue #831. Until #832,
+  deprecated, until Issue #832 removes them; Issue #831 (`0.29.0`) refuses a
+  compiled `.bin` network carrying either code. Until #832,
   `squash_name_from` still names them, so it is no longer a 1:1 inverse of
   `parse_squash_name` for those two.
 

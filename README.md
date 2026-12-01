@@ -514,7 +514,8 @@ To build a network from parts already in memory — rather than from a serialise
 buffer — use `CompiledNetwork::from_parts(num_inputs, neurons, synapses)`. It
 runs the same validation as `new` and additionally rejects a neuron whose
 `start_synapse + num_synapses` overruns the synapse table
-(`NetworkError::InvalidSynapseSpan`). To change a network, rebuild it; there is
+(`NetworkError::InvalidSynapseSpan`). Both loaders also refuse retired squash
+codes 35 and 36 (`NetworkError::RetiredSquash`, Issue #831). To change a network, rebuild it; there is
 no in-place edit.
 
 ```mermaid
@@ -564,7 +565,7 @@ let outputs = net.score_records_flat(&inputs, stride, num_outputs);
 let outputs = net.score_records_parallel_flat(&inputs, stride, num_outputs);
 ```
 
-### `HYPOT` and `HYPOTv2` squashes are deprecated and rejected by name (Issues #829, #830)
+### `HYPOT` and `HYPOTv2` squashes are deprecated and rejected on load (Issues #829, #830, #831)
 
 `SquashType::Hypotenuse` (`HYPOT`) and `SquashType::HypotenuseV2` (`HYPOTv2`)
 are `#[deprecated]` in `neat-core/src/squash.rs` and scheduled for removal under
@@ -582,8 +583,13 @@ for a stored creature is NEAT-AI's `upgradeTwo`, which rewrites it into
 single-neuron stand-in for a `HYPOT` over two or more edges. See the `0.28.0` entry in the
 [breaking-change log](RELEASING.md#breaking-change-log).
 
-- A compiled `.bin` network carrying squash code 35 or 36 still loads until
-  Issue #831.
+Since Issue #831 `CompiledNetwork::new` and `CompiledNetwork::from_parts` refuse
+a neuron declaring squash code 35 or 36 with
+`NetworkError::RetiredSquash { neuron, code }`, so a stored `HYPOT` or `HYPOTv2`
+network can never run as another squash. Codes 38 and above keep the `IDENTITY`
+fallback. See the `0.29.0` entry in the
+[breaking-change log](RELEASING.md#breaking-change-log).
+
 - In-repo uses of the variants carry `#[allow(deprecated)]` naming #832;
   downstream consumers compile without `-D warnings`, so they see a warning
   rather than a break.
