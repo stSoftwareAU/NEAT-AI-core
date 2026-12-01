@@ -19,14 +19,17 @@
 // message, boolean and integer. A single changed character fails.
 //
 // Floating-point values are compared to {@link FLOAT_TOLERANCE} rather than bit
-// for bit, and that is deliberate rather than slack. A fold of a fixed neuron's
-// activation runs its squash, and a transcendental (`exp`, `tanh`) is resolved
-// by the host libm natively and by the wasm implementation in the bundle; the
-// two are each correctly rounded to within an ulp but need not agree on the
-// last bit. A bit-exact gate there would fail on the toolchain rather than on a
-// defect. Every structural claim — which neuron survived, which role, which
-// error — is still exact, so a rewrite that differs by anything more than
-// rounding fails loudly.
+// for bit. That absorbs f64-level rounding only — a differently-ordered sum or a
+// last-ulp difference in an f64 value. It does NOT absorb a libm difference in a
+// folded squash value: a fold of a fixed neuron's activation runs its squash in
+// f32 (`zero_inward_activation` in `neat-core/src/prune_cleanup.rs`) and widens
+// the result to f64, and a transcendental (`exp`, `tanh`) is resolved by the
+// host libm natively and by the wasm implementation in the bundle. One f32 ulp
+// is about 6e-8 to 1.2e-7 for values between 0.5 and 2, some 60 to 120 times
+// the tolerance, so a one-ulp f32 libm difference between the two turns this
+// gate red, and the golden record or the tolerance must then be revisited. Every structural
+// claim — which neuron survived, which role, which error — is exact, so a
+// rewrite that differs by anything more than f64 rounding fails loudly.
 
 /** Which entry point a case drives. */
 export type PruneOp = "neuron" | "synapse";
@@ -45,8 +48,9 @@ export interface GoldenCase {
 /**
  * Slack allowed on a float: `FLOAT_TOLERANCE · max(1, |native|)`, so it is
  * relative above `1` and an absolute floor below it. Tight enough that a
- * changed weight or a differently-ordered sum fails; loose enough that a
- * last-ulp difference between two libm implementations does not.
+ * changed weight fails; loose enough for f64-level rounding only (an f64
+ * last-ulp difference). A one-ulp f32 difference in a folded squash value
+ * (about 6e-8 to 1.2e-7 between 0.5 and 2) exceeds it and fails the gate.
  */
 export const FLOAT_TOLERANCE = 1e-9;
 
