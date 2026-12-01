@@ -151,21 +151,29 @@ Existing tests edited in `neat-core/tests/compact_creature.rs`:
   - **Still asserted:** the outputs are preserved, through cleanup, `Safe`,
     `Aggressive` and `PostPrune`.
 - Lost probe coverage is restored by the new
-  `neat-core/tests/compact_creature.rs::safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition`.
+  `neat-core/tests/compact_creature.rs::safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition`
+  and
+  `neat-core/tests/compact_creature.rs::aggressive_compaction_discards_a_result_that_moves_a_role_typed_if_condition`.
+  The second replaces the deleted
+  `a_discarded_safe_result_leaves_the_aggressive_mode_unchanged_too`, whose
+  `Aggressive` route to `exactness_probe` (`compact_creature.rs`) the zero-inward
+  fix made unreachable.
   - **Fixture:** compaction's `ConstantMerge` rewrite moves an `IF` condition by
     one ulp.
   - **Control:** the rewrite applied by hand moves the output from 1.0 to 2.0.
-  - **Asserted:** `Safe` returns `NoOp` with the input unchanged.
+  - **Asserted:** `Safe` and `Aggressive` each return `NoOp`, empty steps, the
+    input unchanged and the original output of 1.0.
   - **Probe check:** with the role-typed `IF` trigger of `exactness_probe`
-    disabled temporarily, the test failed (`left: Changed, right: NoOp`). The
-    edit was reverted.
+    disabled temporarily, the `Safe` test failed (`left: Changed, right: NoOp`).
+    With the `Aggressive` arm's own `exactness_probe` call removed, the
+    `Aggressive` test failed with the same message. Both edits were reverted.
 - The threshold probe keeps its existing coverage in
   `safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`.
 
 Runs on the final head:
 
 - `cargo test -p neat-core --test prune_cleanup --test compact_creature`: 72 and
-  55 passed, 0 failed.
+  56 passed, 0 failed.
 - `cargo test --workspace`: 0 failed.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `./quality.sh < /dev/null` exited 0 (`✅ All quality checks passed!`).

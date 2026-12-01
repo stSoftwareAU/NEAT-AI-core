@@ -2125,6 +2125,21 @@ fn safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition() {
     assert_eq!(output_at(&report.creature, 0.0), 1.0);
 }
 
+/// Aggressive mode runs its own `exactness_probe` over the Safe result. The same
+/// candidate that moves the `IF` condition (output 1 -> 2) must be discarded
+/// there too, leaving the original creature rather than a branch-flipped one.
+#[test]
+fn aggressive_compaction_discards_a_result_that_moves_a_role_typed_if_condition() {
+    let input = if_condition_cancelling_constant_fixture();
+    assert_eq!(output_at(&input, 0.0), 1.0, "oracle: positive arm");
+
+    let report = compact(&input, &aggressive(1e-9, vec![]));
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.steps.is_empty());
+    assert_eq!(report.creature, input);
+    assert_eq!(output_at(&report.creature, 0.0), 1.0);
+}
+
 /// The same chain with `const-a` replaced by a hidden `IDENTITY` neuron of bias
 /// 0.7 and no inward edge. Folded into its edge to `h`, the weight would be
 /// `0.3 * f32(0.7)`, which rounds to `0.20999999344348907`; `h` would then equal
