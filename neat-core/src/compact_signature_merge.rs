@@ -1,5 +1,5 @@
 //! Signature merge of hidden neurons that share their inward sources
-//! (Issue #847, part of #811).
+//! (Issues #847 and #848, part of #811).
 //!
 //! Two hidden neurons with the same inward `(source, synapse type)` set and
 //! squash are *signature twins*. When their inward weights are proportional and
@@ -17,13 +17,28 @@
 //! | exact twin  | every weight and the bias are bit-equal   | `1`     | `0`           |
 //! | `IDENTITY`  | squash is `IDENTITY`                      | `k`     | `c`           |
 //! | `COMPLEMENT`| squash is `COMPLEMENT`                    | `k`     | `1 - k - c`   |
+//! | scale       | `RELU` or `LeakyReLU`, `c = 0`, `k > 0`   | `k`     | `0`           |
+//! | scale       | `SQRT`, `c = 0`, `k > 0`                  | `sqrt(k)` | `0`         |
+//! | absolute    | `ABSOLUTE`, `c = 0`                       | `abs(k)` | `0`          |
+//! | threshold   | `STEP` or `BIPOLAR`, `c = 0`, `k > 0`     | `1`     | `0`           |
+//! | odd mirror  | `TANH`, `SINE`, `ArcTan`, `BIPOLAR_SIGMOID`, `SOFTSIGN`, `HARD_TANH`, `ISRU`, `Cube` or `TAN`; `c = 0`, `k = -1` | `-1` | `0` |
+//! | even mirror | `GAUSSIAN`, `Cosine` or `SQUARE`; `c = 0`, `k = -1` | `1` | `0`   |
+//! | logistic mirror | `LOGISTIC`; `c = 0`, `k = -1`         | `-1`    | `1`           |
 //!
-//! The first matching row wins. Folding rewrites each outward edge `B -> T`:
+//! `c = 0` holds within the ratio test's relative tolerance (`1e-9` of the larger
+//! of `|b_B|` and `|k * b_A|`) and `k = -1` within `|k + 1| <= 1e-9`. The first
+//! matching row wins. Folding rewrites each outward edge `B -> T`:
 //! the weight of `A -> T` becomes `w_A + alpha * w_B` (or a new edge carries
 //! `alpha * w_B`) and `T`'s bias gains `beta * w_B`.
 //!
 //! # Declines
 //!
+//! - `STEP` and `BIPOLAR` are declined at `k < 0`: both map `0` to their low
+//!   value, so the mirror is not exact there. Every other point-wise squash
+//!   (`RELU6`, `SELU`, `ELU`, `Softplus`, `Swish`, `Mish`, `GELU`,
+//!   `BENT_IDENTITY`, `Exponential`, `LogSigmoid`, `StdInverse`) stays
+//!   exact-twin only. A threshold branch flip downstream (for example f32
+//!   rounding at a threshold) is caught by the self-guard below.
 //! - A group with any recurrent or self-loop member is left whole: a member
 //!   whose inward source sits at or after it, or whose outward target sits at or
 //!   before it, declines its entire signature group, not just itself. A neuron
@@ -116,6 +131,10 @@ struct InwardFit {
     k: f64,
     /// `b_B - k * b_A`.
     c: f64,
+    /// `c` is zero within the same relative tolerance as the ratio, so
+    /// `b_A = 0.1`, `k = -3`, `b_B = -0.3` (`c` is about `5.6e-17`) counts as
+    /// `c = 0`. Both biases zero is `c = 0`.
+    c_is_zero: bool,
     /// Every weight and the bias are bit-identical.
     bit_identical: bool,
 }
@@ -126,13 +145,30 @@ enum Relation {
     ExactTwin,
     Identity,
     Complement,
+    Scale,
+    Absolute,
+    Threshold,
+    OddMirror,
+    EvenMirror,
+    LogisticMirror,
 }
 
-const RELATIONS: [Relation; 3] = [
+const RELATIONS: [Relation; 9] = [
     Relation::ExactTwin,
     Relation::Identity,
     Relation::Complement,
+    Relation::Scale,
+    Relation::Absolute,
+    Relation::Threshold,
+    Relation::OddMirror,
+    Relation::EvenMirror,
+    Relation::LogisticMirror,
 ];
+
+/// `k = -1` within the ratio tolerance.
+fn k_is_minus_one(k: f64) -> bool {
+    (k + 1.0).abs() <= RATIO_TOLERANCE
+}
 
 impl Relation {
     fn output_map(self, squash: SquashType, fit: &InwardFit) -> Option<OutputMap> {
@@ -149,6 +185,65 @@ impl Relation {
                 alpha: fit.k,
                 beta: 1.0 - fit.k - fit.c,
             }),
+            Self::Scale => {
+                if !fit.c_is_zero || fit.k <= 0.0 {
+                    return None;
+                }
+                let alpha = match squash {
+                    SquashType::Relu | SquashType::LeakyRelu => fit.k,
+                    SquashType::Sqrt => fit.k.sqrt(),
+                    _ => return None,
+                };
+                Some(OutputMap { alpha, beta: 0.0 })
+            }
+            Self::Absolute => {
+                (fit.c_is_zero && squash == SquashType::Absolute).then(|| OutputMap {
+                    alpha: fit.k.abs(),
+                    beta: 0.0,
+                })
+            }
+            Self::Threshold => (fit.c_is_zero
+                && fit.k > 0.0
+                && matches!(squash, SquashType::Step | SquashType::Bipolar))
+            .then_some(OutputMap {
+                alpha: 1.0,
+                beta: 0.0,
+            }),
+            Self::OddMirror => (fit.c_is_zero
+                && k_is_minus_one(fit.k)
+                && matches!(
+                    squash,
+                    SquashType::Tanh
+                        | SquashType::Sine
+                        | SquashType::ArcTan
+                        | SquashType::BipolarSigmoid
+                        | SquashType::Softsign
+                        | SquashType::HardTanh
+                        | SquashType::Isru
+                        | SquashType::Cube
+                        | SquashType::Tan
+                ))
+            .then_some(OutputMap {
+                alpha: -1.0,
+                beta: 0.0,
+            }),
+            Self::EvenMirror => (fit.c_is_zero
+                && k_is_minus_one(fit.k)
+                && matches!(
+                    squash,
+                    SquashType::Gaussian | SquashType::Cosine | SquashType::Square
+                ))
+            .then_some(OutputMap {
+                alpha: 1.0,
+                beta: 0.0,
+            }),
+            Self::LogisticMirror => {
+                (fit.c_is_zero && k_is_minus_one(fit.k) && squash == SquashType::Logistic)
+                    .then_some(OutputMap {
+                        alpha: -1.0,
+                        beta: 1.0,
+                    })
+            }
         }
     }
 }
@@ -387,9 +482,12 @@ fn fit_inward(
         }
     }
     let k = k.unwrap_or(1.0);
+    let c = bias_b - k * bias_a;
+    let c_is_zero = c.abs() <= RATIO_TOLERANCE * bias_b.abs().max((k * bias_a).abs());
     Some(InwardFit {
         k,
-        c: bias_b - k * bias_a,
+        c,
+        c_is_zero,
         bit_identical,
     })
 }
