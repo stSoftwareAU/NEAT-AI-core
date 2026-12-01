@@ -1117,17 +1117,17 @@ repair.
 Cleanup removes only structure nothing reads, or rewrites structure into a form
 that computes the **same number on every record** in real arithmetic (the `f32`
 forward pass can round a rewritten term differently by one ulp, which is why the
-constant rescale below is guarded). It never approximates — the
+constant rescale, the zero-inward fold and the sum merge below are guarded). It never approximates — the
 one deliberate exception is the `IF` repair, where a neuron that has lost a
 required role can no longer branch at all.
 
 | Rewrite | Why it is exact |
 |---------|-----------------|
 | dead structure removed | nothing reads it, so no output depends on it |
-| hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights** |
+| hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights**. In `f32` that can move a term by one ulp, so a neuron whose value reaches an `IF` condition or a discontinuous-squash neuron instead becomes a constant kept at its own (`f32`) value, edges unchanged, unless every moved term is bit-identical (Issue #826) |
 | hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a neuron that is `0` on every record, such as `HYPOTv2`, is `0` a tick late too and takes the ordinary fold. a zero-inward `IF` never gets here: cleanup's own `IF` repair flattens it to `IDENTITY` first, which is then fed or folded like any `IDENTITY`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
 | constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was in real arithmetic; in `f32` it can move a term by one ulp, so a constant whose value reaches an `IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its bias unless every rescaled term is bit-identical (Issues #819, #820) |
-| two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM` for a constant of bias `b >= 0` (the terms are `b · w`), swapped for `b < 0`, so a constant kept at its own bias merges exactly too (Issue #819) |
+| two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM` for a constant of bias `b >= 0` (the terms are `b · w`), swapped for `b < 0`, so a constant kept at its own bias merges exactly too (Issue #819). A sum merge into a target whose value reaches a decision, or into an `IF` condition, is made only when the two edges are that sum's only terms and the target's `f32` sum, seeded with its bias as the forward pass seeds it (`0` for an `IF` role sum), is bit-identical in either order: `b + f32(w1) + f32(w2)` equals `b + f32(w1 + w2)`. Otherwise the constants stay apart (Issue #826) |
 | constant cap: two constants' edges into one `MEAN` merged (Issue #810) | the edges' weights sum, so `n` drops by one, and every inward weight of that `MEAN` is scaled by `(n - 1) / n` to restore the divisor; in `f32` the scaled terms can move by a few ulps, and unlike the rescale above this one is **not** withheld near an `IF` condition. The guard is `compact_creature`'s exactness probe (Issue #814), which `Safe` runs whenever the input carries a role-typed `IF` or a discontinuous squash — the shapes an ulp can flip. A direct `cleanup_creature`, `prune_neuron` / `prune_synapse`, or `PostPrune` call runs no probe and accepts that drift |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
 | hidden `IDENTITY` spliced out | it forwards `bias + Σ w·a` and nothing else, so each `(source → target)` pair it sat between is the one edge `w_in · w_out` and the constant it added is `w_out · bias` at each target |
@@ -1203,13 +1203,17 @@ exactly `SUPPORT_CONSTANT_BIAS` (`1.0`), a fold **reuses** an existing
 compatible constant rather than minting one, a constant nothing references is
 removed, and a creature carries at most `MAX_SUPPORT_CONSTANTS` (`3`) of them.
 
-There is one exception (Issues #819, #820). A constant whose value reaches an
+There is one exception (Issues #819, #820, #826). A constant whose value reaches an
 `IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its **own bias** when its
 rescale would not be bit-identical in `f32`, because rounding one term by an
 ulp can flip a branch or a threshold. Such a constant is never merged by the
 cap, is not listed on `CleanupOutcome::rescaled_constants`, and is named on
 `CleanupOutcome::surplus_constants` when it is left over, so a consumer must
 read its edge weight as `w`, with the constant still delivering its own bias.
+The same holds for a hidden neuron with no inward edge (Issue #826): where its
+fold would move a term, it becomes a constant at its own `f32` value rather
+than a bias-1 support constant, and is still listed on
+`CleanupOutcome::folded_neurons`.
 
 The cap also merges a surplus constant onto a `MEAN` target that both constants
 already feed (Issue #810): the two edges' weights are summed, then every inward
