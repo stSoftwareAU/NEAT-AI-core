@@ -40,8 +40,8 @@
 //! because a merge rewrites targets' weights and biases, which can change
 //! other groups' signatures. The result is then graded against the input by
 //! the role-typed `IF` exactness probe
-//! ([`crate::compact_behaviour_guard`]); if it moves an output beyond its
-//! tolerance (`max(1e-5, 1e-4 * scale)`), the whole
+//! (`exact_behaviour_preserved` in `compact_behaviour_guard`); if it moves an
+//! output beyond its tolerance (`max(1e-5, 1e-4 * scale)`), the whole
 //! call is refused and the input is returned unchanged.
 //!
 //! Memetic rows naming a removed neuron or edge go through
