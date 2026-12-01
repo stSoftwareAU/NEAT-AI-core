@@ -19,6 +19,7 @@
 //! | exact twin  | every weight and the bias are bit-equal   | `1`     | `0`           |
 //! | `IDENTITY`  | squash is `IDENTITY`                      | `k`     | `c`           |
 //! | `COMPLEMENT`| squash is `COMPLEMENT`                    | `k`     | `1 - k - c`   |
+//! | IF | `IF`; condition weights × one positive factor, positive and negative weights × one shared `k` | `k` | `c` |
 //! | scale       | `RELU` or `LeakyReLU`, `c = 0`, `k > 0`   | `k`     | `0`           |
 //! | scale       | `SQRT`, `c = 0`, `k > 0`                  | `sqrt(k)` | `0`         |
 //! | absolute    | `ABSOLUTE`, `c = 0`                       | `abs(k)` | `0`          |
@@ -26,7 +27,6 @@
 //! | odd mirror  | `TANH`, `SINE`, `ArcTan`, `BIPOLAR_SIGMOID`, `SOFTSIGN`, `HARD_TANH`, `ISRU`, `Cube` or `TAN`; `c = 0`, `k = -1` | `-1` | `0` |
 //! | even mirror | `GAUSSIAN`, `Cosine` or `SQUARE`; `c = 0`, `k = -1` | `1` | `0`   |
 //! | logistic mirror | `LOGISTIC`; `c = 0`, `k = -1`         | `-1`    | `1`           |
-//! | IF | `IF`; condition weights × one positive factor, positive and negative weights × one shared `k` | `k` | `c` |
 //!
 //! For `IF`, `k` is taken over the positive and negative edges only, and the
 //! condition edges must share their own positive ratio. The condition sum
@@ -48,8 +48,9 @@
 //!   `BENT_IDENTITY`, `Exponential`, `LogSigmoid`, `StdInverse`) stays
 //!   exact-twin only. A threshold branch flip downstream (for example f32
 //!   rounding at a threshold) is caught by the self-guard below.
-//! - An `IF` pair is declined when its condition factor is negative or its
-//!   positive and negative weights do not share one factor. A source playing
+//! - An `IF` pair is declined when its condition weights are not proportional,
+//!   its condition factor is negative, or its positive and negative weights do
+//!   not share one factor. A source playing
 //!   different roles in the two neurons puts them in different groups. A
 //!   condition sum within f32 rounding of zero could take the other branch,
 //!   which the self-guard catches.
@@ -277,7 +278,8 @@ impl Relation {
 struct Candidate<'a> {
     /// Index into `creature.neurons`.
     index: usize,
-    /// Inward `(source, type, weight)`, sorted by `(source, type)`.
+    /// Inward `(source, type, weight)`, sorted by `(source, type)`. For an `IF`
+    /// neuron the type is the edge's role (a standard edge keyed as positive).
     inward: Vec<(&'a str, &'a str, f64)>,
 }
 
@@ -480,11 +482,9 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
 /// The role an inward edge plays in an `IF` neuron, as the forward pass reads
 /// it: a standard edge (untyped or any unrecognised type) feeds the positive sum.
 fn if_role(synapse_type: Option<&str>) -> &'static str {
-    let role = match parse_synapse_type(synapse_type) {
-        SynapseType::Standard => SynapseType::Positive,
-        other => other,
-    };
-    synapse_type_name_from(role).unwrap_or("positive")
+    // `if_role` never returns Standard, the only type without a name, so the
+    // default is unreachable.
+    synapse_type_name_from(parse_synapse_type(synapse_type).if_role()).unwrap_or_default()
 }
 
 /// Whether an `IF` role key names the condition role.

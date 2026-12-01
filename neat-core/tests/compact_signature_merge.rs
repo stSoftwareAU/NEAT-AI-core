@@ -1,6 +1,6 @@
-//! Signature merge (Issues #847 and #848): hidden neurons that share the same inward
-//! sources with proportional weights, and whose squashes make one an affine
-//! image of the other, are merged into the earlier one.
+//! Signature merge (Issues #847, #848 and #849): hidden neurons that share the
+//! same inward sources with proportional weights, and whose squashes make one
+//! an affine image of the other, are merged into the earlier one.
 //!
 //! Issue #848 adds the point-wise relations (scale, absolute, threshold, odd,
 //! even and logistic mirrors), each gated on `c = 0` within tolerance.
@@ -883,14 +883,12 @@ const IF_EDGES: [(usize, &str, f64); 6] = [
 ];
 
 /// Knobs for `if_pair_with`: per-input condition, positive and negative
-/// factors from A's weights to B's, plus the role-swap and untyped variants.
+/// factors from A's weights to B's, plus the untyped variant.
 struct IfOptions {
     cond: [f64; 2],
     pos: [f64; 2],
     neg: [f64; 2],
     dead_end: bool,
-    /// Swap the "condition" and "positive" labels on every B edge.
-    swap_roles: bool,
     /// B edges of this role carry no synapse type (a standard edge).
     untyped_role: Option<&'static str>,
 }
@@ -911,12 +909,7 @@ fn if_pair_with(o: &IfOptions) -> CreatureExport {
             synapses.push(edge(&from, "h-b", w * factor));
             continue;
         }
-        let label = match (o.swap_roles, role) {
-            (true, "condition") => "positive",
-            (true, "positive") => "condition",
-            _ => role,
-        };
-        synapses.push(typed(&from, "h-b", w * factor, label));
+        synapses.push(typed(&from, "h-b", w * factor, role));
     }
     synapses.push(edge("h-a", "output-0", 0.5));
     let mut neurons = vec![
@@ -940,7 +933,6 @@ fn if_pair(cond: f64, pos: f64, neg: f64, dead_end: bool) -> CreatureExport {
         pos: [pos; 2],
         neg: [neg; 2],
         dead_end,
-        swap_roles: false,
         untyped_role: None,
     })
 }
@@ -991,7 +983,6 @@ fn a_standard_edge_into_an_if_pairs_with_a_positive_edge() {
         pos: [-1.5; 2],
         neg: [-1.5; 2],
         dead_end,
-        swap_roles: false,
         untyped_role,
     };
     let input = if_pair_with(&options(Some("positive"), false));
@@ -1024,20 +1015,53 @@ fn an_if_pair_whose_positive_and_negative_factors_differ_is_declined() {
     assert_merges_one(&if_pair(2.0, -1.5, -1.5, true), "control: neg x-1.5");
 }
 
+/// A and B draw on the same two sources, but each source plays a different
+/// role in B. Every B weight is exactly 2x A's weight from the same source in
+/// the same sorted position, so a role-blind key would group the pair and the
+/// ratio fit would accept it; only keying the inward edges by (source, role)
+/// puts them in different signature groups and refuses it.
+fn role_keyed_if_pair(b_roles: [(&str, &str, f64); 4]) -> CreatureExport {
+    let mut synapses = vec![
+        typed("input-0", "h-a", 0.6, "condition"),
+        typed("input-1", "h-a", 0.4, "positive"),
+        typed("input-0", "h-a", -0.7, "negative"),
+        typed("input-1", "h-a", 0.8, "negative"),
+    ];
+    for (source, role, w) in b_roles {
+        synapses.push(typed(source, "h-b", w, role));
+    }
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "t", 0.25));
+    let neurons = vec![
+        neuron("hidden", "h-a", 0.3, "IF"),
+        neuron("hidden", "h-b", -0.2, "IF"),
+        neuron("hidden", "t", 0.3, "IDENTITY"),
+        neuron("output", "output-0", 0.2, "IDENTITY"),
+    ];
+    creature_of(INPUTS, true, neurons, synapses)
+}
+
 #[test]
 fn an_if_pair_whose_sources_differ_by_role_is_declined() {
-    let fixture = |swap_roles| {
-        if_pair_with(&IfOptions {
-            cond: [2.0; 2],
-            pos: [-1.5; 2],
-            neg: [-1.5; 2],
-            dead_end: true,
-            swap_roles,
-            untyped_role: None,
-        })
-    };
-    assert_declined(&fixture(true));
-    assert_merges_one(&fixture(false), "control: roles unswapped");
+    // B's roles are swapped: input-0 is POSITIVE (A: condition) and input-1 is
+    // CONDITION (A: positive), so the (source, role) keys differ.
+    assert_declined(&role_keyed_if_pair([
+        ("input-0", "positive", 1.2),
+        ("input-1", "condition", 0.8),
+        ("input-0", "negative", -1.4),
+        ("input-1", "negative", 1.6),
+    ]));
+    // Control: identical weights, but B's roles match A's, so the same
+    // (source, role) keys group the pair and every ratio is 2.
+    assert_merges_one(
+        &role_keyed_if_pair([
+            ("input-0", "condition", 1.2),
+            ("input-1", "positive", 0.8),
+            ("input-0", "negative", -1.4),
+            ("input-1", "negative", 1.6),
+        ]),
+        "control: roles match",
+    );
 }
 
 #[test]
@@ -1048,7 +1072,6 @@ fn an_if_pair_whose_condition_weights_are_not_proportional_is_declined() {
             pos: [-1.5; 2],
             neg: [-1.5; 2],
             dead_end: true,
-            swap_roles: false,
             untyped_role: None,
         })
     };
