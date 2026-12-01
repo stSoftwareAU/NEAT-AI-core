@@ -1640,7 +1640,7 @@ stated in** (Ockham #201), so no shape of rewrite reaches a caller over WASM
 ungraded: the last edge into an output from a hidden, constant or observation
 source; one removal leaving two outputs bare and one leaving only one of
 several; an **output** carrying `IF` repaired in place; a removal with no
-statistics at all; the one-edge conversions to `IDENTITY` and to `ABSOLUTE`; an
+statistics at all; the one-edge conversion to `IDENTITY`; an
 aggregate still reducing two terms, reporting `droppedMean`; every aggregate
 squash left with no inward edge; and a three-deep hidden
 chain collapsing on one cut. `neat-core/tests/prune_json.rs` drives each of
@@ -1719,7 +1719,7 @@ boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back
 edge (Issue #815). The zero-weight prune also keeps an exact-zero untyped
-edge into a `MINIMUM`, `MAXIMUM`, `MEAN` target as well as an
+edge into a `MINIMUM`, `MAXIMUM` or `MEAN` target as well as an
 `IF`, because a zero term still counts there (it is an extreme or a divisor
 term); TypeScript guards only `IF`, so this is a deliberate
 departure (Issue #823). The recorded deviations mean the safe

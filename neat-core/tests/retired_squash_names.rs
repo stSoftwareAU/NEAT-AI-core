@@ -73,7 +73,8 @@ fn is_unknown(error: &CreatureError, name: &str) -> bool {
     matches!(error, CreatureError::UnknownSquash(n) if n == name)
 }
 
-/// Does the error name the squash, however far down it is wrapped?
+/// Does the error name the squash at the one nesting a prune reports it at,
+/// `PruneError::Cleanup(CleanupError::Creature(..))`?
 fn prune_error_names(error: &PruneError, name: &str) -> bool {
     matches!(
         error,
