@@ -5,6 +5,9 @@
 //! Issue #848 adds the point-wise relations (scale, absolute, threshold, odd,
 //! even and logistic mirrors), each gated on `c = 0` within tolerance.
 //!
+//! Issue #849 adds IF pairs: two hidden `IF` neurons reading the same sources in
+//! each role, with one positive condition factor and one shared branch factor.
+//!
 //! Oracle: every merged creature is graded against the INPUT creature on a
 //! test-local set of 25 deterministic probe rows, scored through
 //! `compile_creature(..).activate(..)`. Expected values never come from the
@@ -866,4 +869,189 @@ fn memetic_rows_naming_the_removed_neuron_are_pruned() {
         MemeticWeights::ById(_) => panic!("fixture is the row form"),
     }
     assert_eq!(memetic.extra.get("generation"), Some(&serde_json::json!(7)));
+}
+
+/// A's inward `IF` edges as `(input index, role, weight)`. Two roles from one
+/// source into an `IF` are legal.
+const IF_EDGES: [(usize, &str, f64); 6] = [
+    (0, "condition", 0.6),
+    (1, "condition", -0.3),
+    (0, "positive", 0.5),
+    (1, "positive", 0.4),
+    (0, "negative", -0.7),
+    (1, "negative", 0.8),
+];
+
+/// Knobs for `if_pair_with`: per-input condition, positive and negative
+/// factors from A's weights to B's, plus the role-swap and untyped variants.
+struct IfOptions {
+    cond: [f64; 2],
+    pos: [f64; 2],
+    neg: [f64; 2],
+    dead_end: bool,
+    /// Swap the "condition" and "positive" labels on every B edge.
+    swap_roles: bool,
+    /// B edges of this role carry no synapse type (a standard edge).
+    untyped_role: Option<&'static str>,
+}
+
+fn if_pair_with(o: &IfOptions) -> CreatureExport {
+    let mut synapses = Vec::new();
+    for (source, role, w) in IF_EDGES {
+        synapses.push(typed(&format!("input-{source}"), "h-a", w, role));
+    }
+    for (source, role, w) in IF_EDGES {
+        let factor = match role {
+            "condition" => o.cond[source],
+            "positive" => o.pos[source],
+            _ => o.neg[source],
+        };
+        let from = format!("input-{source}");
+        if o.untyped_role == Some(role) {
+            synapses.push(edge(&from, "h-b", w * factor));
+            continue;
+        }
+        let label = match (o.swap_roles, role) {
+            (true, "condition") => "positive",
+            (true, "positive") => "condition",
+            _ => role,
+        };
+        synapses.push(typed(&from, "h-b", w * factor, label));
+    }
+    synapses.push(edge("h-a", "output-0", 0.5));
+    let mut neurons = vec![
+        neuron("hidden", "h-a", 0.3, "IF"),
+        neuron("hidden", "h-b", -0.2, "IF"),
+    ];
+    if o.dead_end {
+        neurons.push(neuron("hidden", "t", 0.3, "IDENTITY"));
+        synapses.push(edge("h-b", "t", 0.25));
+    } else {
+        synapses.push(edge("h-b", "output-0", 0.25));
+    }
+    neurons.push(neuron("output", "output-0", 0.2, "IDENTITY"));
+    creature_of(INPUTS, true, neurons, synapses)
+}
+
+/// Uniform factors per role: condition `cond`, positive `pos`, negative `neg`.
+fn if_pair(cond: f64, pos: f64, neg: f64, dead_end: bool) -> CreatureExport {
+    if_pair_with(&IfOptions {
+        cond: [cond; 2],
+        pos: [pos; 2],
+        neg: [neg; 2],
+        dead_end,
+        swap_roles: false,
+        untyped_role: None,
+    })
+}
+
+fn inward_roles(c: &CreatureExport, to: &str, role: Option<&str>) -> usize {
+    c.synapses
+        .iter()
+        .filter(|s| s.to_uuid == to && s.synapse_type.as_deref() == role)
+        .count()
+}
+
+#[test]
+fn an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases() {
+    let input = if_pair(2.0, -1.5, -1.5, false);
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    assert_b_gone(&input, m);
+    for role in ["condition", "positive", "negative"] {
+        assert_eq!(inward_roles(m, "h-b", Some(role)), 0, "no {role} into h-b");
+    }
+    assert_probe_parity(&input, m);
+    // alpha = k = -1.5, so w(h-a -> out) = 0.5 + (-1.5)(0.25) = 0.125.
+    assert_close(weight_of(m, "h-a", "output-0"), 0.125);
+    // beta = bias_B - k * bias_A = -0.2 - (-1.5)(0.3) = 0.25, so the output
+    // bias is 0.2 + 0.25 * 0.25 = 0.2625.
+    assert_close(bias_of(m, "output-0"), 0.2625);
+
+    // Vacuous-oracle guard: A's condition sum is positive on some probe rows
+    // and non-positive on others, so both branches are exercised.
+    let (mut positive, mut non_positive) = (0, 0);
+    for row in probe_rows() {
+        let cond = 0.6 * f64::from(row[0]) - 0.3 * f64::from(row[1]);
+        if cond > 0.0 {
+            positive += 1;
+        } else {
+            non_positive += 1;
+        }
+    }
+    assert!(positive > 0, "some rows take the positive branch");
+    assert!(non_positive > 0, "some rows take the negative branch");
+}
+
+#[test]
+fn a_standard_edge_into_an_if_pairs_with_a_positive_edge() {
+    let options = |untyped_role, dead_end| IfOptions {
+        cond: [2.0; 2],
+        pos: [-1.5; 2],
+        neg: [-1.5; 2],
+        dead_end,
+        swap_roles: false,
+        untyped_role,
+    };
+    let input = if_pair_with(&options(Some("positive"), false));
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    assert_b_gone(&input, m);
+    assert_probe_parity(&input, m);
+    // Same derivation as the all-typed pair: alpha = -1.5, beta = 0.25.
+    assert_close(weight_of(m, "h-a", "output-0"), 0.125);
+    assert_close(bias_of(m, "output-0"), 0.2625);
+
+    // A standard edge is a positive edge, never a negative one.
+    assert_declined(&if_pair_with(&options(Some("negative"), true)));
+    assert_merges_one(
+        &if_pair_with(&options(None, true)),
+        "control: every role typed",
+    );
+}
+
+#[test]
+fn an_if_pair_whose_condition_factor_is_negative_is_declined() {
+    assert_declined(&if_pair(-2.0, -1.5, -1.5, true));
+    assert_merges_one(&if_pair(2.0, -1.5, -1.5, true), "control: cond x2");
+}
+
+#[test]
+fn an_if_pair_whose_positive_and_negative_factors_differ_is_declined() {
+    assert_declined(&if_pair(2.0, -1.5, 2.0, true));
+    assert_merges_one(&if_pair(2.0, -1.5, -1.5, true), "control: neg x-1.5");
+}
+
+#[test]
+fn an_if_pair_whose_sources_differ_by_role_is_declined() {
+    let fixture = |swap_roles| {
+        if_pair_with(&IfOptions {
+            cond: [2.0; 2],
+            pos: [-1.5; 2],
+            neg: [-1.5; 2],
+            dead_end: true,
+            swap_roles,
+            untyped_role: None,
+        })
+    };
+    assert_declined(&fixture(true));
+    assert_merges_one(&fixture(false), "control: roles unswapped");
+}
+
+#[test]
+fn an_if_pair_whose_condition_weights_are_not_proportional_is_declined() {
+    let fixture = |cond: [f64; 2]| {
+        if_pair_with(&IfOptions {
+            cond,
+            pos: [-1.5; 2],
+            neg: [-1.5; 2],
+            dead_end: true,
+            swap_roles: false,
+            untyped_role: None,
+        })
+    };
+    assert_declined(&fixture([2.0, 3.0]));
+    assert_merges_one(&fixture([2.0, 2.0]), "control: x2 on both");
 }
