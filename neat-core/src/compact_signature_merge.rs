@@ -25,8 +25,9 @@
 //! | even mirror | `GAUSSIAN`, `Cosine` or `SQUARE`; `c = 0`, `k = -1` | `1` | `0`   |
 //! | logistic mirror | `LOGISTIC`; `c = 0`, `k = -1`         | `-1`    | `1`           |
 //!
-//! `c = 0` and `k = -1` hold within the same relative tolerance as the ratio
-//! test (`1e-9`). The first matching row wins. Folding rewrites each outward edge `B -> T`:
+//! `c = 0` holds within the ratio test's relative tolerance (`1e-9` of the larger
+//! of `|b_B|` and `|k * b_A|`) and `k = -1` within `|k + 1| <= 1e-9`. The first
+//! matching row wins. Folding rewrites each outward edge `B -> T`:
 //! the weight of `A -> T` becomes `w_A + alpha * w_B` (or a new edge carries
 //! `alpha * w_B`) and `T`'s bias gains `beta * w_B`.
 //!

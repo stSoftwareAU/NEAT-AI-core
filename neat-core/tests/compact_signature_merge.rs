@@ -532,7 +532,7 @@ const MATCHING_ROWS: &[Row] = &[
         0.1,
         3.0,
         0.0,
-        "|-3u| = 3|u|; bb = -0.3, c ~ 5.6e-17",
+        "|-3u| = 3|u|; fitted k = -2.9999999999999996 and bb = -0.30000000000000004 round so c = -5.6e-17, zero within tolerance",
     ),
     ("STEP", 1.0, 2.0, 0.1, 1.0, 0.0, "step(2u) = step(u)"),
     (
@@ -652,12 +652,61 @@ fn relu_at_a_negative_ratio_is_declined_but_merges_at_a_positive_one() {
 }
 
 #[test]
-fn relu6_stays_exact_twin_only() {
-    assert_declined(&dead_end_pair("ReLU6", 2.0, 0.1, 0.2));
-    assert_merges_one(
-        &dead_end_pair("ReLU6", 1.0, 0.1, 0.1),
-        "control: RELU6 twins",
-    );
+fn squashes_with_no_scale_or_mirror_relation_stay_exact_twin_only() {
+    // RELU6 clamps at 6, so relu6(2u) != 2 relu6(u); the rest have no affine
+    // image of themselves at all.
+    for squash in [
+        "ReLU6",
+        "SELU",
+        "ELU",
+        "Softplus",
+        "Swish",
+        "Mish",
+        "GELU",
+        "BENT_IDENTITY",
+        "Exponential",
+        "LogSigmoid",
+        "StdInverse",
+    ] {
+        eprintln!("squash {squash}");
+        assert_declined(&dead_end_pair(squash, 2.0, 0.1, 0.2));
+        assert_declined(&dead_end_pair(squash, -1.0, 0.1, -0.1));
+        assert_merges_one(
+            &dead_end_pair(squash, 1.0, 0.1, 0.1),
+            &format!("control: {squash} twins"),
+        );
+    }
+}
+
+#[test]
+fn every_relation_is_declined_when_the_offset_is_not_zero() {
+    // Each row is exercised at its own k with b_B = k * b_A + d. d = 1e-6 is
+    // far above the 1e-9 relative tolerance, so only the c = 0 gate can refuse.
+    for &(squash, _s, k, ba, _alpha, _beta, _why) in MATCHING_ROWS {
+        for d in [0.3, 1e-6] {
+            eprintln!("squash {squash} (k = {k}), d = {d}");
+            assert_declined(&dead_end_pair(squash, k, ba, k * ba + d));
+        }
+        assert_merges_one(
+            &dead_end_pair(squash, k, ba, k * ba),
+            &format!("control: {squash} at k = {k}, c = 0"),
+        );
+    }
+}
+
+#[test]
+fn every_mirror_is_declined_when_the_ratio_is_not_minus_one() {
+    // c = 0 throughout, so only the k = -1 test can refuse. The control is the
+    // k = -1 merge in `every_relation_is_declined_when_the_offset_is_not_zero`.
+    for &(squash, _s, k, ba, _alpha, _beta, _why) in MATCHING_ROWS {
+        if k != -1.0 {
+            continue;
+        }
+        for kk in [-2.0, -1.001] {
+            eprintln!("squash {squash}, kk = {kk}");
+            assert_declined(&dead_end_pair(squash, kk, ba, kk * ba));
+        }
+    }
 }
 
 fn threshold_guard_input(w_b: f64) -> CreatureExport {
@@ -683,6 +732,8 @@ fn a_threshold_merge_that_flips_an_output_after_f32_rounding_is_refused() {
     // k = 2, c = 0: Threshold applies (alpha 1, beta 0). On input 0 both hidden
     // are 1; original STEP(-1 + 1 + 1e-8) = 1, but 1 + 1e-8 rounds to f32 1.0
     // so the merged STEP(0) = 0. The self-guard must refuse.
+    // The control (w_B = 0.25) can only merge through the Threshold relation
+    // (k = 2, not bit-identical), so the refusal is the self-guard's.
     let input = threshold_guard_input(1e-8);
     assert_eq!(outputs(&input, &[0.0])[0], 1.0);
 
