@@ -7,6 +7,62 @@ adapter must preserve. The original-suite execution below establishes the frozen
 Ockham baseline. The comparison with current core remains source inspection, not
 fixture replay, native/WASM parity, a consumer cutover or acceptance of #779.
 
+## Additional input-relay numerical boundaries (#864)
+
+The input-fed relay gap tracked in [core #864][input-relay-issue] cannot be
+resolved by simply admitting observation inputs to the existing chain fold.
+At core revision `d80aa363ba99e85d61b140f2f124b7e519449dfe` (v0.27.2), the
+native forward pass rounds each neuron's activation to `f32` and clamps an
+overflowing IDENTITY result to the finite `f32` range. Removing that neuron can
+remove an observable rounding or clamping boundary.
+
+The new [input-relay boundary tests][input-relay-tests] use two synthetic
+one-input, one-output graphs with a single IDENTITY relay. They are additional
+probes, **not original Ockham fixtures or captured Ockham outputs**. Both graphs
+compile, have finite weights and biases, use forward edges and an IDENTITY
+consumer, and have no duplicate edges or IF/aggregate consumers.
+
+| Relay and algebraic candidate | Probe | Original native result | Direct candidate result |
+|---|---|---|---|
+| `0.25 * (0.5 + 2*x)` versus `0.125 + 0.5*x` | `x = ±f32::MAX` | `±f32::MAX / 4` | `±f32::MAX / 2` |
+| `2 * (0.5*x)` versus `x` | `x = 2^-149` (smallest positive `f32`) | `0` | `2^-149` |
+
+In the first case, `2*x` overflows at the relay. Clamping precedes the
+outgoing division by four; the direct graph never overflows. The nonzero bias
+does not change either extreme result. In the second case, the intermediate
+`2^-150` rounds to even (zero), and the outgoing multiplication cannot recover
+the lost subnormal. Expected values follow these operations independently of
+the rewrite; tests compile and activate both handwritten graphs. Assertions
+are exact. The tiny second difference is a rounding counterexample, not a
+claim that it violates the original Ockham suite's `1e-5` activation bound.
+No original tolerance is changed or applied to a broader input domain.
+
+The unchanged chain helper, native Safe entry point and host JSON entry point
+retain these graphs and their outputs. The JSON check is **not execution of
+a WASM artifact**. Mutation evidence temporarily admitted implicit sources as
+IDENTITY neurons ordered before the relay, leaving the existing algebraic
+rewrite intact. Both tests then failed on numerical output, before the
+unchanged-graph assertions: `1.7014117e38` instead of `8.5070587e37`, and
+`2^-149` instead of zero. Restoring the source guard made both tests pass.
+This is evidence against that proposed broadening, not a newly fixed defect
+in the released input-source guard.
+
+The probes ran on Linux x86_64 with Rust 1.100.0 (`0ef1bc386`, 2026-11-09):
+
+```sh
+CARGO_INCREMENTAL=0 cargo test --locked -p neat-core --test compact_input_relay_boundaries
+```
+
+This slice adds no rewrite and does not close #864 or Ockham #295. A future
+extension needs a proved safe subset or an explicit input-domain contract,
+plus the original nonzero-bias, parallel-edge, recursive and cost-refusal
+cases and the other guards requested in #864. The existing opt-in cleanup
+splice is a separate contract; these tests do not certify it. The original
+suite and the historical static comparison below retain their stated scope.
+
+[input-relay-issue]: https://github.com/stSoftwareAU/NEAT-AI-core/issues/864
+[input-relay-tests]: ../../neat-core/tests/compact_input_relay_boundaries.rs
+
 ## Pinned evidence and counting boundary
 
 The Ockham source is revision
