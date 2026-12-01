@@ -2417,6 +2417,191 @@ fn a_constant_whose_rescale_would_move_a_step_neurons_input_keeps_its_bias() {
     }
 }
 
+// --- Issue #826: the fold and the sum merge keep decision-reaching terms ------
+
+#[test]
+fn a_zero_inward_neuron_whose_fold_would_flip_an_if_arm_keeps_its_value() {
+    // The #819 fixture with `const-a` a hidden IDENTITY neuron of bias 0.1 and no
+    // inward edge. Folded into the weight, `0.9 * f32(0.1)` rounds to
+    // 0.09000000357627869 and `if-1`'s residual leaves zero; kept as a constant
+    // at its own f32 value the forward term is unchanged.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"hidden","uuid":"const-a","bias":0.1,"squash":"IDENTITY"},
+    {"type":"hidden","uuid":"if-1","bias":-0.08999999612569809,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":0.9,"fromUUID":"const-a","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    assert_value_at(&original, 0.5, 1.1, "original");
+    assert_value_at(&original, 2.0, 4.1, "original");
+
+    let outcome = cleaned(&original);
+    assert_value_at(&outcome.creature, 0.5, 1.1, "cleaned");
+    assert_value_at(&outcome.creature, 2.0, 4.1, "cleaned");
+    let kept = neuron(&outcome.creature, "const-a");
+    assert_eq!(kept.neuron_type, "constant");
+    assert_eq!(kept.bias, f64::from(0.1_f32));
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.9);
+    assert!(outcome.folded_neurons.contains(&"const-a".to_string()));
+}
+
+#[test]
+fn a_zero_inward_neuron_whose_fold_is_exact_still_folds_to_a_support_constant() {
+    // 0.25 * 2.0 = 0.5 exactly, cancelling the -0.5 bias.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"hidden","uuid":"const-a","bias":0.25,"squash":"IDENTITY"},
+    {"type":"hidden","uuid":"if-1","bias":-0.5,"squash":"IF"},
+    {"type":"hidden","uuid":"if-0","bias":0.1,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+    {"weight":2.0,"fromUUID":"const-a","toUUID":"if-1","type":"positive"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-1","toUUID":"if-0","type":"condition"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"if-0","type":"positive"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-0","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-0","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    let outcome = cleaned(&original);
+    assert_eq!(
+        neuron(&outcome.creature, "const-a").bias,
+        SUPPORT_CONSTANT_BIAS
+    );
+    assert_eq!(neuron(&outcome.creature, "const-a").neuron_type, "constant");
+    assert_eq!(weight(&outcome.creature, "const-a", "if-1"), 0.5);
+    assert!(outcome.folded_neurons.contains(&"const-a".to_string()));
+    for x in [0.5_f32, 2.0] {
+        assert_value_at(&outcome.creature, x, value_at(&original, x), "exact fold");
+    }
+}
+
+#[test]
+fn a_zero_inward_neuron_whose_fold_would_close_a_step_keeps_its_value() {
+    // `h = max(f32(0.7) * f32(0.3), x)` clears `s`'s bias, so STEP answers 1.
+    // Folded, the edge weight `f32(0.3 * 0.7)` makes the pre-activation 0.
+    let original = creature(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"hidden","uuid":"const-a","bias":0.7,"squash":"IDENTITY"},
+    {"type":"hidden","uuid":"h","bias":0.0,"squash":"MAXIMUM"},
+    {"type":"hidden","uuid":"s","bias":-0.20999999344348907,"squash":"STEP"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":0.3,"fromUUID":"const-a","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"h"},
+    {"weight":1.0,"fromUUID":"h","toUUID":"s"},
+    {"weight":1.0,"fromUUID":"s","toUUID":"output-0"}
+  ]
+}"#,
+    );
+    assert_value_at(&original, 0.0, 1.0, "original");
+
+    let outcome = cleaned(&original);
+    assert_eq!(neuron(&outcome.creature, "const-a").neuron_type, "constant");
+    assert_eq!(
+        neuron(&outcome.creature, "const-a").bias,
+        f64::from(0.7_f32)
+    );
+    assert_eq!(weight(&outcome.creature, "const-a", "h"), 0.3);
+    for x in [-1.0_f32, 0.0, 0.1, 0.5] {
+        assert_value_at(&outcome.creature, x, 1.0, "cleaned");
+    }
+}
+
+/// Four bias-1 constants over the cap of three. `c-0` and `c-3` both feed the
+/// hidden `h`, which feeds a STEP neuron `s` whose bias is `-f32(f32(w1) + f32(w2))`
+/// for the two weights. `c-1` and `c-2` feed the output directly.
+fn sum_merge_fixture(w1: f64, w2: f64, step_bias: f64) -> CreatureExport {
+    creature(&format!(
+        r#"{{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {{"type":"constant","uuid":"c-0","bias":1.0}},
+    {{"type":"constant","uuid":"c-1","bias":1.0}},
+    {{"type":"constant","uuid":"c-2","bias":1.0}},
+    {{"type":"constant","uuid":"c-3","bias":1.0}},
+    {{"type":"hidden","uuid":"h","bias":0.0,"squash":"IDENTITY"}},
+    {{"type":"hidden","uuid":"s","bias":{step_bias},"squash":"STEP"}},
+    {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
+  ],
+  "synapses":[
+    {{"weight":{w1},"fromUUID":"c-0","toUUID":"h"}},
+    {{"weight":{w2},"fromUUID":"c-3","toUUID":"h"}},
+    {{"weight":1.0,"fromUUID":"h","toUUID":"s"}},
+    {{"weight":1.0,"fromUUID":"s","toUUID":"output-0"}},
+    {{"weight":0.5,"fromUUID":"c-1","toUUID":"output-0"}},
+    {{"weight":0.25,"fromUUID":"c-2","toUUID":"output-0"}}
+  ]
+}}"#
+    ))
+}
+
+#[test]
+fn a_sum_merge_whose_f32_sum_would_close_a_step_is_not_made() {
+    // f32(0.01) + f32(0.04) = 0.04999999701976776 = -s.bias, so the original
+    // pre-activation is 0 and STEP answers 0 (output 0 + 0.5 + 0.25). A merged
+    // edge of f32(0.05) = 0.0500000007 would open it.
+    let original = sum_merge_fixture(0.01, 0.04, -0.04999999701976776);
+    for x in [-1.0_f32, 0.0, 0.5] {
+        assert_value_at(&original, x, 0.75, "original");
+    }
+
+    let outcome = cleaned(&original);
+    for x in [-1.0_f32, 0.0, 0.5] {
+        assert_value_at(&outcome.creature, x, 0.75, "cleaned");
+    }
+    assert_eq!(weight(&outcome.creature, "c-0", "h"), 0.01);
+    // The 0.04 edge never joined the 0.01 one.
+    let into_h: Vec<f64> = outcome
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "h")
+        .map(|s| s.weight)
+        .collect();
+    assert_eq!(into_h.len(), 2, "both edges into h survive: {into_h:?}");
+    assert!(constants(&outcome.creature).len() <= 3);
+}
+
+#[test]
+fn a_sum_merge_whose_f32_sum_is_exact_still_merges_onto_the_host() {
+    // 0.25 + 0.5 = 0.75 exactly in f32.
+    let original = sum_merge_fixture(0.25, 0.5, -0.75);
+    let outcome = cleaned(&original);
+    assert_eq!(weight(&outcome.creature, "c-0", "h"), 0.75);
+    assert_eq!(outcome.merged_constants, vec!["c-3".to_string()]);
+    assert!(!has_neuron(&outcome.creature, "c-3"));
+    for x in [-1.0_f32, 0.0, 0.5] {
+        assert_value_at(
+            &outcome.creature,
+            x,
+            value_at(&original, x),
+            "exact sum merge",
+        );
+    }
+}
+
 #[test]
 fn a_surplus_constant_is_never_merged_onto_a_kept_constant() {
     // The kept constant lists first, inside the cap, so the cap offers it as a
