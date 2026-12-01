@@ -38,7 +38,10 @@
 //!   so its activation is `squash(bias)` on every record — a constant. Its
 //!   value is folded into the **weights** of its outward edges and the neuron
 //!   becomes (or is replaced by) a bias-`1` support constant, so `w · v`
-//!   reaches each target exactly as it did before.
+//!   reaches each target exactly as it did before. In `f32` the move can shift
+//!   a term by one ulp, so a neuron whose value reaches a decision (below)
+//!   becomes a constant kept at its own value instead, edges unchanged, unless
+//!   every moved term is bit-identical (Issue #826).
 //! - **the constant rescale.** A constant of value `b` feeding an edge of
 //!   weight `w` is the same term as a bias-`1` constant feeding an edge of
 //!   weight `w · b`, which is how the "every constant has bias 1" invariant is
@@ -50,7 +53,9 @@
 //!   itself keeps the original bias of a constant whose value reaches an `IF`
 //!   condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`,
 //!   `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`;
-//!   `reaches_decision`, Issues #819 and #820) when any rescaled term would not be bit-identical in `f32`. The
+//!   `reaches_decision`, Issues #819 and #820) when any rescaled term would not be
+//!   bit-identical in `f32`; the
+//!   zero-inward fold and the sum merge below follow the same rule (Issue #826). The
 //!   caller's exactness probe
 //!   (`exact_behaviour_preserved`, used by `compact_creature`, Issue #814) stays
 //!   as defence in depth.
@@ -66,14 +71,18 @@
 //! correctness for the constant budget. The one exception is the constant cap
 //! (Issue #810): it merges onto a `MEAN` by summing the two edges and scaling
 //! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
-//! arithmetic.
+//! arithmetic. A sum merge
+//! into a target whose value reaches a decision, or into an `IF` condition, is
+//! made only when the two edges are that sum's only terms and the target's
+//! bias-seeded `f32` sum is bit-identical either way (Issue #826); otherwise the
+//! constants stay apart too.
 //!
 //! # Constants are support nodes
 //!
 //! Constants exist to carry a fixed value into the legal synapse roles, not to
 //! be optimised. The invariants this module enforces (Ockham #180) are:
 //! every constant has bias exactly [`SUPPORT_CONSTANT_BIAS`] (except one kept
-//! for the decision-reaching reason above, Issues #819 and #820), a fold **reuses**
+//! for the decision-reaching reason above, Issues #819, #820 and #826), a fold **reuses**
 //! an existing compatible constant rather than proliferating new ones, a
 //! constant no edge references is removed, and a creature carries at most
 //! [`MAX_SUPPORT_CONSTANTS`] of them.
@@ -195,7 +204,10 @@ pub struct CleanupOutcome {
     pub removed_neurons: Vec<String>,
     /// Synapses removed alongside them, in removal order.
     pub removed_synapses: Vec<SynapseKey>,
-    /// Hidden neurons folded into constant support, in fold order.
+    /// Hidden neurons folded into constant support, in fold order. A neuron
+    /// whose fold would move a term that reaches a decision (Issue #826) is
+    /// listed too: it becomes a constant kept at its own value rather than a
+    /// bias-1 support constant.
     pub folded_neurons: Vec<String>,
     /// Constants whose value moved into their outward weights. A constant kept
     /// at its own bias because its rescale would round a term of a value that
@@ -1147,9 +1159,19 @@ impl Engine {
     ///
     /// With no inward edge the neuron's activation is `squash(bias)` on every
     /// record, so it is a constant wearing a hidden neuron's clothes. The value
-    /// moves into the weights of its outward edges — exactly, because each
-    /// target reads `activation · weight` — and the neuron itself becomes, or
-    /// is replaced by, a bias-1 support constant.
+    /// moves into the weights of its outward edges — exact in real arithmetic,
+    /// because each target reads `activation · weight` — and the neuron itself
+    /// becomes, or is replaced by, a bias-1 support constant.
+    ///
+    /// In `f32` the move can shift a term by one ulp (the forward pass computes
+    /// `f32(value) · f32(w)`, the folded edge `1 · f32(w · value)`), which an
+    /// `IF` whose selector cancels, or a discontinuous squash, turns into a
+    /// different answer. So where the neuron's value reaches such a decision
+    /// and any outward term would not be bit-identical, the fold is made in
+    /// place instead (Issue #826): the neuron becomes a constant kept at its own
+    /// `f32` value, edges untouched, as [`Engine::normalise_constants`] keeps a
+    /// reaching constant (Issues #819, #820). It is still listed on
+    /// `folded_neurons`: the hidden neuron is gone either way.
     ///
     /// A neuron with an outward edge into a target listed at or before it is
     /// not folded (Issue #815). That edge is a back edge, read one tick late —
@@ -1232,7 +1254,35 @@ impl Engine {
             return Err(CleanupError::NonFiniteBias { uuid });
         }
 
-        match self.reusable_support_constant(&uuid)? {
+        // Issue #826: the forward pass computed `f32(value) · f32(w)` for each
+        // outward edge, while the fold computes `1 · f32(w · value)`, one ulp
+        // away at times. Where the neuron's value reaches a decision and any
+        // moved term would not be bit-identical, keep the value in the neuron
+        // itself: it becomes a constant at its own (exact `f32`) bias with its
+        // edges untouched, and `normalise_constants` leaves it there for the
+        // same reason. `apply_limit_range(Identity, ..)` is a no-op on `value`
+        // (finite `f32`, within `±F32_LARGE`), so the constant's forward value
+        // is `value` itself.
+        if reaches_decision(&self.creature).contains(&uuid)
+            && self
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.from_uuid == uuid)
+                .any(|s| !rescale_term_is_exact(value, s.weight))
+        {
+            for neuron in &mut self.creature.neurons {
+                if neuron.uuid == uuid {
+                    neuron.neuron_type = "constant".to_string();
+                    neuron.squash = None;
+                    neuron.bias = value;
+                }
+            }
+            self.folded_neurons.push(uuid);
+            return Ok(true);
+        }
+
+        match self.reusable_support_constant(&uuid, value)? {
             Some(support) => {
                 self.repoint_outward(&uuid, &support, value)?;
                 self.creature.neurons.retain(|n| n.uuid != uuid);
@@ -1258,7 +1308,15 @@ impl Engine {
     /// constants — but only where every edge that would land on an existing
     /// edge can merge **exactly**. Where it cannot, the neuron keeps its own
     /// support node: correctness outranks the constant budget.
-    fn reusable_support_constant(&self, uuid: &str) -> Result<Option<String>, CleanupError> {
+    ///
+    /// `scale` is the factor the fold multiplies each moved weight by (the
+    /// neuron's value), so a sum merge onto an existing edge is judged on the
+    /// term that would actually land (Issue #826).
+    fn reusable_support_constant(
+        &self,
+        uuid: &str,
+        scale: f64,
+    ) -> Result<Option<String>, CleanupError> {
         let squashes = self.squash_map()?;
         // The bias test excludes a constant `normalise_constants` kept at its
         // own bias (Issue #819), and stops a fold landing a value on a constant
@@ -1272,7 +1330,7 @@ impl Engine {
             .collect();
 
         for candidate in candidates {
-            if self.can_repoint_onto(uuid, &candidate, &squashes, MeanCollision::Refuse) {
+            if self.can_repoint_onto(uuid, &candidate, &squashes, MeanCollision::Refuse, scale) {
                 return Ok(Some(candidate));
             }
         }
@@ -1285,22 +1343,36 @@ impl Engine {
     /// landing on a `MEAN` is refused under [`MeanCollision::Refuse`] and allowed
     /// under [`MeanCollision::Rescale`], where the caller then makes the merge
     /// exact with [`Engine::merge_onto_mean_rescaled`] (Issue #810).
+    ///
+    /// `scale` is the factor each moved weight is multiplied by on arrival: `1.0`
+    /// for the constant cap, the neuron's value for a fold. A collision at a
+    /// summing target is also refused when the merged term matters to a decision
+    /// (the target's value reaches an `IF` condition or a discontinuous squash,
+    /// or the edge is an `IF` condition) unless the merged sum is provably
+    /// bit-identical in `f32` (Issue #826,
+    /// [`Engine::decision_sum_merge_is_exact`]): the two edges must be that
+    /// sum's only terms, and the target's bias seed is part of the check.
     fn can_repoint_onto(
         &self,
         from: &str,
         onto: &str,
         squashes: &HashMap<String, SquashType>,
         mean: MeanCollision,
+        scale: f64,
     ) -> bool {
-        let mut landing: HashSet<(String, SynapseType)> = self
+        let reaching = reaches_decision(&self.creature);
+        let mut landing: HashMap<(String, SynapseType), f64> = self
             .creature
             .synapses
             .iter()
             .filter(|s| s.from_uuid == onto)
             .filter_map(|s| {
-                squashes
-                    .get(&s.to_uuid)
-                    .map(|sq| (s.to_uuid.clone(), canonical_role(*sq, role_of(s))))
+                squashes.get(&s.to_uuid).map(|sq| {
+                    (
+                        (s.to_uuid.clone(), canonical_role(*sq, role_of(s))),
+                        s.weight,
+                    )
+                })
             })
             .collect();
 
@@ -1313,11 +1385,14 @@ impl Engine {
             let Some(target_squash) = squashes.get(&synapse.to_uuid) else {
                 return false;
             };
-            let key = (
-                synapse.to_uuid.clone(),
-                canonical_role(*target_squash, role_of(synapse)),
-            );
-            let collides = !landing.insert(key);
+            let role = canonical_role(*target_squash, role_of(synapse));
+            let key = (synapse.to_uuid.clone(), role);
+            let added = synapse.weight * scale;
+            let existing = landing.get(&key).copied();
+            let collides = existing.is_some();
+            // Track the weight the key holds after this edge lands, so a second
+            // moving edge on the same key is judged against the running sum.
+            landing.insert(key, existing.map_or(added, |e| e + added));
             if collides && merge_rule(*target_squash) == MergeRule::Never {
                 let rescalable =
                     mean == MeanCollision::Rescale && *target_squash == SquashType::Mean;
@@ -1325,8 +1400,76 @@ impl Engine {
                     return false;
                 }
             }
+            if let Some(existing) = existing
+                && merge_rule(*target_squash) == MergeRule::Sum
+                && (reaching.contains(&synapse.to_uuid) || role == SynapseType::Condition)
+                && !self.decision_sum_merge_is_exact(
+                    synapse,
+                    role,
+                    *target_squash,
+                    scale,
+                    existing,
+                    added,
+                    squashes,
+                )
+            {
+                return false;
+            }
         }
         true
+    }
+
+    /// Whether merging `added` onto the `existing` edge of `synapse`'s key leaves
+    /// the sum the target accumulates for that key bit-identical (Issue #826).
+    ///
+    /// The forward pass does not add the two terms alone: it seeds the sum
+    /// with the target's `f32` bias (`simd::scalar::weighted_sum`) — or with
+    /// `0` for an `IF` role sum, whose bias is added after the branch — and adds
+    /// every other inward term of the key too. Only the case that can be decided
+    /// without inputs is allowed: the two edges are the key's **only** terms,
+    /// each term reaches the target bit-identically (a bias-1 host reads
+    /// `f32(existing)`; a moved edge reads `f32(added)` only when the fold's
+    /// rescale is exact), and [`sum_merge_is_exact`] holds for that seed in
+    /// either order. Anything else is refused.
+    #[allow(clippy::too_many_arguments)]
+    fn decision_sum_merge_is_exact(
+        &self,
+        synapse: &SynapseExport,
+        role: SynapseType,
+        target_squash: SquashType,
+        scale: f64,
+        existing: f64,
+        added: f64,
+        squashes: &HashMap<String, SquashType>,
+    ) -> bool {
+        let terms = self
+            .creature
+            .synapses
+            .iter()
+            .filter(|s| s.to_uuid == synapse.to_uuid)
+            .filter(|s| {
+                squashes
+                    .get(&s.to_uuid)
+                    .is_some_and(|sq| canonical_role(*sq, role_of(s)) == role)
+            })
+            .count();
+        if terms != 2 || !rescale_term_is_exact(scale, synapse.weight) {
+            return false;
+        }
+        let seed = if target_squash == SquashType::If {
+            0.0
+        } else {
+            let Some(target) = self
+                .creature
+                .neurons
+                .iter()
+                .find(|n| n.uuid == synapse.to_uuid)
+            else {
+                return false;
+            };
+            target.bias as f32
+        };
+        sum_merge_is_exact(seed, existing, added)
     }
 
     /// Merge `from`'s edges into `MEAN` targets onto `onto`, exactly (Issue #810).
@@ -1813,8 +1956,11 @@ impl Engine {
     /// input carries a role-typed `IF` or a discontinuous squash; a direct
     /// cleanup or prune call runs no probe and accepts the drift.
     /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
-    /// `HYPOTv2` target that already reads the host constant — is skipped and
-    /// its constant survives. The budget is an invariant of the canonical form,
+    /// `HYPOTv2` target that already reads the host constant, or a sum into a
+    /// target that reaches a decision (or into an `IF` condition) whose
+    /// bias-seeded `f32` sum is not provably bit-identical (Issue #826) — is skipped: the next host
+    /// is tried, and otherwise its constant survives. The budget is an invariant of
+    /// the canonical form,
     /// not a licence to change what the creature computes.
     fn enforce_constant_cap(&mut self) -> Result<bool, CleanupError> {
         let mut changed = false;
@@ -1847,7 +1993,8 @@ impl Engine {
             let mut merged = false;
             'surplus: for surplus in supports.iter().skip(host_slots) {
                 for host in supports.iter().take(host_slots) {
-                    if !self.can_repoint_onto(surplus, host, &squashes, MeanCollision::Rescale) {
+                    if !self.can_repoint_onto(surplus, host, &squashes, MeanCollision::Rescale, 1.0)
+                    {
                         continue;
                     }
                     self.merge_onto_mean_rescaled(surplus, host, &squashes)?;
@@ -1894,6 +2041,11 @@ impl Engine {
 
     /// Sum (or, at a `MINIMUM` / `MAXIMUM` target, select) the edges that share
     /// one readable key, keeping the first occurrence's position.
+    ///
+    /// Unlike the constant cap and the fold, this is deliberately not guarded by
+    /// [`Engine::decision_sum_merge_is_exact`] (Issue #826): duplicate rows must merge to pass
+    /// final validation, and they are the caller's own, not a rewrite cleanup
+    /// chose to make.
     fn coalesce_synapses(
         &mut self,
         squashes: &HashMap<String, SquashType>,
@@ -1985,6 +2137,23 @@ fn rescale_term_is_exact(value: f64, weight: f64) -> bool {
     let after = apply_limit_range(SquashType::Identity, SUPPORT_CONSTANT_BIAS as f32);
     let rescaled = (weight * value) as f32;
     f64::from(after) * f64::from(rescaled) == f64::from(before) * f64::from(weight as f32)
+}
+
+/// Whether a target that accumulates `seed + f32(w1) + f32(w2)` — in either
+/// order, as the forward pass does from its bias (or `0` for an `IF` role sum) —
+/// reads the bit-identical value from one merged edge, `seed + f32(w1 + w2)`
+/// (Issue #826).
+///
+/// The merged weight is rounded once from `f64`, the two separate terms are
+/// rounded and added in `f32`, and the seed takes part in the rounding: a pair
+/// whose two-term sum is exact can still move the last ulp once the target's
+/// bias is added first. An `IF` whose selector cancels, or a discontinuous
+/// squash, turns that ulp into another answer. The caller has already required
+/// the two edges to be the target's only terms for this key.
+fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
+    let (e, a) = (existing as f32, added as f32);
+    let merged = (seed + (existing + added) as f32).to_bits();
+    ((seed + e) + a).to_bits() == merged && ((seed + a) + e).to_bits() == merged
 }
 
 /// What the forward pass computes for a neuron with **no** inward synapses.
