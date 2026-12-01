@@ -102,12 +102,11 @@ flowchart LR
   - `./quality.sh < /dev/null` exited 0 ("✅ All quality checks passed!").
   - `cargo check -p neat-core --target wasm32-unknown-unknown` finished with no
     warnings or errors. It used a fresh scratch sysroot built from the
-    sha256-verified official `rust-std-1.99.1-wasm32-unknown-unknown`
-    component (see above).
+    sha256-verified official `rust-std-1.99.1-wasm32-unknown-unknown` component
+    (see above).
   - `scripts/check-downstream-consumers.sh < /dev/null` exited 0 with "✅ all 6
-    registered consumers compile against this core". It cloned each consumer
-    at `Develop`: scorer, Backpropagation, Rebase, Forests, Ockham and
-    Lamarck.
+    registered consumers compile against this core". It cloned each consumer at
+    `Develop`: scorer, Backpropagation, Rebase, Forests, Ockham and Lamarck.
 - `scripts/detect-breaking.sh 0c2f017..HEAD` prints `true`, from commit
   `feat(network)!: refuse squash codes 35 and 36 when a compiled network loads
   (#831)`.
@@ -137,13 +136,14 @@ flowchart LR
 - **met** — The error's `Display` text names the code. — evidence:
   `neat-core/tests/retired_squash_codes.rs::the_retired_squash_error_names_the_code`
   — reviewer: met
-- **met** — `./quality.sh` exits 0, `cargo check -p neat-core --target
-  wasm32-unknown-unknown` passes, `scripts/check-downstream-consumers.sh`
-  passes, and the version takes a minor bump. — evidence: `Cargo.toml`
-  `0.28.0` → `0.29.0` with both lockfiles re-locked;
-  `scripts/check-version-bump.sh 0.28.0 0.29.0 true` OK; the three gate runs on
-  the `0.29.0` tree under Evidence; `RELEASING.md` `0.29.0` entry — reviewer:
-  met
+- **met** — `./quality.sh` exits 0,
+  `cargo check -p neat-core --target
+  wasm32-unknown-unknown` passes,
+  `scripts/check-downstream-consumers.sh` passes, and the version takes a minor
+  bump. — evidence: `Cargo.toml` `0.28.0` → `0.29.0` with both lockfiles
+  re-locked; `scripts/check-version-bump.sh 0.28.0 0.29.0 true` OK; the three
+  gate runs on the `0.29.0` tree under Evidence; `RELEASING.md` `0.29.0` entry —
+  reviewer: met
 - **unrequested** — `code_38_keeps_the_identity_fallback` pins the out-of-scope
   fallback — reviewer: unrequested — reason: it guards the issue's stated limit
   (only 35 and 36 are refused) against an over-broad check.
