@@ -7,7 +7,6 @@ use neat_core::{
 };
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn test_parse_squash_names() {
     // Standard activations
     assert_eq!(parse_squash_name("IDENTITY").unwrap(), SquashType::Identity);
@@ -73,12 +72,6 @@ fn test_parse_squash_names() {
     assert_eq!(parse_squash_name("MAXIMUM").unwrap(), SquashType::Maximum);
     assert_eq!(parse_squash_name("IF").unwrap(), SquashType::If);
 
-    // Deprecated
-    assert_eq!(parse_squash_name("HYPOT").unwrap(), SquashType::Hypotenuse);
-    assert_eq!(
-        parse_squash_name("HYPOTv2").unwrap(),
-        SquashType::HypotenuseV2
-    );
     assert_eq!(parse_squash_name("MEAN").unwrap(), SquashType::Mean);
 
     // Aliases
@@ -672,14 +665,10 @@ fn test_parse_creature_json_ignores_extra_fields() {
 }
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn test_compile_creature_deprecated_squash() {
-    // Test deprecated aggregate functions
-    for (name, expected_squash) in [
-        ("HYPOT", SquashType::Hypotenuse),
-        ("HYPOTv2", SquashType::HypotenuseV2),
-        ("MEAN", SquashType::Mean),
-    ] {
+    // Aggregate functions still accepted by name
+    {
+        let (name, expected_squash) = ("MEAN", SquashType::Mean);
         let json = format!(
             r#"{{
                     "input": 2,
