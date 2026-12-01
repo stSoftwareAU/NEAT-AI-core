@@ -24,9 +24,10 @@
 //!
 //! # Declines
 //!
-//! - Only forward-only members are candidates: every inward source must precede
-//!   the member and every outward target follow it, which excludes self-loops
-//!   and recurrent edges. A neuron with no outward edge is skipped.
+//! - A group with any recurrent or self-loop member is left whole: a member
+//!   whose inward source sits at or after it, or whose outward target sits at or
+//!   before it, declines its entire signature group, not just itself. A neuron
+//!   with no outward edge, or an inward source of unknown position, is skipped.
 //! - A removed neuron must feed only listed targets that sum their inputs. A
 //!   `constant` target, an aggregate target (including `IF` and `MEAN`) or one
 //!   whose squash name cannot be parsed declines the merge.
@@ -259,7 +260,8 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
     let position = |uuid: &str| activation_position(uuid, &neuron_index, creature.input);
 
     type Key<'a> = (u8, Vec<(&'a str, &'a str)>);
-    let mut groups: Vec<(SquashType, Vec<Candidate<'_>>)> = Vec::new();
+    // Per group: the members, and whether any member is recurrent.
+    let mut groups: Vec<(SquashType, Vec<Candidate<'_>>, bool)> = Vec::new();
     let mut group_of: HashMap<Key<'_>, usize> = HashMap::new();
 
     'neurons: for (k, neuron) in creature.neurons.iter().enumerate() {
@@ -276,10 +278,10 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
         let Some(outs) = outs.filter(|o| !o.is_empty()) else {
             continue;
         };
+        let mut recurrent = false;
         for &o in outs {
-            match position(creature.synapses[o].to_uuid.as_str()) {
-                Some(p) if p > own => {}
-                _ => continue 'neurons,
+            if !matches!(position(creature.synapses[o].to_uuid.as_str()), Some(p) if p > own) {
+                recurrent = true;
             }
         }
         let mut edges: Vec<(&str, &str, f64)> = Vec::new();
@@ -288,9 +290,11 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
             .map_or(&[][..], Vec::as_slice)
         {
             let s = &creature.synapses[i];
-            match position(s.from_uuid.as_str()) {
-                Some(p) if p < own => {}
-                _ => continue 'neurons,
+            let Some(p) = position(s.from_uuid.as_str()) else {
+                continue 'neurons;
+            };
+            if p >= own {
+                recurrent = true;
             }
             edges.push((
                 s.from_uuid.as_str(),
@@ -299,17 +303,12 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
             ));
         }
         edges.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-        if edges
-            .windows(2)
-            .any(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1))
-        {
-            continue;
-        }
         let key: Key<'_> = (squash as u8, edges.iter().map(|e| (e.0, e.1)).collect());
         let slot = *group_of.entry(key).or_insert_with(|| {
-            groups.push((squash, Vec::new()));
+            groups.push((squash, Vec::new(), false));
             groups.len() - 1
         });
+        groups[slot].2 |= recurrent;
         groups[slot].1.push(Candidate {
             index: k,
             inward: edges,
@@ -329,8 +328,8 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
             })
     };
 
-    for (squash, members) in &groups {
-        if members.len() < 2 {
+    for (squash, members, recurrent) in &groups {
+        if members.len() < 2 || *recurrent {
             continue;
         }
         for (ai, a) in members.iter().enumerate() {

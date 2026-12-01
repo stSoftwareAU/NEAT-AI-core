@@ -92,25 +92,48 @@ fn pair(squash: &str, k: f64, ba: f64, bb: f64, wa: f64, wb: f64) -> CreatureExp
     )
 }
 
-/// Pair with a chosen output squash and edge role, for the aggregate rules.
-fn pair_into(target_squash: &str, role: Option<&str>) -> CreatureExport {
-    let mut c = pair("IDENTITY", 2.0, 0.1, 0.5, 0.5, 0.25);
-    c.neurons[2].squash = Some(target_squash.to_string());
-    if let Some(role) = role {
-        for s in &mut c.synapses {
-            if s.to_uuid == "output-0" {
-                s.synapse_type = Some(role.to_string());
-            }
-        }
-    }
-    c
+/// A dead-end fixture: an IDENTITY pair whose wrong merge only ever touches `t`,
+/// a hidden neuron with no path to any output. `h-a` feeds `output-0`, so both
+/// members keep an outward edge, while `h-b` feeds only `t` (listed after
+/// `h-b`). The probe compares outputs only, so it cannot see damage to `t`:
+/// only the decline rule under test can refuse the merge, not the self-guard.
+fn dead_end(wa: [f64; 2], wb: [f64; 2], t_squash: &str, t_type: &str) -> CreatureExport {
+    let mut synapses = vec![
+        edge("input-0", "h-a", wa[0]),
+        edge("input-1", "h-a", wa[1]),
+        edge("input-0", "h-b", wb[0]),
+        edge("input-1", "h-b", wb[1]),
+    ];
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "t", 0.25));
+    creature_of(
+        INPUTS,
+        true,
+        vec![
+            neuron("hidden", "h-a", 0.1, "IDENTITY"),
+            neuron("hidden", "h-b", 0.5, "IDENTITY"),
+            neuron(t_type, "t", 0.3, t_squash),
+            neuron("output", "output-0", 0.2, "IDENTITY"),
+        ],
+        synapses,
+    )
+}
+
+/// `BASE` scaled per input, for the proportional weights of `dead_end`.
+fn scaled(k0: f64, k1: f64) -> [f64; 2] {
+    [BASE[0] * k0, BASE[1] * k1]
+}
+
+fn assert_merges_one(input: &CreatureExport, what: &str) {
+    let control = merge_shared_signature_neurons(input).unwrap();
+    assert_eq!(control.removed_neurons, 1, "{what}");
 }
 
 fn probe_rows() -> Vec<Vec<f32>> {
     (0..PROBE_ROWS)
         .map(|r| {
             (0..INPUTS)
-                .map(|i| ((r * 7 + i * 13) % 17) as f32 / 4.0 - 2.0)
+                .map(|i| ((r * 7 + i * 13) % 29) as f32 / 7.0 - 2.0)
                 .collect()
         })
         .collect()
@@ -174,31 +197,6 @@ fn assert_declined(input: &CreatureExport) {
     let result = merge_shared_signature_neurons(input).unwrap();
     assert_eq!(result.removed_neurons, 0);
     assert_eq!(&result.creature, input);
-}
-
-#[test]
-fn a_ratio_that_overflows_is_not_proportional() {
-    // Input-0 ratio is 2.0 / 1.0 = 2; input-1 ratio is 1e10 / 1e-300 = inf in
-    // f64. Without a finiteness check `inf > tol * inf` is false, so 2 and inf
-    // would count as proportional.
-    let input = creature_of(
-        INPUTS,
-        true,
-        vec![
-            neuron("hidden", "h-a", 0.1, "IDENTITY"),
-            neuron("hidden", "h-b", 0.5, "IDENTITY"),
-            neuron("output", "output-0", 0.2, "IDENTITY"),
-        ],
-        vec![
-            edge("input-0", "h-a", 1.0),
-            edge("input-1", "h-a", 1e-300),
-            edge("input-0", "h-b", 2.0),
-            edge("input-1", "h-b", 1e10),
-            edge("h-a", "output-0", 0.5),
-            edge("h-b", "output-0", 0.25),
-        ],
-    );
-    assert_declined(&input);
 }
 
 #[test]
@@ -316,57 +314,158 @@ fn pair_with_mismatched_sources_is_declined() {
 
 #[test]
 fn pair_with_non_proportional_weights_is_declined() {
-    let mut input = pair("IDENTITY", 2.0, 0.1, 0.5, 0.5, 0.25);
-    // input-0 ratio stays 2, input-1 ratio becomes 3.
-    for s in &mut input.synapses {
-        if s.from_uuid == "input-1" && s.to_uuid == "h-b" {
-            s.weight = BASE[1] * 3.0;
-        }
-    }
-    assert_declined(&input);
+    // input-0 ratio is 2, input-1 ratio is 3.
+    assert_declined(&dead_end(BASE, scaled(2.0, 3.0), "IDENTITY", "hidden"));
+    assert_merges_one(
+        &dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden"),
+        "control: ratios 2 and 2",
+    );
+}
+
+#[test]
+fn a_ratio_that_overflows_is_not_proportional() {
+    // Input-0 ratio is 2.0 / 1.0 = 2; input-1 ratio is 1e10 / 1e-300 = inf in
+    // f64. Without a finiteness check `inf > tol * inf` is false, so 2 and inf
+    // would count as proportional.
+    assert_declined(&dead_end([1.0, 1e-300], [2.0, 1e10], "IDENTITY", "hidden"));
+    assert_merges_one(
+        &dead_end([1.0, 1e-300], [2.0, 2e-300], "IDENTITY", "hidden"),
+        "control: ratios 2 and 2",
+    );
+}
+
+#[test]
+fn a_zero_weight_against_a_non_zero_weight_is_not_proportional() {
+    assert_declined(&dead_end([0.7, 0.0], [1.4, 0.3], "IDENTITY", "hidden"));
+    assert_merges_one(
+        &dead_end([0.7, 0.0], [1.4, 0.0], "IDENTITY", "hidden"),
+        "control: zero against zero",
+    );
 }
 
 #[test]
 fn removed_neuron_feeding_an_aggregate_target_is_declined() {
+    let control = dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden");
+    assert_merges_one(&control, "control: IDENTITY target");
     for aggregate in ["MAXIMUM", "MINIMUM", "MEAN"] {
-        assert_declined(&pair_into(aggregate, None));
-        let control = merge_shared_signature_neurons(&pair_into("IDENTITY", None)).unwrap();
-        assert_eq!(control.removed_neurons, 1, "{aggregate} control");
+        assert_declined(&dead_end(BASE, scaled(2.0, 2.0), aggregate, "hidden"));
     }
 }
 
 #[test]
 fn removed_neuron_feeding_an_if_target_is_declined() {
     fn if_fixture(squash: &str) -> CreatureExport {
-        let mut c = pair_into(squash, Some("condition"));
+        let mut c = dead_end(BASE, scaled(2.0, 2.0), squash, "hidden");
+        for s in &mut c.synapses {
+            if s.from_uuid == "h-b" {
+                s.synapse_type = Some("condition".to_string());
+            }
+        }
         // The IF node also needs its positive and negative roles.
-        c.synapses
-            .push(typed("input-0", "output-0", 1.0, "positive"));
-        c.synapses
-            .push(typed("input-1", "output-0", -1.0, "negative"));
+        c.synapses.push(typed("input-0", "t", 1.0, "positive"));
+        c.synapses.push(typed("input-1", "t", -1.0, "negative"));
         c
     }
     assert_declined(&if_fixture("IF"));
-    let control = merge_shared_signature_neurons(&if_fixture("IDENTITY")).unwrap();
-    assert_eq!(control.removed_neurons, 1);
+    assert_merges_one(&if_fixture("IDENTITY"), "control: IDENTITY target");
+}
+
+#[test]
+fn removed_neuron_feeding_a_constant_target_is_declined() {
+    // beta = c = 0.5 - 2 * 0.1 = 0.3 != 0, so folding would move t's bias.
+    assert_declined(&dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "constant"));
+    assert_merges_one(
+        &dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden"),
+        "control: hidden IDENTITY target",
+    );
 }
 
 #[test]
 fn self_loop_on_the_removed_neuron_is_declined() {
+    // The self-loop puts h-b into its own inward set, so the signature rule
+    // declines it first: it no longer shares h-a's signature at all.
     let mut input = pair("IDENTITY", 2.0, 0.1, 0.5, 0.5, 0.25);
     input.forward_only = false;
-    let control = merge_shared_signature_neurons(&input).unwrap();
-    assert_eq!(control.removed_neurons, 1, "control: no recurrent edge");
+    assert_merges_one(&input, "control: no recurrent edge");
     input.synapses.push(edge("h-b", "h-b", 0.3));
     assert_declined(&input);
 }
 
+/// A dead-end hidden `x` listed BEFORE `h-a`; `h-b` also feeds it (a backward
+/// edge) when `backward` is set. `h-b` feeds `output-0` as well.
+fn backward_fixture(backward: bool) -> CreatureExport {
+    let mut synapses = inward("h-a", 1.0);
+    synapses.extend(inward("h-b", 2.0));
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "output-0", 0.25));
+    if backward {
+        synapses.push(edge("h-b", "x", 0.3));
+    }
+    creature_of(
+        INPUTS,
+        false,
+        vec![
+            neuron("hidden", "x", 0.0, "IDENTITY"),
+            neuron("hidden", "h-a", 0.1, "IDENTITY"),
+            neuron("hidden", "h-b", 0.5, "IDENTITY"),
+            neuron("output", "output-0", 0.2, "IDENTITY"),
+        ],
+        synapses,
+    )
+}
+
 #[test]
 fn backward_edge_from_the_removed_neuron_is_declined() {
-    let mut input = pair("IDENTITY", 2.0, 0.1, 0.5, 0.5, 0.25);
-    input.forward_only = false;
-    input.synapses.push(edge("h-b", "h-a", 0.3));
-    assert_declined(&input);
+    assert_declined(&backward_fixture(true));
+    assert_merges_one(&backward_fixture(false), "control: no backward edge");
+}
+
+#[test]
+fn recurrent_inward_edge_into_the_pair_is_declined() {
+    // y is listed after h-b, so y -> h-a and y -> h-b are recurrent inward
+    // edges; the weights are proportional (k = 2) so the signatures still match.
+    let fixture = |recurrent: bool| {
+        let mut synapses = inward("h-a", 1.0);
+        synapses.extend(inward("h-b", 2.0));
+        if recurrent {
+            synapses.push(edge("y", "h-a", 0.6));
+            synapses.push(edge("y", "h-b", 1.2));
+        }
+        synapses.push(edge("h-a", "output-0", 0.5));
+        synapses.push(edge("h-b", "output-0", 0.25));
+        synapses.push(edge("y", "output-0", 0.1));
+        creature_of(
+            INPUTS,
+            false,
+            vec![
+                neuron("hidden", "h-a", 0.1, "IDENTITY"),
+                neuron("hidden", "h-b", 0.5, "IDENTITY"),
+                neuron("hidden", "y", 0.4, "IDENTITY"),
+                neuron("output", "output-0", 0.2, "IDENTITY"),
+            ],
+            synapses,
+        )
+    };
+    assert_declined(&fixture(true));
+    assert_merges_one(&fixture(false), "control: no y edges");
+}
+
+#[test]
+fn one_recurrent_member_leaves_its_whole_group_unmerged() {
+    // h-c alone has a backward edge to the earlier dead-end x; h-a and h-b
+    // would merge on their own, but the group is left whole.
+    let fixture = |backward: bool| {
+        let mut c = three_identity_group();
+        c.forward_only = false;
+        c.neurons.insert(0, neuron("hidden", "x", 0.0, "IDENTITY"));
+        if backward {
+            c.synapses.push(edge("h-c", "x", 0.3));
+        }
+        c
+    };
+    assert_declined(&fixture(true));
+    let control = merge_shared_signature_neurons(&fixture(false)).unwrap();
+    assert_eq!(control.removed_neurons, 2, "control: no backward edge");
 }
 
 #[test]
@@ -417,6 +516,45 @@ fn a_merge_that_changes_an_output_after_f32_rounding_returns_the_input_unmodifie
 #[test]
 fn a_folded_weight_that_overflows_is_an_error_naming_the_removed_neuron() {
     let input = pair("IDENTITY", 1e300, 0.0, 0.0, 0.5, 1e300);
+    assert_eq!(
+        merge_shared_signature_neurons(&input),
+        Err(SignatureMergeError::NonFiniteWeight {
+            neuron_uuid: "h-b".into()
+        })
+    );
+}
+
+#[test]
+fn a_folded_bias_that_overflows_is_an_error_naming_the_target() {
+    // k = 1, c = 1e300 - 0 = 1e300, so beta * w_B = 1e300 * 1e300 = inf.
+    let input = pair("IDENTITY", 1.0, 0.0, 1e300, 0.5, 1e300);
+    assert_eq!(
+        merge_shared_signature_neurons(&input),
+        Err(SignatureMergeError::NonFiniteBias {
+            neuron_uuid: "output-0".into()
+        })
+    );
+}
+
+#[test]
+fn a_new_edge_weight_that_overflows_is_an_error_naming_the_removed_neuron() {
+    // h-b feeds only output-1, which h-a does not feed: the new edge carries
+    // alpha * w_B = 1e300 * 1e300 = inf.
+    let mut synapses = inward("h-a", 1.0);
+    synapses.extend(inward("h-b", 1e300));
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "output-1", 1e300));
+    let input = creature_of(
+        INPUTS,
+        true,
+        vec![
+            neuron("hidden", "h-a", 0.0, "IDENTITY"),
+            neuron("hidden", "h-b", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.2, "IDENTITY"),
+            neuron("output", "output-1", 0.2, "IDENTITY"),
+        ],
+        synapses,
+    );
     assert_eq!(
         merge_shared_signature_neurons(&input),
         Err(SignatureMergeError::NonFiniteWeight {
