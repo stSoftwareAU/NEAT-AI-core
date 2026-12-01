@@ -230,6 +230,34 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.27.0` — the constant cap merges onto a `MEAN` (Issue #810)
+
+No public item changed: this is a **documented runtime behaviour** bump, the
+kind [What counts as breaking](#what-counts-as-breaking) lists last.
+
+`cleanup_creature` (and every caller that runs it: `prune_neuron`,
+`prune_synapse`, and `compact_creature`'s cleanup step) used to keep two bias-1
+constants apart whenever merging them would put a second edge on a `MEAN`
+target, and named the one over budget on `CleanupOutcome::surplus_constants`.
+The cap now merges there: the two edges' weights are summed, and every inward
+weight of that `MEAN` is multiplied by `(n - 1) / n`, `n` being its inward edge
+count before the merge. The output is unchanged in real arithmetic; in `f32` it
+can move by a few ulps.
+
+**Migration** — none compiles differently. What moves is the content of a
+result a caller already handles:
+
+- a creature with more than three bias-1 constants feeding a shared `MEAN` now
+  comes back with three, so the surplus constant appears on
+  `CleanupOutcome::merged_constants` instead of `surplus_constants`, and the
+  absorbed edge appears on `removed_synapses` under the host constant's key;
+- the weights of **every** edge into that `MEAN` change — including edges from
+  inputs, hidden neurons and a constant kept at its own bias under Issue #819 —
+  so a caller that compares weights before and after cleanup sees them all
+  scaled;
+- `HYPOT` / `HYPOTv2` collisions are unaffected and still fill
+  `surplus_constants`.
+
 ### `0.26.0` — `compact_creature` folds IDENTITY chains and removes backward synapses (Issue #779)
 
 Two breaking counts, both consequences of the same port:
