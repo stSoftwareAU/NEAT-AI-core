@@ -90,11 +90,11 @@ pub enum NetworkError {
     },
     /// A neuron declares a retired squash code: 35 (`HYPOT`) or 36 (`HYPOTv2`).
     ///
-    /// Issue #831 - `From<u8> for SquashType` maps an unknown code to `Identity`,
-    /// and since Issue #832 removed the variants that includes 35 and 36, so a
-    /// stored network carrying either code would silently compute `IDENTITY`.
-    /// [`CompiledNetwork::from_parts`]
-    /// — and therefore [`CompiledNetwork::new`] — refuses it on load instead.
+    /// Issue #831 - `From<u8> for SquashType` maps an unassigned code to
+    /// `Identity`, and codes 35 and 36 have been unassigned since Issue #832
+    /// removed their variants, so a stored network carrying either would
+    /// silently compute `IDENTITY`. [`CompiledNetwork::from_parts`] — and
+    /// therefore [`CompiledNetwork::new`] — refuses it on load instead.
     RetiredSquash {
         /// Index of the offending neuron within the non-input neuron list.
         neuron: usize,

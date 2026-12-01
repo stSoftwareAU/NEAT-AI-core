@@ -56,7 +56,9 @@ pub fn weighted_sum(
     sum
 }
 
-/// Reference kernel: `sum((activation[from] * weight)^2)` (Hypotenuse).
+/// Reference kernel: `sum((activation[from] * weight)^2)`.
+/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
+/// squashes were removed (Issue #832).
 #[inline]
 pub fn weighted_sum_of_squares(
     synapses: &[SynapseData],
@@ -87,7 +89,9 @@ pub fn weighted_sum_no_bias(
     sum
 }
 
-/// Reference kernel: `sum((bias + activation[from] * weight)^2)` (HypotenuseV2).
+/// Reference kernel: `sum((bias + activation[from] * weight)^2)`.
+/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
+/// squashes were removed (Issue #832).
 #[inline]
 pub fn weighted_sum_of_squares_v2(
     synapses: &[SynapseData],

@@ -1189,7 +1189,9 @@ pub unsafe fn weighted_sum_simd_unchecked(
     scalar::weighted_sum(synapses, activations, start, end, bias)
 }
 
-/// Single-record sum of squared weighted activations (Hypotenuse): `sum((a*w)^2)`.
+/// Single-record sum of squared weighted activations: `sum((a*w)^2)`.
+/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
+/// squashes were removed (Issue #832).
 ///
 /// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
 /// out-of-bounds span is refused with a panic, never read unchecked. Validated
@@ -1313,8 +1315,9 @@ pub unsafe fn weighted_sum_no_bias_simd_unchecked(
     scalar::weighted_sum_no_bias(synapses, activations, start, end)
 }
 
-/// Single-record sum of squared (bias + weighted activation) (HypotenuseV2):
-/// `sum((bias + a*w)^2)`.
+/// Single-record sum of squared (bias + weighted activation):
+/// `sum((bias + a*w)^2)`. Kept as public API; no squash in this crate calls it since the
+/// `HYPOT`/`HYPOTv2` squashes were removed (Issue #832).
 ///
 /// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
 /// out-of-bounds span is refused with a panic, never read unchecked. Validated
