@@ -1922,6 +1922,106 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
     );
 }
 
+/// Issue #810. Five bias-1 constants feed two `IF` role sets and one `MEAN`.
+/// The cap used to refuse any merge that put a second edge on the `MEAN`, so
+/// more than three constants survived. At `x = 0` the `MEAN` is
+/// `(0.8 * 0 + 0.2 + 0.4 + 0.6 + 0.3) / 5 = 0.3`; `if-1` (condition `+mean`)
+/// takes its positive arm `0.5`, `if-2` (condition `-mean`) its negative arm
+/// `0.6`, so the output is `0.5 + 0.6 + 0.3 = 1.4`.
+#[test]
+fn safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three() {
+    let typed = |from: &str, to: &str, weight: f64, role: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: Some(role.to_string()),
+    };
+    let constant = |uuid: &str| NeuronExport {
+        id: None,
+        neuron_type: "constant".to_string(),
+        uuid: uuid.to_string(),
+        bias: 1.0,
+        squash: None,
+    };
+    let input = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            constant("c-1"),
+            constant("c-2"),
+            constant("c-3"),
+            constant("c-4"),
+            constant("c-5"),
+            neuron("hidden", "mean-1", 0.0, "MEAN"),
+            neuron("hidden", "if-1", 0.0, "IF"),
+            neuron("hidden", "if-2", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "mean-1", 0.8),
+            edge("c-3", "mean-1", 0.2),
+            edge("c-4", "mean-1", 0.4),
+            edge("c-5", "mean-1", 0.6),
+            edge("c-1", "mean-1", 0.3),
+            typed("mean-1", "if-1", 1.0, "condition"),
+            typed("c-1", "if-1", 0.5, "positive"),
+            typed("c-2", "if-1", 0.7, "negative"),
+            typed("mean-1", "if-2", -1.0, "condition"),
+            typed("c-3", "if-2", 0.4, "positive"),
+            typed("c-4", "if-2", 0.6, "negative"),
+            edge("if-1", "output-0", 1.0),
+            edge("if-2", "output-0", 1.0),
+            edge("mean-1", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    };
+    assert!(
+        (output_at(&input, 0.0) - 1.4).abs() <= 1e-6,
+        "hand-derived original value at x = 0"
+    );
+
+    let report = compact(&input, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+
+    let constants: Vec<&NeuronExport> = report
+        .creature
+        .neurons
+        .iter()
+        .filter(|n| n.neuron_type == "constant")
+        .collect();
+    // The issue asks for at most three. Pinned exactly: the cap keeps three
+    // host slots and the surplus merges onto them, so fewer would mean a
+    // constant was lost rather than merged.
+    assert_eq!(constants.len(), 3, "{} constants survived", constants.len());
+    for c in &constants {
+        assert_eq!(c.bias, 1.0, "constant {} lost bias 1", c.uuid);
+    }
+
+    for x in [-1.5f32, -0.25, 0.0, 0.75, 2.0] {
+        let expected = output_at(&input, x);
+        let got = output_at(&report.creature, x);
+        // The exactness probe's bound, `max(1e-5, 1e-4 * scale)` with its
+        // `1e-3` scale floor (`compact_behaviour_guard.rs`), per probe.
+        let tolerance = 1e-5_f64.max(1e-4 * expected.abs().max(1e-3));
+        assert!(
+            (got - expected).abs() <= tolerance,
+            "x = {x}: {got} vs {expected}"
+        );
+    }
+
+    let cleanup = cleanup_creature(&report.creature).expect("cleanup accepts the result");
+    assert!(cleanup.surplus_constants.is_empty());
+    assert!(
+        !cleanup.changed,
+        "the compacted creature is not a fixed point"
+    );
+
+    let second = compact(&report.creature, &safe_options(false));
+    assert_eq!(second.outcome, CompactOutcome::NoOp);
+}
+
 #[test]
 fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     // h = f32(0.7) * f32(0.3) = 0.21000000834 at x <= 0.21, and the pre-activation
