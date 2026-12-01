@@ -28,7 +28,7 @@
 
 use crate::squash::{
     GELU_COEFF, LEAKY_RELU_ALPHA, SELU_ALPHA, SELU_LAMBDA, SOFTSIGN_LIMIT, SQRT_2_OVER_PI,
-    SquashType,
+    SquashType, bent_identity, isru,
 };
 
 /// Documented maximum absolute error of the vectorised squashes versus the
@@ -310,25 +310,26 @@ fn softsign_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
     out
 }
 
-/// `BentIdentity` (`(sqrt(x^2 + 1) - 1) / 2 + x`) over a lane array — exact
-/// f32, branchless.
+/// `BentIdentity` (`(sqrt(x^2 + 1) - 1) / 2 + x`) over a lane array — calls
+/// the scalar helper per lane so it stays bit-identical to `apply_squash`.
 #[inline]
 fn bent_identity_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
     let mut out = [0.0_f32; N];
     for i in 0..N {
         let v = x[i];
-        out[i] = ((v * v + 1.0).sqrt() - 1.0) / 2.0 + v;
+        out[i] = bent_identity(v);
     }
     out
 }
 
-/// `Isru` (`x / sqrt(1 + x^2)`) over a lane array — exact f32, branchless.
+/// `Isru` (`x / sqrt(1 + x^2)`) over a lane array — calls the
+/// scalar helper per lane so it stays bit-identical to `apply_squash`.
 #[inline]
 fn isru_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
     let mut out = [0.0_f32; N];
     for i in 0..N {
         let v = x[i];
-        out[i] = v / (1.0 + v * v).sqrt();
+        out[i] = isru(v);
     }
     out
 }

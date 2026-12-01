@@ -236,6 +236,32 @@ impl From<u8> for SquashType {
     }
 }
 
+/// `Isru` (`x / sqrt(1 + x^2)`). Single owner shared by the scalar and batched
+/// paths (Issue #836).
+#[inline]
+pub(crate) fn isru(x: f32) -> f32 {
+    // The f64 fallback only runs once `x * x` overflows f32, so every currently finite result stays bit-identical.
+    if (x * x).is_finite() {
+        x / (1.0 + x * x).sqrt()
+    } else {
+        let xf = f64::from(x);
+        (xf / (1.0 + xf * xf).sqrt()) as f32
+    }
+}
+
+/// `BentIdentity` (`(sqrt(x^2 + 1) - 1) / 2 + x`). Single owner shared by the
+/// scalar and batched paths (Issue #836).
+#[inline]
+pub(crate) fn bent_identity(x: f32) -> f32 {
+    // The f64 fallback only runs once `x * x` overflows f32, so every currently finite result stays bit-identical.
+    if (x * x).is_finite() {
+        ((x * x + 1.0).sqrt() - 1.0) / 2.0 + x
+    } else {
+        let xf = f64::from(x);
+        (((xf * xf + 1.0).sqrt() - 1.0) / 2.0 + xf) as f32
+    }
+}
+
 /// Apply a squash (activation) function to a value.
 ///
 /// # Examples
@@ -322,7 +348,7 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         }
         SquashType::ArcTan => x.atan(),
         SquashType::Gaussian => (-x * x).exp(),
-        SquashType::BentIdentity => ((x * x + 1.0).sqrt() - 1.0) / 2.0 + x,
+        SquashType::BentIdentity => bent_identity(x),
         SquashType::BipolarSigmoid => 2.0 / (1.0 + (-x).exp()) - 1.0,
         SquashType::Bipolar => {
             if x > 0.0 {
@@ -384,7 +410,7 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
             let exp_neg_x = (-xf).exp();
             (-(1.0f64 + exp_neg_x).ln()) as f32
         }
-        SquashType::Isru => x / (1.0 + x * x).sqrt(),
+        SquashType::Isru => isru(x),
         // Aggregate functions (Issue #1125) - these are handled specially in the
         // neuron activation loop and don't use the standard sum-then-squash pattern.
         // Return identity as a fallback if they're ever called directly.
