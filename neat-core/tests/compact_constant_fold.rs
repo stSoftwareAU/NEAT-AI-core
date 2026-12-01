@@ -633,3 +633,58 @@ fn a_fold_into_a_step_neuron_that_reads_an_input_is_refused() {
     assert!(identity.changed());
     assert!(!has_edge(&identity.creature));
 }
+
+/// Issue #834: the forward pass sums in f32, so `f32(0.3) + f32(-0.1) * 3` is
+/// exactly 0 and `StdInverse` answers +1e10; an f64 fold (`0.3 + 3 * -0.1 =
+/// -5.55e-17`) would land below zero and answer -1e10.
+#[test]
+fn a_constant_into_a_std_inverse_neuron_keeps_it_on_the_positive_side_of_zero() {
+    let input = creature_with(
+        vec![
+            neuron("constant", "c", -0.1, None),
+            neuron("hidden", "h", 0.3, Some("StdInverse")),
+            neuron("output", "output-0", 0.0, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("c", "h", 3.0, None),
+            synapse("h", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    assert_eq!(outputs_at(&input, 0.0), 1e10_f32);
+    let folded = fold_constants(&input);
+    assert_eq!(outputs_at(&folded.creature, 0.0), 1e10_f32);
+    assert_eq!(
+        outputs_at(&folded.creature, 1.0),
+        outputs_at(&input, 1.0),
+        "folded output at 1.0"
+    );
+}
+
+#[test]
+fn a_fold_into_every_discontinuous_squash_neuron_that_reads_an_input_is_refused() {
+    // The IDENTITY control (the fold does happen) lives in the STEP test above.
+    for squash in ["StdInverse", "Exponential", "LogSigmoid", "TAN"] {
+        let input = creature_with(
+            vec![
+                neuron("constant", "const-c", 0.5, None),
+                neuron("hidden", "s", -0.25, Some(squash)),
+                neuron("output", "output-0", 0.0, Some("IDENTITY")),
+            ],
+            vec![
+                synapse("const-c", "s", 1.0, None),
+                synapse("input-0", "s", 1.0, None),
+                synapse("s", "output-0", 1.0, None),
+            ],
+        );
+        let folded = fold_constants(&input);
+        assert!(
+            folded
+                .creature
+                .synapses
+                .iter()
+                .any(|s| s.from_uuid == "const-c" && s.to_uuid == "s"),
+            "{squash}: the const-c -> s edge must survive"
+        );
+    }
+}

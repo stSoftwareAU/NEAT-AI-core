@@ -1267,6 +1267,40 @@ fn safe_compaction_does_not_fold_a_relay_into_a_std_inverse_consumer() {
 }
 
 #[test]
+fn safe_compaction_keeps_a_std_inverse_neuron_fed_by_a_constant_at_its_jump() {
+    // At x = 0 the f32 pre-activation is f32(0.3) + f32(-0.1) * 3 = 0, so
+    // STD_INVERSE answers +1e10; an f64 fold into the bias gives -5.55e-17 and -1e10.
+    let creature = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            NeuronExport {
+                id: None,
+                neuron_type: "constant".to_string(),
+                uuid: "c".to_string(),
+                bias: -0.1,
+                squash: None,
+            },
+            neuron("hidden", "h", 0.3, "StdInverse"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("c", "h", 3.0),
+            edge("h", "output-0", 1.0),
+            edge("input-0", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let report = compact(&creature, &safe_options(false));
+    let mut before = compile_creature(&creature).unwrap();
+    let mut after = compile_creature(&report.creature).unwrap();
+    assert_eq!(before.activate(&[0.0], 1), vec![1e10]);
+    assert_eq!(after.activate(&[0.0], 1), vec![1e10]);
+}
+
+#[test]
 fn the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop() {
     let input = backward_repair_input();
     let report = compact(&input, &safe_options(false));
