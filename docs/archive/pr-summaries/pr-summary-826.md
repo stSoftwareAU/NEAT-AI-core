@@ -25,9 +25,8 @@ for a direct cleanup call, a prune operation's cleanup, or
   1. the two edges are the only terms of that sum;
   2. the moved term reaches the target bit-identically
      (`rescale_term_is_exact(scale, w)`);
-  3. `sum_merge_is_exact(seed, w1, w2)` holds:
-     `(seed + f32(w1)) + f32(w2)` and `(seed + f32(w2)) + f32(w1)` both equal
-     `seed + f32(w1 + w2)` bit for bit.
+  3. `sum_merge_is_exact(seed, w1, w2)` holds: `(seed + f32(w1)) + f32(w2)` and
+     `(seed + f32(w2)) + f32(w1)` both equal `seed + f32(w1 + w2)` bit for bit.
 
   Otherwise the constant cap tries the next host or leaves the surplus on
   `surplus_constants`. The fold's reuse of a support constant gets the same
@@ -55,8 +54,8 @@ Closes #826.
 - The sum-merge guard is seeded the way the forward pass seeds the sum, and it
   refuses any target that sums other terms as well. An input-dependent term
   cannot be checked without inputs, so refusing it is the only sound answer. A
-  two-term check alone was not enough: with `h.bias = 1`, the weights `0.17`
-  and `0.27` sum exactly on their own, but `(1 + f32(0.17)) + f32(0.27)` is
+  two-term check alone was not enough: with `h.bias = 1`, the weights `0.17` and
+  `0.27` sum exactly on their own, but `(1 + f32(0.17)) + f32(0.27)` is
   `1.4399999` and `1 + f32(0.44)` is `1.4400001`.
 - `coalesce_synapses` (duplicate rows already in the input) is deliberately left
   unguarded. Those rows must merge to pass final validation, and its doc comment
@@ -114,8 +113,8 @@ Red-then-green. The tests below were run against the unfixed
   — `PostPrune`, `Safe` and cleanup. Red at `post-prune compaction: x = -1`.
 
 Added after the pre-PR verifier showed the first sum-merge guard ignored the
-target's bias. Each was red against the previous head's `prune_cleanup.rs`
-(the two-term check) and green after the fix:
+target's bias. Each was red against the previous head's `prune_cleanup.rs` (the
+two-term check) and green after the fix:
 
 - `neat-core/tests/prune_cleanup.rs::a_sum_merge_into_a_biased_target_that_would_open_a_step_is_not_made`
   — `h.bias = 1`, weights `0.17` and `0.27`. Red:
@@ -174,5 +173,5 @@ Runs on the final head:
 Not done or not checked: the IDENTITY splice and `prune_neuron`'s constant fold
 round in the same way and are not guarded here, because they are outside this
 issue. The sum-merge guard refuses every decision-relevant merge into a sum with
-other terms, so some merges that would have been exact are not made. No wasm build was
-run; this change touches no wasm-only code.
+other terms, so some merges that would have been exact are not made. No wasm
+build was run; this change touches no wasm-only code.
