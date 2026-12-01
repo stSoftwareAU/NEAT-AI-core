@@ -1679,11 +1679,13 @@ Parity is byte-exact where the representation allows: the keys present, the
 array lengths, every uuid, role, squash name, reason code, message, boolean and
 integer must match character for character. Floats are compared to
 `1e-9 · max(1, |native|)` — relative above `1`, an absolute `1e-9` floor below
-it — because folding a fixed neuron's activation runs its squash and a
+it — which absorbs f64-level rounding only. A fold of a fixed neuron's
+activation runs its squash in f32 and widens the result to f64, and a
 transcendental is resolved by the host libm natively and by the bundle's own
-implementation on wasm — each correct to within an ulp, neither obliged to agree
-on the last bit. Every structural claim stays exact, so anything wider than
-rounding fails loudly.
+implementation on wasm; one f32 ulp of such a value is about 6e-8 to 1.2e-7
+between 0.5 and 2, so a one-ulp f32 libm difference between the two is not
+absorbed and turns the gate red.
+Every structural claim stays exact.
 
 ### Canonical compaction entry point (Issue #779)
 
