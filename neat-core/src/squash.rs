@@ -135,12 +135,14 @@ pub enum SquashType {
     Maximum = 33,
     /// Conditional aggregate — gate-style selection over inputs.
     If = 34,
-    // Codes 35 (`HYPOT`) and 36 (`HYPOTv2`) are retired (Issue #832) and never reused.
+    // Codes 35 (`HYPOT`) and 36 (`HYPOTv2`) are retired (Issue #832), never
+    // reused.
     /// Deprecated: mean of the weighted inputs, then add bias.
     Mean = 37, // MEAN: (sum of weighted_inputs) / n + bias
 }
 
-/// Squash codes retired with `HYPOT` and `HYPOTv2` (Issue #832), never reused; the single list `network.rs` and `creature_validate_packed.rs` read.
+/// Squash codes retired with `HYPOT` and `HYPOTv2` (Issue #832), never reused;
+/// the single list `network.rs` and `creature_validate_packed.rs` read.
 pub(crate) const RETIRED_SQUASH_CODES: [u8; 2] = [35, 36];
 
 /// The aggregate squash variants as an or-pattern — the single home of the
@@ -160,7 +162,8 @@ macro_rules! aggregate_squash_patterns {
 pub(crate) use aggregate_squash_patterns;
 
 impl SquashType {
-    /// True for the four **aggregate** squashes — `Minimum`, `Maximum`, `If` and `Mean` (Issue #446).
+    /// True for the four **aggregate** squashes — `Minimum`, `Maximum`, `If` and
+    /// `Mean` (Issue #446).
     ///
     /// These reduce a neuron's whole synapse range at once rather than
     /// squashing a weighted sum, so they cannot be lane-vectorised: every
@@ -176,7 +179,6 @@ impl SquashType {
     /// assert!(SquashType::Mean.is_aggregate());
     /// assert!(!SquashType::Relu.is_aggregate());
     /// ```
-    #[allow(deprecated)] // #832: the aggregate set contains the deprecated pair via aggregate_squash_patterns!
     #[must_use]
     pub const fn is_aggregate(self) -> bool {
         matches!(self, aggregate_squash_patterns!())
