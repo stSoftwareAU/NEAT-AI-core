@@ -1,0 +1,596 @@
+{
+  "schema_version": 1,
+  "purpose": "Same-host current/historical/current comparison; not a causal bisect or acceptance gate",
+  "measurement_date_utc": "2026-11-30",
+  "host": {
+    "architecture": "x86_64",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "virtualization": "KVM",
+    "visible_cpus": 5,
+    "affinity_cpu": 0,
+    "cgroup_cpu_max": "400000 100000",
+    "physical_host_isolation": false
+  },
+  "build": {
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "llvm": "23.1.5",
+    "target": "x86_64-unknown-linux-gnu",
+    "criterion": "0.8.2",
+    "command": "cargo bench --locked -p neat-core --bench compact_creature --no-run",
+    "profile": {
+      "opt_level": 3,
+      "lto": "fat",
+      "codegen_units": 1
+    },
+    "cargo_incremental": "0",
+    "rustflags": null,
+    "cargo_encoded_rustflags": null,
+    "dependency_difference": "Only neat-core package version differs in Cargo.lock"
+  },
+  "source_sha256": {
+    "neat-core/benches/compact_creature.rs": "bb185d7dc8f0173a60c3921b1703b449afa6f495db0effcd3dc9fb5342221a1f",
+    "neat-core/tests/common/compact_scale.rs": "e75c36b5ac8436f12221bae681da3fe1a830668956d5bc477b726f4b9eeb5d8b"
+  },
+  "measurement": {
+    "run_order": [
+      "current-a",
+      "before",
+      "current-b"
+    ],
+    "sample_size": 10,
+    "warmup_seconds": 3,
+    "requested_measurement_seconds": 5,
+    "measurement_seconds_note": "Criterion extends collection to fit ten samples",
+    "median_method": "median of each raw sample time_ns / iterations",
+    "confidence_interval_method": "Criterion bootstrap median estimate, confidence level 0.95",
+    "no_overlapping_builds_started_by_this_thread": true
+  },
+  "runs": [
+    {
+      "label": "current-a",
+      "revision": "d1019e5c3e7d54515f9ae22db63b273b38c29254",
+      "binary_sha256": "a757f1e966eaa59967192873b9b3f75998b5e04499c64064f3dba8ac0bb0faa2",
+      "command": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/neat-compact-current-bench",
+        "--bench",
+        "--noplot"
+      ],
+      "started_utc": "2026-11-30T20:52:06.700980+00:00",
+      "finished_utc": "2026-11-30T20:54:39.953338+00:00",
+      "exit_code": 0,
+      "process_wall_seconds": 153.14319082698785,
+      "cgroup_cpu_stat_delta": {
+        "usage_usec": 153325391,
+        "user_usec": 152416890,
+        "system_usec": 908502,
+        "nice_usec": 0,
+        "nr_periods": 1533,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "benchmarks": [
+        {
+          "id": "compact_creature/aggressive/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            685863876.0,
+            684304508.0,
+            686904353.0,
+            681002830.0,
+            672635333.0,
+            677821311.0,
+            693672585.0,
+            674067119.0,
+            680638151.0,
+            680151108.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 225703037.8333333,
+              "upper_bound": 228621292.0
+            },
+            "point_estimate": 226940163.5,
+            "standard_error": 740382.314982064
+          }
+        },
+        {
+          "id": "compact_creature/aggressive/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            6166087953.0,
+            6176467678.0,
+            6711803974.0,
+            6277834163.0,
+            6082521886.0,
+            6020982458.0,
+            6147113918.0,
+            6222454145.0,
+            6075263436.0,
+            6264863885.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 6082521886.0,
+              "upper_bound": 6264863885.0
+            },
+            "point_estimate": 6171277815.5,
+            "standard_error": 44864261.01046658
+          }
+        },
+        {
+          "id": "compact_creature/safe/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            756436820.0,
+            871065616.0,
+            654781713.0,
+            656676806.0,
+            691750185.0,
+            642628003.0,
+            617870147.0,
+            671645346.0,
+            646150382.0,
+            629824352.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 212662455.66666666,
+              "upper_bound": 238013694.3333333
+            },
+            "point_estimate": 218576419.8333333,
+            "standard_error": 5892173.546909074
+          }
+        },
+        {
+          "id": "compact_creature/safe/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            5661712426.0,
+            6338125972.0,
+            5973016889.0,
+            5529661540.0,
+            5494017934.0,
+            5602021231.0,
+            5735527044.0,
+            5714165497.0,
+            5989236569.0,
+            5996069498.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 5595686983.0,
+              "upper_bound": 5989236569.0
+            },
+            "point_estimate": 5724846270.5,
+            "standard_error": 120136906.27420358
+          }
+        }
+      ]
+    },
+    {
+      "label": "before",
+      "revision": "fff5f0ff3d4b6fd85b5ebb7487621622cbacfd8b",
+      "binary_sha256": "5c7c2b72d05a4565cd872391c19ac6c84d10d97e73c189fc03f5ae93ad4851d6",
+      "command": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/neat-compact-before-bench",
+        "--bench",
+        "--noplot"
+      ],
+      "started_utc": "2026-11-30T20:57:36.035404+00:00",
+      "finished_utc": "2026-11-30T21:00:02.851435+00:00",
+      "exit_code": 0,
+      "process_wall_seconds": 146.70161882101092,
+      "cgroup_cpu_stat_delta": {
+        "usage_usec": 147194620,
+        "user_usec": 146146905,
+        "system_usec": 1047716,
+        "nice_usec": 0,
+        "nr_periods": 1468,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "benchmarks": [
+        {
+          "id": "compact_creature/aggressive/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            677925999.0,
+            658122279.0,
+            701726917.0,
+            720720530.0,
+            695464758.0,
+            708175301.0,
+            747589498.0,
+            733040810.0,
+            727414746.0,
+            732846047.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 229942152.6666667,
+              "upper_bound": 244282015.66666666
+            },
+            "point_estimate": 238149305.16666666,
+            "standard_error": 3847863.3511979203
+          }
+        },
+        {
+          "id": "compact_creature/aggressive/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            5593883210.0,
+            5874931596.0,
+            5848542075.0,
+            5993516761.0,
+            5921512003.0,
+            5725182097.0,
+            6146529829.0,
+            5750860173.0,
+            5948685737.0,
+            6075614408.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 5750860173.0,
+              "upper_bound": 6012150072.5
+            },
+            "point_estimate": 5898221799.5,
+            "standard_error": 62768121.716244444
+          }
+        },
+        {
+          "id": "compact_creature/safe/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            697381361.0,
+            680542617.0,
+            634412812.0,
+            606410166.0,
+            621500103.0,
+            608300772.0,
+            609755023.0,
+            597499494.0,
+            588233744.0,
+            595199621.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 199166498.0,
+              "upper_bound": 217007120.0
+            },
+            "point_estimate": 203009299.1666667,
+            "standard_error": 3938165.7637774046
+          }
+        },
+        {
+          "id": "compact_creature/safe/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            5652824564.0,
+            5444629188.0,
+            5511463881.0,
+            5612751179.0,
+            5486895537.0,
+            5725996371.0,
+            5742698095.0,
+            5608025398.0,
+            5672704214.0,
+            5410576453.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 5478046534.5,
+              "upper_bound": 5689410467.5
+            },
+            "point_estimate": 5610388288.5,
+            "standard_error": 56857381.54713882
+          }
+        }
+      ]
+    },
+    {
+      "label": "current-b",
+      "revision": "d1019e5c3e7d54515f9ae22db63b273b38c29254",
+      "binary_sha256": "a757f1e966eaa59967192873b9b3f75998b5e04499c64064f3dba8ac0bb0faa2",
+      "command": [
+        "taskset",
+        "-c",
+        "0",
+        "/tmp/neat-compact-current-bench",
+        "--bench",
+        "--noplot"
+      ],
+      "started_utc": "2026-11-30T21:00:10.976428+00:00",
+      "finished_utc": "2026-11-30T21:02:42.409879+00:00",
+      "exit_code": 0,
+      "process_wall_seconds": 151.3235436109826,
+      "cgroup_cpu_stat_delta": {
+        "usage_usec": 151769262,
+        "user_usec": 150538971,
+        "system_usec": 1230291,
+        "nice_usec": 0,
+        "nr_periods": 1515,
+        "nr_throttled": 0,
+        "throttled_usec": 0,
+        "nr_bursts": 0,
+        "burst_usec": 0
+      },
+      "benchmarks": [
+        {
+          "id": "compact_creature/aggressive/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            702724353.0,
+            727363967.0,
+            685929021.0,
+            717146199.0,
+            695216192.0,
+            711468651.0,
+            711338836.0,
+            721607356.0,
+            737924101.0,
+            730521075.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 234241451.0,
+              "upper_bound": 242454655.66666666
+            },
+            "point_estimate": 238102475.0,
+            "standard_error": 2142801.8897769814
+          }
+        },
+        {
+          "id": "compact_creature/aggressive/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            6054433510.0,
+            6219328934.0,
+            5743503679.0,
+            5775547170.0,
+            5906560149.0,
+            5985593624.0,
+            6181822091.0,
+            6062168428.0,
+            5873798797.0,
+            5936506431.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 5841053659.5,
+              "upper_bound": 6118127800.5
+            },
+            "point_estimate": 5961050027.5,
+            "standard_error": 65195311.578032784
+          }
+        },
+        {
+          "id": "compact_creature/safe/medium",
+          "throughput_elements": 13992,
+          "sampling_mode": "Flat",
+          "iterations": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ],
+          "times_ns": [
+            639278960.0,
+            746945305.0,
+            714890983.0,
+            705312929.0,
+            716670082.0,
+            660937737.0,
+            645878645.0,
+            702073928.0,
+            678582821.0,
+            646940303.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 215646767.66666666,
+              "upper_bound": 238296994.33333334
+            },
+            "point_estimate": 230109458.16666666,
+            "standard_error": 6580315.246531469
+          }
+        },
+        {
+          "id": "compact_creature/safe/production",
+          "throughput_elements": 91128,
+          "sampling_mode": "Flat",
+          "iterations": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "times_ns": [
+            5650682478.0,
+            5751670066.0,
+            5874107484.0,
+            5727736471.0,
+            5902695212.0,
+            5855672538.0,
+            5568421721.0,
+            5957315593.0,
+            6035920656.0,
+            5639838511.0
+          ],
+          "median_ns": {
+            "confidence_interval": {
+              "confidence_level": 0.95,
+              "lower_bound": 5650682478.0,
+              "upper_bound": 5915711538.5
+            },
+            "point_estimate": 5803671302.0,
+            "standard_error": 73732356.28014247
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -244,12 +244,22 @@ passes, which have not been profiled at this size. Until a quiet-host run
 bisects the regression, treat these numbers as an open performance question,
 not as a baseline.
 
-These numbers describe this run only. They are not a regression threshold.
+A later [same-host x86 revision comparison](compaction-performance-comparison.md)
+runs the unchanged benchmark at pre-#824 `fff5f0f` and current `d1019e5` in
+current / historical / current order, without overlapping builds from that
+investigation. Production medians were 5.61–6.17 s across those runs; current
+production medians were 1.01–1.05 times historical, rather than a multi-fold
+difference. Raw samples, within-run intervals and host constraints are recorded
+there. This narrows the observation on that host but does not explain the ARM
+results or isolate a rule's cost; allocation and rule-level profiles remain open.
+
+The ARM numbers describe those runs only. They are not a regression threshold.
 They are also **not** a speed-up claim against the TypeScript 9.1 s in
 [compaction-synthetic-performance.md](compaction-synthetic-performance.md).
 That run used a different generator (`productionScaleCreature`, seed `1910`), a
-different host, and runs TS rules this core pass does not port. Time grows
-faster than size (about 6× the elements took about 15× the time), so a profile
+different host, and runs TS rules this core pass does not port. In the November
+29 ARM run, time grew faster than size (about 6× the elements took about 15×
+the time), so a profile
 of the rules at production scale is still open work.
 
 ## Trace-dependent mode and deadlines
