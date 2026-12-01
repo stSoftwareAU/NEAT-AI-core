@@ -82,6 +82,11 @@ verify a new release artifact or the consumers' future cutover.
 
 ## Confirmed callers and implementation boundaries
 
+The [Ockham targeted-collapse assertion map](compaction-ockham-collapse-assertions.md)
+records seven original tests, 27 explicit assertion calls and the differences
+between its requested-neuron contract and existing core chain/cleanup APIs.
+It is a static contract inventory, not an executed consumer parity result.
+
 The table follows source paths and distinguishes graph rewriting from scoring,
 candidate construction, serialization and visualisation. It is an inspected
 subset, not a guarantee that every indirect caller has been found.

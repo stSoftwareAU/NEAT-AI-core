@@ -1,0 +1,127 @@
+# Ockham targeted IDENTITY-collapse assertion map
+
+This supplementary #779 inventory maps all **seven tests and 27 explicit
+assertion macro calls** in the frozen Ockham `collapse.rs` test module. It
+records the requested-neuron, cost, refusal and reporting obligations that an
+adapter must preserve. It is source inspection, not execution of those tests,
+fixture replay, native/WASM parity, a consumer cutover or acceptance of #779.
+
+## Pinned evidence and counting boundary
+
+The Ockham source is revision
+`febc59d836bcb165e99aaa149a13f52bdcad431e`, the same snapshot recorded in the
+[family inventory](compaction-family-inventory.md). Core comparison is revision
+`d1019e5c3e7d54515f9ae22db63b273b38c29254` (v0.26.5). These are historical,
+immutable references, not a claim about subsequent consumer changes.
+
+| Ockham file | SHA-256 |
+|---|---|
+| [ockham/src/collapse.rs][collapse] | `d03734fcdd5a01a9e68aa4acbc0115a3e0a42c8f54b33dad82ca31d636beab91` |
+| [ockham/src/fixtures.rs][fixtures] | `f0b6c51a35ec612ee04d4626876263210e47911d5a58b13c41b429efa4e7208d` |
+
+The count includes each lexical `assert!` / `assert_eq!` call once. Loops repeat
+some assertions. `unwrap`, `unwrap_err`, `expect_err`, validation/compilation
+results and the unexpected-error `panic!` are additional pass/fail conditions,
+not additional entries in the count. The table records these conditions too.
+It does not count the separate canonicalisation, sweep or cleanup test suites.
+
+## Original assertions
+
+Line numbers below refer only to the pinned [collapse source][collapse]. The
+structural scalar predicate is `close(a, b)` from lines 378–380:
+`abs(a - b) <= 1e-12 * max(abs(a), abs(b), 1)`. Activation checks instead use the
+original absolute **1e-5** bound on `f32` outputs. Neither becomes a new native
+policy or a tolerance for every consumer.
+
+| Original test | Assertion call lines | Required observation and other pass/fail conditions |
+|---|---|---|
+| `zero_bias_one_in_one_out_collapses_to_the_product_synapse` | 425, 426, 427, 428, 434, 436 | `h1` has bias 0, inbound weight 2 and outbound weight 1. Default collapse of `h1` must succeed, report `Exact`, remove `h1`, produce input-to-output weight 2 and output bias 0. Incumbent and result validate; both compile. Inputs `[0, 1, -3]` produce outputs within 1e-5. The final incumbent check is only `neurons.len() == 2`, not full graph/byte immutability. |
+| `non_zero_bias_updates_downstream_exactly` | 443, 444, 449 | Bias 0.5, inbound 2, outbound 3: successful default collapse gives output bias `0.5 * 3 = 1.5` and bypass weight `2 * 3 = 6`, using `close`. Both graphs compile and agree within 1e-5 for inputs `[-1, 0, 2]`. This test does not separately invoke `validate_creature`. |
+| `multiple_in_multiple_out_preserves_outputs` | 472, 473, 474, 475, 476, 477, 485 | Two inputs, two outputs, relay bias 0.5, inbound weights 1/3 and outbound 2/4. Output biases become 1 and `0.1 + 2 = 2.1`; bypass weights are 2, 4, 6 and 12. Incumbent/result validate and compile; both outputs agree within 1e-5 over the Cartesian product `[0, 1, -0.5] × [0, 2, -1]` (nine input rows). |
+| `parallel_synapses_merge_by_adding_weights` | 509, 510, 511 | Unit inbound/outbound weights and a direct edge of weight 0.5 produce one remaining edge of weight 1.5; at least one bypass report has `merged == true`. Default collapse succeeds; incumbent and result validate. There is no activation probe in this test. |
+| `cost_increasing_automatic_collapse_is_rejected` | 539, 540, 552 | Five observation inputs feed one relay, which feeds five outputs, all with unit weights. Valid incumbent plus default options must return `CostIncrease`, with `after > before` and the reported `before` close to the incumbent snapshot's growth units; any other error panics. With `allow_cost_increase: true`, the same collapse must succeed, report increased growth units and yield a valid graph. No activation probe is present. |
+| `an_aggregate_target_is_a_finding_about_the_collapse_not_a_category` | 580, 581, 582, 586 | The zero-bias IDENTITY relay feeds `h_mean` (`MEAN`), which also reads the observation input directly. Collapse must fail with `AggregateTarget`; its blocked reason is `Other`, is not retired, and formats exactly as ``aggregate target `h_mean` (`MEAN`); skipped``. The test has no activation/validation call. |
+| `non_identity_is_skipped` | 606 | A TANH relay with unit inbound/outbound edges returns `NotIdentity` under default options. This test has no activation/validation call. |
+
+The shared [fixture constructors][fixtures] set `forward_only: true`. The
+one-input helper gives both relay and output the IDENTITY squash. Its weight
+lookup returns zero for a missing edge; the expected weights above are positive,
+so absence cannot satisfy those checks. The bias lookup and compilation helpers
+unwrap their results. Finite activation probes do not establish equivalence for
+all inputs; the test name `Exact` and returned classification do not enlarge the
+measured probe set.
+
+## Requested operation and current core surfaces
+
+[Ockham's API][collapse] takes one UUID and `CollapseOptions`. It constructs
+bypasses for each inbound/outbound pair, merges existing untyped edges, clears
+memetic state, performs its own cascade cleanup, sorts, computes the resulting
+structure snapshot and validates the candidate. The default cost gate rejects
+`after.growth_units >= before.growth_units`; the explicit override admits a
+cost-increasing candidate. That gate is applied after cleanup.
+
+Success includes the requested UUID, transform classification, bias changes,
+bypass weights/merge flags, before/after snapshots and creature. Refusal is a
+structured `CollapseSkip`. Typed incident edges, self-loop bypasses, unknown or
+non-hidden neurons, aggregate targets and non-IDENTITY squashes have distinct
+paths. The seven tests above do **not** individually exercise every refusal,
+memetic clearing or every report field; these remain separate replay obligations.
+
+Core already has two relevant implementations. A cutover must assess reuse of
+them before adding another graph rewriter:
+
+| Boundary | Ockham `collapse_identity` | Core [IDENTITY chain fold][chain] | Core [cleanup with IDENTITY splicing][cleanup] |
+|---|---|---|---|
+| Selection | Requested UUID; one requested collapse followed by cascade cleanup | First eligible chain in listing order; at most one fold | Opt-in `CleanupOptions.splice_identity`; considers eligible hidden IDENTITY neurons across cleanup, not a requested UUID |
+| Shape | Multiple inbound/outbound pairs; observation-input sources supported | Exactly one inbound and one outbound; source must be a listed IDENTITY neuron, so an unlisted observation input is skipped | Multi-edge splicing exists; enabled only for forward-only creatures |
+| Existing bypass | Adds to existing untyped edge and reports the merge | Existing untyped bypass prevents this fold | Uses cleanup's squash/role-aware collision rules |
+| Aggregate target | Refuses the collapse | Refuses the fold | Aggregate guard permits a one-inbound, zero-bias relay shape, subject to the remaining collision/representability guards |
+| Cost policy | Strict decrease after cleanup unless caller explicitly overrides | No Ockham cost override or targeted refusal contract | At most nine net new synapses per splice; no equivalent cost override |
+| Outcome | Target-specific success report or structured refusal | Creature and optional removed neuron | Cleanup result/report; different scope and refusal/report semantics |
+
+The chain fold additionally guards ordering, role types, non-finite arithmetic
+and paths reaching IF conditions or discontinuous squashes. Cleanup splicing
+has its own IF bias/support-constant, merged-weight and `f32` representability
+guards. These are comparisons of source contracts, **not measured results for
+the seven Ockham fixtures**. In particular, the aggregate test cannot be called
+native parity merely because both libraries expose IDENTITY removal.
+
+[Whole-creature `CompactOptions`][compact] exposes mode and feedback-loop policy,
+not a requested collapse UUID or `allow_cost_increase`. Its pipeline has other
+rewrites: a chain-helper refusal alone does not predict the whole pipeline's
+result. Replacing a targeted call with whole-creature compaction requires explicit
+candidate-scope and reporting decisions, not just a function-name substitution.
+
+## Caller obligations and remaining evidence
+
+The frozen [sweep caller][sweep] tries the targeted exact collapse before the
+merge/prune/substitution ladder. A successful collapse becomes an Identity
+candidate. A refusal is retained as a finding and the ladder continues; it is
+not automatically a terminal blocked visit. Preserving only a returned graph
+would lose that distinction.
+
+The [canonicalisation caller][canonical] applies default collapse to eligible
+UUIDs, records removed neurons/synapses and rule counts, and participates in a
+fixed-point pre-pass. In [run.rs][run], canonicalisation precedes authoritative
+baseline scoring. A changed graph also updates retained metadata and the
+incumbent identity. That ordering is not evidence of a pre/post authoritative
+score comparison for each collapse. This map does not cover all canonicalisation
+or sweep assertions.
+
+The next acceptance evidence must execute the unchanged original tests and
+replay their prepared inputs through the chosen native interface, then through
+the real WASM boundary where applicable. It must preserve or explicitly justify
+candidate scope, cost override, aggregate refusal, metadata and report differences,
+and exercise the caller's scorer/acceptance path. Existing core cleanup should
+be reused or extended at its canonical owner when a required contract is missing.
+This document changes no algorithms, fixtures, pins or tolerances and establishes
+none of that runtime parity. #779 and the downstream Ockham cutover remain open.
+
+[collapse]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/collapse.rs
+[fixtures]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/fixtures.rs
+[sweep]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/sweep.rs#L815
+[canonical]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/canonical.rs#L598
+[run]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/run.rs#L311
+[chain]: https://github.com/stSoftwareAU/NEAT-AI-core/blob/d1019e5c3e7d54515f9ae22db63b273b38c29254/neat-core/src/compact_identity_chain.rs
+[cleanup]: https://github.com/stSoftwareAU/NEAT-AI-core/blob/d1019e5c3e7d54515f9ae22db63b273b38c29254/neat-core/src/prune_cleanup.rs
+[compact]: https://github.com/stSoftwareAU/NEAT-AI-core/blob/d1019e5c3e7d54515f9ae22db63b273b38c29254/neat-core/src/compact_creature.rs
