@@ -3,7 +3,8 @@
 This supplementary #779 inventory maps all **seven tests and 27 explicit
 assertion macro calls** in the frozen Ockham `collapse.rs` test module. It
 records the requested-neuron, cost, refusal and reporting obligations that an
-adapter must preserve. It is source inspection, not execution of those tests,
+adapter must preserve. The original-suite execution below establishes the frozen
+Ockham baseline. The comparison with current core remains source inspection, not
 fixture replay, native/WASM parity, a consumer cutover or acceptance of #779.
 
 ## Pinned evidence and counting boundary
@@ -48,8 +49,44 @@ one-input helper gives both relay and output the IDENTITY squash. Its weight
 lookup returns zero for a missing edge; the expected weights above are positive,
 so absence cannot satisfy those checks. The bias lookup and compilation helpers
 unwrap their results. Finite activation probes do not establish equivalence for
-all inputs; the test name `Exact` and returned classification do not enlarge the
-measured probe set.
+all inputs; the returned `Exact` classification does not enlarge the measured
+probe set.
+
+## Original-suite execution
+
+On 2026-12-01, the seven unchanged `collapse::tests::` tests above passed at the
+pinned Ockham revision. The checkout was clean before and after execution; the
+source hashes above matched, and `Cargo.lock` was unchanged. The run used the
+repository's Rust 1.99.0 toolchain (`b940084d7`, 2026-09-28), Cargo 1.99.0
+(`5f94df478`, 2026-08-27), Linux x86_64, the test profile with the repository's
+`line-tables-only` debug setting, and `CARGO_INCREMENTAL=0`.
+
+From the root of that frozen Ockham checkout:
+
+```sh
+CARGO_INCREMENTAL=0 cargo test --locked -p neat_ai_ockham --lib collapse::tests:: -- --nocapture
+```
+
+The existing Ockham `target` directory was used; no core dependency patch or pin
+upgrade was applied. The locked dependency was **neat-core v0.23.7**, revision
+`3759355634b1cabc8034cd76df5dbd44a867d18c`, not the v0.26.5 source comparison
+above or the later v0.27.0 release. The SHA-256 of Ockham's `Cargo.lock` was
+`50afccdf6f312f1df31855feb2a5b655cf10bf67cfee54ef9bf2219364255e53`.
+
+The command exited 0 and reported:
+
+```text
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 764 filtered out
+```
+
+Each of the seven exact names in the assertion table appeared once with `ok`.
+The filter selected only this library test module; the other 764 library tests,
+integration tests, scorer acceptance, canonicalisation/sweep suites and WASM
+execution were not run by this command. These are the original Ockham rewrite
+and activation checks against its original dependency, not replays through the
+new compaction API. No output graphs or per-probe values were captured. The
+original tolerances and assertions were not changed, and this run makes no new
+mutation-coverage claim.
 
 ## Requested operation and current core surfaces
 
@@ -108,14 +145,17 @@ incumbent identity. That ordering is not evidence of a pre/post authoritative
 score comparison for each collapse. This map does not cover all canonicalisation
 or sweep assertions.
 
-The next acceptance evidence must execute the unchanged original tests and
-replay their prepared inputs through the chosen native interface, then through
+With the original collapse suite now executed at its pinned dependency, the
+next acceptance evidence must replay its prepared inputs through the chosen
+native interface, then through
 the real WASM boundary where applicable. It must preserve or explicitly justify
 candidate scope, cost override, aggregate refusal, metadata and report differences,
 and exercise the caller's scorer/acceptance path. Existing core cleanup should
 be reused or extended at its canonical owner when a required contract is missing.
 This document changes no algorithms, fixtures, pins or tolerances and establishes
-none of that runtime parity. #779 and the downstream Ockham cutover remain open.
+none of that runtime parity. GitHub closed #779 automatically after the
+documentation-only performance PR #852 merged; that closure does not establish
+the remaining acceptance evidence. The downstream Ockham cutover remains open.
 
 [collapse]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/collapse.rs
 [fixtures]: https://github.com/stSoftwareAU/NEAT-AI-Ockham/blob/febc59d836bcb165e99aaa149a13f52bdcad431e/ockham/src/fixtures.rs
