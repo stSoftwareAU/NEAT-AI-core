@@ -39,16 +39,16 @@ is not met. Part of #833.
   deleted with the kernels. Only the two sum-of-squares wasm kernels called
   them, and with no caller left the wasm build would fail on dead code under
   `-D warnings`.
-- The version is `0.31.0`, not `0.30.0`. #832's log entry already takes
-  `0.30.0` on this milestone, and `RELEASING.md` says sibling removals take
-  successive minors. #832 never applied its bump, so the milestone base still
-  read `0.29.0`. This PR bumps `[workspace.package].version` to `0.31.0` itself,
-  in the same way #831 committed its own bump to `0.29.0` (`16c6a9b`). CI cannot
-  do it here: `version-increment` compares against `Develop` (`0.27.7`), and
+- The version is `0.31.0`, not `0.30.0`. #832's log entry already takes `0.30.0`
+  on this milestone, and `RELEASING.md` says sibling removals take successive
+  minors. #832 never applied its bump, so the milestone base still read
+  `0.29.0`. This PR bumps `[workspace.package].version` to `0.31.0` itself, in
+  the same way #831 committed its own bump to `0.29.0` (`16c6a9b`). CI cannot do
+  it here: `version-increment` compares against `Develop` (`0.27.7`), and
   `0.29.0` already satisfies a breaking bump against that, so CI would skip it.
   `scripts/lockfile-freshness.sh --update` re-locked `Cargo.lock` and
-  `wasm-bench/Cargo.lock`, and `scripts/check-version-bump.sh 0.29.0 0.31.0 true`
-  prints `OK`.
+  `wasm-bench/Cargo.lock`, and
+  `scripts/check-version-bump.sh 0.29.0 0.31.0 true` prints `OK`.
 - No deprecation phase: the issue says none is needed, and the consumer search
   below backs that up.
 
@@ -187,19 +187,54 @@ Not done or not checked:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — A compile_fail doctest naming neat_core::simd::weighted_sum_of_squares_simd sits beside a passing doctest of the same shape naming a kernel that stays ( weighted_sum_no_bias_simd ). The compile_fail test is seen red before the kernel is deleted. — evidence: `neat-core/src/simd.rs module docs (' Removed kernels'): a passing doctest binding neat_core::simd::weighted_sum_no_bias_simd and a compile_fail,E0425 doctest binding neat_core::simd::weighted_sum_of_squares_simd ; the red run before deletion ('Test compiled successfully, but it's marked compile_fail` — reviewer: met
-- **met** — The PR summary records that no in-crate caller remained before deletion, and the result of a gh code search for sum_of_squares across the repositories in scripts/downstream-consumers.txt . — evidence: `docs/archive/pr-summaries/pr-summary-833.md ' Undiscoverable Facts': grep at 8582f3b found no in-crate caller; gh search code sum_of_squares found nothing in any of the six registered consumers, with a control search showing the search works` — reviewer: met
-- **met** — Every remaining SIMD test passes with unchanged expected values. — evidence: `neat-core/tests/simd_chunk_walk_scaffold.rs, simd_public_bounds.rs, simd_scalar_layer.rs, simd_weighted_sums.rs: compared with 8582f3b, the only added lines are import and doc-comment lines, and no surviving expected value changes; ./quality.sh exited 0 with 1630 passed and 0 failed` — reviewer: met
-- **partial** — scripts/check-downstream-consumers.sh passes, cargo check -p neat-core --target wasm32-unknown-unknown passes, ./quality.sh exits 0, and the version takes a minor bump. — evidence: `Cargo.toml:14 version 0.31.0 (base 0.29.0); the wasm32 check and ./quality.sh exit 0 are recorded under Evidence in docs/archive/pr-summaries/pr-summary-833.md` — reviewer: partial — reason: scripts/check-downstream-consumers.sh exits 1: NEAT-AI-scorer (rust_scorer/src/cohort.rs:204) and NEAT-AI-Backpropagation still name SquashType::Hypotenuse/HypotenuseV2, which #832 removed, and fixing that needs changes in those repositories
-- **unrequested** — neat-core/benches/BASELINE.md drops Hypotenuse/HypotenuseV2 from the aggregate-squash list — reviewer: unrequested — reason: a leftover HYPOT mention cleaned up next to the kernel removal; no criterion asks for it
-- **unrequested** — neat-core/benches/README.md drops 'squares' from the weighted_sum_simd bench row — reviewer: unrequested — reason: keeps the bench docs in step with the deleted of_squares bench; no criterion asks for it
-- **unrequested** — private wasm helper gather4_products and its f32x4_mul import deleted — reviewer: unrequested — reason: only the deleted kernels called them, and leaving them in would fail the wasm build on dead code
-- **unrequested** — Cargo.lock and wasm-bench/Cargo.lock re-locked — reviewer: unrequested — reason: a mechanical result of the version bump, needed by the lockfile-freshness gate
-- **unrequested** — AGENTS.md Issue #448 prose on folds and the dual accumulator rewritten for the two remaining kernels — reviewer: unrequested — reason: the old text named the deleted folds and counts, which the removal made false
+- **met** — A compile_fail doctest naming
+  neat_core::simd::weighted_sum_of_squares_simd sits beside a passing doctest of
+  the same shape naming a kernel that stays ( weighted_sum_no_bias_simd ). The
+  compile_fail test is seen red before the kernel is deleted. — evidence:
+  `neat-core/src/simd.rs module docs (' Removed kernels'): a passing doctest binding neat_core::simd::weighted_sum_no_bias_simd and a compile_fail,E0425 doctest binding neat_core::simd::weighted_sum_of_squares_simd ; the red run before deletion ('Test compiled successfully, but it's marked compile_fail`
+  — reviewer: met
+- **met** — The PR summary records that no in-crate caller remained before
+  deletion, and the result of a gh code search for sum_of_squares across the
+  repositories in scripts/downstream-consumers.txt . — evidence:
+  `docs/archive/pr-summaries/pr-summary-833.md ' Undiscoverable Facts': grep at 8582f3b found no in-crate caller; gh search code sum_of_squares found nothing in any of the six registered consumers, with a control search showing the search works`
+  — reviewer: met
+- **met** — Every remaining SIMD test passes with unchanged expected values. —
+  evidence:
+  `neat-core/tests/simd_chunk_walk_scaffold.rs, simd_public_bounds.rs, simd_scalar_layer.rs, simd_weighted_sums.rs: compared with 8582f3b, the only added lines are import and doc-comment lines, and no surviving expected value changes; ./quality.sh exited 0 with 1630 passed and 0 failed`
+  — reviewer: met
+- **partial** — scripts/check-downstream-consumers.sh passes, cargo check -p
+  neat-core --target wasm32-unknown-unknown passes, ./quality.sh exits 0, and
+  the version takes a minor bump. — evidence:
+  `Cargo.toml:14 version 0.31.0 (base 0.29.0); the wasm32 check and ./quality.sh exit 0 are recorded under Evidence in docs/archive/pr-summaries/pr-summary-833.md`
+  — reviewer: partial — reason: scripts/check-downstream-consumers.sh exits 1:
+  NEAT-AI-scorer (rust_scorer/src/cohort.rs:204) and NEAT-AI-Backpropagation
+  still name SquashType::Hypotenuse/HypotenuseV2, which #832 removed, and fixing
+  that needs changes in those repositories
+- **unrequested** — neat-core/benches/BASELINE.md drops Hypotenuse/HypotenuseV2
+  from the aggregate-squash list — reviewer: unrequested — reason: a leftover
+  HYPOT mention cleaned up next to the kernel removal; no criterion asks for it
+- **unrequested** — neat-core/benches/README.md drops 'squares' from the
+  weighted_sum_simd bench row — reviewer: unrequested — reason: keeps the bench
+  docs in step with the deleted of_squares bench; no criterion asks for it
+- **unrequested** — private wasm helper gather4_products and its f32x4_mul
+  import deleted — reviewer: unrequested — reason: only the deleted kernels
+  called them, and leaving them in would fail the wasm build on dead code
+- **unrequested** — Cargo.lock and wasm-bench/Cargo.lock re-locked — reviewer:
+  unrequested — reason: a mechanical result of the version bump, needed by the
+  lockfile-freshness gate
+- **unrequested** — AGENTS.md Issue #448 prose on folds and the dual accumulator
+  rewritten for the two remaining kernels — reviewer: unrequested — reason: the
+  old text named the deleted folds and counts, which the removal made false
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — stale doc comment still said 'Unifying the four folds would need a mode flag' after two of the four folds were deleted — evidence: `neat-core/src/simd.rs:74` — reason: fixed in this diff
-- **clean** — There is no CODING-STANDARDS.md, so I checked against AGENTS.md and RELEASING.md and found these compliant: the breaking-change signal ( feat(simd)! plus a BREAKING CHANGE footer and a RELEASING.md 0.31.0 log entry); TDD, where the compile_fail doctest has a compiling companion; 'what' tests and ora
+- **violation** — stale doc comment still said 'Unifying the four folds would
+  need a mode flag' after two of the four folds were deleted — evidence:
+  `neat-core/src/simd.rs:74` — reason: fixed in this diff
+- **clean** — There is no CODING-STANDARDS.md, so I checked against AGENTS.md
+  and RELEASING.md and found these compliant: the breaking-change signal (
+  feat(simd)! plus a BREAKING CHANGE footer and a RELEASING.md 0.31.0 log
+  entry); TDD, where the compile_fail doctest has a compiling companion; 'what'
+  tests and ora
