@@ -24,20 +24,19 @@ red is correct: the fix belongs in the consumers, never in the gate.
 - Depends on a NEAT-AI-scorer issue (not yet filed): drop
   `SquashType::Hypotenuse` and `SquashType::HypotenuseV2` from
   `squash_is_hosted` in `rust_scorer/src/cohort.rs`.
-- Depends on a NEAT-AI-Backpropagation issue (not yet filed): drop both
-  variants from `aggregate_kind_for` in
-  `backpropagation/src/propagate_layout.rs` and delete its `HYPOT` tests.
+- Depends on a NEAT-AI-Backpropagation issue (not yet filed): drop both variants
+  from `aggregate_kind_for` in `backpropagation/src/propagate_layout.rs` and
+  delete its `HYPOT` tests.
 
 Re-checked on 2026-12-01 in the retry pass. A GitHub code search of both
-repositories still finds `SquashType::Hypotenuse | SquashType::HypotenuseV2`
-on their default branches. Neither repository has an issue or pull request
-for the migration; the only issue search hits are the closed #52 and the
-merged #75 in NEAT-AI-Backpropagation, which predate this work. This run cannot
-file or fix work in another repository, so no `owner/repo#N` number exists to
-cite. An operator files both issues, for example with the worker's
-`route-issue` command. Once both merge, rerun
-`scripts/check-downstream-consumers.sh` and confirm it is green before this
-branch reaches `Develop`.
+repositories still finds `SquashType::Hypotenuse | SquashType::HypotenuseV2` on
+their default branches. Neither repository has an issue or pull request for the
+migration; the only issue search hits are the closed #52 and the merged #75 in
+NEAT-AI-Backpropagation, which predate this work. This run cannot file or fix
+work in another repository, so no `owner/repo#N` number exists to cite. An
+operator files both issues, for example with the worker's `route-issue` command.
+Once both merge, rerun `scripts/check-downstream-consumers.sh` and confirm it is
+green before this branch reaches `Develop`.
 
 ## Spec
 
