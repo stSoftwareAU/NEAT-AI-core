@@ -442,24 +442,22 @@ fn a_rewired_edge_that_collides_at_a_summing_target_merges_by_sum() {
 
 #[test]
 fn a_rewired_edge_that_would_merge_inexactly_keeps_its_relay() {
-    // Both squashes cleanup's own `merge_weights` refuses: a `MEAN` reads its
-    // inward count, a `HYPOT` squares each term, so in neither can one row say
-    // what two said.
-    for squash in ["MEAN", "HYPOT", "HYPOTv2"] {
-        let before = creature(&colliding_aggregate_json(squash));
-        let outcome = spliced(&before);
+    // `MEAN` is the squash cleanup's own `merge_weights` refuses: it reads its
+    // inward count, so one row cannot say what two said.
+    let squash = "MEAN";
+    let before = creature(&colliding_aggregate_json(squash));
+    let outcome = spliced(&before);
 
-        assert!(
-            outcome.spliced_neurons.is_empty(),
-            "{squash}: the merge would change what the target computes: {:?}",
-            outcome.spliced_neurons
-        );
-        assert!(has_neuron(&outcome.creature, "h-1"));
-        assert_eq!(outcome.creature.neurons.len(), before.neurons.len());
-        assert_eq!(outcome.creature.synapses.len(), before.synapses.len());
-        assert_same_function(squash, &before, &outcome.creature);
-        assert_valid(squash, &outcome.creature);
-    }
+    assert!(
+        outcome.spliced_neurons.is_empty(),
+        "{squash}: the merge would change what the target computes: {:?}",
+        outcome.spliced_neurons
+    );
+    assert!(has_neuron(&outcome.creature, "h-1"));
+    assert_eq!(outcome.creature.neurons.len(), before.neurons.len());
+    assert_eq!(outcome.creature.synapses.len(), before.synapses.len());
+    assert_same_function(squash, &before, &outcome.creature);
+    assert_valid(squash, &outcome.creature);
 }
 
 #[test]

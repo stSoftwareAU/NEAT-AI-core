@@ -330,13 +330,13 @@ fn frozen_unity_captures_replay_exactly() {
 }
 
 #[test]
-fn the_overflow_capture_is_refused_before_any_change() {
-    let record = golden_record("unity_overflow");
-    let creature = record_creature(&record["input"]);
-    let activation = record["activation"].as_f64().unwrap();
-    // TypeScript mints the constant, then throws while connecting it. The
-    // capture says so; the port refuses before it mints.
-    assert_eq!(record["result"]["threw"], "weight must be a number");
+fn a_constant_weight_that_overflows_is_refused_before_any_change() {
+    // The frozen `unity_overflow` capture named a retired squash (Issue #830),
+    // so the same shape is built on a live aggregate. Both factors are finite
+    // but 10 * 1e308 overflows to +inf. TypeScript minted the constant and then
+    // threw while connecting it; the port refuses before it mints.
+    let creature = aggregate_target_fixture("MINIMUM", 10.0);
+    let activation = 1e308;
 
     let mints = Cell::new(0_u64);
     let refused = remove_neuron(
@@ -1996,67 +1996,66 @@ fn aggregate_target_fixture(squash: &str, outward_weight: f64) -> CreatureExport
 }
 
 #[test]
-fn a_minimum_or_hypotv2_target_takes_the_constant_branch() {
+fn a_minimum_target_takes_the_constant_branch() {
     // The constant's edge into output-0 has weight 2.0 * 1.5 = 3.0. Both factors
     // are exact in f64, so the product is exactly 3.0, and the edge keeps the
     // outward `condition` role.
-    for squash in ["MINIMUM", "HYPOTv2"] {
-        let mints = Cell::new(0_u64);
-        let removal = remove_neuron(
-            &aggregate_target_fixture(squash, 2.0),
-            "hidden-0",
-            1.5,
-            &[],
-            || {
-                mints.set(mints.get() + 1);
-                fresh_uuid()
-            },
-            never_draw,
-        )
-        .unwrap_or_else(|error| panic!("{squash}: refused with {error}"))
-        .unwrap_or_else(|| panic!("{squash}: the removal was not applied"));
+    let squash = "MINIMUM";
+    let mints = Cell::new(0_u64);
+    let removal = remove_neuron(
+        &aggregate_target_fixture(squash, 2.0),
+        "hidden-0",
+        1.5,
+        &[],
+        || {
+            mints.set(mints.get() + 1);
+            fresh_uuid()
+        },
+        never_draw,
+    )
+    .unwrap_or_else(|error| panic!("{squash}: refused with {error}"))
+    .unwrap_or_else(|| panic!("{squash}: the removal was not applied"));
 
-        assert_eq!(
-            mints.get(),
-            1,
-            "{squash}: the constant branch mints one constant"
-        );
-        assert_eq!(
-            removal.unity_constant,
-            Some(UnitySlot {
-                uuid: "unity-constant-0".to_string(),
-                slot: 0,
-            }),
-            "{squash}: unity constant"
-        );
-        assert!(
-            removal
-                .creature
-                .neurons
-                .iter()
-                .all(|n| n.uuid != "hidden-0"),
-            "{squash}: hidden-0 is removed"
-        );
-        let constant_edges: Vec<&SynapseExport> = removal
+    assert_eq!(
+        mints.get(),
+        1,
+        "{squash}: the constant branch mints one constant"
+    );
+    assert_eq!(
+        removal.unity_constant,
+        Some(UnitySlot {
+            uuid: "unity-constant-0".to_string(),
+            slot: 0,
+        }),
+        "{squash}: unity constant"
+    );
+    assert!(
+        removal
             .creature
-            .synapses
+            .neurons
             .iter()
-            .filter(|s| s.from_uuid == "unity-constant-0")
-            .collect();
-        assert_eq!(constant_edges.len(), 1, "{squash}: one constant edge");
-        let constant_edge = constant_edges[0];
-        assert_eq!(constant_edge.to_uuid, "output-0", "{squash}: target");
-        assert_eq!(
-            constant_edge.weight.to_bits(),
-            3.0_f64.to_bits(),
-            "{squash}: weight 2.0 * 1.5"
-        );
-        assert_eq!(
-            constant_edge.synapse_type.as_deref(),
-            Some("condition"),
-            "{squash}: role preserved"
-        );
-    }
+            .all(|n| n.uuid != "hidden-0"),
+        "{squash}: hidden-0 is removed"
+    );
+    let constant_edges: Vec<&SynapseExport> = removal
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.from_uuid == "unity-constant-0")
+        .collect();
+    assert_eq!(constant_edges.len(), 1, "{squash}: one constant edge");
+    let constant_edge = constant_edges[0];
+    assert_eq!(constant_edge.to_uuid, "output-0", "{squash}: target");
+    assert_eq!(
+        constant_edge.weight.to_bits(),
+        3.0_f64.to_bits(),
+        "{squash}: weight 2.0 * 1.5"
+    );
+    assert_eq!(
+        constant_edge.synapse_type.as_deref(),
+        Some("condition"),
+        "{squash}: role preserved"
+    );
 }
 
 #[test]

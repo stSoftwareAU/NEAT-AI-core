@@ -31,7 +31,8 @@
 //! "optional field" convention (absent key rather than explicit `null`).
 //!
 //! The inverse helpers [`squash_name_from`] and [`synapse_type_name_from`]
-//! provide a 1:1 inverse of [`parse_squash_name`] and [`parse_synapse_type`]
+//! provide a 1:1 inverse of [`parse_squash_name`] (except `Hypotenuse` and
+//! `HypotenuseV2`, whose names it rejects since Issue #830) and [`parse_synapse_type`]
 //! respectively, for callers constructing `NeuronExport` / `SynapseExport`
 //! values in Rust from enum variants.
 //!
@@ -550,6 +551,10 @@ pub(crate) fn canonical_input_index(uuid: &str) -> Option<usize> {
 ///
 /// Handles all activation function names from the TypeScript codebase,
 /// including aliases (CLIPPED, RELU, INVERSE, SINUSOID, SOFTMAX).
+///
+/// `HYPOT` and `HYPOTv2` are rejected as unknown since Issue #830; a stored
+/// creature naming either is migrated by NEAT-AI's `upgradeTwo` (SQUARE + SQRT
+/// + IDENTITY neurons), not by core.
 pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
     match name {
         "IDENTITY" => Ok(SquashType::Identity),
@@ -591,10 +596,6 @@ pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
         "MINIMUM" => Ok(SquashType::Minimum),
         "MAXIMUM" => Ok(SquashType::Maximum),
         "IF" => Ok(SquashType::If),
-        #[allow(deprecated)] // #832: JSON name for the deprecated variant
-        "HYPOT" => Ok(SquashType::Hypotenuse),
-        #[allow(deprecated)] // #832: JSON name for the deprecated variant
-        "HYPOTv2" => Ok(SquashType::HypotenuseV2),
         "MEAN" => Ok(SquashType::Mean),
         _ => Err(CreatureError::UnknownSquash(name.to_string())),
     }
@@ -615,8 +616,11 @@ pub fn parse_synapse_type(type_str: Option<&str>) -> SynapseType {
 
 /// Canonical activation name for a [`SquashType`].
 ///
-/// This is the 1:1 inverse of [`parse_squash_name`]: for every variant `v`,
-/// `parse_squash_name(squash_name_from(v)) == Ok(v)` holds. Where
+/// This is the 1:1 inverse of [`parse_squash_name`] for every variant except
+/// `Hypotenuse` and `HypotenuseV2`: `parse_squash_name(squash_name_from(v)) ==
+/// Ok(v)` holds for the rest. Those two still emit `"HYPOT"` / `"HYPOTv2"`, but
+/// `parse_squash_name` rejects both names since Issue #830 (the variants remain
+/// until #832 removes them). Where
 /// [`parse_squash_name`] accepts aliases (e.g. `"ReLU"` and `"RELU"` both map
 /// to [`SquashType::Relu`]), this function returns the canonical variant used
 /// by the TypeScript emitter.

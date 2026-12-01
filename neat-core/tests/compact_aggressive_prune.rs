@@ -200,22 +200,21 @@ fn a_plain_tiny_edge_with_a_strong_sibling_goes() {
 
 #[test]
 fn tiny_edges_into_aggregate_hidden_neurons_are_removed() {
-    for squash in ["MINIMUM", "HYPOT"] {
-        let original = creature(
-            vec![
-                neuron("hidden", "hidden-a", squash),
-                neuron("output", "output-0", "IDENTITY"),
-            ],
-            vec![
-                edge("input-0", "hidden-a", 0.8),
-                edge("input-1", "hidden-a", 1e-9),
-                edge("hidden-a", "output-0", 1.0),
-            ],
-        );
-        let pruned = aggressive_prune(&original, T, &[]).unwrap();
-        assert_eq!(pruned.removed_synapses, 1, "{squash}");
-        assert_eq!(weights(&pruned.creature), vec![0.8, 1.0], "{squash}");
-    }
+    let squash = "MINIMUM";
+    let original = creature(
+        vec![
+            neuron("hidden", "hidden-a", squash),
+            neuron("output", "output-0", "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "hidden-a", 0.8),
+            edge("input-1", "hidden-a", 1e-9),
+            edge("hidden-a", "output-0", 1.0),
+        ],
+    );
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1, "{squash}");
+    assert_eq!(weights(&pruned.creature), vec![0.8, 1.0], "{squash}");
 }
 
 #[test]

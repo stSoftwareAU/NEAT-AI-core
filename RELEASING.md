@@ -230,6 +230,36 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.28.0` — core rejects the squash names `HYPOT` and `HYPOTv2` (Issue #830)
+
+No public item's signature changed: this is a **documented runtime behaviour**
+break, the kind [What counts as breaking](#what-counts-as-breaking) lists last.
+
+`parse_squash_name` now answers `CreatureError::UnknownSquash` for `"HYPOT"` and
+`"HYPOTv2"`, so a creature naming either is refused on load:
+
+- `compile_creature`, `validate_creature_topology`, `prune_neuron`,
+  `prune_synapse` and `cleanup_creature` return the error;
+- every compaction pass (`simplify_large_weights`, `remove_neuron`, zero-weight
+  pruning and the rest) treats either name exactly like an unknown squash;
+- `creature_validate` reads either as "not `IF`", as it does any unknown name.
+
+**Decision** — core rejects on load and does **not** migrate. The migration for a
+stored creature is NEAT-AI's `upgradeTwo` (`src/upgrade/UpgradeTwo.ts`), which
+rewrites a 1.x creature into `SQUARE` + `SQRT` + `IDENTITY` neurons; core has no
+exact single-neuron stand-in for a `HYPOT` over two or more edges, so a rewrite
+here would silently change the function.
+
+**Migration:**
+
+- run a stored creature through NEAT-AI's `upgradeTwo` before handing it to core;
+- stop naming either squash in fixtures;
+- the `SquashType::Hypotenuse` / `HypotenuseV2` variants (codes 35 and 36) remain,
+  deprecated, until Issue #832 removes them, and a compiled `.bin` network
+  carrying either code still loads until Issue #831. Until #832,
+  `squash_name_from` still names them, so it is no longer a 1:1 inverse of
+  `parse_squash_name` for those two.
+
 ### `0.27.0` — the constant cap merges onto a `MEAN` (Issue #810)
 
 No public item changed: this is a **documented runtime behaviour** bump, the

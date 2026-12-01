@@ -21,7 +21,7 @@
 //! Three deliberate departures from TypeScript keep an edge the removal argument
 //! does not cover:
 //!
-//! 1. **Aggregate or unknown target.** MAXIMUM, MINIMUM, MEAN, HYPOT and IF read
+//! 1. **Aggregate or unknown target.** MAXIMUM, MINIMUM, MEAN and IF read
 //!    each input on its own, so a removed `0` input still changes the result
 //!    (`MAXIMUM(-1, 0)` is `0`, `MAXIMUM(-1)` is `-1`). A target whose squash is
 //!    missing or unparsable is kept for the same reason: nothing proves it sums.
