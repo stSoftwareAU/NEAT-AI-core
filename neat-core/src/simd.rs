@@ -38,7 +38,7 @@
 //! ```
 
 // Issue #447 - the ISA-neutral scalar layer: reference kernels, the saturating
-// count guard, and the seed-taking tail helpers, shared by the wasm kernels
+// count guard, and the seed-taking tail helper, shared by the wasm kernels
 // below and the native kernels in `simd_native.rs`.
 pub mod scalar;
 
@@ -65,13 +65,13 @@ use crate::wasm_arch::{
 //
 // One home for *how* a wasm kernel walks a synapse span: gather four synapses
 // into `f32x4` lanes, reduce the lanes back to a scalar, then finish the 0..3
-// remainder through the seed-taking tail helpers in [`scalar`]. Every
+// remainder through the seed-taking `scalar::tail_sum` helper. Every
 // single-record kernel below calls these, so an improvement to the walk cannot
 // land on one copy only — which is exactly how the Issue #1197 dual-accumulator
 // rework came to sit on `weighted_sum_simd` alone.
 //
 // The *fold* deliberately stays in each kernel: these are calls, not a
-// parameterised super-helper. Unifying the four folds would need a mode flag,
+// parameterised super-helper. Unifying the two folds would need a mode flag,
 // and a flag is what makes a shared helper drift back apart.
 //
 // Every helper here touches `v128`/`f32x4_*`, so each repeats the
@@ -79,7 +79,7 @@ use crate::wasm_arch::{
 // and the vector arguments do not inline into the caller.
 //
 // Index precondition (Issue #207): the 0..3 remainder runs through the
-// `scalar::tail_*` helpers, which index `activations` with `get_unchecked`, so
+// `scalar::tail_sum` helper, which indexes `activations` with `get_unchecked`, so
 // every `from_index` in `start..end` must be a valid index into `activations`.
 // `CompiledNetwork::new` enforces exactly that at load time
 // (`NetworkError::InvalidSynapseIndex`), which is why the native kernels have
@@ -135,7 +135,7 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
 ///    `activations` — `CompiledNetwork::new` rejects any network whose
 ///    `from_index >= num_neurons` with `NetworkError::InvalidSynapseIndex`, and
 ///    `activations` is sized to exactly `num_neurons`. That is the same
-///    load-time invariant the `scalar::tail_*` helpers already rely on
+///    load-time invariant the `scalar::tail_sum` helper already relies on
 ///    (`AGENTS.md`, "Unsafe & SIMD invariants").
 #[cfg(all(target_family = "wasm", not(feature = "checked-gather4")))]
 #[target_feature(enable = "simd128", enable = "relaxed-simd")]
@@ -144,7 +144,7 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
     // SAFETY: obligation 1 holds because the chunk loops in the kernels below
     // never advance past `end`, and obligation 2 is the load-time
     // `InvalidSynapseIndex` validation in `CompiledNetwork::new` — the same
-    // precondition each kernel already documents for its `scalar::tail_*`
+    // precondition each kernel already documents for its `scalar::tail_sum`
     // remainder.
     unsafe {
         let s0 = synapses.get_unchecked(base);

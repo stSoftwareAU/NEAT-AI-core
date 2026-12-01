@@ -11,15 +11,16 @@
 //! - **Reference kernels** ([`weighted_sum`], [`weighted_sum_no_bias`]) seed their own
 //!   accumulator and index the activation buffer safely. They are what a
 //!   below-threshold count falls back to on every target.
-//! - **Seed-taking tail helpers** ([`tail_sum`]) take the caller's *running* accumulator, so a
-//!   SIMD kernel's 0..3 remainder continues the same f32 rounding order rather
-//!   than starting a second sum. They index with `get_unchecked` under the
-//!   load-time index-validation invariant documented in `AGENTS.md`
-//!   ("Unsafe & SIMD invariants"), which is why they are `unsafe fn`.
+//! - **The seed-taking tail helper** ([`tail_sum`]) takes the caller's *running*
+//!   accumulator, so a SIMD kernel's 0..3 remainder continues the same f32
+//!   rounding order rather than starting a second sum. It indexes with
+//!   `get_unchecked` under the load-time index-validation invariant documented
+//!   in `AGENTS.md` ("Unsafe & SIMD invariants"), which is why it is an
+//!   `unsafe fn`.
 //!
 //! The two layers are pinned to each other by
 //! `neat-core/tests/simd_scalar_layer.rs`: splitting a range at any point and
-//! continuing through a tail helper reproduces the reference result exactly.
+//! continuing through the tail helper reproduces the reference result exactly.
 
 use crate::network::SynapseData;
 

@@ -4,14 +4,15 @@
 //! `wasm32` uses `simd128` in `simd.rs`. Here **`x86_64`** uses **AVX2** (`__m256` + FMA) for
 //! 8-wide and **FMA + SSE** for 4-wide; **`aarch64`** uses **NEON** (`float32x4` pairs for 8-wide).
 //!
-//! The **single-record** primitives (`weighted_sum_simd`, `weighted_sum_no_bias_simd`) run on the primary
-//! `activate()` forward-pass hot path. They vectorise along the synapse dimension —
+//! The **single-record** primitives (`weighted_sum_simd`,
+//! `weighted_sum_no_bias_simd`) run on the primary `activate()` forward-pass hot
+//! path. They vectorise along the synapse dimension —
 //! gathering 4 indexed activations per step, FMA-accumulating, then horizontally
 //! reducing — with FMA+SSE on `x86_64`, NEON on `aarch64`, and scalar elsewhere and
 //! for the 0..3 synapse tail.
 //!
 //! The ISA-neutral scalar layer — the reference kernels, the saturating count
-//! guard, and the seed-taking tail helpers — lives once in
+//! guard, and the seed-taking tail helper — lives once in
 //! [`crate::simd::scalar`] (Issue #447) and is shared with the wasm kernels.
 
 use crate::network::SynapseData;
