@@ -243,9 +243,11 @@ forms were private to their `x86` / `aarch64` modules and go with them.)
 
 **Why** — Issue #817. They implemented only the `HYPOT` and `HYPOTv2` squashes,
 which `0.30.0` (Issue #832) removed, so nothing called them. This is a removal
-with no consumer: no deprecation phase, and `downstream-consumers` is the proof —
-a `gh` code search of every repository in `scripts/downstream-consumers.txt`
-found no use on 1 December 2026.
+with no consumer: no deprecation phase. A `gh` code search of every repository
+in `scripts/downstream-consumers.txt` found no use on 1 December 2026, and no
+`downstream-consumers` error names one of these kernels (that gate is red only
+on the `0.30.0` variants until NEAT-AI-scorer and NEAT-AI-Backpropagation
+migrate).
 
 **Unchanged** — every other weighted-sum kernel, its numerics and its
 safe/`_unchecked` pair; `simd::scalar::weighted_sum`, `weighted_sum_no_bias` and

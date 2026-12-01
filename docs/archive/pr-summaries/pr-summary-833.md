@@ -12,7 +12,9 @@ In `neat_core::simd::scalar` they are `weighted_sum_of_squares`,
 too, along with their tests, the `of_squares` bench, the example entries and the
 doc mentions. These kernels served only the `HYPOT`/`HYPOTv2` squashes that #832
 removed. The commit carries the breaking signal (`feat(simd)!:` plus a
-`BREAKING CHANGE:` footer), and `RELEASING.md` gains a `0.31.0` log entry.
+`BREAKING CHANGE:` footer), `RELEASING.md` gains a `0.31.0` log entry, and
+`[workspace.package].version` moves from `0.29.0` to `0.31.0`, with both
+lockfiles re-locked.
 
 `scripts/check-downstream-consumers.sh` still fails, for NEAT-AI-scorer and
 NEAT-AI-Backpropagation. The failure comes from #832's removal of
@@ -37,10 +39,16 @@ is not met. Part of #833.
   deleted with the kernels. Only the two sum-of-squares wasm kernels called
   them, and with no caller left the wasm build would fail on dead code under
   `-D warnings`.
-- The log entry is `0.31.0`, not `0.30.0`. #832's entry already takes `0.30.0`
-  on this milestone, and `RELEASING.md` says sibling removals take successive
-  minors. `Cargo.toml` still reads `0.29.0`, because the CI `version-increment`
-  job applies the bump.
+- The version is `0.31.0`, not `0.30.0`. #832's log entry already takes
+  `0.30.0` on this milestone, and `RELEASING.md` says sibling removals take
+  successive minors. #832 never applied its bump, so the milestone base still
+  read `0.29.0`. This PR bumps `[workspace.package].version` to `0.31.0` itself,
+  in the same way #831 committed its own bump to `0.29.0` (`16c6a9b`). CI cannot
+  do it here: `version-increment` compares against `Develop` (`0.27.7`), and
+  `0.29.0` already satisfies a breaking bump against that, so CI would skip it.
+  `scripts/lockfile-freshness.sh --update` re-locked `Cargo.lock` and
+  `wasm-bench/Cargo.lock`, and `scripts/check-version-bump.sh 0.29.0 0.31.0 true`
+  prints `OK`.
 - No deprecation phase: the issue says none is needed, and the consumer search
   below backs that up.
 
@@ -98,15 +106,22 @@ flowchart LR
   `cargo test -p neat-core --doc simd`. It printed
   `neat-core/src/simd.rs - simd (line 30) ... ok` and
   `neat-core/src/simd.rs - simd (line 35) - compile fail ... ok`.
-- **wasm32:** rustup is not installed, so the executor built a scratch sysroot
-  from the official `rust-std-1.99.1-wasm32-unknown-unknown` tarball. Then
+- **wasm32:** rustup is not installed, so a scratch sysroot was built from the
+  official `rust-std-1.99.1-wasm32-unknown-unknown` tarball, with its sha256
+  verified. Then
   `RUSTFLAGS="--sysroot … -D warnings" cargo check -p neat-core --target wasm32-unknown-unknown`
-  finished with no warnings. The scratch directory was deleted afterwards.
+  finished with no warnings, re-run on the bumped `0.31.0` tree. The scratch
+  directory was deleted afterwards.
+- **Version:** `Cargo.toml` goes from `0.29.0` (the milestone base) to `0.31.0`,
+  and `scripts/check-version-bump.sh 0.29.0 0.31.0 true` prints
+  `OK (0.29.0 -> 0.31.0, breaking=true)`.
+- **Quality gate on the bumped tree:** `./quality.sh < /dev/null` exited 0, with
+  1630 passed and 0 failed.
 - **Breaking signal:**
   `scripts/detect-breaking.sh origin/milestone/817-neat-core-hypot-removal-neat-core..HEAD`
   prints `true`.
-- **Downstream gate:** `scripts/check-downstream-consumers.sh` (clone mode)
-  exits 1. Results per consumer:
+- **Downstream gate:** `scripts/check-downstream-consumers.sh` (clone mode),
+  re-run on the bumped tree, exits 1. Results per consumer:
   - NEAT-AI-scorer and NEAT-AI-Backpropagation fail, every error being
     `error[E0599]: no variant … named Hypotenuse/HypotenuseV2 found for enum SquashType`.
   - NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck compile.
@@ -140,13 +155,15 @@ flowchart LR
   from a diff; the gate run supplies it
 - **partial** — `scripts/check-downstream-consumers.sh` passes,
   `cargo check -p neat-core --target wasm32-unknown-unknown` passes,
-  `./quality.sh` exits 0, and the version takes a minor bump. — evidence: wasm32
-  check passed and `./quality.sh` exit 0 (see Evidence) — reviewer: missing —
-  reason: the downstream gate fails for NEAT-AI-scorer and
-  NEAT-AI-Backpropagation on the `Hypotenuse` variants #832 removed, and those
-  consumers must drop the two variants from their `match` arms; the minor bump
-  is applied by CI `version-increment` (CI not yet verified); the reviewer said
-  all four were "unobservable" from a diff
+  `./quality.sh` exits 0, and the version takes a minor bump. — evidence: on
+  the bumped tree, the wasm32 check passed, `./quality.sh` exited 0, and
+  `Cargo.toml` reads `0.31.0` against the base's `0.29.0` (see Evidence) —
+  reviewer: wasm32 met, `quality.sh` met, the minor bump met once committed
+  (0.31.0 judged defensible), the downstream gate missing; the criterion as a
+  whole is not met — reason: `scripts/check-downstream-consumers.sh` still exits
+  1. NEAT-AI-scorer and NEAT-AI-Backpropagation fail only on the
+  `SquashType::Hypotenuse`/`HypotenuseV2` variants #832 removed. Fixing that
+  means changing those two repositories, which this PR cannot do.
 - **unrequested** — `neat-core/benches/BASELINE.md` drops
   `Hypotenuse/HypotenuseV2` from the aggregate-squash list — reviewer:
   unrequested — reason: the issue names BASELINE.md for removal of HYPOT
@@ -160,6 +177,8 @@ flowchart LR
   `f32x4_mul` import are deleted — reviewer: unrequested — reason: only the
   deleted kernels called them, and leaving them fails the wasm build on dead
   code
+- **unrequested** — `Cargo.lock` and `wasm-bench/Cargo.lock` re-locked —
+  reviewer: unrequested — reason: a mechanical result of the version bump
 - **unrequested** — `AGENTS.md` #448 prose about folds and the dual accumulator
   is rewritten for the two remaining kernels — reviewer: unrequested — reason:
   the old text named the deleted folds and counts, which this removal made false
@@ -231,17 +250,18 @@ This repository has no `CODING-STANDARDS.md`. The reviewer used `AGENTS.md` and
     `simd_and_scalar_agree_with_offset` keep their `weighted_sum_simd` /
     `weighted_sum_no_bias_simd` assertions.
 - **Results:**
-  - `./quality.sh < /dev/null` exited 0, with 1630 passed and 0 failed.
+  - `./quality.sh < /dev/null` exited 0 on the bumped `0.31.0` tree, with 1630
+    passed and 0 failed.
   - `cargo test -p neat-core --doc simd` passes on the final head, after the
     comment-only fix commit.
-  - The wasm32 check passed.
+  - The wasm32 check passed on the bumped tree.
   - `scripts/check-downstream-consumers.sh` exited 1, for the #832 reason above.
 
 Not done or not checked:
 
 - the wasm64 nightly build;
 - `scripts/check_wasm_arch_parity.ts`;
-- the CI `version-increment` and `version-gate` jobs;
+- the CI `version-gate` job (`check-version-bump.sh` was run locally);
 - the migration of the two downstream consumers.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
