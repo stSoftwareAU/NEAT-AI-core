@@ -2533,6 +2533,22 @@ fn a_zero_inward_neuron_whose_fold_would_close_a_step_keeps_its_value() {
 /// hidden `h`, which feeds a STEP neuron `s` whose bias is `-f32(f32(w1) + f32(w2))`
 /// for the two weights. `c-1` and `c-2` feed the output directly.
 fn sum_merge_fixture(w1: f64, w2: f64, step_bias: f64) -> CreatureExport {
+    sum_merge_fixture_into(w1, w2, 0.0, None, step_bias)
+}
+
+/// [`sum_merge_fixture`] with `h`'s own bias set to `h_bias` and, when
+/// `input_weight` is given, an extra inward term `input-0 → h` listed ahead of
+/// the two constant edges, so `h` sums more than the two merged terms.
+fn sum_merge_fixture_into(
+    w1: f64,
+    w2: f64,
+    h_bias: f64,
+    input_weight: Option<f64>,
+    step_bias: f64,
+) -> CreatureExport {
+    let input_edge = input_weight
+        .map(|w| format!(r#"{{"weight":{w},"fromUUID":"input-0","toUUID":"h"}},"#))
+        .unwrap_or_default();
     creature(&format!(
         r#"{{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
@@ -2541,11 +2557,12 @@ fn sum_merge_fixture(w1: f64, w2: f64, step_bias: f64) -> CreatureExport {
     {{"type":"constant","uuid":"c-1","bias":1.0}},
     {{"type":"constant","uuid":"c-2","bias":1.0}},
     {{"type":"constant","uuid":"c-3","bias":1.0}},
-    {{"type":"hidden","uuid":"h","bias":0.0,"squash":"IDENTITY"}},
+    {{"type":"hidden","uuid":"h","bias":{h_bias},"squash":"IDENTITY"}},
     {{"type":"hidden","uuid":"s","bias":{step_bias},"squash":"STEP"}},
     {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
   ],
   "synapses":[
+    {input_edge}
     {{"weight":{w1},"fromUUID":"c-0","toUUID":"h"}},
     {{"weight":{w2},"fromUUID":"c-3","toUUID":"h"}},
     {{"weight":1.0,"fromUUID":"h","toUUID":"s"}},
@@ -2555,6 +2572,77 @@ fn sum_merge_fixture(w1: f64, w2: f64, step_bias: f64) -> CreatureExport {
   ]
 }}"#
     ))
+}
+
+/// The weights `0.17` and `0.27` pass a two-term check on their own —
+/// `f32(0.17 + 0.27) == f32(0.17) + f32(0.27)` — so only a guard that seeds the
+/// sum as the forward pass does can see the ulp a merge would move.
+const SEEDED_W1: f64 = 0.17;
+const SEEDED_W2: f64 = 0.27;
+/// `(1 + f32(0.17)) + f32(0.27)` in `f32`: what `h` computes before a merge,
+/// whether the leading `1` is `h`'s bias or an input of `1` on an edge of
+/// weight `1`. A merged edge would give `1 + f32(0.44) = 1.440000057220459`.
+const SEEDED_BEFORE: f64 = 1.439_999_938_011_169_4;
+
+#[test]
+fn the_two_merged_weights_alone_sum_exactly_but_not_once_seeded_by_one() {
+    // The fixture's premise, derived independently in plain f32 arithmetic.
+    let (a, b) = (SEEDED_W1 as f32, SEEDED_W2 as f32);
+    assert_eq!(
+        (SEEDED_W1 + SEEDED_W2) as f32,
+        a + b,
+        "two-term sum is exact"
+    );
+    assert_eq!(f64::from((1.0_f32 + a) + b), SEEDED_BEFORE);
+    assert_eq!(f64::from((1.0_f32 + b) + a), SEEDED_BEFORE, "either order");
+    assert_ne!(1.0_f32 + (SEEDED_W1 + SEEDED_W2) as f32, (1.0_f32 + a) + b);
+}
+
+#[test]
+fn a_sum_merge_into_a_biased_target_that_would_open_a_step_is_not_made() {
+    // `h` carries bias 1, so before the merge it computes
+    // `(1 + f32(0.17)) + f32(0.27)` = SEEDED_BEFORE = -s.bias: STEP answers 0
+    // and the output is 0 + 0.5 + 0.25. A merged `f32(0.44)` edge would give
+    // `1 + f32(0.44)`, one ulp above, and open the STEP (output 1.75).
+    let original = sum_merge_fixture_into(SEEDED_W1, SEEDED_W2, 1.0, None, -SEEDED_BEFORE);
+    for x in [-1.0_f32, 0.0, 0.5] {
+        assert_value_at(&original, x, 0.75, "original");
+    }
+
+    let outcome = cleaned(&original);
+    for x in [-1.0_f32, 0.0, 0.5] {
+        assert_value_at(&outcome.creature, x, 0.75, "cleaned");
+    }
+    assert_eq!(weight(&outcome.creature, "c-0", "h"), SEEDED_W1);
+    let into_h = outcome
+        .creature
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "h")
+        .count();
+    assert_eq!(into_h, 2, "the 0.27 edge never joined the 0.17 one");
+    assert!(constants(&outcome.creature).len() <= MAX_SUPPORT_CONSTANTS);
+}
+
+#[test]
+fn a_sum_merge_into_a_target_with_another_inward_term_is_not_made() {
+    // `h` has bias 0 but also reads `input-0` on a weight-1 edge listed first.
+    // At x = 1 it computes `(1 + f32(0.17)) + f32(0.27)` = SEEDED_BEFORE =
+    // -s.bias, so STEP answers 0; a merged edge would answer 1 at x = 1.
+    let original = sum_merge_fixture_into(SEEDED_W1, SEEDED_W2, 0.0, Some(1.0), -SEEDED_BEFORE);
+    assert_value_at(&original, 1.0, 0.75, "original");
+
+    let outcome = cleaned(&original);
+    for x in [-1.0_f32, 0.0, 0.5, 1.0, 2.0] {
+        assert_value_at(
+            &outcome.creature,
+            x,
+            value_at(&original, x),
+            "cleaned with an extra inward term",
+        );
+    }
+    assert_eq!(weight(&outcome.creature, "c-0", "h"), SEEDED_W1);
+    assert!(constants(&outcome.creature).len() <= MAX_SUPPORT_CONSTANTS);
 }
 
 #[test]

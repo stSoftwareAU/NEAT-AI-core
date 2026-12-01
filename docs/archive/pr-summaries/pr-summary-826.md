@@ -18,10 +18,20 @@ for a direct cleanup call, a prune operation's cleanup, or
 - **Sum merge** (the second instance, from the reviewer's comment on the issue).
   `Engine::can_repoint_onto` now takes the moved weight's `scale` and refuses a
   `Sum` collision at a target whose value reaches a decision, or at an `IF`
-  condition, unless `sum_merge_is_exact` holds:
-  `f32(w1 + w2) == f32(w1) + f32(w2)`. The constant cap then tries the next host
-  or leaves the surplus on `surplus_constants`. The fold's reuse of a support
-  constant gets the same check.
+  condition, unless `Engine::decision_sum_merge_is_exact` proves the merged sum
+  bit-identical. The forward pass seeds a target's sum with its `f32` bias
+  (`simd/scalar.rs` `weighted_sum`; `0` for an `IF` role sum) and adds every
+  inward term, so the check only allows the case it can decide without inputs:
+  1. the two edges are the only terms of that sum;
+  2. the moved term reaches the target bit-identically
+     (`rescale_term_is_exact(scale, w)`);
+  3. `sum_merge_is_exact(seed, w1, w2)` holds:
+     `(seed + f32(w1)) + f32(w2)` and `(seed + f32(w2)) + f32(w1)` both equal
+     `seed + f32(w1 + w2)` bit for bit.
+
+  Otherwise the constant cap tries the next host or leaves the surplus on
+  `surplus_constants`. The fold's reuse of a support constant gets the same
+  check.
 
 Closes #826.
 
@@ -42,10 +52,12 @@ Closes #826.
 - A merge counts as decision-relevant when the target is in `reaches_decision`
   or the edge's canonical role is `Condition`. This is narrower than "the source
   reaches a decision", so merges that cannot affect a decision still happen.
-- `sum_merge_is_exact` is a local check on the two summed terms. If a target
-  sums other terms between them, a different association can still move the last
-  ulp. `compact_creature`'s exactness probe remains the defence in depth for
-  `Safe`, and the doc comment says so.
+- The sum-merge guard is seeded the way the forward pass seeds the sum, and it
+  refuses any target that sums other terms as well. An input-dependent term
+  cannot be checked without inputs, so refusing it is the only sound answer. A
+  two-term check alone was not enough: with `h.bias = 1`, the weights `0.17`
+  and `0.27` sum exactly on their own, but `(1 + f32(0.17)) + f32(0.27)` is
+  `1.4399999` and `1 + f32(0.44)` is `1.4400001`.
 - `coalesce_synapses` (duplicate rows already in the input) is deliberately left
   unguarded. Those rows must merge to pass final validation, and its doc comment
   says why.
@@ -76,7 +88,7 @@ flowchart TD
     U -- yes --> M["repoint onto it"]
     U -- no --> S["scale weights, become a bias-1 constant"]
     C["constant cap: surplus → host<br/>can_repoint_onto(.., scale = 1)"] --> G
-    U --> G{"Sum collision at a decision-reaching<br/>target or IF condition with<br/>f32(w1+w2) ≠ f32(w1)+f32(w2)?"}
+    U --> G{"Sum collision at a decision-reaching<br/>target or IF condition, unless<br/>the two edges are its only terms and<br/>seed + f32(w1) + f32(w2) = seed + f32(w1+w2)?"}
     G -- yes --> X["refused: next host, else surplus stays"]
 ```
 
@@ -100,6 +112,26 @@ Red-then-green. The tests below were run against the unfixed
   — the same four routes. Red at `cleanup alone: x = -1`.
 - `neat-core/tests/compact_creature.rs::a_sum_merge_that_would_open_a_step_is_not_made_by_any_compaction_mode`
   — `PostPrune`, `Safe` and cleanup. Red at `post-prune compaction: x = -1`.
+
+Added after the pre-PR verifier showed the first sum-merge guard ignored the
+target's bias. Each was red against the previous head's `prune_cleanup.rs`
+(the two-term check) and green after the fix:
+
+- `neat-core/tests/prune_cleanup.rs::a_sum_merge_into_a_biased_target_that_would_open_a_step_is_not_made`
+  — `h.bias = 1`, weights `0.17` and `0.27`. Red:
+  `cleaned: x = -1 gave 1.75, want 0.75`.
+- `neat-core/tests/prune_cleanup.rs::a_sum_merge_into_a_target_with_another_inward_term_is_not_made`
+  — `h.bias = 0` plus an `input-0 → h` edge of weight 1. Red:
+  `cleaned with an extra inward term: x = 1 gave 1.75, want 0.75`.
+- `neat-core/tests/prune_cleanup.rs::the_two_merged_weights_alone_sum_exactly_but_not_once_seeded_by_one`
+  checks the fixture's premise in plain `f32` arithmetic. It does not call
+  cleanup.
+
+Mutation check on the new guard. Each mutation was reverted:
+
+- Seed forced to `0.0` instead of the target's bias: the biased-target test
+  failed.
+- The `terms != 2` refusal dropped: the extra-inward-term test failed.
 
 Controls showing exact rewrites still happen (green before and after):
 
@@ -133,11 +165,14 @@ Existing tests edited in `neat-core/tests/compact_creature.rs`:
 
 Runs on the final head:
 
-- `cargo test -p neat-core --test prune_cleanup --test compact_creature`: 69 and
+- `cargo test -p neat-core --test prune_cleanup --test compact_creature`: 72 and
   55 passed, 0 failed.
+- `cargo test --workspace`: 0 failed.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 - `./quality.sh < /dev/null` exited 0 (`✅ All quality checks passed!`).
 
 Not done or not checked: the IDENTITY splice and `prune_neuron`'s constant fold
 round in the same way and are not guarded here, because they are outside this
-issue. The sum-merge check is local to the two merged terms. No wasm build was
+issue. The sum-merge guard refuses every decision-relevant merge into a sum with
+other terms, so some merges that would have been exact are not made. No wasm build was
 run; this change touches no wasm-only code.

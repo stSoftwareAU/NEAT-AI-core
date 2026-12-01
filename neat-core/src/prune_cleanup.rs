@@ -73,8 +73,9 @@
 //! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
 //! arithmetic. A `HYPOT` collision still keeps the constants apart. A sum merge
 //! into a target whose value reaches a decision, or into an `IF` condition, is
-//! made only when `f32(w1 + w2)` equals `f32(w1) + f32(w2)` (Issue #826);
-//! otherwise the constants stay apart too.
+//! made only when the two edges are that sum's only terms and the target's
+//! bias-seeded `f32` sum is bit-identical either way (Issue #826); otherwise the
+//! constants stay apart too.
 //!
 //! # Constants are support nodes
 //!
@@ -1347,10 +1348,10 @@ impl Engine {
     /// for the constant cap, the neuron's value for a fold. A collision at a
     /// summing target is also refused when the merged term matters to a decision
     /// (the target's value reaches an `IF` condition or a discontinuous squash,
-    /// or the edge is an `IF` condition) and the sum is not bit-identical in
-    /// `f32` (Issue #826, [`sum_merge_is_exact`]). The check is local to the two
-    /// summed terms; `compact_creature`'s exactness probe stays the defence in
-    /// depth for anything the target's wider association can still move.
+    /// or the edge is an `IF` condition) unless the merged sum is provably
+    /// bit-identical in `f32` (Issue #826,
+    /// [`Engine::decision_sum_merge_is_exact`]): the two edges must be that
+    /// sum's only terms, and the target's bias seed is part of the check.
     fn can_repoint_onto(
         &self,
         from: &str,
@@ -1402,12 +1403,73 @@ impl Engine {
             if let Some(existing) = existing
                 && merge_rule(*target_squash) == MergeRule::Sum
                 && (reaching.contains(&synapse.to_uuid) || role == SynapseType::Condition)
-                && !sum_merge_is_exact(existing, added)
+                && !self.decision_sum_merge_is_exact(
+                    synapse,
+                    role,
+                    *target_squash,
+                    scale,
+                    existing,
+                    added,
+                    squashes,
+                )
             {
                 return false;
             }
         }
         true
+    }
+
+    /// Whether merging `added` onto the `existing` edge of `synapse`'s key leaves
+    /// the sum the target accumulates for that key bit-identical (Issue #826).
+    ///
+    /// The forward pass does not add the two terms alone: it seeds the sum
+    /// with the target's `f32` bias (`simd::scalar::weighted_sum`) — or with
+    /// `0` for an `IF` role sum, whose bias is added after the branch — and adds
+    /// every other inward term of the key too. Only the case that can be decided
+    /// without inputs is allowed: the two edges are the key's **only** terms,
+    /// each term reaches the target bit-identically (a bias-1 host reads
+    /// `f32(existing)`; a moved edge reads `f32(added)` only when the fold's
+    /// rescale is exact), and [`sum_merge_is_exact`] holds for that seed in
+    /// either order. Anything else is refused.
+    #[allow(clippy::too_many_arguments)]
+    fn decision_sum_merge_is_exact(
+        &self,
+        synapse: &SynapseExport,
+        role: SynapseType,
+        target_squash: SquashType,
+        scale: f64,
+        existing: f64,
+        added: f64,
+        squashes: &HashMap<String, SquashType>,
+    ) -> bool {
+        let terms = self
+            .creature
+            .synapses
+            .iter()
+            .filter(|s| s.to_uuid == synapse.to_uuid)
+            .filter(|s| {
+                squashes
+                    .get(&s.to_uuid)
+                    .is_some_and(|sq| canonical_role(*sq, role_of(s)) == role)
+            })
+            .count();
+        if terms != 2 || !rescale_term_is_exact(scale, synapse.weight) {
+            return false;
+        }
+        let seed = if target_squash == SquashType::If {
+            0.0
+        } else {
+            let Some(target) = self
+                .creature
+                .neurons
+                .iter()
+                .find(|n| n.uuid == synapse.to_uuid)
+            else {
+                return false;
+            };
+            target.bias as f32
+        };
+        sum_merge_is_exact(seed, existing, added)
     }
 
     /// Merge `from`'s edges into `MEAN` targets onto `onto`, exactly (Issue #810).
@@ -1895,8 +1957,8 @@ impl Engine {
     /// cleanup or prune call runs no probe and accepts the drift.
     /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
     /// `HYPOTv2` target that already reads the host constant, or a sum into a
-    /// target that reaches a decision (or into an `IF` condition) whose `f32`
-    /// sum would not be bit-identical (Issue #826) — is skipped: the next host
+    /// target that reaches a decision (or into an `IF` condition) whose
+    /// bias-seeded `f32` sum is not provably bit-identical (Issue #826) — is skipped: the next host
     /// is tried, and otherwise its constant survives. The budget is an invariant of
     /// the canonical form,
     /// not a licence to change what the creature computes.
@@ -1981,7 +2043,7 @@ impl Engine {
     /// one readable key, keeping the first occurrence's position.
     ///
     /// Unlike the constant cap and the fold, this is deliberately not guarded by
-    /// [`sum_merge_is_exact`] (Issue #826): duplicate rows must merge to pass
+    /// [`Engine::decision_sum_merge_is_exact`] (Issue #826): duplicate rows must merge to pass
     /// final validation, and they are the caller's own, not a rewrite cleanup
     /// chose to make.
     fn coalesce_synapses(
@@ -2077,20 +2139,21 @@ fn rescale_term_is_exact(value: f64, weight: f64) -> bool {
     f64::from(after) * f64::from(rescaled) == f64::from(before) * f64::from(weight as f32)
 }
 
-/// Whether summing two edges from one bias-1 constant into one edge leaves the
-/// `f32` sum of the two terms bit-identical (Issue #826).
+/// Whether a target that accumulates `seed + f32(w1) + f32(w2)` — in either
+/// order, as the forward pass does from its bias (or `0` for an `IF` role sum) —
+/// reads the bit-identical value from one merged edge, `seed + f32(w1 + w2)`
+/// (Issue #826).
 ///
-/// Before the merge the forward pass adds `f32(w1)` and `f32(w2)` in `f32`;
-/// after it, it reads the single weight `f32(w1 + w2)`, rounded once from `f64`.
-/// The two can differ by an ulp, which an `IF` whose selector cancels, or a
-/// discontinuous squash, turns into another answer.
-///
-/// This is local: it compares the two terms summed together. Where the target
-/// sums other terms between them, the association can still move the last ulp,
-/// and `compact_creature`'s exactness probe remains the defence in depth for
-/// `Safe`.
-fn sum_merge_is_exact(existing: f64, added: f64) -> bool {
-    ((existing + added) as f32) == (existing as f32) + (added as f32)
+/// The merged weight is rounded once from `f64`, the two separate terms are
+/// rounded and added in `f32`, and the seed takes part in the rounding: a pair
+/// whose two-term sum is exact can still move the last ulp once the target's
+/// bias is added first. An `IF` whose selector cancels, or a discontinuous
+/// squash, turns that ulp into another answer. The caller has already required
+/// the two edges to be the target's only terms for this key.
+fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
+    let (e, a) = (existing as f32, added as f32);
+    let merged = (seed + (existing + added) as f32).to_bits();
+    ((seed + e) + a).to_bits() == merged && ((seed + a) + e).to_bits() == merged
 }
 
 /// What the forward pass computes for a neuron with **no** inward synapses.
