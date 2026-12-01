@@ -11,9 +11,10 @@ that built such networks drop the two codes. `RELEASING.md` has a `0.29.0`
 breaking-change entry, and the branch carries a `feat(network)!:` commit with a
 `BREAKING CHANGE:` footer.
 
-Part of #831. Everything is implemented. The minor version bump is applied by
-CI's `version-increment` job on this PR, so that criterion stays `partial` until
-CI runs it.
+Closes #831. The branch bumps the workspace version `0.28.0` → `0.29.0`, the
+minor bump the break requires. Both lockfiles are re-locked to match. CI's
+`version-increment` job sees the head already meets the policy and skips its own
+bump.
 
 ## Spec
 
@@ -89,13 +90,24 @@ flowchart LR
   `parts_declaring_squash_code_35_or_36_are_refused_on_load` failed with
   `left: None, right: Some(RetiredSquash { neuron: 1, code: 35 })` (4 passed, 2
   failed). After the check, all 6 pass.
-- `./quality.sh < /dev/null` exited 0 on the final code ("✅ All quality checks
-  passed!").
-- `cargo check -p neat-core --target wasm32-unknown-unknown` finished cleanly
-  (scratch sysroot, see above).
-- `scripts/check-downstream-consumers.sh < /dev/null`: "✅ all 6 registered
-  consumers compile against this core" (scorer, Backpropagation, Rebase,
-  Forests, Ockham, Lamarck).
+- **Version bump.** `[workspace.package].version` in `Cargo.toml` goes from
+  `0.28.0` (the base, `milestone/817-neat-core-hypot-removal-neat-core`) to
+  `0.29.0`. `Cargo.lock` and `wasm-bench/Cargo.lock` were re-locked with
+  `scripts/lockfile-freshness.sh --update`. The policy scripts CI calls agree:
+  - `scripts/check-version-bump.sh 0.28.0 0.29.0 true` prints "OK (0.28.0 ->
+    0.29.0, breaking=true)" and exits 0, so `version-gate` passes.
+  - `scripts/version-bump-needed.sh 0.28.0 0.29.0 true` prints `false`, so
+    `version-increment` adds no second bump.
+- These three gates were re-run on the bumped tree (neat-core `0.29.0`):
+  - `./quality.sh < /dev/null` exited 0 ("✅ All quality checks passed!").
+  - `cargo check -p neat-core --target wasm32-unknown-unknown` finished with no
+    warnings or errors. It used a fresh scratch sysroot built from the
+    sha256-verified official `rust-std-1.99.1-wasm32-unknown-unknown`
+    component (see above).
+  - `scripts/check-downstream-consumers.sh < /dev/null` exited 0 with "✅ all 6
+    registered consumers compile against this core". It cloned each consumer
+    at `Develop`: scorer, Backpropagation, Rebase, Forests, Ockham and
+    Lamarck.
 - `scripts/detect-breaking.sh 0c2f017..HEAD` prints `true`, from commit
   `feat(network)!: refuse squash codes 35 and 36 when a compiled network loads
   (#831)`.
@@ -125,13 +137,13 @@ flowchart LR
 - **met** — The error's `Display` text names the code. — evidence:
   `neat-core/tests/retired_squash_codes.rs::the_retired_squash_error_names_the_code`
   — reviewer: met
-- **partial** — `./quality.sh` exits 0,
-  `cargo check -p neat-core --target
-  wasm32-unknown-unknown` passes,
-  `scripts/check-downstream-consumers.sh` passes, and the version takes a minor
-  bump. — evidence: run results under Evidence; the breaking marker commit;
-  `RELEASING.md` `0.29.0` entry — reviewer: partial — reason: CI not yet
-  verified — remaining: merge-verification-only
+- **met** — `./quality.sh` exits 0, `cargo check -p neat-core --target
+  wasm32-unknown-unknown` passes, `scripts/check-downstream-consumers.sh`
+  passes, and the version takes a minor bump. — evidence: `Cargo.toml`
+  `0.28.0` → `0.29.0` with both lockfiles re-locked;
+  `scripts/check-version-bump.sh 0.28.0 0.29.0 true` OK; the three gate runs on
+  the `0.29.0` tree under Evidence; `RELEASING.md` `0.29.0` entry — reviewer:
+  met
 - **unrequested** — `code_38_keeps_the_identity_fallback` pins the out-of-scope
   fallback — reviewer: unrequested — reason: it guards the issue's stated limit
   (only 35 and 36 are refused) against an over-broad check.
@@ -208,5 +220,6 @@ This repository has no `CODING-STANDARDS.md`; the reviewer read `AGENTS.md` and
   now, and #832 removes it.
 - **Not run:** `scripts/check_wasm_arch_parity.ts`, which needs the built
   wasm32/wasm64 bundles that CI builds on push to `Develop`; the wasm64 build;
-  and the CI `version-increment` / `version-gate` jobs. No other risk remains
-  that I know of.
+  and the CI `version-increment` / `version-gate` jobs themselves. Their policy
+  scripts were run locally with the same inputs (see Evidence). No other risk
+  remains that I know of.
