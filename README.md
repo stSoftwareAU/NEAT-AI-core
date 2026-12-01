@@ -515,8 +515,8 @@ buffer — use `CompiledNetwork::from_parts(num_inputs, neurons, synapses)`. It
 runs the same validation as `new` and additionally rejects a neuron whose
 `start_synapse + num_synapses` overruns the synapse table
 (`NetworkError::InvalidSynapseSpan`). Both loaders also refuse retired squash
-codes 35 and 36 (`NetworkError::RetiredSquash`, Issue #831). To change a network, rebuild it; there is
-no in-place edit.
+codes 35 and 36 (`NetworkError::RetiredSquash`, Issue #831). To change a
+network, rebuild it; there is no in-place edit.
 
 ```mermaid
 flowchart LR

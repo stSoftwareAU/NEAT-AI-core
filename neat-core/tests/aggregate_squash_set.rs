@@ -189,10 +189,7 @@ fn traced_hint_equals_activation_for_aggregate_squashes() {
 fn traced_hint_is_the_pre_squash_value_for_standard_squashes() {
     let inputs = build_inputs(1);
 
-    for squash in all_squash_types()
-        .into_iter()
-        .filter(|s| !s.is_aggregate() && loadable(s))
-    {
+    for squash in all_squash_types().into_iter().filter(|s| !s.is_aggregate()) {
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         let activations = &result[1..4];

@@ -249,8 +249,11 @@ silently compute `IDENTITY`. Refusing on load is the numeric half of the
 reject-on-load decision recorded with Issue #830 (the `0.28.0` entry below).
 
 Every other code is unaffected, including 38 and above, which keep the
-`IDENTITY` fallback. `compile_creature` does not go through `from_parts`, but it
-already refuses the names `HYPOT` and `HYPOTv2`, so it cannot emit either code.
+`IDENTITY` fallback. `compile_creature` also builds through `from_parts`, so it
+shares the check — a code 35 or 36 there would surface as
+`CreatureError::InvalidNetwork(NetworkError::RetiredSquash { .. })` — but since
+Issue #830 it refuses the names `HYPOT` and `HYPOTv2` first
+(`CreatureError::UnknownSquash`), so it never produces either code.
 
 **Migration** — add an arm (or a `_ =>` catch-all) for the new variant:
 
