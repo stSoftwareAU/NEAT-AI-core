@@ -12,8 +12,8 @@ breaking-change entry, and the branch carries a `feat(network)!:` commit with a
 `BREAKING CHANGE:` footer.
 
 Part of #831. Everything is implemented. The minor version bump is applied by
-CI's `version-increment` job on this PR, so that criterion stays `partial`
-until CI runs it.
+CI's `version-increment` job on this PR, so that criterion stays `partial` until
+CI runs it.
 
 ## Spec
 
@@ -57,13 +57,14 @@ until CI runs it.
 - Downstream (`gh search code` across `stSoftwareAU`): NEAT-AI-scorer
   (`rust_scorer/src/cohort.rs`) and NEAT-AI-Backpropagation
   (`backpropagation/src/propagate_layout.rs`) name the variants only in `match`
-  arms, which #832 will remove; neither builds a network with code 35/36. NEAT-AI
-  maps `Hypotenuse = 35` in `src/wasm/SquashType.ts`, but its `upgradeTwo`
-  rewrites HYPOT creatures first, and it pins a core revision, so it is not hit
-  until it repins.
+  arms, which #832 will remove; neither builds a network with code 35/36.
+  NEAT-AI maps `Hypotenuse = 35` in `src/wasm/SquashType.ts`, but its
+  `upgradeTwo` rewrites HYPOT creatures first, and it pins a core revision, so
+  it is not hit until it repins.
 - This container's Rust (1.99.1, no `rustup`) ships only the aarch64 std. I ran
   the wasm32 check against a scratch sysroot holding the official
-  `rust-std-1.99.1-wasm32-unknown-unknown` component from `static.rust-lang.org`.
+  `rust-std-1.99.1-wasm32-unknown-unknown` component from
+  `static.rust-lang.org`.
 
 ## Evidence
 
@@ -106,10 +107,10 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Written first and seen red: a buffer through
-  `CompiledNetwork::new`, and parts through `CompiledNetwork::from_parts`, each
-  fail for code 35 and for code 36. The error's fields equal the offending
-  neuron index and code. — evidence:
+- **met** — Written first and seen red: a buffer through `CompiledNetwork::new`,
+  and parts through `CompiledNetwork::from_parts`, each fail for code 35 and for
+  code 36. The error's fields equal the offending neuron index and code. —
+  evidence:
   `neat-core/tests/retired_squash_codes.rs::a_buffer_declaring_squash_code_35_or_36_is_refused_on_load`,
   `neat-core/tests/retired_squash_codes.rs::parts_declaring_squash_code_35_or_36_are_refused_on_load`
   — reviewer: met — reason: the reviewer could not see the red run because the
@@ -124,12 +125,13 @@ flowchart LR
 - **met** — The error's `Display` text names the code. — evidence:
   `neat-core/tests/retired_squash_codes.rs::the_retired_squash_error_names_the_code`
   — reviewer: met
-- **partial** — `./quality.sh` exits 0, `cargo check -p neat-core --target
-  wasm32-unknown-unknown` passes, `scripts/check-downstream-consumers.sh`
-  passes, and the version takes a minor bump. — evidence: run results under
-  Evidence; the breaking marker commit; `RELEASING.md` `0.29.0` entry —
-  reviewer: partial — reason: CI not yet verified — remaining:
-  merge-verification-only
+- **partial** — `./quality.sh` exits 0,
+  `cargo check -p neat-core --target
+  wasm32-unknown-unknown` passes,
+  `scripts/check-downstream-consumers.sh` passes, and the version takes a minor
+  bump. — evidence: run results under Evidence; the breaking marker commit;
+  `RELEASING.md` `0.29.0` entry — reviewer: partial — reason: CI not yet
+  verified — remaining: merge-verification-only
 - **unrequested** — `code_38_keeps_the_identity_fallback` pins the out-of-scope
   fallback — reviewer: unrequested — reason: it guards the issue's stated limit
   (only 35 and 36 are refused) against an over-broad check.
@@ -144,8 +146,8 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-This repository has no `CODING-STANDARDS.md`; the reviewer read `AGENTS.md`
-and `RELEASING.md`.
+This repository has no `CODING-STANDARDS.md`; the reviewer read `AGENTS.md` and
+`RELEASING.md`.
 
 - **violation** — `RELEASING.md` said `compile_creature` does not go through
   `from_parts`; it does (`neat-core/src/creature.rs:1032`) — evidence:
@@ -155,14 +157,14 @@ and `RELEASING.md`.
   RELEASING breaking-log rules (review-enforced), the load-time validation
   invariant, `#[allow(deprecated)]` hygiene, and Australian English
   (review-enforced). Edited existing tests still fail for the code they are
-  named for. Two optional notes were also fixed: the redundant `loadable`
-  filter in `traced_hint_is_the_pre_squash_value_for_standard_squashes` and the
-  README line wrap.
+  named for. Two optional notes were also fixed: the redundant `loadable` filter
+  in `traced_hint_is_the_pre_squash_value_for_standard_squashes` and the README
+  line wrap.
 
 ## Test Plan
 
-- **Added** `neat-core/tests/retired_squash_codes.rs`, 6 tests on one
-  3-input, 2-neuron fixture:
+- **Added** `neat-core/tests/retired_squash_codes.rs`, 6 tests on one 3-input,
+  2-neuron fixture:
   - refusal through `new` and through `from_parts` for 35 and 36, asserting
     `RetiredSquash { neuron: 1, code }`;
   - the `Display` text, taken from the loader;
@@ -174,19 +176,21 @@ and `RELEASING.md`.
 - **Edited** `neat-core/tests/aggregate_squash_set.rs`:
   - The tests that build a network now skip codes 35/36 through `loadable`.
     "Codes 35/36 load and score" is now untrue by the issue's requirement.
-  - `AGGREGATES` keeps all six for `is_aggregate_holds_for_exactly_the_six_aggregate_squashes`
-    and `unsquash_prefers_the_hint_for_every_aggregate_squash`, which build no
+  - `AGGREGATES` keeps all six for
+    `is_aggregate_holds_for_exactly_the_six_aggregate_squashes` and
+    `unsquash_prefers_the_hint_for_every_aggregate_squash`, which build no
     network. The predicate is unchanged until #832.
   - Derived count guards (36 squash types scored, 4 aggregates traced) stop an
     over-broad filter from passing vacuously.
   - 5 passed.
 - **Edited** `neat-core/tests/aggregate_squash_tail_parity.rs`: `AGGREGATES` is
-  cut to Minimum, Maximum, If and Mean. Each still checks its own tail path.
-  The HYPOT tail arms can no longer be reached through a validated constructor,
-  and #832 deletes them. 2 passed.
-- **Edited** `neat-core/src/loss.rs::aggregate_dispatch_stays_on_scattered_path`:
-  sweeps Minimum, Maximum, If and Mean. The dispatch guarantee for the four
-  loadable aggregates is unchanged. 1 passed.
+  cut to Minimum, Maximum, If and Mean. Each still checks its own tail path. The
+  HYPOT tail arms can no longer be reached through a validated constructor, and
+  #832 deletes them. 2 passed.
+- **Edited**
+  `neat-core/src/loss.rs::aggregate_dispatch_stays_on_scattered_path`: sweeps
+  Minimum, Maximum, If and Mean. The dispatch guarantee for the four loadable
+  aggregates is unchanged. 1 passed.
 - **Edited** `tests/wasm_arch_parity_fixture.ts` and
   `tests/wasm_arch_parity_test.ts`:
   - The hidden HYPOT neuron becomes MEAN, with the same bias, span and seed, so
@@ -198,10 +202,10 @@ and `RELEASING.md`.
   - 13 passed.
 - **Comment only:** `neat-core/tests/mse_batch_interleaved_parity.rs` no longer
   lists HYPOT among the aggregates the `loss.rs` test proves.
-- **Coverage lost:** the batched and tail-parity sweeps no longer reach the HYPOT
-  aggregate arms through a network, and the wasm parity gate no longer reaches
-  the sum-of-squares kernel. No validated network can reach that code now, and
-  #832 removes it.
+- **Coverage lost:** the batched and tail-parity sweeps no longer reach the
+  HYPOT aggregate arms through a network, and the wasm parity gate no longer
+  reaches the sum-of-squares kernel. No validated network can reach that code
+  now, and #832 removes it.
 - **Not run:** `scripts/check_wasm_arch_parity.ts`, which needs the built
   wasm32/wasm64 bundles that CI builds on push to `Develop`; the wasm64 build;
   and the CI `version-increment` / `version-gate` jobs. No other risk remains
