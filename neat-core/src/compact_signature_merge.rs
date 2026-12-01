@@ -31,7 +31,8 @@
 //!   `constant` target, an aggregate target (including `IF` and `MEAN`) or one
 //!   whose squash name cannot be parsed declines the merge.
 //! - Inward weights must be proportional (relative tolerance `1e-9`); a zero
-//!   against a non-zero weight is not proportional.
+//!   against a non-zero weight is not proportional, and neither is a ratio that
+//!   is not finite.
 //!
 //! # Fixed point and self-guard
 //!
@@ -39,7 +40,8 @@
 //! because a merge rewrites targets' weights and biases, which can change
 //! other groups' signatures. The result is then graded against the input by
 //! the role-typed `IF` exactness probe
-//! ([`crate::compact_behaviour_guard`]); if it moves any output, the whole
+//! ([`crate::compact_behaviour_guard`]); if it moves an output beyond its
+//! tolerance (`max(1e-5, 1e-4 * scale)`), the whole
 //! call is refused and the input is returned unchanged.
 //!
 //! Memetic rows naming a removed neuron or edge go through
@@ -372,6 +374,10 @@ fn fit_inward(
             return None;
         }
         let r = wb / wa;
+        // An overflowing ratio would make the tolerance test `inf > tol * inf` false.
+        if !r.is_finite() {
+            return None;
+        }
         match k {
             None => k = Some(r),
             Some(first) => {

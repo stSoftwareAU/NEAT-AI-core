@@ -177,6 +177,31 @@ fn assert_declined(input: &CreatureExport) {
 }
 
 #[test]
+fn a_ratio_that_overflows_is_not_proportional() {
+    // Input-0 ratio is 2.0 / 1.0 = 2; input-1 ratio is 1e10 / 1e-300 = inf in
+    // f64. Without a finiteness check `inf > tol * inf` is false, so 2 and inf
+    // would count as proportional.
+    let input = creature_of(
+        INPUTS,
+        true,
+        vec![
+            neuron("hidden", "h-a", 0.1, "IDENTITY"),
+            neuron("hidden", "h-b", 0.5, "IDENTITY"),
+            neuron("output", "output-0", 0.2, "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "h-a", 1.0),
+            edge("input-1", "h-a", 1e-300),
+            edge("input-0", "h-b", 2.0),
+            edge("input-1", "h-b", 1e10),
+            edge("h-a", "output-0", 0.5),
+            edge("h-b", "output-0", 0.25),
+        ],
+    );
+    assert_declined(&input);
+}
+
+#[test]
 fn exact_twins_with_a_nonlinear_squash_merge_into_the_earlier_neuron() {
     let input = pair("TANH", 1.0, 0.1, 0.1, 0.5, 0.25);
     let result = merge_shared_signature_neurons(&input).unwrap();

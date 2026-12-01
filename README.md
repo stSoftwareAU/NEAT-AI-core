@@ -1729,11 +1729,11 @@ has switched to it yet. The rule table and parity captures are in
 the same inward sources and synapse roles with proportional weights, folding the
 removed neuron's outward weights and biases into the earliest member. Three
 relations apply: exact twins (any squash, bit-identical weights and bias),
-`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = 1 - k*A - c`). It declines
+`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = k*A + 1 - k - c`). It declines
 recurrent or self-loop members and any removed neuron feeding an aggregate
 (including `IF` and `MEAN`), a constant or an unparsable-squash target. It
-iterates to a fixed point, then self-guards: if the role-typed `IF` probe sees
-any output move, the input comes back unchanged. It is **not** wired into
+iterates to a fixed point, then self-guards: if the exactness probe sees an output
+move beyond its tolerance (`max(1e-5, 1e-4 * scale)`), the input comes back unchanged. It is **not** wired into
 `compact_creature` or `cleanup_creature` (the #775 freeze, #779 parity
 unchanged) and has no WASM export yet.
 
