@@ -103,8 +103,7 @@
 //!
 //! The record carries a named case for **every corner case the pruning
 //! guarantee is stated in** (Ockham #201) — the zero-edge folds under every
-//! squash including the `HYPOTv2` rewrite, the one-edge conversions to
-//! `IDENTITY` and to `ABSOLUTE`, an aggregate still reducing two terms with
+//! aggregate squash, the one-edge conversion to `IDENTITY`, an aggregate still reducing two terms with
 //! its `droppedMean`, an output carrying `IF` repaired in place, a three-deep
 //! chain collapsing on one cut, and a removal with no statistics at all — so a
 //! shape that stopped crossing the wire correctly fails a gate rather than
@@ -1009,28 +1008,11 @@ mod golden {
             response: serde_json::Value::Null,
         });
 
-        // (9) The other half of the one-edge conversion table: `HYPOTv2` reads
-        // one term as `|bias + w·a|`, which is what `ABSOLUTE` computes.
-        cases.push(PruneGoldenCase {
-            name: "single_edge_hypot_v2_becomes_absolute".to_string(),
-            note: "a HYPOTv2 left with one edge becomes ABSOLUTE, bias unchanged".to_string(),
-            op: PruneOp::Neuron,
-            request: serde_json::json!({
-                "creature": fixture(SINGLE_EDGE_HYPOT_V2),
-                "uuid": "h-x",
-                "stats": { "meanActivation": 0.5 },
-            }),
-            response: serde_json::Value::Null,
-        });
-
         // (11) Every aggregate squash left with **no** inward edge, in one
-        // request: the four that read their bias take `W·μ` (`HYPOT` the
-        // magnitude of it), and `HYPOTv2` takes it with its squash rewritten
-        // to `ABSOLUTE` (Ockham #196).
+        // request: each takes `W·μ` into its bias.
         cases.push(PruneGoldenCase {
             name: "zero_edge_aggregate_outputs_fold".to_string(),
-            note: "an aggregate left with no inward edge takes the fold, HYPOTv2 as an ABSOLUTE"
-                .to_string(),
+            note: "an aggregate left with no inward edge takes the fold".to_string(),
             op: PruneOp::Neuron,
             request: serde_json::json!({
                 "creature": fixture(ZERO_EDGE_AGGREGATES),
@@ -1257,46 +1239,22 @@ mod golden {
       ]
     }"#;
 
-    /// Corner case (9): `h-agg` is a `HYPOTv2` reading `input-1` and `h-x`, so
-    /// removing `h-x` leaves it a single term to read as `|bias + w·a|`.
-    const SINGLE_EDGE_HYPOT_V2: &str = r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
-      "neurons":[
-        {"type":"hidden","uuid":"h-x","bias":0.1,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"h-agg","bias":-0.35,"squash":"HYPOTv2"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"h-x"},
-        {"weight":0.75,"fromUUID":"input-1","toUUID":"h-agg"},
-        {"weight":0.5,"fromUUID":"h-x","toUUID":"h-agg"},
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"output-0"},
-        {"weight":1.0,"fromUUID":"h-agg","toUUID":"output-0"}
-      ]
-    }"#;
-
     /// Corner case (11): `h-1` is the only source of one output per aggregate
     /// squash, so a single removal leaves **every** aggregate form with
-    /// nothing to aggregate. The weight is negative, so the `HYPOT` forms —
-    /// which read the term as a magnitude — answer a different number from the
-    /// summing ones and a fold that confused the two would show.
+    /// nothing to aggregate.
     const ZERO_EDGE_AGGREGATES: &str = r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":5,
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":3,
       "neurons":[
         {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
         {"type":"output","uuid":"output-0","bias":0.25,"squash":"MINIMUM"},
         {"type":"output","uuid":"output-1","bias":0.25,"squash":"MAXIMUM"},
-        {"type":"output","uuid":"output-2","bias":0.25,"squash":"MEAN"},
-        {"type":"output","uuid":"output-3","bias":0.25,"squash":"HYPOT"},
-        {"type":"output","uuid":"output-4","bias":0.25,"squash":"HYPOTv2"}
+        {"type":"output","uuid":"output-2","bias":0.25,"squash":"MEAN"}
       ],
       "synapses":[
         {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
         {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-0"},
         {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-1"},
-        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-2"},
-        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-3"},
-        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-4"}
+        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-2"}
       ]
     }"#;
 

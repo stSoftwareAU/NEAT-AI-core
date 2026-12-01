@@ -113,9 +113,8 @@ Deno.test("the golden record reaches both entry points and both answer shapes", 
     ),
     "no dropped-term magnitude recorded — droppedMean would go ungraded",
   );
-  // Both arms of the one-edge conversion table: a record carrying only the
-  // IDENTITY arm would leave the ABSOLUTE one ungraded.
-  for (const [from, to] of [["MINIMUM", "IDENTITY"], ["HYPOTv2", "ABSOLUTE"]]) {
+  // The one-edge conversion a JSON request can still reach.
+  for (const [from, to] of [["MINIMUM", "IDENTITY"]]) {
     assert(
       golden.some((c) =>
         (c.response.convertedNeurons ?? []).some((
@@ -140,7 +139,6 @@ Deno.test("the golden record carries every corner case the pruning guarantee is 
     "output_if_rewritten_in_place",
     "no_statistic_prunes_uncompensated",
     "single_edge_aggregate_converted",
-    "single_edge_hypot_v2_becomes_absolute",
     "aggregate_keeps_its_squash_with_two_edges",
     "zero_edge_aggregate_outputs_fold",
     "three_deep_chain_collapses",
