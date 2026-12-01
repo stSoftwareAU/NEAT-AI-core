@@ -1723,6 +1723,20 @@ result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
+### Signature merge (Issue #847)
+
+`merge_shared_signature_neurons` (part of #811) merges hidden neurons that share
+the same inward sources and synapse roles with proportional weights, folding the
+removed neuron's outward weights and biases into the earliest member. Three
+relations apply: exact twins (any squash, bit-identical weights and bias),
+`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = 1 - k*A - c`). It declines
+recurrent or self-loop members and any removed neuron feeding an aggregate
+(including `IF` and `MEAN`), a constant or an unparsable-squash target. It
+iterates to a fixed point, then self-guards: if the role-typed `IF` probe sees
+any output move, the input comes back unchanged. It is **not** wired into
+`compact_creature` or `cleanup_creature` (the #775 freeze, #779 parity
+unchanged) and has no WASM export yet.
+
 ### Creature validation contract (Issue #559)
 
 `neat-core/src/creature_validate.rs` is the Rust home of NEAT-AI's

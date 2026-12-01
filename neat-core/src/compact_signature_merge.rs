@@ -1,0 +1,477 @@
+//! Signature merge of hidden neurons that share their inward sources
+//! (Issue #847, part of #811).
+//!
+//! Two hidden neurons with the same inward `(source, synapse type)` set and
+//! squash are *signature twins*. When their inward weights are proportional and
+//! the squash makes one an affine image of the other, the later neuron `B` is
+//! redundant: `B = alpha * A + beta` for every input, so its outward synapses
+//! can be folded onto the earlier neuron `A`.
+//!
+//! # Relations
+//!
+//! With `k` the common ratio `w_B / w_A` over the inward edges and
+//! `c = b_B - k * b_A`:
+//!
+//! | Relation    | Applies when                              | `alpha` | `beta`        |
+//! |-------------|-------------------------------------------|---------|---------------|
+//! | exact twin  | every weight and the bias are bit-equal   | `1`     | `0`           |
+//! | `IDENTITY`  | squash is `IDENTITY`                      | `k`     | `c`           |
+//! | `COMPLEMENT`| squash is `COMPLEMENT`                    | `k`     | `1 - k - c`   |
+//!
+//! The first matching row wins. Folding rewrites each outward edge `B -> T`:
+//! the weight of `A -> T` becomes `w_A + alpha * w_B` (or a new edge carries
+//! `alpha * w_B`) and `T`'s bias gains `beta * w_B`.
+//!
+//! # Declines
+//!
+//! - Only forward-only members are candidates: every inward source must precede
+//!   the member and every outward target follow it, which excludes self-loops
+//!   and recurrent edges. A neuron with no outward edge is skipped.
+//! - A removed neuron must feed only listed targets that sum their inputs. A
+//!   `constant` target, an aggregate target (including `IF` and `MEAN`) or one
+//!   whose squash name cannot be parsed declines the merge.
+//! - Inward weights must be proportional (relative tolerance `1e-9`); a zero
+//!   against a non-zero weight is not proportional.
+//!
+//! # Fixed point and self-guard
+//!
+//! One call merges until no group qualifies, rescanning after every merge
+//! because a merge rewrites targets' weights and biases, which can change
+//! other groups' signatures. The result is then graded against the input by
+//! the role-typed `IF` exactness probe
+//! ([`crate::compact_behaviour_guard`]); if it moves any output, the whole
+//! call is refused and the input is returned unchanged.
+//!
+//! Memetic rows naming a removed neuron or edge go through
+//! [`CreatureExport::prune_memetic`], as in [`crate::compact_parallel_bridge`].
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use crate::compact_behaviour_guard::exact_behaviour_preserved;
+use crate::compact_parallel_bridge::{activation_position, target_is_not_a_plain_sum};
+use crate::creature::{CreatureExport, parse_squash_name};
+use crate::squash::SquashType;
+
+/// Relative tolerance on the ratio of proportional inward weights.
+const RATIO_TOLERANCE: f64 = 1e-9;
+
+/// Result of [`merge_shared_signature_neurons`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignatureMerge {
+    /// The creature after the pass. Equal to the input when nothing merged.
+    pub creature: CreatureExport,
+    /// Number of hidden neurons removed.
+    pub removed_neurons: usize,
+}
+
+/// A merge that would produce a non-finite number.
+///
+/// The input is never mutated, so the error leaves nothing half-written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureMergeError {
+    /// A folded outward weight (`w_A + alpha * w_B`, or `alpha * w_B` for a new
+    /// edge) was not finite.
+    NonFiniteWeight {
+        /// UUID of the removed neuron whose outward weight did not fold.
+        neuron_uuid: String,
+    },
+    /// A target's folded bias (`bias + beta * w_B`) was not finite.
+    NonFiniteBias {
+        /// UUID of the target neuron whose bias did not fold.
+        neuron_uuid: String,
+    },
+}
+
+impl fmt::Display for SignatureMergeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NonFiniteWeight { neuron_uuid } => write!(
+                f,
+                "signature merge would give an outward weight of neuron {neuron_uuid} a non-finite value"
+            ),
+            Self::NonFiniteBias { neuron_uuid } => write!(
+                f,
+                "signature merge would give neuron {neuron_uuid} a non-finite bias"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SignatureMergeError {}
+
+/// How a removed neuron `B` relates to the survivor `A`: `B = alpha * A + beta`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OutputMap {
+    alpha: f64,
+    beta: f64,
+}
+
+/// What the inward edges and biases of a pair say about their relation.
+struct InwardFit {
+    /// Common ratio `w_B / w_A` (`1.0` when there is no non-zero pair).
+    k: f64,
+    /// `b_B - k * b_A`.
+    c: f64,
+    /// Every weight and the bias are bit-identical.
+    bit_identical: bool,
+}
+
+/// The relations the pass knows, tried in table order.
+#[derive(Debug, Clone, Copy)]
+enum Relation {
+    ExactTwin,
+    Identity,
+    Complement,
+}
+
+const RELATIONS: [Relation; 3] = [
+    Relation::ExactTwin,
+    Relation::Identity,
+    Relation::Complement,
+];
+
+impl Relation {
+    fn output_map(self, squash: SquashType, fit: &InwardFit) -> Option<OutputMap> {
+        match self {
+            Self::ExactTwin => fit.bit_identical.then_some(OutputMap {
+                alpha: 1.0,
+                beta: 0.0,
+            }),
+            Self::Identity => (squash == SquashType::Identity).then_some(OutputMap {
+                alpha: fit.k,
+                beta: fit.c,
+            }),
+            Self::Complement => (squash == SquashType::Complement).then_some(OutputMap {
+                alpha: fit.k,
+                beta: 1.0 - fit.k - fit.c,
+            }),
+        }
+    }
+}
+
+/// A hidden neuron eligible for grouping.
+struct Candidate<'a> {
+    /// Index into `creature.neurons`.
+    index: usize,
+    /// Inward `(source, type, weight)`, sorted by `(source, type)`.
+    inward: Vec<(&'a str, &'a str, f64)>,
+}
+
+/// Merge every group of hidden neurons that share an inward signature.
+///
+/// Never mutates `creature`. When nothing merges, or the self-guard refuses the
+/// result, the returned creature is a clone of the input and `removed_neurons`
+/// is `0`. See the module documentation for the relation table, the decline
+/// rules and the self-guard.
+///
+/// # Errors
+///
+/// [`SignatureMergeError`] when a folded weight or bias is not finite.
+///
+/// # Examples
+///
+/// ```
+/// use neat_core::{CreatureExport, NeuronExport, SynapseExport, merge_shared_signature_neurons};
+///
+/// let neuron = |kind: &str, uuid: &str, bias: f64| NeuronExport {
+///     id: None,
+///     neuron_type: kind.to_string(),
+///     uuid: uuid.to_string(),
+///     bias,
+///     squash: Some("IDENTITY".to_string()),
+/// };
+/// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
+///     from_uuid: from.to_string(),
+///     to_uuid: to.to_string(),
+///     weight,
+///     synapse_type: None,
+/// };
+/// let creature = CreatureExport {
+///     input: 1,
+///     output: 1,
+///     neurons: vec![
+///         neuron("hidden", "h-a", 0.1),
+///         neuron("hidden", "h-b", 0.5),
+///         neuron("output", "output-0", 0.0),
+///     ],
+///     synapses: vec![
+///         edge("input-0", "h-a", 1.0),
+///         edge("input-0", "h-b", 2.0),
+///         edge("h-a", "output-0", 0.5),
+///         edge("h-b", "output-0", 0.25),
+///     ],
+///     semantic_version: None,
+///     forward_only: true,
+///     memetic: None,
+/// };
+/// let merged = merge_shared_signature_neurons(&creature).unwrap();
+/// assert_eq!(merged.removed_neurons, 1);
+/// // k = 2, c = 0.5 - 2 * 0.1 = 0.3: w(h-a -> out) = 0.5 + 2 * 0.25 = 1.0.
+/// let weight = merged.creature.synapses.iter()
+///     .find(|s| s.from_uuid == "h-a" && s.to_uuid == "output-0").unwrap().weight;
+/// assert!((weight - 1.0).abs() < 1e-12);
+/// // The output bias gains c * w_B = 0.3 * 0.25.
+/// assert!((merged.creature.neurons[1].bias - 0.075).abs() < 1e-12);
+/// ```
+pub fn merge_shared_signature_neurons(
+    creature: &CreatureExport,
+) -> Result<SignatureMerge, SignatureMergeError> {
+    let mut current = creature.clone();
+    let mut removed_total = 0usize;
+    while let Some((survivor, merges)) = find_group(&current) {
+        removed_total += apply_group(&mut current, survivor, &merges)?;
+    }
+    if removed_total == 0 {
+        return Ok(SignatureMerge {
+            creature: creature.clone(),
+            removed_neurons: 0,
+        });
+    }
+    if !exact_behaviour_preserved(creature, &current) {
+        return Ok(SignatureMerge {
+            creature: creature.clone(),
+            removed_neurons: 0,
+        });
+    }
+    current.prune_memetic();
+    Ok(SignatureMerge {
+        creature: current,
+        removed_neurons: removed_total,
+    })
+}
+
+/// Scan for the first mergeable group: the survivor's neuron index and the
+/// `(removed index, map)` pairs to fold into it.
+fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap)>)> {
+    let mut inward: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut outward: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, s) in creature.synapses.iter().enumerate() {
+        outward.entry(s.from_uuid.as_str()).or_default().push(i);
+        inward.entry(s.to_uuid.as_str()).or_default().push(i);
+    }
+    let mut neuron_index: HashMap<&str, usize> = HashMap::with_capacity(creature.neurons.len());
+    for (k, n) in creature.neurons.iter().enumerate() {
+        neuron_index.insert(n.uuid.as_str(), k);
+    }
+    let position = |uuid: &str| activation_position(uuid, &neuron_index, creature.input);
+
+    type Key<'a> = (u8, Vec<(&'a str, &'a str)>);
+    let mut groups: Vec<(SquashType, Vec<Candidate<'_>>)> = Vec::new();
+    let mut group_of: HashMap<Key<'_>, usize> = HashMap::new();
+
+    'neurons: for (k, neuron) in creature.neurons.iter().enumerate() {
+        if neuron.neuron_type != "hidden" {
+            continue;
+        }
+        let Ok(squash) = parse_squash_name(neuron.squash.as_deref().unwrap_or("IDENTITY")) else {
+            continue;
+        };
+        let Some(own) = position(neuron.uuid.as_str()) else {
+            continue;
+        };
+        let outs = outward.get(neuron.uuid.as_str());
+        let Some(outs) = outs.filter(|o| !o.is_empty()) else {
+            continue;
+        };
+        for &o in outs {
+            match position(creature.synapses[o].to_uuid.as_str()) {
+                Some(p) if p > own => {}
+                _ => continue 'neurons,
+            }
+        }
+        let mut edges: Vec<(&str, &str, f64)> = Vec::new();
+        for &i in inward
+            .get(neuron.uuid.as_str())
+            .map_or(&[][..], Vec::as_slice)
+        {
+            let s = &creature.synapses[i];
+            match position(s.from_uuid.as_str()) {
+                Some(p) if p < own => {}
+                _ => continue 'neurons,
+            }
+            edges.push((
+                s.from_uuid.as_str(),
+                s.synapse_type.as_deref().unwrap_or(""),
+                s.weight,
+            ));
+        }
+        edges.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        if edges
+            .windows(2)
+            .any(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1))
+        {
+            continue;
+        }
+        let key: Key<'_> = (squash as u8, edges.iter().map(|e| (e.0, e.1)).collect());
+        let slot = *group_of.entry(key).or_insert_with(|| {
+            groups.push((squash, Vec::new()));
+            groups.len() - 1
+        });
+        groups[slot].1.push(Candidate {
+            index: k,
+            inward: edges,
+        });
+    }
+
+    let removable = |b: &Candidate<'_>| -> bool {
+        outward[creature.neurons[b.index].uuid.as_str()]
+            .iter()
+            .all(|&o| {
+                let Some(&t) = neuron_index.get(creature.synapses[o].to_uuid.as_str()) else {
+                    return false;
+                };
+                let target = &creature.neurons[t];
+                target.neuron_type != "constant"
+                    && !target_is_not_a_plain_sum(target.squash.as_deref())
+            })
+    };
+
+    for (squash, members) in &groups {
+        if members.len() < 2 {
+            continue;
+        }
+        for (ai, a) in members.iter().enumerate() {
+            let mut merges = Vec::new();
+            for b in &members[ai + 1..] {
+                if !removable(b) {
+                    continue;
+                }
+                let Some(fit) = fit_inward(creature, a, b) else {
+                    continue;
+                };
+                if let Some(map) = RELATIONS.iter().find_map(|r| r.output_map(*squash, &fit)) {
+                    merges.push((b.index, map));
+                }
+            }
+            if !merges.is_empty() {
+                return Some((a.index, merges));
+            }
+        }
+    }
+    None
+}
+
+/// Align `a` and `b` (same key, so same edge order) and fit `B = k * A + c`.
+fn fit_inward(
+    creature: &CreatureExport,
+    a: &Candidate<'_>,
+    b: &Candidate<'_>,
+) -> Option<InwardFit> {
+    let bias_a = creature.neurons[a.index].bias;
+    let bias_b = creature.neurons[b.index].bias;
+    let mut k: Option<f64> = None;
+    let mut bit_identical = bias_a == bias_b;
+    for (ea, eb) in a.inward.iter().zip(&b.inward) {
+        let (wa, wb) = (ea.2, eb.2);
+        bit_identical &= wa == wb;
+        if wa == 0.0 && wb == 0.0 {
+            continue;
+        }
+        if wa == 0.0 || wb == 0.0 {
+            return None;
+        }
+        let r = wb / wa;
+        match k {
+            None => k = Some(r),
+            Some(first) => {
+                if (r - first).abs() > RATIO_TOLERANCE * first.abs().max(r.abs()) {
+                    return None;
+                }
+            }
+        }
+    }
+    let k = k.unwrap_or(1.0);
+    Some(InwardFit {
+        k,
+        c: bias_b - k * bias_a,
+        bit_identical,
+    })
+}
+
+/// Fold each `(B, map)` into `survivor`, then drop the `B`s. Returns the count.
+fn apply_group(
+    creature: &mut CreatureExport,
+    survivor: usize,
+    merges: &[(usize, OutputMap)],
+) -> Result<usize, SignatureMergeError> {
+    let a_uuid = creature.neurons[survivor].uuid.clone();
+    let neuron_index: HashMap<String, usize> = creature
+        .neurons
+        .iter()
+        .enumerate()
+        .map(|(k, n)| (n.uuid.clone(), k))
+        .collect();
+    let mut removed: HashSet<String> = HashSet::new();
+    let mut doomed_edges: HashSet<usize> = HashSet::new();
+
+    for &(b, map) in merges {
+        let b_uuid = creature.neurons[b].uuid.clone();
+        let mut a_out: HashMap<String, usize> = creature
+            .synapses
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.from_uuid == a_uuid && !doomed_edges.contains(i))
+            .map(|(i, s)| (s.to_uuid.clone(), i))
+            .collect();
+        let b_out: Vec<usize> = creature
+            .synapses
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.from_uuid == b_uuid)
+            .map(|(i, _)| i)
+            .collect();
+        for o in b_out {
+            let w_b = creature.synapses[o].weight;
+            let target = creature.synapses[o].to_uuid.clone();
+            debug_assert!(
+                neuron_index
+                    .get(target.as_str())
+                    .is_some_and(|&t| t > survivor),
+                "a folded edge must stay forward"
+            );
+            if let Some(&existing) = a_out.get(&target) {
+                let folded = creature.synapses[existing].weight + map.alpha * w_b;
+                if !folded.is_finite() {
+                    return Err(SignatureMergeError::NonFiniteWeight {
+                        neuron_uuid: b_uuid,
+                    });
+                }
+                creature.synapses[existing].weight = folded;
+                doomed_edges.insert(o);
+            } else {
+                let moved = map.alpha * w_b;
+                if !moved.is_finite() {
+                    return Err(SignatureMergeError::NonFiniteWeight {
+                        neuron_uuid: b_uuid,
+                    });
+                }
+                let syn = &mut creature.synapses[o];
+                syn.from_uuid.clone_from(&a_uuid);
+                syn.weight = moved;
+                a_out.insert(target.clone(), o);
+            }
+            if let Some(&t) = neuron_index.get(target.as_str()) {
+                let bias = creature.neurons[t].bias + map.beta * w_b;
+                if !bias.is_finite() {
+                    return Err(SignatureMergeError::NonFiniteBias {
+                        neuron_uuid: target,
+                    });
+                }
+                creature.neurons[t].bias = bias;
+            }
+        }
+        removed.insert(b_uuid);
+    }
+
+    let mut index = 0usize;
+    creature.synapses.retain(|s| {
+        let keep = !doomed_edges.contains(&index)
+            && !removed.contains(&s.to_uuid)
+            && !removed.contains(&s.from_uuid);
+        index += 1;
+        keep
+    });
+    creature.neurons.retain(|n| !removed.contains(&n.uuid));
+    Ok(removed.len())
+}
