@@ -4,15 +4,15 @@
 //! `wasm32` uses `simd128` in `simd.rs`. Here **`x86_64`** uses **AVX2** (`__m256` + FMA) for
 //! 8-wide and **FMA + SSE** for 4-wide; **`aarch64`** uses **NEON** (`float32x4` pairs for 8-wide).
 //!
-//! The **single-record** primitives (`weighted_sum_simd`, `weighted_sum_no_bias_simd`,
-//! `weighted_sum_of_squares_simd`, `weighted_sum_of_squares_v2_simd`) run on the primary
-//! `activate()` forward-pass hot path. They vectorise along the synapse dimension —
+//! The **single-record** primitives (`weighted_sum_simd`,
+//! `weighted_sum_no_bias_simd`) run on the primary `activate()` forward-pass hot
+//! path. They vectorise along the synapse dimension —
 //! gathering 4 indexed activations per step, FMA-accumulating, then horizontally
 //! reducing — with FMA+SSE on `x86_64`, NEON on `aarch64`, and scalar elsewhere and
 //! for the 0..3 synapse tail.
 //!
 //! The ISA-neutral scalar layer — the reference kernels, the saturating count
-//! guard, and the seed-taking tail helpers — lives once in
+//! guard, and the seed-taking tail helper — lives once in
 //! [`crate::simd::scalar`] (Issue #447) and is shared with the wasm kernels.
 
 use crate::network::SynapseData;
@@ -353,94 +353,6 @@ mod x86 {
         // `tail_sum`'s contract — load-time validation in `CompiledNetwork::new`.
         unsafe { scalar::tail_sum(synapses, activations, i, end, sum) }
     }
-
-    /// # Safety
-    /// Caller must ensure FMA is enabled (`is_x86_feature_detected!("fma")`).
-    /// Issue #207 - caller must also ensure every `synapse.from_index` in
-    /// `start..end` is a valid index into `activations` (`< activations.len()`);
-    /// the kernel reads activations with `get_unchecked`. `CompiledNetwork::new`
-    /// validates this at load time.
-    #[target_feature(enable = "fma")]
-    #[inline]
-    pub unsafe fn weighted_sum_of_squares_fma(
-        synapses: &[SynapseData],
-        activations: &[f32],
-        start: usize,
-        end: usize,
-    ) -> f32 {
-        let mut acc = _mm_setzero_ps();
-        let chunk_end = start + (scalar::synapse_count(start, end) / 4) * 4;
-        let mut i = start;
-        while i < chunk_end {
-            let s0 = unsafe { synapses.get_unchecked(i) };
-            let s1 = unsafe { synapses.get_unchecked(i + 1) };
-            let s2 = unsafe { synapses.get_unchecked(i + 2) };
-            let s3 = unsafe { synapses.get_unchecked(i + 3) };
-            let weights = _mm_set_ps(s3.weight, s2.weight, s1.weight, s0.weight);
-            let acts = unsafe {
-                _mm_set_ps(
-                    *activations.get_unchecked(s3.from_index as usize),
-                    *activations.get_unchecked(s2.from_index as usize),
-                    *activations.get_unchecked(s1.from_index as usize),
-                    *activations.get_unchecked(s0.from_index as usize),
-                )
-            };
-            let products = _mm_mul_ps(weights, acts);
-            acc = _mm_fmadd_ps(products, products, acc);
-            i += 4;
-        }
-        let mut out = [0.0_f32; 4];
-        unsafe { _mm_storeu_ps(out.as_mut_ptr(), acc) };
-        let sum = out[0] + out[1] + out[2] + out[3];
-        // SAFETY: this fn's own index precondition (documented above) is exactly
-        // `tail_sum_of_squares`'s contract — load-time validation.
-        unsafe { scalar::tail_sum_of_squares(synapses, activations, i, end, sum) }
-    }
-
-    /// # Safety
-    /// Caller must ensure FMA is enabled (`is_x86_feature_detected!("fma")`).
-    /// Issue #207 - caller must also ensure every `synapse.from_index` in
-    /// `start..end` is a valid index into `activations` (`< activations.len()`);
-    /// the kernel reads activations with `get_unchecked`. `CompiledNetwork::new`
-    /// validates this at load time.
-    #[target_feature(enable = "fma")]
-    #[inline]
-    pub unsafe fn weighted_sum_of_squares_v2_fma(
-        synapses: &[SynapseData],
-        activations: &[f32],
-        start: usize,
-        end: usize,
-        bias: f32,
-    ) -> f32 {
-        let bias_vec = _mm_set1_ps(bias);
-        let mut acc = _mm_setzero_ps();
-        let chunk_end = start + (scalar::synapse_count(start, end) / 4) * 4;
-        let mut i = start;
-        while i < chunk_end {
-            let s0 = unsafe { synapses.get_unchecked(i) };
-            let s1 = unsafe { synapses.get_unchecked(i + 1) };
-            let s2 = unsafe { synapses.get_unchecked(i + 2) };
-            let s3 = unsafe { synapses.get_unchecked(i + 3) };
-            let weights = _mm_set_ps(s3.weight, s2.weight, s1.weight, s0.weight);
-            let acts = unsafe {
-                _mm_set_ps(
-                    *activations.get_unchecked(s3.from_index as usize),
-                    *activations.get_unchecked(s2.from_index as usize),
-                    *activations.get_unchecked(s1.from_index as usize),
-                    *activations.get_unchecked(s0.from_index as usize),
-                )
-            };
-            let vals = _mm_add_ps(bias_vec, _mm_mul_ps(weights, acts));
-            acc = _mm_fmadd_ps(vals, vals, acc);
-            i += 4;
-        }
-        let mut out = [0.0_f32; 4];
-        unsafe { _mm_storeu_ps(out.as_mut_ptr(), acc) };
-        let sum = out[0] + out[1] + out[2] + out[3];
-        // SAFETY: this fn's own index precondition (documented above) is exactly
-        // `tail_sum_of_squares_v2`'s contract — load-time validation.
-        unsafe { scalar::tail_sum_of_squares_v2(synapses, activations, i, end, sum, bias) }
-    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -647,100 +559,6 @@ mod aarch64 {
         // SAFETY: this fn's own index precondition (documented above) is exactly
         // `tail_sum`'s contract — load-time validation in `CompiledNetwork::new`.
         unsafe { scalar::tail_sum(synapses, activations, i, end, sum) }
-    }
-
-    /// # Safety
-    /// Caller must ensure NEON is available.
-    /// Issue #207 - caller must also ensure every `synapse.from_index` in
-    /// `start..end` is a valid index into `activations` (`< activations.len()`);
-    /// the kernel reads activations with `get_unchecked`. `CompiledNetwork::new`
-    /// validates this at load time.
-    #[target_feature(enable = "neon")]
-    #[inline]
-    pub unsafe fn weighted_sum_of_squares_neon(
-        synapses: &[SynapseData],
-        activations: &[f32],
-        start: usize,
-        end: usize,
-    ) -> f32 {
-        let mut acc = vdupq_n_f32(0.0);
-        let mut wl = [0.0_f32; 4];
-        let mut al = [0.0_f32; 4];
-        let chunk_end = start + (scalar::synapse_count(start, end) / 4) * 4;
-        let mut i = start;
-        while i < chunk_end {
-            let s0 = unsafe { synapses.get_unchecked(i) };
-            let s1 = unsafe { synapses.get_unchecked(i + 1) };
-            let s2 = unsafe { synapses.get_unchecked(i + 2) };
-            let s3 = unsafe { synapses.get_unchecked(i + 3) };
-            wl[0] = s0.weight;
-            wl[1] = s1.weight;
-            wl[2] = s2.weight;
-            wl[3] = s3.weight;
-            unsafe {
-                al[0] = *activations.get_unchecked(s0.from_index as usize);
-                al[1] = *activations.get_unchecked(s1.from_index as usize);
-                al[2] = *activations.get_unchecked(s2.from_index as usize);
-                al[3] = *activations.get_unchecked(s3.from_index as usize);
-            }
-            let weights = unsafe { vld1q_f32(wl.as_ptr()) };
-            let acts = unsafe { vld1q_f32(al.as_ptr()) };
-            let products = vmulq_f32(weights, acts);
-            acc = vfmaq_f32(acc, products, products);
-            i += 4;
-        }
-        let sum = vaddvq_f32(acc);
-        // SAFETY: this fn's own index precondition (documented above) is exactly
-        // `tail_sum_of_squares`'s contract — load-time validation.
-        unsafe { scalar::tail_sum_of_squares(synapses, activations, i, end, sum) }
-    }
-
-    /// # Safety
-    /// Caller must ensure NEON is available.
-    /// Issue #207 - caller must also ensure every `synapse.from_index` in
-    /// `start..end` is a valid index into `activations` (`< activations.len()`);
-    /// the kernel reads activations with `get_unchecked`. `CompiledNetwork::new`
-    /// validates this at load time.
-    #[target_feature(enable = "neon")]
-    #[inline]
-    pub unsafe fn weighted_sum_of_squares_v2_neon(
-        synapses: &[SynapseData],
-        activations: &[f32],
-        start: usize,
-        end: usize,
-        bias: f32,
-    ) -> f32 {
-        let bias_vec = vdupq_n_f32(bias);
-        let mut acc = vdupq_n_f32(0.0);
-        let mut wl = [0.0_f32; 4];
-        let mut al = [0.0_f32; 4];
-        let chunk_end = start + (scalar::synapse_count(start, end) / 4) * 4;
-        let mut i = start;
-        while i < chunk_end {
-            let s0 = unsafe { synapses.get_unchecked(i) };
-            let s1 = unsafe { synapses.get_unchecked(i + 1) };
-            let s2 = unsafe { synapses.get_unchecked(i + 2) };
-            let s3 = unsafe { synapses.get_unchecked(i + 3) };
-            wl[0] = s0.weight;
-            wl[1] = s1.weight;
-            wl[2] = s2.weight;
-            wl[3] = s3.weight;
-            unsafe {
-                al[0] = *activations.get_unchecked(s0.from_index as usize);
-                al[1] = *activations.get_unchecked(s1.from_index as usize);
-                al[2] = *activations.get_unchecked(s2.from_index as usize);
-                al[3] = *activations.get_unchecked(s3.from_index as usize);
-            }
-            let weights = unsafe { vld1q_f32(wl.as_ptr()) };
-            let acts = unsafe { vld1q_f32(al.as_ptr()) };
-            let vals = vaddq_f32(bias_vec, vmulq_f32(weights, acts));
-            acc = vfmaq_f32(acc, vals, vals);
-            i += 4;
-        }
-        let sum = vaddvq_f32(acc);
-        // SAFETY: this fn's own index precondition (documented above) is exactly
-        // `tail_sum_of_squares_v2`'s contract — load-time validation.
-        unsafe { scalar::tail_sum_of_squares_v2(synapses, activations, i, end, sum, bias) }
     }
 }
 
@@ -1189,71 +1007,6 @@ pub unsafe fn weighted_sum_simd_unchecked(
     scalar::weighted_sum(synapses, activations, start, end, bias)
 }
 
-/// Single-record sum of squared weighted activations: `sum((a*w)^2)`.
-/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
-/// squashes were removed (Issue #832).
-///
-/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
-/// out-of-bounds span is refused with a panic, never read unchecked. Validated
-/// callers should use [`weighted_sum_of_squares_simd_unchecked`].
-///
-/// # Panics
-/// On the same conditions as [`weighted_sum_simd`].
-#[inline]
-pub fn weighted_sum_of_squares_simd(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
-        bounds::reject_span("weighted_sum_of_squares_simd");
-    }
-    // SAFETY: `span_in_bounds` has just established the kernel's index
-    // precondition for this span.
-    unsafe { weighted_sum_of_squares_simd_unchecked(synapses, activations, start, end) }
-}
-
-/// [`weighted_sum_of_squares_simd`] without the [`bounds`] pre-pass — the
-/// forward-pass hot-path form. AVX2/FMA on x86_64, NEON on aarch64, scalar
-/// elsewhere and for counts below one SIMD lane.
-///
-/// # Safety
-/// Same contract as [`weighted_sum_simd_unchecked`].
-#[inline]
-pub unsafe fn weighted_sum_of_squares_simd_unchecked(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    if scalar::synapse_count(start, end) >= scalar::SINGLE_RECORD_SIMD_MIN {
-        #[cfg(target_arch = "x86_64")]
-        {
-            if std::arch::is_x86_feature_detected!("fma") {
-                // SAFETY: the `is_x86_feature_detected!("fma")` guard above proves
-                // the `#[target_feature(enable = "fma")]` precondition on
-                // `weighted_sum_of_squares_fma` holds.
-                return unsafe {
-                    x86::weighted_sum_of_squares_fma(synapses, activations, start, end)
-                };
-            }
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            if std::arch::is_aarch64_feature_detected!("neon") {
-                // SAFETY: the `is_aarch64_feature_detected!("neon")` guard above
-                // proves the `#[target_feature(enable = "neon")]` precondition on
-                // `weighted_sum_of_squares_neon` holds.
-                return unsafe {
-                    aarch64::weighted_sum_of_squares_neon(synapses, activations, start, end)
-                };
-            }
-        }
-    }
-    scalar::weighted_sum_of_squares(synapses, activations, start, end)
-}
-
 /// Single-record weighted sum without bias (Mean): `sum(activation[from] * weight)`.
 ///
 /// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
@@ -1313,79 +1066,6 @@ pub unsafe fn weighted_sum_no_bias_simd_unchecked(
         }
     }
     scalar::weighted_sum_no_bias(synapses, activations, start, end)
-}
-
-/// Single-record sum of squared (bias + weighted activation):
-/// `sum((bias + a*w)^2)`. Kept as public API; no squash in this crate calls it since the
-/// `HYPOT`/`HYPOTv2` squashes were removed (Issue #832).
-///
-/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
-/// out-of-bounds span is refused with a panic, never read unchecked. Validated
-/// callers should use [`weighted_sum_of_squares_v2_simd_unchecked`].
-///
-/// # Panics
-/// On the same conditions as [`weighted_sum_simd`].
-#[inline]
-pub fn weighted_sum_of_squares_v2_simd(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-    bias: f32,
-) -> f32 {
-    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
-        bounds::reject_span("weighted_sum_of_squares_v2_simd");
-    }
-    // SAFETY: `span_in_bounds` has just established the kernel's index
-    // precondition for this span.
-    unsafe { weighted_sum_of_squares_v2_simd_unchecked(synapses, activations, start, end, bias) }
-}
-
-/// [`weighted_sum_of_squares_v2_simd`] without the [`bounds`] pre-pass — the
-/// forward-pass hot-path form. AVX2/FMA on x86_64, NEON on aarch64, scalar
-/// elsewhere and for counts below one SIMD lane.
-///
-/// # Safety
-/// Same contract as [`weighted_sum_simd_unchecked`].
-#[inline]
-pub unsafe fn weighted_sum_of_squares_v2_simd_unchecked(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-    bias: f32,
-) -> f32 {
-    if scalar::synapse_count(start, end) >= scalar::SINGLE_RECORD_SIMD_MIN {
-        #[cfg(target_arch = "x86_64")]
-        {
-            if std::arch::is_x86_feature_detected!("fma") {
-                // SAFETY: the `is_x86_feature_detected!("fma")` guard above proves
-                // the `#[target_feature(enable = "fma")]` precondition on
-                // `weighted_sum_of_squares_v2_fma` holds.
-                return unsafe {
-                    x86::weighted_sum_of_squares_v2_fma(synapses, activations, start, end, bias)
-                };
-            }
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            if std::arch::is_aarch64_feature_detected!("neon") {
-                // SAFETY: the `is_aarch64_feature_detected!("neon")` guard above
-                // proves the `#[target_feature(enable = "neon")]` precondition on
-                // `weighted_sum_of_squares_v2_neon` holds.
-                return unsafe {
-                    aarch64::weighted_sum_of_squares_v2_neon(
-                        synapses,
-                        activations,
-                        start,
-                        end,
-                        bias,
-                    )
-                };
-            }
-        }
-    }
-    scalar::weighted_sum_of_squares_v2(synapses, activations, start, end, bias)
 }
 
 #[cfg(test)]
@@ -1478,22 +1158,6 @@ mod tests {
         let (syn, acts) = six_synapses();
         let s = scalar::weighted_sum_no_bias(&syn, &acts, 0, 6);
         let n = weighted_sum_no_bias_simd(&syn, &acts, 0, 6);
-        close(n, s);
-    }
-
-    #[test]
-    fn weighted_sum_of_squares_simd_matches_scalar() {
-        let (syn, acts) = six_synapses();
-        let s = scalar::weighted_sum_of_squares(&syn, &acts, 0, 6);
-        let n = weighted_sum_of_squares_simd(&syn, &acts, 0, 6);
-        close(n, s);
-    }
-
-    #[test]
-    fn weighted_sum_of_squares_v2_simd_matches_scalar() {
-        let (syn, acts) = six_synapses();
-        let s = scalar::weighted_sum_of_squares_v2(&syn, &acts, 0, 6, -0.5);
-        let n = weighted_sum_of_squares_v2_simd(&syn, &acts, 0, 6, -0.5);
         close(n, s);
     }
 }
