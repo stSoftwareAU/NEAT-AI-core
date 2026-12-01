@@ -577,9 +577,9 @@ Since Issue #830 core **rejects creature JSON naming either squash on load**:
 `validate_creature_topology`, `prune_neuron`, `prune_synapse` and
 `cleanup_creature` refuse such a creature, and every compaction pass treats
 either name exactly like an unknown squash. Core does not migrate: the migration
-for a stored creature is NEAT-AI's `upgradeTwo`, which rewrites it into `SQUARE`
-+ `SQRT` + `IDENTITY` neurons, because core has no exact single-neuron stand-in
-for a `HYPOT` over two or more edges. See the `0.28.0` entry in the
+for a stored creature is NEAT-AI's `upgradeTwo`, which rewrites it into
+`SQUARE`, `SQRT` and `IDENTITY` neurons, because core has no exact
+single-neuron stand-in for a `HYPOT` over two or more edges. See the `0.28.0` entry in the
 [breaking-change log](RELEASING.md#breaking-change-log).
 
 - A compiled `.bin` network carrying squash code 35 or 36 still loads until

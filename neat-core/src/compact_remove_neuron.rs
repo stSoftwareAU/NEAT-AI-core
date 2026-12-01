@@ -126,8 +126,10 @@ impl std::error::Error for RemoveNeuronError {}
 /// rather than restated here: a seventh aggregate is refused without an edit.
 /// `neat-core/tests/golden/compact_legacy_metadata.json` records TypeScript
 /// taking that branch for each of the six at the frozen revision, and
-/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate. A name
-/// core cannot parse is not an aggregate.
+/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate core can
+/// still parse. `Hypotenuse` and `HypotenuseV2` are skipped there: since
+/// Issue #830 their names do not parse. A name core cannot parse is not an
+/// aggregate.
 fn needs_constant_branch(squash: Option<&str>) -> bool {
     squash
         .and_then(|name| parse_squash_name(name).ok())

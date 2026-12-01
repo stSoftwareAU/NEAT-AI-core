@@ -127,9 +127,9 @@ Deno.test("the golden record reaches both entry points and both answer shapes", 
 });
 
 Deno.test("the golden record carries every corner case the pruning guarantee is stated in", () => {
-  // Ockham #201: the twelve shapes `prune_neuron` / `prune_synapse` are graded
-  // on natively, each driven through the JSON entry points the wasm bundle
-  // exports. A record that stopped naming one would silently stop grading it.
+  // Ockham #201: the shapes `prune_neuron` / `prune_synapse` are graded on
+  // natively that a JSON entry point can still reach, each driven through the
+  // JSON entry points the wasm bundle exports. A record that stopped naming one would silently stop grading it.
   const required = [
     "last_edge_into_output_folds_a_mean",
     "last_edge_from_a_constant_folds_exactly",

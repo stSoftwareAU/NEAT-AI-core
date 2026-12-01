@@ -535,8 +535,8 @@ fn the_golden_record_covers_the_shapes_the_wasm_bundle_is_graded_on() {
     );
 
     // The IF/typed edge cases and the cascade this milestone is about, then
-    // the twelve corner cases the pruning guarantee is stated in (Ockham
-    // #201). A record that stopped carrying one of these would leave that
+    // the corner cases the pruning guarantee is stated in (Ockham #201) that
+    // a JSON entry point can still reach. A record that stopped carrying one of these would leave that
     // shape ungraded on the built bundle.
     for required in [
         "if_repair_coalesces_roles",
