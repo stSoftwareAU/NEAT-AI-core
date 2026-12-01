@@ -207,7 +207,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
+/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron.
 ///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).
@@ -240,19 +240,11 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 ///   can be that extreme.
 /// - `Mean` divides by the inward edge count, so a zero term moves the mean
 ///   towards zero.
-/// - `HypotenuseV2` is `sqrt(sum((bias + w * a)^2))`, so each synapse adds
-///   `bias^2` even at weight zero.
 ///
-/// `Hypotenuse` is `sqrt(sum((w * a)^2)) + bias`, where a zero term adds nothing,
-/// and point-wise squashes see only the weighted sum, so neither is listed.
-#[allow(deprecated)] // #832: the zero-term rule names the deprecated HypotenuseV2 variant
+/// Point-wise squashes see only the weighted sum, so none is listed.
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
-        SquashType::If
-            | SquashType::Minimum
-            | SquashType::Maximum
-            | SquashType::Mean
-            | SquashType::HypotenuseV2
+        SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
     )
 }

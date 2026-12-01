@@ -15,8 +15,8 @@
 //!   in parallel, amortising weight loads across records.
 //! - **Native (`not(wasm32)`)**: `simd_native.rs` uses **AVX2** (8-wide) and **FMA+SSE** (4-wide)
 //!   on `x86_64`, **NEON** on `aarch64`; otherwise scalar (same numerics as the old fallback).
-//! - **SIMD aggregate helpers**: `weighted_sum_of_squares_simd` for Hypotenuse
-//!   and `weighted_sum_for_mean_simd` for Mean activation functions.
+//! - **SIMD aggregate helpers**: `weighted_sum_of_squares_simd` (public API, no
+//!   squash calls it since Issue #832) and `weighted_sum_for_mean_simd` for Mean.
 //! - **ISA-neutral scalar layer**: the reference scalar kernels and the
 //!   small-count guard live once in [`scalar`] (Issue #447) and are shared by
 //!   the wasm and native paths.
@@ -278,10 +278,11 @@ pub unsafe fn weighted_sum_simd_unchecked(
     unsafe { scalar::tail_sum(synapses, activations, i, end, scalar_sum) }
 }
 
-/// Issue #1178 - SIMD-optimised sum of squared weighted activations for Hypotenuse.
+/// Issue #1178 - SIMD-optimised sum of squared weighted activations.
 ///
 /// Computes sum((activation[from] * weight)^2) using SIMD.
-/// Used by the Hypotenuse squash function: sqrt(sum_sq) + bias.
+/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
+/// squashes were removed (Issue #832).
 ///
 /// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
 /// out-of-bounds span is refused with a panic, never read unchecked, and it
@@ -408,10 +409,11 @@ pub unsafe fn weighted_sum_no_bias_simd_unchecked(
     unsafe { scalar::tail_sum(synapses, activations, remainder_start, end, scalar_sum) }
 }
 
-/// Issue #1178 - SIMD-optimised sum of squared (bias + weighted activation) for HypotenuseV2.
+/// Issue #1178 - SIMD-optimised sum of squared (bias + weighted activation).
 ///
 /// Computes sum((bias + activation[from] * weight)^2) using SIMD.
-/// Used by the HypotenuseV2 squash function: sqrt(sum_sq).
+/// Kept as public API; no squash in this crate calls it since the `HYPOT`/`HYPOTv2`
+/// squashes were removed (Issue #832).
 ///
 /// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
 /// out-of-bounds span is refused with a panic, never read unchecked, and it

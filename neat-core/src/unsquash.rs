@@ -621,7 +621,6 @@ pub fn apply_unsquash(squash_type: SquashType, activation: f32, hint: f32) -> f3
         // Aggregate functions (see `SquashType::is_aggregate`) - not
         // invertible, so return the hint or fall back to the activation. The
         // pattern form keeps this match exhaustive over `SquashType`.
-        #[allow(deprecated)] // #832: aggregate_squash_patterns! contains the deprecated pair
         aggregate_squash_patterns!() => {
             if hint.is_finite() {
                 hint

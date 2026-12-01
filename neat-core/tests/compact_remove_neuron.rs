@@ -437,7 +437,7 @@ fn every_propagate_squash_target_is_refused_as_the_unported_constant_branch() {
 
 /// The refusal follows core's aggregate set, not a list kept beside it: every
 /// `SquashType` for which `is_aggregate()` holds is refused as a target, and
-/// every other one folds. A seventh aggregate added to `squash.rs` therefore
+/// every other one folds. A fifth aggregate added to `squash.rs` therefore
 /// fails here, or is refused, instead of being folded into silently.
 #[test]
 fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
@@ -447,11 +447,6 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
         // `From<u8>` maps every unknown code to Identity, so a code that does
         // not round-trip is an alias of one already swept.
         if ty as u8 != code {
-            continue;
-        }
-        // Core no longer recognises these names (Issue #830), so they would
-        // load as unknown rather than as the aggregates they once were.
-        if retired_squash::RETIRED_SQUASH_NAMES.contains(&squash_name_from(ty)) {
             continue;
         }
         let base = creature(
@@ -489,9 +484,9 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
             folded += 1;
         }
     }
-    // The six aggregates SquashType::is_aggregate names less the two retired,
-    // and a guard against a vacuous sweep that reached none of the others.
-    assert_eq!(refused, 6 - 2, "the sweep did not reach four aggregates");
+    // The four aggregates SquashType::is_aggregate names (Minimum, Maximum, If,
+    // Mean), and a guard against a vacuous sweep that reached none of the others.
+    assert_eq!(refused, 4, "the sweep did not reach four aggregates");
     assert!(
         folded > 20,
         "the sweep reached only {folded} point-wise squashes"

@@ -1201,8 +1201,8 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     for code in 0u8..=37 {
         let squash = SquashType::from(code);
         let name = neat_core::squash_name_from(squash);
-        // Core rejects the retired names on load since #830.
-        if retired_squash::RETIRED_SQUASH_NAMES.contains(&name) {
+        // Codes 35 and 36 are retired (Issue #832).
+        if retired_squash::RETIRED_SQUASH_CODES.contains(&code) {
             continue;
         }
         // The extremes matter: they are where a raw activation leaves the
@@ -1222,7 +1222,8 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     }
     assert_eq!(
         checked,
-        (38 - retired_squash::RETIRED_SQUASH_NAMES.len()) * 7,
+        // 38 codes (0..=37) less the two retired, at seven biases each.
+        (38 - retired_squash::RETIRED_SQUASH_CODES.len()) * 7,
         "every squash and bias must be exercised"
     );
 }

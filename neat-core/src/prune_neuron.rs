@@ -663,9 +663,8 @@ pub fn prune_neuron(
     let mut bias_folds = Vec::new();
     let mut weight_shares = Vec::new();
     let mut uncompensated = Vec::new();
-    // Both rewrites a request can perform land here: the zero-edge fold's
-    // `HYPOTv2 → ABSOLUTE` below, and the single-edge conversion after the
-    // loop. One list, so a caller reads every squash that moved in one place.
+    // The single-edge conversion after the loop lands here, so a caller reads
+    // every squash that moved in one place.
     let mut converted_neurons: Vec<SquashConversion> = Vec::new();
 
     for (target_uuid, role, squash, weight_sum) in targets {
@@ -694,10 +693,7 @@ pub fn prune_neuron(
                 invariant_value,
                 stats,
             )? {
-                TargetOutcome::Folded(fold, conversion) => {
-                    bias_folds.push(fold);
-                    converted_neurons.extend(conversion);
-                }
+                TargetOutcome::Folded(fold) => bias_folds.push(fold),
                 TargetOutcome::Uncompensated(entry) => uncompensated.push(entry),
             }
             continue;
@@ -1001,34 +997,10 @@ pub(crate) fn inward_edge_count(creature: &CreatureExport, uuid: &str) -> usize 
 /// refusal on [`PruneResult::uncompensated`], so nothing a target lost is ever
 /// silent.
 pub(crate) enum TargetOutcome {
-    /// The fold that was applied, and the squash rewrite it needed to be
-    /// readable at all — `Some` only for the `HYPOTv2` target of
-    /// [`zero_edge_rewrite`].
-    ///
-    /// The rewrite is reported for the same reason
-    /// [`crate::prune_rewrite::convert_single_edge_aggregates`] reports its
-    /// own: a caller must never have to *discover* that the squash it sent in
-    /// is not the squash it got back.
-    Folded(BiasFold, Option<SquashConversion>),
+    /// The fold that was applied.
+    Folded(BiasFold),
     /// The target that got nothing, and why.
     Uncompensated(UncompensatedTarget),
-}
-
-/// The squash a target with **no** inward edge must be rewritten to for its
-/// bias to be read at all.
-///
-/// `HYPOTv2` computes `sqrt(Σ(bias + w·a)²)`, so its bias lives inside a
-/// per-synapse square: with no synapse left the forward pass answers `0` and
-/// never reads the bias, and a fold into it would change nothing. `ABSOLUTE`
-/// over the folded bias computes `|bias + W·x|`, which is what `HYPOTv2`
-/// computed with the term still there. Every other form reads its bias with
-/// nothing inward, so none of them is rewritten.
-fn zero_edge_rewrite(squash: SquashType) -> Option<SquashType> {
-    match squash {
-        #[allow(deprecated)] // #832: zero-edge rewrite for the deprecated HypotenuseV2 variant
-        SquashType::HypotenuseV2 => Some(SquashType::Absolute),
-        _ => None,
-    }
 }
 
 /// Compensate a target the cut left with **no inward edge**, or say why it
@@ -1050,10 +1022,7 @@ fn zero_edge_rewrite(squash: SquashType) -> Option<SquashType> {
 ///
 /// `W` is a **sum** over the readable key, which is what `MINIMUM`, `MAXIMUM`
 /// and `MEAN` read: each takes `w·a` per term, so one term written as two rows
-/// is the same term twice. `HYPOT` squares each row separately, so `|W·μ|`
-/// answers for it only where the key holds one row — which is every canonical
-/// creature, a second row for a pair being a `TypedDuplicateSynapse` the
-/// shared validator rejects.
+/// is the same term twice.
 ///
 /// # Errors
 ///
@@ -1089,48 +1058,14 @@ pub(crate) fn fold_bare_aggregate(
         }));
     };
 
-    // `HYPOT` reads one term as `|w·a|`, so a **magnitude** is what folds: the
-    // residual is `Var(|W·a|)`, which the caller's `σ²` does not describe, and
-    // none is claimed rather than one that cannot be justified. `HYPOTv2` is
-    // not that case — its fold is linear in the sum, so the residual keeps the
-    // `W² σ²` shape every other fold reports, and the magnitude it is read
-    // through afterwards is the squash's, exactly as `LOGISTIC` is on the
-    // point-wise path.
-    #[allow(deprecated)] // #832: fold rule for the deprecated Hypotenuse variant
-    let folds_a_magnitude = squash == SquashType::Hypotenuse;
-    let bias_delta = if folds_a_magnitude {
-        compensation.bias_delta.abs()
-    } else {
-        compensation.bias_delta
-    };
-    let residual_variance = if folds_a_magnitude && !compensation.exact {
-        None
-    } else {
-        compensation.residual_variance
-    };
-
-    add_to_bias(cut, target_uuid, bias_delta)?;
-    let conversion = match zero_edge_rewrite(squash) {
-        Some(rewrite) => {
-            set_squash(cut, target_uuid, rewrite)?;
-            Some(SquashConversion {
-                uuid: target_uuid.to_string(),
-                from: squash_name_from(squash),
-                to: squash_name_from(rewrite),
-            })
-        }
-        None => None,
-    };
-    Ok(TargetOutcome::Folded(
-        BiasFold {
-            target_uuid: target_uuid.to_string(),
-            weight_sum,
-            delta: bias_delta,
-            exact: compensation.exact,
-            residual_variance,
-        },
-        conversion,
-    ))
+    add_to_bias(cut, target_uuid, compensation.bias_delta)?;
+    Ok(TargetOutcome::Folded(BiasFold {
+        target_uuid: target_uuid.to_string(),
+        weight_sum,
+        delta: compensation.bias_delta,
+        exact: compensation.exact,
+        residual_variance: compensation.residual_variance,
+    }))
 }
 
 /// Add `delta` to `uuid`'s bias, or refuse.
@@ -1148,20 +1083,6 @@ pub(crate) fn add_to_bias(
     delta: f64,
 ) -> Result<(), PruneError> {
     neuron_mut(creature, uuid)?.bias += delta;
-    Ok(())
-}
-
-/// Rewrite `uuid`'s declared squash, or refuse.
-///
-/// # Errors
-///
-/// Returns [`PruneError::Cleanup`] when `uuid` names no neuron.
-fn set_squash(
-    creature: &mut CreatureExport,
-    uuid: &str,
-    squash: SquashType,
-) -> Result<(), PruneError> {
-    neuron_mut(creature, uuid)?.squash = Some(squash_name_from(squash).to_string());
     Ok(())
 }
 

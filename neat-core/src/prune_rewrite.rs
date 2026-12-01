@@ -1,7 +1,7 @@
 //! Rewriting an aggregate the cut left with a single inward edge (Ockham #197).
 //!
 //! A cut takes one term out of a target's sum. Where the target **aggregates**
-//! — `MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, `HYPOTv2` — no bias fold stands in
+//! — `MINIMUM`, `MAXIMUM`, `MEAN` — no bias fold stands in
 //! for the term it lost ([`mod@crate::prune_neuron`]), so the target is reported on
 //! [`PruneResult::uncompensated`](crate::prune_neuron::PruneResult::uncompensated)
 //! and left alone. But an aggregate over **one** term is no longer aggregating
@@ -25,17 +25,7 @@
 //! |---|---|---|---|
 //! | `MINIMUM` / `MAXIMUM` | the extreme of one term, `w·a + b` | `IDENTITY` | unchanged |
 //! | `MEAN` | `w·a / 1 + b` | `IDENTITY` | unchanged |
-//! | `HYPOTv2` | `sqrt((b + w·a)²)`, the magnitude of `b + w·a` | `ABSOLUTE` | unchanged |
-//! | `HYPOT`, `b == 0` | `sqrt((w·a)²) + b`, the magnitude of `w·a` | `ABSOLUTE` | unchanged |
-//! | `HYPOT`, `b != 0` | the magnitude of `w·a`, **plus** `b` | **kept** | — |
 //! | `IF` | the branch its condition sum picks | **kept** | — |
-//!
-//! `HYPOT` **adds** its bias to the root where `ABSOLUTE` folds the bias inside
-//! it, so `abs(w·a) + b` and `abs(b + w·a)` are the same number only at
-//! `b == 0`.
-//! Away from zero the `HYPOT` is kept, which costs nothing: it is already exact
-//! and valid as it stands, and the one thing a rewrite must never do is change
-//! what the creature answers.
 //!
 //! `IF` is never converted. It reads its condition sum to choose a branch
 //! rather than reducing its terms, so no point-wise squash stands in for it at
@@ -50,37 +40,26 @@
 //! on the squash. A replacement that clamped differently would compute the same
 //! number and then report a different one, so each rule is checked against the
 //! ranges before it is taken and a rule whose clamp moved is **skipped** rather
-//! than applied. The `MINIMUM`/`MAXIMUM`/`MEAN` and `HYPOTv2` rules land on
-//! identical ranges; `ABSOLUTE` floors at `0` where `HYPOT` does not, which is
-//! sound for the one `HYPOT` rule because at `b == 0` its activation is the
-//! magnitude of `w·a` and never reaches below that floor.
+//! than applied. The `MINIMUM`/`MAXIMUM`/`MEAN` rules land on
+//! identical ranges.
 //!
 //! # Where the equality stops, said plainly
 //!
 //! "The same number" means the same thing it means for
 //! [`mod@crate::prune_neuron`]'s structural fold: the same number to the `f32`
 //! precision the forward pass itself works in, for every **finite** term that
-//! pass can represent without overflowing. Two boundaries sit outside that, and
-//! neither is reachable from a finite creature scored on finite records:
+//! pass can represent without overflowing. One boundary sits outside that, and
+//! it is not reachable from a finite creature scored on finite records:
 //!
 //! - a term of `NaN` or `±inf` — only reachable from a non-finite input record,
 //!   since every neuron activation has already been through
 //!   [`apply_limit_range`](crate::range::apply_limit_range) — leaves
 //!   `MINIMUM`/`MAXIMUM` on the sentinel their empty-input arm uses and so
 //!   answers the bias, where `IDENTITY` propagates the term;
-//! - a term whose square leaves the `f32` normal range already makes `HYPOT` and
-//!   `HYPOTv2` disagree with the magnitude they are meant to be: above about
-//!   `1.8e19` the square overflows and they answer `f32::MAX` where `ABSOLUTE`
-//!   answers the term, and below about `1.1e-19` the square is subnormal, so
-//!   `sqrt` loses bits — a measured `1e-22` term answers `9.904085e-23` rather
-//!   than `1e-22`, about 1% out. That is a difference the aggregate form has
-//!   with its own arithmetic, not one this rewrite introduces: `ABSOLUTE` is the
-//!   more accurate of the two. The rewrite is still a change of answer there,
-//!   which is why it is named here rather than claimed away.
 //!
-//! Neither is papered over: the rewrite is not claimed to be bit-exact on
-//! garbage, and a caller scoring non-finite records has a problem this module
-//! cannot fix.
+//! That boundary is not papered over: the rewrite is not claimed to be
+//! bit-exact on garbage, and a caller scoring non-finite records has a problem
+//! this module cannot fix.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -157,7 +136,7 @@ pub(crate) fn convert_single_edge_aggregates(
                 PruneError::Cleanup(CleanupError::UnknownEndpoint { uuid: uuid.clone() })
             })?;
         let from = squash_of(&creature.neurons[index])?;
-        let Some(to) = replacement(from, creature.neurons[index].bias) else {
+        let Some(to) = replacement(from) else {
             continue;
         };
 
@@ -191,39 +170,23 @@ fn inward_edge_count(creature: &CreatureExport, uuid: &str) -> usize {
 /// [`crate::network::CompiledNetwork::activate`]. Every answer is checked
 /// against [`clamps_identically`] before it is returned, so a range change
 /// elsewhere in the crate turns a rule off rather than making it wrong.
-fn replacement(squash: SquashType, bias: f64) -> Option<SquashType> {
-    let (to, non_negative) = match squash {
+fn replacement(squash: SquashType) -> Option<SquashType> {
+    let to = match squash {
         // Reducing one term is that term, and all three then add the bias.
-        SquashType::Minimum | SquashType::Maximum | SquashType::Mean => {
-            (SquashType::Identity, false)
-        }
-        // `sqrt((bias + w·a)²)` over one term is `|bias + w·a|`.
-        #[allow(deprecated)] // #832: single-term rule for the deprecated HypotenuseV2 variant
-        SquashType::HypotenuseV2 => (SquashType::Absolute, true),
-        // `sqrt((w·a)²) + bias` is `|w·a| + bias`, which `ABSOLUTE` computes
-        // only where the bias it would fold inside the root is zero.
-        #[allow(deprecated)] // #832: single-term rule for the deprecated Hypotenuse variant
-        SquashType::Hypotenuse if bias == 0.0 => (SquashType::Absolute, true),
+        SquashType::Minimum | SquashType::Maximum | SquashType::Mean => SquashType::Identity,
         _ => return None,
     };
-    clamps_identically(squash, to, non_negative).then_some(to)
+    clamps_identically(squash, to).then_some(to)
 }
 
 /// Does the forward pass's output clamp treat `to` as it treated `from`, for
 /// every value the converted arm can produce?
 ///
-/// The upper bound must match outright. A **tighter lower** bound is only
-/// allowed where the converted arm cannot reach below it — `non_negative` says
-/// the replacement computes a magnitude, which is how `HYPOT → ABSOLUTE` clears
-/// `ABSOLUTE`'s `0` floor. Anything else is refused, so the rule is skipped and
-/// the aggregate kept.
-fn clamps_identically(from: SquashType, to: SquashType, non_negative: bool) -> bool {
-    let (from_low, from_high) = apply_get_range(from);
-    let (to_low, to_high) = apply_get_range(to);
-    if from_high != to_high {
-        return false;
-    }
-    from_low == to_low || (non_negative && to_low <= 0.0)
+/// Both range bounds must match outright: a replacement with a tighter bound on
+/// either side could clamp a value the aggregate let through, so it is refused,
+/// the rule is skipped and the aggregate kept.
+fn clamps_identically(from: SquashType, to: SquashType) -> bool {
+    apply_get_range(from) == apply_get_range(to)
 }
 
 #[cfg(test)]
@@ -231,28 +194,24 @@ mod tests {
     use super::*;
 
     /// The answer the table gives for each aggregate, by name.
-    #[allow(deprecated)] // #832: rule table names the deprecated pair
-    const TABLE: [(SquashType, f64, Option<SquashType>); 7] = [
-        (SquashType::Minimum, 0.25, Some(SquashType::Identity)),
-        (SquashType::Maximum, 0.25, Some(SquashType::Identity)),
-        (SquashType::Mean, 0.25, Some(SquashType::Identity)),
-        (SquashType::HypotenuseV2, 0.25, Some(SquashType::Absolute)),
-        (SquashType::Hypotenuse, 0.0, Some(SquashType::Absolute)),
-        (SquashType::Hypotenuse, 0.25, None),
-        (SquashType::If, 0.0, None),
+    const TABLE: [(SquashType, Option<SquashType>); 4] = [
+        (SquashType::Minimum, Some(SquashType::Identity)),
+        (SquashType::Maximum, Some(SquashType::Identity)),
+        (SquashType::Mean, Some(SquashType::Identity)),
+        (SquashType::If, None),
     ];
 
     #[test]
     fn the_rule_table_answers_what_it_claims_to() {
-        for (squash, bias, expected) in TABLE {
-            assert_eq!(replacement(squash, bias), expected, "{squash:?} at {bias}");
+        for (squash, expected) in TABLE {
+            assert_eq!(replacement(squash), expected, "{squash:?}");
         }
     }
 
     /// A newly added aggregate must not slip through unconsidered. Rust cannot
     /// enumerate an enum, so the sweep walks every discriminant
     /// [`SquashType::from`] accepts and requires each aggregate it finds to be
-    /// named in [`TABLE`] — a seventh aggregate added to `squash.rs` fails here
+    /// named in [`TABLE`] — a fifth aggregate added to `squash.rs` fails here
     /// rather than being silently kept by the `_` arm of `replacement`.
     #[test]
     fn every_aggregate_the_crate_carries_is_named_in_the_table() {
@@ -270,9 +229,9 @@ mod tests {
             }
             panic!("aggregate {squash:?} (code {code}) has no entry in the rule table");
         }
-        // The six aggregates `SquashType::is_aggregate` names, each reached once
-        // by its own discriminant.
-        assert_eq!(swept, 6, "the sweep did not reach six aggregates");
+        // Minimum, Maximum, If, Mean: the four SquashType::is_aggregate names,
+        // each reached once by its own discriminant.
+        assert_eq!(swept, 4, "the sweep did not reach four aggregates");
     }
 
     /// A point-wise squash is not this module's business at any edge count.
@@ -284,7 +243,7 @@ mod tests {
             SquashType::Absolute,
             SquashType::Relu,
         ] {
-            assert_eq!(replacement(squash, 0.0), None, "{squash:?}");
+            assert_eq!(replacement(squash), None, "{squash:?}");
             assert!(!squash.is_aggregate(), "{squash:?} is not an aggregate");
         }
     }
@@ -292,25 +251,17 @@ mod tests {
     /// The clamp guard is what makes the table safe to extend, so it has to
     /// actually refuse a mismatch.
     #[test]
-    #[allow(deprecated)] // #832: exercises the deprecated Hypotenuse variant
     fn a_replacement_whose_clamp_moved_is_refused() {
         // `LOGISTIC` bounds at `(0, 1)` where `MEAN` is unbounded, so the guard
         // refuses it however the rule table were written.
+        assert!(!clamps_identically(SquashType::Mean, SquashType::Logistic));
+        // `ABSOLUTE` floors at `0` where `IDENTITY` is unbounded, so a tighter
+        // floor is refused.
         assert!(!clamps_identically(
-            SquashType::Mean,
-            SquashType::Logistic,
-            false
+            SquashType::Identity,
+            SquashType::Absolute
         ));
-        // A tighter floor passes only on the non-negative promise.
-        assert!(clamps_identically(
-            SquashType::Hypotenuse,
-            SquashType::Absolute,
-            true
-        ));
-        assert!(!clamps_identically(
-            SquashType::Hypotenuse,
-            SquashType::Absolute,
-            false
-        ));
+        // Positive control: `MEAN` and `IDENTITY` are both unbounded.
+        assert!(clamps_identically(SquashType::Mean, SquashType::Identity));
     }
 }

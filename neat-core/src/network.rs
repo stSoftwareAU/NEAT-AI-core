@@ -12,19 +12,15 @@ use crate::batch_scoring::{inline_squash, load_record};
 use crate::loss::MSE_TILE_LANES;
 use crate::range::apply_limit_range;
 use crate::simd::{
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_of_squares_simd_unchecked,
-    weighted_sum_of_squares_v2_simd_unchecked, weighted_sum_simd_4records_unchecked,
+    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd_4records_unchecked,
     weighted_sum_simd_unchecked,
 };
-use crate::squash::SquashType;
+use crate::squash::{RETIRED_SQUASH_CODES, SquashType};
 use crate::squash_simd::squash_x4;
 use crate::synapse_type::SynapseType;
 
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
-
-/// Squash codes a compiled network may no longer declare (`HYPOT`, `HYPOTv2`; Issue #831).
-const RETIRED_SQUASH_CODES: [u8; 2] = [35, 36];
 
 /// Errors that can occur when constructing a [`CompiledNetwork`] from serialised bytes.
 ///
@@ -94,10 +90,11 @@ pub enum NetworkError {
     },
     /// A neuron declares a retired squash code: 35 (`HYPOT`) or 36 (`HYPOTv2`).
     ///
-    /// Issue #831 - `From<u8> for SquashType` maps an unknown code to `Identity`,
-    /// so once the deprecated variants go (Issue #832) a stored network carrying
-    /// either code would silently compute `IDENTITY`. [`CompiledNetwork::from_parts`]
-    /// — and therefore [`CompiledNetwork::new`] — refuses it on load instead.
+    /// Issue #831 - `From<u8> for SquashType` maps an unassigned code to
+    /// `Identity`, and codes 35 and 36 have been unassigned since Issue #832
+    /// removed their variants, so a stored network carrying either would
+    /// silently compute `IDENTITY`. [`CompiledNetwork::from_parts`] — and
+    /// therefore [`CompiledNetwork::new`] — refuses it on load instead.
     RetiredSquash {
         /// Index of the offending neuron within the non-input neuron list.
         neuron: usize,
@@ -823,39 +820,6 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated Hypotenuse variant
-                    SquashType::Hypotenuse => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                            )
-                        };
-                        sum_sq.sqrt() + neuron.bias
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
-                    SquashType::HypotenuseV2 => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares V2
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_v2_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                                neuron.bias,
-                            )
-                        };
-                        sum_sq.sqrt()
-                    }
                     SquashType::Mean => {
                         let n = (end_synapse - start_synapse) as f32;
                         if n <= 0.0 {
@@ -1001,39 +965,6 @@ impl CompiledNetwork {
                         } else {
                             negative_sum + neuron.bias
                         }
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated Hypotenuse variant
-                    SquashType::Hypotenuse => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                            )
-                        };
-                        sum_sq.sqrt() + neuron.bias
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
-                    SquashType::HypotenuseV2 => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares V2
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_v2_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                                neuron.bias,
-                            )
-                        };
-                        sum_sq.sqrt()
                     }
                     SquashType::Mean => {
                         let n = (end_synapse - start_synapse) as f32;
@@ -1255,45 +1186,6 @@ impl CompiledNetwork {
                         // For aggregate functions, hintValue is the same as activation
                         (result, result)
                     }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated Hypotenuse variant
-                    SquashType::Hypotenuse => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                            )
-                        };
-                        let result = sum_sq.sqrt() + neuron.bias;
-                        self.trace_data_buffer.push(neuron_idx as f32);
-                        self.trace_data_buffer.push(0.0f32);
-                        (result, result)
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
-                    SquashType::HypotenuseV2 => {
-                        // Issue #1178 - Use SIMD-optimised sum of squares V2
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                        let sum_sq = unsafe {
-                            weighted_sum_of_squares_v2_simd_unchecked(
-                                &self.synapses,
-                                &self.activations,
-                                start_synapse,
-                                end_synapse,
-                                neuron.bias,
-                            )
-                        };
-                        let result = sum_sq.sqrt();
-                        self.trace_data_buffer.push(neuron_idx as f32);
-                        self.trace_data_buffer.push(0.0f32);
-                        (result, result)
-                    }
                     SquashType::Mean => {
                         let n = num_synapse as f32;
                         let result = if n <= 0.0 {
@@ -1484,55 +1376,6 @@ impl CompiledNetwork {
                     SquashType::If => {
                         // Process each record independently for IF aggregate
                         Self::process_if_4way(
-                            &self.synapses,
-                            act0,
-                            act1,
-                            act2,
-                            act3,
-                            actual_idx,
-                            neuron_idx,
-                            neuron.bias,
-                            start_synapse,
-                            end_synapse,
-                            hints0,
-                            hints1,
-                            hints2,
-                            hints3,
-                            trace0,
-                            trace1,
-                            trace2,
-                            trace3,
-                        );
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated Hypotenuse variant
-                    SquashType::Hypotenuse => {
-                        // Hypotenuse needs per-record processing (sum of squares)
-                        Self::process_hypotenuse_4way(
-                            &self.synapses,
-                            act0,
-                            act1,
-                            act2,
-                            act3,
-                            actual_idx,
-                            neuron_idx,
-                            neuron.bias,
-                            start_synapse,
-                            end_synapse,
-                            hints0,
-                            hints1,
-                            hints2,
-                            hints3,
-                            trace0,
-                            trace1,
-                            trace2,
-                            trace3,
-                        );
-                    }
-                    #[allow(deprecated)]
-                    // #832: forward-pass arm for the deprecated HypotenuseV2 variant
-                    SquashType::HypotenuseV2 => {
-                        Self::process_hypotenuse_v2_4way(
                             &self.synapses,
                             act0,
                             act1,
@@ -1976,137 +1819,6 @@ impl CompiledNetwork {
             hint[neuron_idx] = limited;
             trace.push(neuron_idx as f32);
             trace.push(branch);
-        }
-    }
-
-    /// Process Hypotenuse aggregate for 4 records
-    #[allow(clippy::too_many_arguments)]
-    fn process_hypotenuse_4way(
-        synapses: &[SynapseData],
-        act0: &mut [f32],
-        act1: &mut [f32],
-        act2: &mut [f32],
-        act3: &mut [f32],
-        actual_idx: usize,
-        neuron_idx: usize,
-        bias: f32,
-        start_synapse: usize,
-        end_synapse: usize,
-        hints0: &mut [f32],
-        hints1: &mut [f32],
-        hints2: &mut [f32],
-        hints3: &mut [f32],
-        trace0: &mut Vec<f32>,
-        trace1: &mut Vec<f32>,
-        trace2: &mut Vec<f32>,
-        trace3: &mut Vec<f32>,
-    ) {
-        let mut sq0 = 0.0f32;
-        let mut sq1 = 0.0f32;
-        let mut sq2 = 0.0f32;
-        let mut sq3 = 0.0f32;
-
-        for synapse_idx in start_synapse..end_synapse {
-            let synapse = &synapses[synapse_idx];
-            let from = synapse.from_index as usize;
-            let w = synapse.weight;
-
-            let v0 = act0[from] * w;
-            let v1 = act1[from] * w;
-            let v2 = act2[from] * w;
-            let v3 = act3[from] * w;
-
-            sq0 += v0 * v0;
-            sq1 += v1 * v1;
-            sq2 += v2 * v2;
-            sq3 += v3 * v3;
-        }
-
-        #[allow(deprecated)] // #832: test fixture for the deprecated Hypotenuse variant
-        let squash = SquashType::Hypotenuse;
-        let results = [
-            sq0.sqrt() + bias,
-            sq1.sqrt() + bias,
-            sq2.sqrt() + bias,
-            sq3.sqrt() + bias,
-        ];
-
-        act0[actual_idx] = apply_limit_range(squash, results[0]);
-        act1[actual_idx] = apply_limit_range(squash, results[1]);
-        act2[actual_idx] = apply_limit_range(squash, results[2]);
-        act3[actual_idx] = apply_limit_range(squash, results[3]);
-
-        hints0[neuron_idx] = act0[actual_idx];
-        hints1[neuron_idx] = act1[actual_idx];
-        hints2[neuron_idx] = act2[actual_idx];
-        hints3[neuron_idx] = act3[actual_idx];
-
-        for trace in [trace0, trace1, trace2, trace3] {
-            trace.push(neuron_idx as f32);
-            trace.push(0.0f32);
-        }
-    }
-
-    /// Process HypotenuseV2 aggregate for 4 records
-    #[allow(clippy::too_many_arguments)]
-    fn process_hypotenuse_v2_4way(
-        synapses: &[SynapseData],
-        act0: &mut [f32],
-        act1: &mut [f32],
-        act2: &mut [f32],
-        act3: &mut [f32],
-        actual_idx: usize,
-        neuron_idx: usize,
-        bias: f32,
-        start_synapse: usize,
-        end_synapse: usize,
-        hints0: &mut [f32],
-        hints1: &mut [f32],
-        hints2: &mut [f32],
-        hints3: &mut [f32],
-        trace0: &mut Vec<f32>,
-        trace1: &mut Vec<f32>,
-        trace2: &mut Vec<f32>,
-        trace3: &mut Vec<f32>,
-    ) {
-        let mut sq0 = 0.0f32;
-        let mut sq1 = 0.0f32;
-        let mut sq2 = 0.0f32;
-        let mut sq3 = 0.0f32;
-
-        for synapse_idx in start_synapse..end_synapse {
-            let synapse = &synapses[synapse_idx];
-            let from = synapse.from_index as usize;
-            let w = synapse.weight;
-
-            let v0 = bias + act0[from] * w;
-            let v1 = bias + act1[from] * w;
-            let v2 = bias + act2[from] * w;
-            let v3 = bias + act3[from] * w;
-
-            sq0 += v0 * v0;
-            sq1 += v1 * v1;
-            sq2 += v2 * v2;
-            sq3 += v3 * v3;
-        }
-
-        #[allow(deprecated)] // #832: test fixture for the deprecated HypotenuseV2 variant
-        let squash = SquashType::HypotenuseV2;
-        let results = [sq0.sqrt(), sq1.sqrt(), sq2.sqrt(), sq3.sqrt()];
-
-        act0[actual_idx] = apply_limit_range(squash, results[0]);
-        act1[actual_idx] = apply_limit_range(squash, results[1]);
-        act2[actual_idx] = apply_limit_range(squash, results[2]);
-        act3[actual_idx] = apply_limit_range(squash, results[3]);
-
-        hints0[neuron_idx] = act0[actual_idx];
-        hints1[neuron_idx] = act1[actual_idx];
-        hints2[neuron_idx] = act2[actual_idx];
-        hints3[neuron_idx] = act3[actual_idx];
-
-        for trace in [trace0, trace1, trace2, trace3] {
-            trace.push(neuron_idx as f32);
-            trace.push(0.0f32);
         }
     }
 

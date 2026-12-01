@@ -230,6 +230,45 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.30.0` — `SquashType` loses `Hypotenuse` and `HypotenuseV2` (Issue #832)
+
+Two public enum variants are removed: `SquashType::Hypotenuse` (code 35,
+`HYPOT`) and `SquashType::HypotenuseV2` (code 36, `HYPOTv2`). Any downstream
+code naming either stops compiling. Codes 35 and 36 are retired and never
+reused; `From<u8> for SquashType` now decodes them to `Identity`, as it does any
+unassigned code. Every kernel arm, pruning and cleanup rule and name mapping for
+the two went with them.
+
+**Why** — Issue #817. This is phase 3 of the
+[three-phase flow](#changing-or-removing-public-api-the-three-phase-flow): the
+variants were deprecated in Issue #829, and Issues #830 (`0.28.0`) and #831
+(`0.29.0`) made the load boundaries refuse the names and the codes, so nothing
+stored can reach a silent `IDENTITY`.
+
+**Unchanged** — `SquashType::Mean`, codes 38 and above, and the #830 and #831
+rejections. `SquashType::is_aggregate` now names four aggregates (Minimum,
+Maximum, If, Mean) and `aggregate_squash_patterns!` lists the same four.
+
+**Accepted limit** — the per-value WASM exports in
+`neat-core/src/wasm_exports.rs` take a squash code and have no error channel,
+so codes 35 and 36 there behave as any unassigned code does (the `IDENTITY`
+fallback). The loud rejection is at the load boundaries (#830, #831).
+
+**Migration** — remove the arms naming the two variants, or classify through
+the predicate:
+
+```rust
+// before
+SquashType::Hypotenuse | SquashType::HypotenuseV2 | SquashType::Mean => { /* … */ }
+// after
+SquashType::Mean => { /* … */ }
+// or, to classify aggregates generally
+s if s.is_aggregate() => { /* … */ }
+```
+
+A stored creature or network naming either squash must go through NEAT-AI's
+`upgradeTwo` (the Issue #830 migration) first.
+
 ### `0.29.0` — a compiled network declaring squash code 35 or 36 is refused on load (Issue #831)
 
 `NetworkError` gains a variant. The enum is not `#[non_exhaustive]`, so a
