@@ -31,6 +31,12 @@ for 35 assertion calls across the fifteen variant/aggressive originals. It
 distinguishes native helper replay from caller selection and records the
 deliberate MAXIMUM candidate-existence divergence after #823.
 
+The [Ockham targeted-collapse map](compaction-ockham-collapse-assertions.md)
+separately inventories seven Rust tests and 27 explicit assertion calls at the
+pinned consumer revision. All seven passed unchanged against Ockham's locked
+core v0.23.7 dependency. They are not included in the executed TypeScript totals
+above or claimed as parity with the new native/WASM compaction API.
+
 ## Why declarations and executions differ
 
 `CompactCreatureSimplifyLargeWeightsSupportedSquashes.ts` has one registration
