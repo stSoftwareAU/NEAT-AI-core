@@ -226,7 +226,7 @@ Deno.test("the comparator catches a key one side does not carry", () => {
   assert(compareAnswer(without, withKey)[0].includes("absent natively"));
 });
 
-Deno.test("the comparator allows a last-ulp float difference and nothing wider", () => {
+Deno.test("the comparator allows a last-ulp f64 difference and nothing wider", () => {
   const bias = 0.5744425168116591;
   assertEquals(compareAnswer({ bias }, { bias }), []);
   // One ulp of an f64 near 0.57 is ~1e-16 — inside the tolerance.
@@ -241,6 +241,40 @@ Deno.test("the comparator allows a last-ulp float difference and nothing wider",
   // …and an absolute floor of 1 keeps a near-zero comparison from being exact.
   assertEquals(compareAnswer({ w: 0 }, { w: FLOAT_TOLERANCE / 2 }), []);
   assertEquals(compareAnswer({ w: 0 }, { w: 1e-3 }).length, 1);
+});
+
+/** The next f32 above a positive f32 value, by bit increment, widened to f64. */
+function nextF32Up(v: number): number {
+  const f = new Float32Array(1);
+  const u = new Uint32Array(f.buffer);
+  f[0] = v;
+  u[0] += 1;
+  return f[0];
+}
+
+Deno.test("the comparator does not absorb a one-ulp f32 difference in a folded squash value", () => {
+  // The first is the folded weight recorded in
+  // neat-core/tests/golden/prune_wasm_parity.json (`edge_target_becomes_constant`),
+  // the second the bare f32 squash it folds, below 1.
+  const folded = {
+    "edge_target_becomes_constant h-1 -> output-0 weight": 1.1973752975463867,
+    "LOGISTIC(0.4) in f32, below 1 where the absolute floor applies": Math
+      .fround(1 / (1 + Math.exp(-0.4))),
+  };
+  for (const [name, v] of Object.entries(folded)) {
+    // Positive control: the recorded value is an f32 widened to f64.
+    assert(Math.fround(v) === v, `${name}: ${v} is not an f32 value`);
+    const next = nextF32Up(v);
+    assert(next !== v, `${name}: next f32 equals ${v}`);
+    assert(Math.fround(next) === next, `${name}: ${next} is not an f32 value`);
+    // The gate goes red on this, as the header of
+    // scripts/check_wasm_prune_parity.ts documents.
+    assertEquals(
+      compareAnswer({ bias: v }, { bias: next }).length,
+      1,
+      `${name}: a one-ulp f32 difference in ${v} must be reported`,
+    );
+  }
 });
 
 Deno.test("the comparator does not mistake a type change for agreement", () => {
