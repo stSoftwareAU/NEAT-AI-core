@@ -1725,13 +1725,21 @@ result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
-### Signature merge (Issue #847)
+### Signature merge (Issues #847 and #848)
 
 `merge_shared_signature_neurons` (part of #811) merges hidden neurons that share
 the same inward sources and synapse roles with proportional weights, folding the
-removed neuron's outward weights and biases into the earliest member. Three
+removed neuron's outward weights and biases into the earliest member. These
 relations apply: exact twins (any squash, bit-identical weights and bias),
-`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = k*A + 1 - k - c`). It declines
+`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = k*A + 1 - k - c`), plus, when
+`c = 0` within tolerance (Issue #848): scale (`RELU`/`LeakyReLU` at `k > 0`,
+`B = k*A`; `SQRT` at `k > 0`, `B = sqrt(k)*A`), `ABSOLUTE` (`B = |k|*A`),
+threshold (`STEP`/`BIPOLAR` at `k > 0`, `B = A`), and mirrors at `k = -1` (odd
+squashes `B = -A`, even squashes `B = A`, `LOGISTIC` `B = 1 - A`). `STEP` and
+`BIPOLAR` are declined at `k < 0` because both map 0 to their low value; every
+other point-wise squash (`RELU6`, `SELU`, `ELU`, `Softplus`, `Swish`, `Mish`,
+`GELU`, `BENT_IDENTITY`, `Exponential`, `LogSigmoid`, `StdInverse`) stays
+exact-twin only. It declines
 a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate
 (including `IF` and `MEAN`), a constant or an unparsable-squash target. It
 iterates to a fixed point, then self-guards: if the exactness probe sees an output

@@ -1,6 +1,9 @@
-//! Signature merge (Issue #847): hidden neurons that share the same inward
+//! Signature merge (Issues #847 and #848): hidden neurons that share the same inward
 //! sources with proportional weights, and whose squashes make one an affine
 //! image of the other, are merged into the earlier one.
+//!
+//! Issue #848 adds the point-wise relations (scale, absolute, threshold, odd,
+//! even and logistic mirrors), each gated on `c = 0` within tolerance.
 //!
 //! Oracle: every merged creature is graded against the INPUT creature on a
 //! test-local set of 25 deterministic probe rows, scored through
@@ -469,13 +472,237 @@ fn one_recurrent_member_leaves_its_whole_group_unmerged() {
 }
 
 #[test]
-fn relu_pair_with_no_affine_relation_is_declined_but_relu_twins_merge() {
-    // k = 2 and b_B = 2 * b_A: B = relu(2u) = 2 relu(u) is NOT claimed, so decline.
-    assert_declined(&pair("RELU", 2.0, 0.1, 0.2, 0.5, 0.25));
+fn relu6_pair_with_no_affine_relation_is_declined_but_relu_twins_merge() {
+    // k = 2 and b_B = 2 * b_A: RELU6 clamps at 6, so relu6(2u) != 2 relu6(u)
+    // and RELU6 stays exact-twin only. (RELU itself now scales: Issue #848.)
+    assert_declined(&pair("ReLU6", 2.0, 0.1, 0.2, 0.5, 0.25));
     let twins = pair("RELU", 1.0, 0.1, 0.1, 0.5, 0.25);
     let result = merge_shared_signature_neurons(&twins).unwrap();
     assert_eq!(result.removed_neurons, 1);
     assert_probe_parity(&twins, &result.creature);
+}
+
+/// Like `pair`, but A's inward weights are `BASE * s` and B's are
+/// `BASE * s * k`, with `bb = k * ba` (so `c = 0`) and outward weights
+/// `wa = 0.5`, `wb = 0.25`.
+fn matching_pair(squash: &str, s: f64, k: f64, ba: f64) -> CreatureExport {
+    let mut synapses = inward("h-a", s);
+    synapses.extend(inward("h-b", s * k));
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "output-0", 0.25));
+    creature_of(
+        INPUTS,
+        true,
+        vec![
+            neuron("hidden", "h-a", ba, squash),
+            neuron("hidden", "h-b", k * ba, squash),
+            neuron("output", "output-0", 0.2, "IDENTITY"),
+        ],
+        synapses,
+    )
+}
+
+/// `(squash, s, k, ba, alpha, beta, derivation)`.
+type Row = (&'static str, f64, f64, f64, f64, f64, &'static str);
+
+const MATCHING_ROWS: &[Row] = &[
+    ("RELU", 1.0, 2.0, 0.1, 2.0, 0.0, "relu(2u) = 2 relu(u)"),
+    (
+        "LeakyReLU",
+        1.0,
+        2.0,
+        0.1,
+        2.0,
+        0.0,
+        "leaky(2u) = 2 leaky(u)",
+    ),
+    (
+        "SQRT",
+        1.0,
+        4.0,
+        0.1,
+        2.0,
+        0.0,
+        "sqrt(4u) = 2 sqrt(u); both 0 for u < 0",
+    ),
+    (
+        "ABSOLUTE",
+        1.0,
+        -3.0,
+        0.1,
+        3.0,
+        0.0,
+        "|-3u| = 3|u|; bb = -0.3, c ~ 5.6e-17",
+    ),
+    ("STEP", 1.0, 2.0, 0.1, 1.0, 0.0, "step(2u) = step(u)"),
+    (
+        "BIPOLAR",
+        1.0,
+        2.0,
+        0.1,
+        1.0,
+        0.0,
+        "bipolar(2u) = bipolar(u)",
+    ),
+    ("TANH", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    ("SINE", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    ("ArcTan", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    (
+        "BIPOLAR_SIGMOID",
+        1.0,
+        -1.0,
+        0.1,
+        -1.0,
+        0.0,
+        "odd: f(-u) = -f(u)",
+    ),
+    ("SOFTSIGN", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    ("HARD_TANH", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    ("ISRU", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    ("Cube", 1.0, -1.0, 0.1, -1.0, 0.0, "odd: f(-u) = -f(u)"),
+    (
+        "TAN",
+        0.5,
+        -1.0,
+        0.1,
+        -1.0,
+        0.0,
+        "odd: f(-u) = -f(u); s = 0.5 keeps |u| < pi/2",
+    ),
+    ("GAUSSIAN", 1.0, -1.0, 0.1, 1.0, 0.0, "even: f(-u) = f(u)"),
+    ("Cosine", 1.0, -1.0, 0.1, 1.0, 0.0, "even: f(-u) = f(u)"),
+    ("SQUARE", 1.0, -1.0, 0.1, 1.0, 0.0, "even: f(-u) = f(u)"),
+    (
+        "LOGISTIC",
+        1.0,
+        -1.0,
+        0.1,
+        -1.0,
+        1.0,
+        "logistic(-u) = 1 - logistic(u)",
+    ),
+];
+
+#[test]
+fn every_point_wise_relation_folds_with_its_derived_alpha_and_beta() {
+    for &(squash, s, k, ba, alpha, beta, why) in MATCHING_ROWS {
+        eprintln!("row {squash} (k = {k}): {why}");
+        let input = matching_pair(squash, s, k, ba);
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{squash}: {why}");
+        let m = &result.creature;
+        assert_b_gone(&input, m);
+        assert_probe_parity(&input, m);
+        // w(h-a -> out) = wa + alpha * wb and the bias gains beta * wb.
+        assert_close(weight_of(m, "h-a", "output-0"), 0.5 + alpha * 0.25);
+        assert_close(bias_of(m, "output-0"), 0.2 + beta * 0.25);
+    }
+}
+
+/// `dead_end` with `h-a` and `h-b` carrying `squash` and the given biases:
+/// `h-b` feeds only the dead-end `t`, so a wrong merge moves no output and the
+/// self-guard cannot mask a missing decline.
+fn dead_end_pair(squash: &str, k: f64, ba: f64, bb: f64) -> CreatureExport {
+    let mut c = dead_end(BASE, scaled(k, k), "IDENTITY", "hidden");
+    for n in &mut c.neurons {
+        match n.uuid.as_str() {
+            "h-a" => {
+                n.squash = Some(squash.to_string());
+                n.bias = ba;
+            }
+            "h-b" => {
+                n.squash = Some(squash.to_string());
+                n.bias = bb;
+            }
+            _ => {}
+        }
+    }
+    c
+}
+
+#[test]
+fn step_and_bipolar_are_declined_at_a_negative_ratio_but_merge_at_a_positive_one() {
+    // Both map 0 to their low value, so the mirror is not exact at u = 0.
+    for squash in ["STEP", "BIPOLAR"] {
+        assert_declined(&dead_end_pair(squash, -1.0, 0.1, -0.1));
+        assert_merges_one(
+            &dead_end_pair(squash, 2.0, 0.1, 0.2),
+            &format!("control: {squash} at k = 2"),
+        );
+    }
+}
+
+#[test]
+fn an_odd_mirror_with_a_non_zero_offset_is_declined() {
+    // c = -0.1 + 0.3 - (-1 * 0.1) = 0.3 != 0.
+    assert_declined(&dead_end_pair("TANH", -1.0, 0.1, -0.1 + 0.3));
+    assert_merges_one(
+        &dead_end_pair("TANH", -1.0, 0.1, -0.1),
+        "control: TANH at k = -1, c = 0",
+    );
+}
+
+#[test]
+fn relu_at_a_negative_ratio_is_declined_but_merges_at_a_positive_one() {
+    assert_declined(&dead_end_pair("RELU", -2.0, 0.1, -0.2));
+    assert_merges_one(
+        &dead_end_pair("RELU", 2.0, 0.1, 0.2),
+        "control: RELU at k = 2",
+    );
+}
+
+#[test]
+fn relu6_stays_exact_twin_only() {
+    assert_declined(&dead_end_pair("ReLU6", 2.0, 0.1, 0.2));
+    assert_merges_one(
+        &dead_end_pair("ReLU6", 1.0, 0.1, 0.1),
+        "control: RELU6 twins",
+    );
+}
+
+fn threshold_guard_input(w_b: f64) -> CreatureExport {
+    creature_of(
+        1,
+        true,
+        vec![
+            neuron("hidden", "h-a", 1.0, "STEP"),
+            neuron("hidden", "h-b", 2.0, "STEP"),
+            neuron("output", "output-0", -1.0, "STEP"),
+        ],
+        vec![
+            edge("input-0", "h-a", 1.0),
+            edge("input-0", "h-b", 2.0),
+            edge("h-a", "output-0", 1.0),
+            edge("h-b", "output-0", w_b),
+        ],
+    )
+}
+
+#[test]
+fn a_threshold_merge_that_flips_an_output_after_f32_rounding_is_refused() {
+    // k = 2, c = 0: Threshold applies (alpha 1, beta 0). On input 0 both hidden
+    // are 1; original STEP(-1 + 1 + 1e-8) = 1, but 1 + 1e-8 rounds to f32 1.0
+    // so the merged STEP(0) = 0. The self-guard must refuse.
+    let input = threshold_guard_input(1e-8);
+    assert_eq!(outputs(&input, &[0.0])[0], 1.0);
+
+    let mut hand_merged = input.clone();
+    hand_merged.neurons.retain(|n| n.uuid != "h-b");
+    hand_merged.synapses = vec![
+        edge("input-0", "h-a", 1.0),
+        edge("h-a", "output-0", 1.0 + 1e-8),
+    ];
+    assert_eq!(
+        outputs(&hand_merged, &[0.0])[0],
+        0.0,
+        "the merge would really flip the output"
+    );
+
+    assert_declined(&input);
+    assert_merges_one(
+        &threshold_guard_input(0.25),
+        "control: a weight that survives f32 rounding",
+    );
 }
 
 fn self_guard_input() -> CreatureExport {
