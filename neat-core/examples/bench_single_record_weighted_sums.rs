@@ -1,6 +1,6 @@
 //! Micro-benchmark for the single-record weighted-sum primitives (Issue #153).
 //!
-//! Measures the four single-record forward-pass primitives that `activate()` calls
+//! Measures the two single-record forward-pass primitives that `activate()` calls
 //! per neuron — the `*_unchecked` forms, which is what the forward pass reaches
 //! after `CompiledNetwork::new` has discharged their index contract (Issue #613).
 //! Timing the safe entry points instead would add the `simd::bounds` pre-pass and
@@ -16,10 +16,7 @@
 //! `tests/simd_weighted_sums.rs`.
 
 use neat_core::network::SynapseData;
-use neat_core::simd::{
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_of_squares_simd_unchecked,
-    weighted_sum_of_squares_v2_simd_unchecked, weighted_sum_simd_unchecked,
-};
+use neat_core::simd::{weighted_sum_no_bias_simd_unchecked, weighted_sum_simd_unchecked};
 use std::time::Instant;
 
 fn make_synapse(from_index: u16, weight: f32) -> SynapseData {
@@ -76,7 +73,7 @@ fn main() {
     };
 
     println!("single-record weighted-sum benchmark ({num_synapses} synapses, {iters} iters)");
-    // SAFETY (all four): the fixture above builds `from_index = i % num_inputs`
+    // SAFETY (both): the fixture above builds `from_index = i % num_inputs`
     // against an `activations` buffer of `num_inputs` floats, and every span is
     // `0..syn.len()`, so both halves of the `*_unchecked` contract hold.
     bench("weighted_sum_simd", &|syn, act, bias| unsafe {
@@ -85,13 +82,4 @@ fn main() {
     bench("weighted_sum_no_bias_simd", &|syn, act, _bias| unsafe {
         weighted_sum_no_bias_simd_unchecked(syn, act, 0, syn.len())
     });
-    bench("weighted_sum_of_squares_simd", &|syn, act, _bias| unsafe {
-        weighted_sum_of_squares_simd_unchecked(syn, act, 0, syn.len())
-    });
-    bench(
-        "weighted_sum_of_squares_v2_simd",
-        &|syn, act, bias| unsafe {
-            weighted_sum_of_squares_v2_simd_unchecked(syn, act, 0, syn.len(), bias)
-        },
-    );
 }

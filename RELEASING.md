@@ -230,6 +230,40 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.31.0` — the sum-of-squares kernels are removed (Issue #833)
+
+Eight public functions are removed:
+`neat_core::simd::weighted_sum_of_squares_simd`,
+`weighted_sum_of_squares_simd_unchecked`, `weighted_sum_of_squares_v2_simd` and
+`weighted_sum_of_squares_v2_simd_unchecked`, and
+`neat_core::simd::scalar::weighted_sum_of_squares`,
+`weighted_sum_of_squares_v2`, `tail_sum_of_squares` and `tail_sum_of_squares_v2`.
+Any downstream code naming one stops compiling. (The native `_fma` / `_neon`
+forms were private to their `x86` / `aarch64` modules and go with them.)
+
+**Why** — Issue #817. They implemented only the `HYPOT` and `HYPOTv2` squashes,
+which `0.30.0` (Issue #832) removed, so nothing called them. This is a removal
+with no consumer: no deprecation phase, and `downstream-consumers` is the proof —
+a `gh` code search of every repository in `scripts/downstream-consumers.txt`
+found no use on 1 December 2026.
+
+**Unchanged** — every other weighted-sum kernel, its numerics and its
+safe/`_unchecked` pair; `simd::scalar::weighted_sum`, `weighted_sum_no_bias` and
+`tail_sum`.
+
+**Migration** — none expected. A caller that still needs the value computes it
+with a plain loop over the span:
+
+```rust
+let sum_of_squares: f32 = synapses[start..end]
+    .iter()
+    .map(|s| {
+        let x = s.weight * activations[s.from_index as usize];
+        x * x
+    })
+    .sum();
+```
+
 ### `0.30.0` — `SquashType` loses `Hypotenuse` and `HypotenuseV2` (Issue #832)
 
 Two public enum variants are removed: `SquashType::Hypotenuse` (code 35,
