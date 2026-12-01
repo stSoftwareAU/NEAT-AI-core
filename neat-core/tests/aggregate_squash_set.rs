@@ -8,6 +8,10 @@
 //! disagreed would route an aggregate down the weighted-sum path and silently
 //! produce numbers that differ from `activate()`.
 //!
+//! The predicate still lists all six until Issue #832 removes the deprecated
+//! variants, but squash codes 35 (HYPOT) and 36 (HYPOTv2) are refused on load
+//! since Issue #831, so the tests that build a network skip them.
+//!
 //! These are "what" tests: they call [`SquashType::is_aggregate`] and the
 //! public activation, scoring and unsquash entry points and assert on the
 //! observable results, so a drifted membership list fails here regardless of
@@ -28,6 +32,14 @@ const AGGREGATES: [SquashType; 6] = [
     SquashType::HypotenuseV2,
     SquashType::Mean,
 ];
+
+/// Squash codes a compiled network refuses on load (Issue #831): HYPOT and HYPOTv2.
+const RETIRED_CODES: [u8; 2] = [35, 36];
+
+/// Whether a network can be built with `squash` (it is not a retired code).
+fn loadable(squash: &SquashType) -> bool {
+    !RETIRED_CODES.contains(&(*squash as u8))
+}
 
 /// Highest discriminant currently defined on `SquashType` (`Mean = 37`).
 const MAX_SQUASH_ID: u8 = 37;
@@ -126,7 +138,9 @@ fn is_aggregate_holds_for_exactly_the_six_aggregate_squashes() {
 fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
-    for squash in all_squash_types() {
+    let mut scored = 0;
+    for squash in all_squash_types().into_iter().filter(loadable) {
+        scored += 1;
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
@@ -142,13 +156,19 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
             );
         }
     }
+    // Derivation: discriminants 0..=MAX_SQUASH_ID are MAX_SQUASH_ID + 1 types,
+    // less the retired codes a network refuses on load. Guards a filter that
+    // drops everything from passing vacuously.
+    assert_eq!(scored, MAX_SQUASH_ID as usize + 1 - RETIRED_CODES.len());
 }
 
 #[test]
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
-    for squash in AGGREGATES {
+    let mut ran = 0;
+    for squash in AGGREGATES.into_iter().filter(loadable) {
+        ran += 1;
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].
@@ -161,6 +181,8 @@ fn traced_hint_equals_activation_for_aggregate_squashes() {
             );
         }
     }
+    // Derivation: six aggregates less the two retired codes (35, 36) = four.
+    assert_eq!(ran, 4);
 }
 
 #[test]
