@@ -6,16 +6,16 @@ The native/WASM pruning parity gate claimed that its float tolerance
 (`FLOAT_TOLERANCE = 1e-9`, relative) absorbs a last-ulp difference between two
 libm implementations. That claim appeared in the header of
 `scripts/check_wasm_prune_parity.ts`, in the `FLOAT_TOLERANCE` doc comment and
-in the README's pruning parity paragraph. It is false for the values the
-pruning rewrite folds. Those are `f32` squash results widened to `f64`
+in the README's pruning parity paragraph. It is false for the values the pruning
+rewrite folds. Those are `f32` squash results widened to `f64`
 (`f64::from(zero_inward_activation(squash, bias))`,
 `neat-core/src/prune_cleanup.rs:1252`), and one `f32` ulp of such a value is
 about 6e-8 to 1.2e-7, far above 1e-9.
 
-This PR corrects the text in all three places. It now says the tolerance
-absorbs `f64`-level rounding only, and that a one-ulp `f32` libm difference in a
-folded squash value turns the gate red. A new comparator test pins that
-behaviour. The tolerance itself is unchanged. Closes #843.
+This PR corrects the text in all three places. It now says the tolerance absorbs
+`f64`-level rounding only, and that a one-ulp `f32` libm difference in a folded
+squash value turns the gate red. A new comparator test pins that behaviour. The
+tolerance itself is unchanged. Closes #843.
 
 ## Spec
 
@@ -26,9 +26,9 @@ behaviour. The tolerance itself is unchanged. Closes #843.
   compaction sibling, `scripts/check_wasm_compact_parity.ts`. That gate imports
   this tolerance, and its header already says a one-ulp `f32` difference is not
   absorbed.
-- Widening the tolerance would have loosened both gates and made the
-  compaction header false. Keeping it means every float drift between the two
-  bundles still fails loudly.
+- Widening the tolerance would have loosened both gates and made the compaction
+  header false. Keeping it means every float drift between the two bundles still
+  fails loudly.
 
 ### Essential Design Decisions
 
@@ -54,8 +54,8 @@ behaviour. The tolerance itself is unchanged. Closes #843.
 - The issue named `0.6744425058364868` (`constant_moves_into_prefix`) as a
   second folded value. In the golden record it is the unchanged request weight
   on `c-1 → output-0`, and it is not an `f32` (`Math.fround` gives
-  `0.6744425296783447`). The test therefore does not use it. The only `f32`
-  fold among the two cases is `1.1973752975463867` (`h-1 → output-0` in
+  `0.6744425296783447`). The test therefore does not use it. The only `f32` fold
+  among the two cases is `1.1973752975463867` (`h-1 → output-0` in
   `edge_target_becomes_constant`).
 
 ## Evidence
@@ -81,4 +81,5 @@ below shows that the corrected text matches the comparator's behaviour.
 - `./quality.sh < /dev/null` passed (`✅ All quality checks passed!`).
 
 Not checked: the published-bundle run of `check_wasm_prune_parity.ts`, which
-only runs in `wasm-bundle.yml` on push to `Develop`. No code it executes changed.
+only runs in `wasm-bundle.yml` on push to `Develop`. No code it executes
+changed.
