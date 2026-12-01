@@ -10,9 +10,9 @@
 mod retired_squash;
 
 use neat_core::{
-    CleanupError, CreatureError, CreatureExport, NeuronExport, PruneError, SynapseExport,
-    SynapseKey, SynapseType, UnitySlot, cleanup_creature, compile_creature, parse_squash_name,
-    prune_neuron, prune_synapse, remove_neuron, simplify_large_weights,
+    CleanupError, CreatureError, CreatureExport, NeuronExport, PruneError, SquashType,
+    SynapseExport, SynapseKey, SynapseType, UnitySlot, cleanup_creature, compile_creature,
+    parse_squash_name, prune_neuron, prune_synapse, remove_neuron, simplify_large_weights,
 };
 use retired_squash::{RETIRED_RECORDS, RETIRED_SQUASH_NAMES, is_retired, names_retired_squash};
 use serde_json::{Value, json};
@@ -94,8 +94,20 @@ fn retired_names_no_longer_parse() {
 
 #[test]
 fn live_names_still_parse() {
-    assert!(parse_squash_name("IF").is_ok());
-    assert!(parse_squash_name("ABSOLUTE").is_ok());
+    // Each live name maps to its own variant, not merely to some `Ok`: a
+    // retirement that shifted or collapsed arms would land on the wrong one.
+    for (name, expected) in [
+        ("IF", SquashType::If),
+        ("ABSOLUTE", SquashType::Absolute),
+        ("MINIMUM", SquashType::Minimum),
+        ("MAXIMUM", SquashType::Maximum),
+        ("MEAN", SquashType::Mean),
+    ] {
+        match parse_squash_name(name) {
+            Ok(got) => assert_eq!(got, expected, "{name}"),
+            Err(e) => panic!("{name}: {e}"),
+        }
+    }
 }
 
 #[test]

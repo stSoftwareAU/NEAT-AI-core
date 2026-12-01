@@ -223,7 +223,7 @@ its documented standard.
 - **violation** — compaction passes now treat `HYPOT`/`HYPOTv2` as unknown
   instead of refusing: `remove_neuron` bias-folds, and zero-weight pruning drops
   a zero edge into a `HYPOTv2` — evidence:
-  `neat-core/tests/retired_squash_names.rs:257` — reason: required by #830. Its
+  `neat-core/tests/retired_squash_names.rs:269` — reason: required by #830. Its
   criterion asks for the same decision as `NOT_A_SQUASH`. Core can no longer
   compile or score such a creature, so no core output is changed by these
   rewrites.
@@ -262,6 +262,14 @@ differential, retired-record pins, oracle self-test), the shared list
 `neat-core/tests/creature/roundtrip.rs::retired_squash_variants_names_are_rejected`.
 Before commit 04314ee, 7 of the 11 failed against unchanged source with
 assertion failures; after it, all pass.
+
+`live_names_still_parse` is the live-name control beside the rejection. It
+asserts the exact `SquashType` each name maps to (`IF` → `If`, `ABSOLUTE` →
+`Absolute`, `MINIMUM` → `Minimum`, `MAXIMUM` → `Maximum`, `MEAN` → `Mean`), not
+just that the parse succeeded. This answers the pre-PR verifier's dummy-test
+finding. Mutation check: mapping `"ABSOLUTE"` to `SquashType::Square` in
+`parse_squash_name` turned it red (`left: Square, right: Absolute`). The
+mutation was reverted before commit.
 
 **`parse_squash_name` callers and what they now return for `HYPOT` /
 `HYPOTv2`:**
