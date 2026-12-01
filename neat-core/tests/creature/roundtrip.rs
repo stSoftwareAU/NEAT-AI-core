@@ -7,16 +7,15 @@
 //! and the 1:1 inverse mapping for every `SquashType` / `SynapseType` variant.
 
 use neat_core::{
-    CreatureError, CreatureExport, NeuronExport, SynapseExport, creature_to_json,
-    creature_to_json_pretty, parse_creature_json, parse_squash_name, parse_synapse_type,
-    squash_name_from, synapse_type_name_from,
+    CreatureExport, NeuronExport, SynapseExport, creature_to_json, creature_to_json_pretty,
+    parse_creature_json, parse_squash_name, parse_synapse_type, squash_name_from,
+    synapse_type_name_from,
 };
 use neat_core::{SquashType, SynapseType};
 
-/// Every variant `parse_squash_name` accepts the canonical name of. The
-/// deprecated `Hypotenuse` / `HypotenuseV2` are excluded: their names are
-/// rejected since Issue #830 (the variants stay until #832); see
-/// `retired_squash_variants_names_are_rejected`.
+/// Every variant `parse_squash_name` accepts the canonical name of: every
+/// `SquashType` variant, with no exception (Issue #832 removed the last two
+/// that were not round-trippable).
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
@@ -183,19 +182,6 @@ fn every_squash_variant_roundtrips_through_name_helpers() {
         assert_eq!(
             parsed, variant,
             "parse_squash_name(squash_name_from({variant:?})) != {variant:?}"
-        );
-    }
-}
-
-#[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
-fn retired_squash_variants_names_are_rejected() {
-    for variant in [SquashType::Hypotenuse, SquashType::HypotenuseV2] {
-        let name = squash_name_from(variant);
-        let result = parse_squash_name(name);
-        assert!(
-            matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == name),
-            "expected UnknownSquash({name:?}) for {variant:?}, got {result:?}"
         );
     }
 }

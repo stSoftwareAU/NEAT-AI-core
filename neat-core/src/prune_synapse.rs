@@ -229,8 +229,7 @@ pub fn prune_synapse(
     let mut bias_folds = Vec::new();
     let mut weight_shares = Vec::new();
     let mut uncompensated = Vec::new();
-    // Both rewrites a request can perform land here: the zero-edge fold's
-    // `HYPOTv2 → ABSOLUTE` and the single-edge conversion below.
+    // The single-edge conversion below lands here.
     let mut converted_neurons: Vec<SquashConversion> = Vec::new();
 
     if !fold_policy(squash, inward_edge_count(&cut, &key.to_uuid)) {
@@ -254,10 +253,7 @@ pub fn prune_synapse(
             invariant_value,
             effective_stats,
         )? {
-            TargetOutcome::Folded(fold, conversion) => {
-                bias_folds.push(fold);
-                converted_neurons.extend(conversion);
-            }
+            TargetOutcome::Folded(fold) => bias_folds.push(fold),
             TargetOutcome::Uncompensated(entry) => uncompensated.push(entry),
         }
     } else if let Some(compensation) = compensate(invariant_value, effective_stats, weight_sum) {

@@ -34,36 +34,32 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 
 /// Squash function identifiers - must match TypeScript enum
 ///
-/// `Hypotenuse` and `HypotenuseV2` are deprecated (Issue #829): phase 1 of
-/// their removal under #817, which issue #832 completes. The gate is a doctest
-/// pair per variant. A doctest compiles as its own crate linking `neat_core`,
-/// so it is an out-of-crate caller. The `compile_fail` half denies the
-/// `deprecated` lint and must not compile; the passing half is the identical
-/// snippet with the lint allowed, so a mistyped path cannot satisfy the failing
-/// half for the wrong reason.
+/// Codes 35 (`HYPOT`, formerly `Hypotenuse`) and 36 (`HYPOTv2`, formerly
+/// `HypotenuseV2`) are retired (Issue #832, part of #817) and never reused.
+/// Neither variant exists any more. The gate is a doctest pair per retired
+/// variant: a doctest compiles as its own crate linking `neat_core`, so it is
+/// an out-of-crate caller. Each `compile_fail` half names a retired variant and
+/// must not compile; its companion is the identical snippet naming `Mean`,
+/// which must compile and run, so the refusal cannot come from a mistyped path.
 ///
 /// ```
-/// #[allow(deprecated)]
-/// let squash = neat_core::squash::SquashType::Hypotenuse;
-/// assert_eq!(squash as u8, 35);
-/// ```
-///
-/// ```compile_fail
-/// #![deny(deprecated)]
-/// let squash = neat_core::squash::SquashType::Hypotenuse;
-/// assert_eq!(squash as u8, 35);
-/// ```
-///
-/// ```
-/// #[allow(deprecated)]
-/// let squash = neat_core::squash::SquashType::HypotenuseV2;
-/// assert_eq!(squash as u8, 36);
+/// let squash = neat_core::squash::SquashType::Mean;
+/// assert!(squash.is_aggregate());
 /// ```
 ///
 /// ```compile_fail
-/// #![deny(deprecated)]
+/// let squash = neat_core::squash::SquashType::Hypotenuse;
+/// assert!(squash.is_aggregate());
+/// ```
+///
+/// ```
+/// let squash = neat_core::squash::SquashType::Mean;
+/// assert!(squash.is_aggregate());
+/// ```
+///
+/// ```compile_fail
 /// let squash = neat_core::squash::SquashType::HypotenuseV2;
-/// assert_eq!(squash as u8, 36);
+/// assert!(squash.is_aggregate());
 /// ```
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,20 +135,13 @@ pub enum SquashType {
     Maximum = 33,
     /// Conditional aggregate — gate-style selection over inputs.
     If = 34,
-    // Deprecated aggregate functions (implemented for WASM parity, remove when possible)
-    /// Deprecated: hypotenuse of the weighted inputs, then add bias.
-    #[deprecated(
-        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
-    )]
-    Hypotenuse = 35, // HYPOT: hypot(weighted_inputs) + bias
-    /// Deprecated: hypotenuse of `bias + weighted_inputs`.
-    #[deprecated(
-        note = "scheduled for removal under #832 (part of #817); stop naming this variant, and classify aggregates with SquashType::is_aggregate()"
-    )]
-    HypotenuseV2 = 36, // HYPOTv2: hypot(bias + weighted_inputs)
+    // Codes 35 (`HYPOT`) and 36 (`HYPOTv2`) are retired (Issue #832) and never reused.
     /// Deprecated: mean of the weighted inputs, then add bias.
     Mean = 37, // MEAN: (sum of weighted_inputs) / n + bias
 }
+
+/// Squash codes retired with `HYPOT` and `HYPOTv2` (Issue #832), never reused; the single list `network.rs` and `creature_validate_packed.rs` read.
+pub(crate) const RETIRED_SQUASH_CODES: [u8; 2] = [35, 36];
 
 /// The aggregate squash variants as an or-pattern — the single home of the
 /// membership list behind [`SquashType::is_aggregate`] (Issue #446).
@@ -165,16 +154,13 @@ macro_rules! aggregate_squash_patterns {
         $crate::squash::SquashType::Minimum
             | $crate::squash::SquashType::Maximum
             | $crate::squash::SquashType::If
-            | $crate::squash::SquashType::Hypotenuse
-            | $crate::squash::SquashType::HypotenuseV2
             | $crate::squash::SquashType::Mean
     };
 }
 pub(crate) use aggregate_squash_patterns;
 
 impl SquashType {
-    /// True for the six **aggregate** squashes — `Minimum`, `Maximum`, `If`,
-    /// `Hypotenuse`, `HypotenuseV2` and `Mean` (Issue #446).
+    /// True for the four **aggregate** squashes — `Minimum`, `Maximum`, `If` and `Mean` (Issue #446).
     ///
     /// These reduce a neuron's whole synapse range at once rather than
     /// squashing a weighted sum, so they cannot be lane-vectorised: every
@@ -267,10 +253,8 @@ impl From<u8> for SquashType {
             32 => SquashType::Minimum,
             33 => SquashType::Maximum,
             34 => SquashType::If,
-            #[allow(deprecated)] // #832: u8 decoding of the deprecated Hypotenuse variant
-            35 => SquashType::Hypotenuse,
-            #[allow(deprecated)] // #832: u8 decoding of the deprecated HypotenuseV2 variant
-            36 => SquashType::HypotenuseV2,
+            // Codes 35 and 36 are retired (Issue #832); a compiled network declaring one is
+            // refused on load (Issue #831).
             37 => SquashType::Mean,
             _ => SquashType::Identity,
         }
@@ -430,9 +414,7 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         // neuron activation loop and don't use the standard sum-then-squash pattern.
         // Return identity as a fallback if they're ever called directly.
         SquashType::Minimum | SquashType::Maximum | SquashType::If => x,
-        // Deprecated aggregates: single-value fallback (hypot(x)=|x|, mean(x)=x)
-        #[allow(deprecated)] // #832: single-value fallback for the deprecated pair
-        SquashType::Hypotenuse | SquashType::HypotenuseV2 => x.abs(),
+        // Mean of a single value is the value itself.
         SquashType::Mean => x,
     }
 }

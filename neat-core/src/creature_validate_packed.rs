@@ -148,7 +148,7 @@ use crate::creature_validate_json::{
     MALFORMED_REQUEST, MAX_REQUEST_NEURONS, ValidationFailureJson, ValidationStatsJson,
 };
 use crate::creature_validate_runtime::memetic_view;
-use crate::squash::SquashType;
+use crate::squash::{RETIRED_SQUASH_CODES, SquashType};
 use crate::synapse_type::SynapseType;
 
 /// The four bytes a packed request opens with — `"NVAL"` read little-endian.
@@ -635,9 +635,11 @@ fn declared_type_for(kind: NeuronKind) -> &'static str {
 /// A code this crate cannot name still has to read as *an* activation — rule
 /// 15 asks whether a constant carries one at all, and JavaScript's truthiness
 /// test makes an empty string no activation — so an unknown code takes a name
-/// that is deliberately not one [`parse_squash_name`] accepts.
+/// that is deliberately not one [`parse_squash_name`] accepts. The retired
+/// codes 35 and 36 (Issue #832) take it too: `From<u8>` would otherwise name
+/// them `IDENTITY`.
 fn squash_name_for(code: u8) -> &'static str {
-    if code <= SquashType::Mean as u8 {
+    if code <= SquashType::Mean as u8 && !RETIRED_SQUASH_CODES.contains(&code) {
         crate::creature::squash_name_from(SquashType::from(code))
     } else {
         "UNKNOWN_SQUASH"
@@ -1064,6 +1066,20 @@ mod tests {
         let unknown = squash_name_for(SQUASH_UNKNOWN);
         assert!(!unknown.is_empty());
         assert!(parse_squash_name(unknown).is_err());
+    }
+
+    /// Codes 35 and 36 are retired `HYPOT` / `HYPOTv2` (Issue #832): a packed
+    /// neuron carrying one reads back as the unknown name, never as a squash a
+    /// rule would accept — `SquashType::from` would answer `IDENTITY` for them.
+    #[test]
+    fn the_retired_squash_codes_read_back_as_the_unknown_name() {
+        let unknown = squash_name_for(SQUASH_UNKNOWN);
+        for code in [35u8, 36] {
+            assert_eq!(squash_name_for(code), unknown, "code {code}");
+        }
+        // The neighbours keep their names.
+        assert_eq!(squash_name_for(34), "IF");
+        assert_eq!(squash_name_for(37), "MEAN");
     }
 
     /// An endpoint that is not an array position at all becomes the sentinel,

@@ -300,6 +300,6 @@ pub fn apply_derivative(squash_type: SquashType, x: f32) -> f32 {
         // Return 0 as a safe default
         SquashType::Minimum | SquashType::Maximum | SquashType::If => 0.0,
         #[allow(deprecated)] // #832: deprecated aggregates have no derivative
-        SquashType::Hypotenuse | SquashType::HypotenuseV2 | SquashType::Mean => 0.0,
+        SquashType::Mean => 0.0,
     }
 }

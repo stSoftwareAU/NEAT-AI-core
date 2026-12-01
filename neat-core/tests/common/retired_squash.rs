@@ -10,6 +10,13 @@ use serde_json::Value;
 #[allow(dead_code)]
 pub const RETIRED_SQUASH_NAMES: [&str; 2] = ["HYPOT", "HYPOTv2"];
 
+/// Squash codes retired with HYPOT and HYPOTv2 (Issue #832): never reused,
+/// refused on load since Issue #831, and decoded by `SquashType::from` to
+/// `Identity` like any unassigned code, so a sweep over codes must skip them by
+/// code, not by name.
+#[allow(dead_code)]
+pub const RETIRED_SQUASH_CODES: [u8; 2] = [35, 36];
+
 /// The one named list of frozen-capture records that name a retired squash and
 /// so are no longer replayed, as `(capture file, record names)`.
 ///
