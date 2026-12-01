@@ -158,6 +158,43 @@ open. This is a dated state observation, not a substitute for their acceptance
 evidence. Neither the four closures nor their successful historical workflows
 complete core #775/#780, the #779 release gate, or private consumer acceptance.
 
+### Lamarck audit and released-pin evidence (2026-12-01)
+
+Lamarck [#297](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/297)
+subsequently closed through merged
+[PR #299](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/pull/299).
+Its [audit at merge `14670cc`](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/blob/14670cc3ffc44c94acf8b172b84310cbf773f3a2/docs/archive/pr-summaries/pr-summary-297.md)
+classifies structural rollback and growth, graft-store removal, test-only
+follow-up deletion and existing delegation to core `prune_memetic`. It finds no
+local structural compactor to replace and adds no runtime compaction call.
+This supplements the frozen source inventory above; it is not a new exhaustive
+audit of Lamarck's latest source.
+
+The PR changes that audit, `lamarck/Cargo.toml` and `Cargo.lock`. It moves the
+core pin from `v0.26.5` (`d1019e5c3e7d54515f9ae22db63b273b38c29254`) to
+`v0.27.0` (`b957a343cb97ef972739842798efb77e1f509c9b`), and Lamarck from
+`0.1.57` to `0.1.58`. This is audit **and dependency-update** evidence. The
+shared compaction API was already published in `v0.26.5`; `v0.27.0` is the
+release selected by this consumer, not the API's first publication.
+
+All twelve returned workflow runs for final PR head
+`4a9a21306cde6d4f8d6518ae5b9163c4adb2fd93` completed successfully, including
+[CI](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/actions/runs/46543541179),
+[Family Sync](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/actions/runs/46543541411)
+and [Cargo Audit](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/actions/runs/46543541193).
+The audit reports a local suite result of 1,031 passed and one ignored; this
+reconciliation did not rerun that suite. It records no timing benchmark, so
+its source-reachability argument is not measured performance or allocation
+evidence, nor proof that a regression is impossible.
+
+On 2026-12-01 the nine other external issues listed above remained open:
+NEAT-AI #4196/#4197, Ockham #295, Rebase #144, Forests #153, Discovery #2586,
+scorer #690, Predict #59 and Examples #899. Lamarck's audit, released pin and
+successful workflows do not complete those cutovers, TS retirement,
+core #775/#780 or private consumer acceptance. Core #779's automatic closure after
+the performance-documentation PR #852 also does not discharge its remaining
+acceptance requirements.
+
 ## Verification gaps and next acceptance work
 
 The [registered downstream list](../../scripts/downstream-consumers.txt)
