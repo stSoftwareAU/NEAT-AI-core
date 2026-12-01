@@ -4,11 +4,11 @@
 
 PR #824 (`bc55410`) already delivered the fix this issue asks for. It renamed
 `SquashType::is_threshold` to `SquashType::is_discontinuous`
-(`neat-core/src/squash.rs`) and added `StdInverse`, `Exponential`,
-`LogSigmoid` and `Tan` to it, alongside `Step` and `Bipolar`. Both
-`fold_constants`'s decision guard (`reaches_discontinuous_squash`) and the
-`Safe` exactness probe (`has_discontinuous_squash`) read that predicate. The
-README, module docs and `squash.rs` doc already describe the widened set.
+(`neat-core/src/squash.rs`) and added `StdInverse`, `Exponential`, `LogSigmoid`
+and `Tan` to it, alongside `Step` and `Bipolar`. Both `fold_constants`'s
+decision guard (`reaches_discontinuous_squash`) and the `Safe` exactness probe
+(`has_discontinuous_squash`) read that predicate. The README, module docs and
+`squash.rs` doc already describe the widened set.
 
 What #824 left out is the regression test the issue asks for. This PR adds it,
 using the issue's own fixture, through both `fold_constants` and `Safe`
@@ -42,8 +42,8 @@ There is no production change. Closes #834.
   record could not check (`compact_constant_fold.rs`, `squash_profile.rs`) by
   reading the #824 commit through `gh api`. The commit changes
   `compact_constant_fold.rs` to use the widened predicate. `squash_profile.rs`
-  needs no change, because the issue only says its ranges do not clamp the
-  jump away.
+  needs no change, because the issue only says its ranges do not clamp the jump
+  away.
 
 ## Evidence
 
@@ -78,18 +78,22 @@ Red check: the fix is already on the base branch, so these tests pass there. To
 show they can fail, I temporarily narrowed `is_discontinuous` back to its
 pre-#824 membership (`Step | Bipolar`), then reverted it. Under that change:
 
-- the `fold_constants` fixture test failed with `left: -10000000000.0, right: 10000000000.0`;
-- the parametrised refusal test failed on its first case with `StdInverse: the const-c -> s edge must survive`;
+- the `fold_constants` fixture test failed with
+  `left: -10000000000.0, right: 10000000000.0`;
+- the parametrised refusal test failed on its first case with
+  `StdInverse: the const-c -> s edge must survive`;
 - the `Safe` test failed with `left: [-10000000000.0], right: [10000000000.0]`.
 
-The parametrised test stops at its first failing case, so only the
-`StdInverse` case was observed red. The `Exponential`, `LogSigmoid` and `TAN`
-cases go through the same predicate, but I did not observe them failing.
+The parametrised test stops at its first failing case, so only the `StdInverse`
+case was observed red. The `Exponential`, `LogSigmoid` and `TAN` cases go
+through the same predicate, but I did not observe them failing.
 
 Results on the final head:
 
-- `cargo test -p neat-core --test compact_constant_fold --test compact_creature`: passed (20 and 57 tests).
+- `cargo test -p neat-core --test compact_constant_fold --test compact_creature`:
+  passed (20 and 57 tests).
 - `./quality.sh < /dev/null`: passed (`✅ All quality checks passed!`).
 
-Not checked: no wasm build, since no production or wasm code changed.
-Remaining risk: none beyond the unobserved red runs for the three non-`StdInverse` cases above.
+Not checked: no wasm build, since no production or wasm code changed. Remaining
+risk: none beyond the unobserved red runs for the three non-`StdInverse` cases
+above.
