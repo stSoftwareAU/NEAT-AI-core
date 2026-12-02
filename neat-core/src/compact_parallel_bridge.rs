@@ -296,7 +296,7 @@ pub fn merge_parallel_bridges(
 /// An enum rather than `input + k`, so a declared width near `usize::MAX`
 /// cannot overflow the sum or make two neurons share a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Position {
+pub(crate) enum Position {
     /// Implicit input neuron `input-N`.
     Input(usize),
     /// Listed neuron at this index of `creature.neurons`.
@@ -310,7 +310,7 @@ enum Position {
 /// leading zero — so the answer is the one a map of the formatted names
 /// would give, without building one entry per declared input (AGENTS.md,
 /// "One width check for creature JSON").
-fn activation_position(
+pub(crate) fn activation_position(
     uuid: &str,
     neuron_index: &HashMap<&str, usize>,
     input: usize,
@@ -325,7 +325,7 @@ fn activation_position(
 /// `true` when folding two synapses into one would not be exact for a target
 /// with this squash: an aggregate (including `MEAN`) or a name core cannot
 /// parse. A missing squash is accepted, as in TypeScript.
-fn target_is_not_a_plain_sum(squash: Option<&str>) -> bool {
+pub(crate) fn target_is_not_a_plain_sum(squash: Option<&str>) -> bool {
     match squash {
         None => false,
         Some(name) => match parse_squash_name(name) {
