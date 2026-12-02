@@ -1725,7 +1725,7 @@ result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
-### Signature merge (Issues #847, #848 and #849)
+### Signature merge (Issues #847, #848, #849 and #850)
 
 `merge_shared_signature_neurons` (part of #811) merges hidden neurons that share
 the same inward sources and synapse roles with proportional weights, folding the
@@ -1743,8 +1743,13 @@ exact-twin only. Issue #849 adds `IF`: two hidden `IF` neurons reading the same
 sources in each role, whose condition weights share one positive factor and whose
 positive and negative weights share one factor `k` (a standard edge counts as
 positive), merge as `B = k*A + bias_B - k*bias_A`. It declines
-a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate
-(including `IF` and `MEAN`), a constant or an unparsable-squash target. It
+a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate other than `IF`
+(`MAXIMUM`, `MINIMUM`, `MEAN`, `HYPOT`, `HYPOTv2`), a constant or an unparsable-squash target.
+Issue #850 lets a removed neuron feed an `IF` target: the survivor's edge in the
+same role absorbs `alpha * w_B`, the `IF` bias is untouched, and `beta * w_B`
+rides a bias-1 support constant's edge in that role (the first bias-1 constant
+listed before the `IF`, else a minted `constant-N` while fewer than three
+constants exist, else the merge is declined). It
 iterates to a fixed point, then self-guards: if the exactness probe sees an output
 move beyond its tolerance (`max(1e-5, 1e-4 * scale)`), the input comes back unchanged. It is **not** wired into
 `compact_creature` or `cleanup_creature` (the #775 freeze, #779 parity

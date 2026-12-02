@@ -1,5 +1,5 @@
 //! Signature merge of hidden neurons that share their inward sources
-//! (Issues #847, #848 and #849, part of #811).
+//! (Issues #847, #848, #849 and #850, part of #811).
 //!
 //! Two hidden neurons with the same inward `(source, synapse type)` set and
 //! squash are *signature twins*. Into an `IF` neuron an edge's type is its role
@@ -40,6 +40,17 @@
 //! the weight of `A -> T` becomes `w_A + alpha * w_B` (or a new edge carries
 //! `alpha * w_B`) and `T`'s bias gains `beta * w_B`.
 //!
+//! An `IF` target `T` sums each role separately and adds its bias to whichever
+//! branch is taken, so `beta * w_B` cannot go into its bias. The survivor's edge
+//! in the **same role** takes `w_A + alpha * w_B` (or `B`'s edge is redirected
+//! to `A`, keeping its type), `T`'s bias is untouched, and when
+//! `beta * w_B != 0` a bias-1 support constant's edge into `T` in that role
+//! carries it. The constant is the first bias-1 `constant` listed before `T`
+//! (activation runs in list order); failing that, a canonical `constant-N` is
+//! minted at the front while fewer than
+//! [`MAX_SUPPORT_CONSTANTS`] constants exist; failing that, the merge is
+//! declined.
+//!
 //! # Declines
 //!
 //! - `STEP` and `BIPOLAR` are declined at `k < 0`: both map `0` to their low
@@ -58,9 +69,11 @@
 //!   whose inward source sits at or after it, or whose outward target sits at or
 //!   before it, declines its entire signature group, not just itself. A neuron
 //!   with no outward edge, or an inward source of unknown position, is skipped.
-//! - A removed neuron must feed only listed targets that sum their inputs. A
-//!   `constant` target, an aggregate target (including `IF` and `MEAN`) or one
-//!   whose squash name cannot be parsed declines the merge.
+//! - A removed neuron must feed only listed targets that sum their inputs, or
+//!   `IF` targets with a usable support constant (above). A `constant` target,
+//!   an aggregate target other than `IF` (`MAXIMUM`, `MINIMUM`, `MEAN`,
+//!   `HYPOT`, `HYPOTv2`) or one whose squash name cannot be parsed declines
+//!   the merge.
 //! - Inward weights must be proportional (relative tolerance `1e-9`); a zero
 //!   against a non-zero weight is not proportional, and neither is a ratio that
 //!   is not finite.
@@ -82,10 +95,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::compact_behaviour_guard::exact_behaviour_preserved;
+use crate::compact_constant_merge::CANONICAL_CONSTANT_UUIDS;
 use crate::compact_parallel_bridge::{activation_position, target_is_not_a_plain_sum};
 use crate::creature::{
-    CreatureExport, parse_squash_name, parse_synapse_type, synapse_type_name_from,
+    CreatureExport, NeuronExport, SynapseExport, parse_squash_name, parse_synapse_type,
+    synapse_type_name_from,
 };
+use crate::prune_cleanup::{MAX_SUPPORT_CONSTANTS, SUPPORT_CONSTANT_BIAS};
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
 
@@ -451,16 +467,26 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
         });
     }
 
-    let removable = |b: &Candidate<'_>| -> bool {
+    // `B` may be removed when every outward edge reaches a listed, non-constant
+    // target that either sums its inputs, or is an `IF` whose role can carry
+    // `beta * w_B` on a support constant (Issue #850).
+    let removable = |b: &Candidate<'_>, map: &OutputMap| -> bool {
         outward[creature.neurons[b.index].uuid.as_str()]
             .iter()
             .all(|&o| {
-                let Some(&t) = neuron_index.get(creature.synapses[o].to_uuid.as_str()) else {
+                let edge = &creature.synapses[o];
+                let Some(&t) = neuron_index.get(edge.to_uuid.as_str()) else {
                     return false;
                 };
                 let target = &creature.neurons[t];
-                target.neuron_type != "constant"
-                    && !target_is_not_a_plain_sum(target.squash.as_deref())
+                if target.neuron_type == "constant" {
+                    return false;
+                }
+                if !target_is_not_a_plain_sum(target.squash.as_deref()) {
+                    return true;
+                }
+                is_if_target(target)
+                    && (map.beta * edge.weight == 0.0 || support_constant(creature, t).is_some())
             })
     };
 
@@ -471,13 +497,12 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
         for (ai, a) in members.iter().enumerate() {
             let mut merges = Vec::new();
             for b in &members[ai + 1..] {
-                if !removable(b) {
-                    continue;
-                }
                 let Some(fit) = fit_inward(creature, a, b, *squash) else {
                     continue;
                 };
-                if let Some(map) = RELATIONS.iter().find_map(|r| r.output_map(*squash, &fit)) {
+                if let Some(map) = RELATIONS.iter().find_map(|r| r.output_map(*squash, &fit))
+                    && removable(b, &map)
+                {
                     merges.push((b.index, map));
                 }
             }
@@ -487,6 +512,53 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
         }
     }
     None
+}
+
+/// Whether `target` is an `IF` neuron.
+fn is_if_target(target: &NeuronExport) -> bool {
+    target
+        .squash
+        .as_deref()
+        .is_some_and(|name| matches!(parse_squash_name(name), Ok(SquashType::If)))
+}
+
+/// The bias-1 constant that carries `beta * w_B` into an `IF` target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Support {
+    /// An existing constant (its UUID).
+    Reuse(String),
+    /// A canonical constant to create at the front of the neuron list.
+    Mint(&'static str),
+}
+
+/// Choose the support constant for the `IF` neuron at `target_index`.
+///
+/// Reuse the first bias-1 constant listed before the target (activation runs in
+/// list order, so a later constant would be read before it is set). Otherwise
+/// mint the first unused canonical UUID while fewer than
+/// [`MAX_SUPPORT_CONSTANTS`] constants exist. `None` declines the merge.
+fn support_constant(creature: &CreatureExport, target_index: usize) -> Option<Support> {
+    if let Some(n) = creature
+        .neurons
+        .iter()
+        .take(target_index)
+        .find(|n| n.neuron_type == "constant" && n.bias == SUPPORT_CONSTANT_BIAS)
+    {
+        return Some(Support::Reuse(n.uuid.clone()));
+    }
+    let constants = creature
+        .neurons
+        .iter()
+        .filter(|n| n.neuron_type == "constant")
+        .count();
+    if constants >= MAX_SUPPORT_CONSTANTS {
+        return None;
+    }
+    CANONICAL_CONSTANT_UUIDS
+        .iter()
+        .copied()
+        .find(|uuid| creature.neurons.iter().all(|n| n.uuid != *uuid))
+        .map(Support::Mint)
 }
 
 /// The role an inward edge plays in an `IF` neuron, as the forward pass reads
@@ -587,14 +659,26 @@ fn apply_group(
     let mut removed: HashSet<String> = HashSet::new();
     let mut doomed_edges: HashSet<usize> = HashSet::new();
 
+    let mut mint: Option<&'static str> = None;
+
     for &(b, map) in merges {
         let b_uuid = creature.neurons[b].uuid.clone();
-        let mut a_out: HashMap<String, usize> = creature
+        // The survivor's outward edges, keyed by target and, for an `IF`
+        // target, by the role the edge plays there.
+        let key_of =
+            |creature: &CreatureExport, s: &SynapseExport| -> (String, Option<&'static str>) {
+                let role = neuron_index
+                    .get(s.to_uuid.as_str())
+                    .filter(|&&t| is_if_target(&creature.neurons[t]))
+                    .map(|_| if_role(s.synapse_type.as_deref()));
+                (s.to_uuid.clone(), role)
+            };
+        let mut a_out: HashMap<(String, Option<&'static str>), usize> = creature
             .synapses
             .iter()
             .enumerate()
             .filter(|(i, s)| s.from_uuid == a_uuid && !doomed_edges.contains(i))
-            .map(|(i, s)| (s.to_uuid.clone(), i))
+            .map(|(i, s)| (key_of(creature, s), i))
             .collect();
         let b_out: Vec<usize> = creature
             .synapses
@@ -606,13 +690,14 @@ fn apply_group(
         for o in b_out {
             let w_b = creature.synapses[o].weight;
             let target = creature.synapses[o].to_uuid.clone();
+            let key = key_of(creature, &creature.synapses[o]);
             debug_assert!(
                 neuron_index
                     .get(target.as_str())
                     .is_some_and(|&t| t > survivor),
                 "a folded edge must stay forward"
             );
-            if let Some(&existing) = a_out.get(&target) {
+            if let Some(&existing) = a_out.get(&key) {
                 let folded = creature.synapses[existing].weight + map.alpha * w_b;
                 if !folded.is_finite() {
                     return Err(SignatureMergeError::NonFiniteWeight {
@@ -631,10 +716,56 @@ fn apply_group(
                 let syn = &mut creature.synapses[o];
                 syn.from_uuid.clone_from(&a_uuid);
                 syn.weight = moved;
-                a_out.insert(target.clone(), o);
+                a_out.insert(key.clone(), o);
             }
-            if let Some(&t) = neuron_index.get(target.as_str()) {
-                let bias = creature.neurons[t].bias + map.beta * w_b;
+            let Some(&t) = neuron_index.get(target.as_str()) else {
+                continue;
+            };
+            let carried = map.beta * w_b;
+            if let Some(role) = key.1 {
+                // An `IF` bias is not part of any role sum, so `beta * w_B`
+                // rides a bias-1 constant's edge into the same role.
+                if carried == 0.0 {
+                    continue;
+                }
+                if !carried.is_finite() {
+                    return Err(SignatureMergeError::NonFiniteWeight {
+                        neuron_uuid: b_uuid,
+                    });
+                }
+                let support = support_constant(creature, t)
+                    .expect("find_group only accepts an IF edge with a support constant");
+                let constant_uuid = match &support {
+                    Support::Reuse(uuid) => uuid.clone(),
+                    Support::Mint(uuid) => {
+                        mint = Some(uuid);
+                        (*uuid).to_string()
+                    }
+                };
+                let synapse_type = creature.synapses[o].synapse_type.clone();
+                let existing = creature.synapses.iter().position(|s| {
+                    s.from_uuid == constant_uuid
+                        && s.to_uuid == target
+                        && if_role(s.synapse_type.as_deref()) == role
+                });
+                if let Some(i) = existing {
+                    let folded = creature.synapses[i].weight + carried;
+                    if !folded.is_finite() {
+                        return Err(SignatureMergeError::NonFiniteWeight {
+                            neuron_uuid: b_uuid,
+                        });
+                    }
+                    creature.synapses[i].weight = folded;
+                } else {
+                    creature.synapses.push(SynapseExport {
+                        from_uuid: constant_uuid,
+                        to_uuid: target,
+                        weight: carried,
+                        synapse_type,
+                    });
+                }
+            } else {
+                let bias = creature.neurons[t].bias + carried;
                 if !bias.is_finite() {
                     return Err(SignatureMergeError::NonFiniteBias {
                         neuron_uuid: target,
@@ -655,5 +786,17 @@ fn apply_group(
         keep
     });
     creature.neurons.retain(|n| !removed.contains(&n.uuid));
+    if let Some(uuid) = mint {
+        creature.neurons.insert(
+            0,
+            NeuronExport {
+                id: None,
+                neuron_type: "constant".to_string(),
+                uuid: uuid.to_string(),
+                bias: SUPPORT_CONSTANT_BIAS,
+                squash: None,
+            },
+        );
+    }
     Ok(removed.len())
 }

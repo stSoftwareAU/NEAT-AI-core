@@ -1,4 +1,4 @@
-//! Signature merge (Issues #847, #848 and #849): hidden neurons that share the
+//! Signature merge (Issues #847, #848, #849 and #850): hidden neurons that share the
 //! same inward sources with proportional weights, and whose squashes make one
 //! an affine image of the other, are merged into the earlier one.
 //!
@@ -7,6 +7,10 @@
 //!
 //! Issue #849 adds IF pairs: two hidden `IF` neurons reading the same sources in
 //! each role, with one positive condition factor and one shared branch factor.
+//!
+//! Issue #850 lets a removed neuron feed an `IF` target: the survivor's edge in
+//! the same role absorbs `alpha * w_B`, and `beta * w_B` rides a bias-1 support
+//! constant's edge into that role, because an `IF` bias cannot carry it.
 //!
 //! Oracle: every merged creature is graded against the INPUT creature on a
 //! test-local set of 25 deterministic probe rows, scored through
@@ -18,8 +22,8 @@ use std::collections::BTreeMap;
 
 use neat_core::creature::{MemeticExport, MemeticWeightRowExport, MemeticWeights};
 use neat_core::{
-    CreatureExport, NeuronExport, SignatureMergeError, SynapseExport, compile_creature,
-    merge_shared_signature_neurons,
+    CreatureExport, MAX_SUPPORT_CONSTANTS, NeuronExport, SUPPORT_CONSTANT_BIAS,
+    SignatureMergeError, SynapseExport, compile_creature, merge_shared_signature_neurons,
 };
 
 const PROBE_ROWS: usize = 25;
@@ -353,27 +357,9 @@ fn a_zero_weight_against_a_non_zero_weight_is_not_proportional() {
 fn removed_neuron_feeding_an_aggregate_target_is_declined() {
     let control = dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden");
     assert_merges_one(&control, "control: IDENTITY target");
-    for aggregate in ["MAXIMUM", "MINIMUM", "MEAN"] {
+    for aggregate in ["MAXIMUM", "MINIMUM", "MEAN", "HYPOT", "HYPOTv2"] {
         assert_declined(&dead_end(BASE, scaled(2.0, 2.0), aggregate, "hidden"));
     }
-}
-
-#[test]
-fn removed_neuron_feeding_an_if_target_is_declined() {
-    fn if_fixture(squash: &str) -> CreatureExport {
-        let mut c = dead_end(BASE, scaled(2.0, 2.0), squash, "hidden");
-        for s in &mut c.synapses {
-            if s.from_uuid == "h-b" {
-                s.synapse_type = Some("condition".to_string());
-            }
-        }
-        // The IF node also needs its positive and negative roles.
-        c.synapses.push(typed("input-0", "t", 1.0, "positive"));
-        c.synapses.push(typed("input-1", "t", -1.0, "negative"));
-        c
-    }
-    assert_declined(&if_fixture("IF"));
-    assert_merges_one(&if_fixture("IDENTITY"), "control: IDENTITY target");
 }
 
 #[test]
@@ -1131,4 +1117,274 @@ fn an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed(
         assert_close(weight_of(m, "h-a", "output-0"), 0.75);
         assert_close(bias_of(m, "output-0"), 0.2);
     }
+}
+
+// ---- Issue #850: a removed neuron feeding an IF target ----
+
+const ROLES: [&str; 3] = ["condition", "positive", "negative"];
+const W_A: f64 = 0.6;
+const W_B: f64 = 0.25;
+/// `k = 2` and `beta = 0.5 - 2 * 0.1 = 0.3` for the default biases.
+const ALPHA: f64 = 2.0;
+const BETA: f64 = 0.3;
+
+/// `h-a` / `h-b` (IDENTITY, k = 2) both feed the IF `t` in `role`; `t`'s other
+/// two roles come from the inputs. Each listed constant feeds `output-0`.
+fn if_target_pair_with(role: &str, constants: &[(&str, f64)], b_bias: f64) -> CreatureExport {
+    let mut neurons: Vec<NeuronExport> = constants
+        .iter()
+        .map(|(uuid, bias)| NeuronExport {
+            id: None,
+            neuron_type: "constant".to_string(),
+            uuid: (*uuid).to_string(),
+            bias: *bias,
+            squash: None,
+        })
+        .collect();
+    neurons.push(neuron("hidden", "h-a", 0.1, "IDENTITY"));
+    neurons.push(neuron("hidden", "h-b", b_bias, "IDENTITY"));
+    neurons.push(neuron("hidden", "t", 0.15, "IF"));
+    neurons.push(neuron("output", "output-0", 0.2, "IDENTITY"));
+    let mut synapses = inward("h-a", 1.0);
+    synapses.extend(inward("h-b", 2.0));
+    synapses.push(typed("h-a", "t", W_A, role));
+    synapses.push(typed("h-b", "t", W_B, role));
+    // The two roles the pair does not feed.
+    for other in ROLES.iter().filter(|r| **r != role) {
+        match *other {
+            "condition" => {
+                synapses.push(typed("input-0", "t", 1.0, other));
+                synapses.push(typed("input-1", "t", 0.55, other));
+            }
+            "positive" => synapses.push(typed("input-0", "t", 0.9, other)),
+            _ => synapses.push(typed("input-1", "t", -1.1, other)),
+        }
+    }
+    synapses.push(edge("t", "output-0", 1.0));
+    synapses.push(edge("h-a", "output-0", 0.5));
+    for (uuid, _) in constants {
+        synapses.push(edge(uuid, "output-0", 0.1));
+    }
+    creature_of(INPUTS, true, neurons, synapses)
+}
+
+fn if_target_pair(role: &str, constants: &[(&str, f64)]) -> CreatureExport {
+    if_target_pair_with(role, constants, 0.5)
+}
+
+fn constants_of(c: &CreatureExport) -> Vec<&NeuronExport> {
+    c.neurons
+        .iter()
+        .filter(|n| n.neuron_type == "constant")
+        .collect()
+}
+
+fn edges_from_into_t<'a>(c: &'a CreatureExport, from: &str) -> Vec<&'a SynapseExport> {
+    c.synapses
+        .iter()
+        .filter(|s| s.from_uuid == from && s.to_uuid == "t")
+        .collect()
+}
+
+/// Condition sum of `t` on a probe row, in plain f64 from the fixture weights.
+fn condition_sum(role: &str, row: &[f32]) -> f64 {
+    let (x0, x1) = (f64::from(row[0]), f64::from(row[1]));
+    if role == "condition" {
+        let a = BASE[0] * x0 + BASE[1] * x1 + 0.1;
+        let b = 2.0 * (BASE[0] * x0 + BASE[1] * x1) + 0.5;
+        W_A * a + W_B * b
+    } else {
+        x0 + 0.55 * x1
+    }
+}
+
+fn assert_condition_takes_both_branches(role: &str) {
+    let (mut pos, mut non_pos) = (0, 0);
+    for row in probe_rows() {
+        let cond = condition_sum(role, &row);
+        assert!(cond.abs() > 0.02, "{role}: condition {cond} too near zero");
+        if cond > 0.0 {
+            pos += 1;
+        } else {
+            non_pos += 1;
+        }
+    }
+    assert!(
+        pos > 0 && non_pos > 0,
+        "{role}: {pos} positive, {non_pos} not"
+    );
+}
+
+#[test]
+fn a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant() {
+    for role in ROLES {
+        let input = if_target_pair(role, &[]);
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{role}");
+        let m = &result.creature;
+        // One minted constant, one fewer hidden neuron.
+        assert_eq!(m.neurons.len(), input.neurons.len(), "{role}");
+        assert!(!has_neuron(m, "h-b"), "{role}");
+        assert!(has_neuron(m, "h-a"), "{role}");
+        assert_probe_parity(&input, m);
+        // w(h-a -> t) = w_A + alpha * w_B = 0.6 + 2.0 * 0.25 = 1.1, same role.
+        let a_edges = edges_from_into_t(m, "h-a");
+        assert_eq!(a_edges.len(), 1, "{role}");
+        assert_close(a_edges[0].weight, W_A + ALPHA * W_B);
+        assert_eq!(a_edges[0].synapse_type.as_deref(), Some(role));
+        // The IF bias cannot carry beta * w_B, so it is untouched.
+        assert_close(bias_of(m, "t"), 0.15);
+        // beta * w_B = 0.3 * 0.25 = 0.075 rides one bias-1 constant, same role.
+        let consts = constants_of(m);
+        assert_eq!(consts.len(), 1, "{role}");
+        assert_eq!(consts[0].bias, SUPPORT_CONSTANT_BIAS);
+        let c_edges = edges_from_into_t(m, &consts[0].uuid);
+        assert_eq!(c_edges.len(), 1, "{role}");
+        assert_close(c_edges[0].weight, BETA * W_B);
+        assert_eq!(c_edges[0].synapse_type.as_deref(), Some(role));
+        assert_condition_takes_both_branches(role);
+    }
+}
+
+#[test]
+fn an_existing_bias_one_constant_absorbs_beta_into_its_edge_in_that_role() {
+    for role in ROLES {
+        let mut input = if_target_pair(role, &[("c-1", 1.0), ("c-2", 1.0), ("c-3", 1.0)]);
+        input.synapses.push(typed("c-1", "t", 0.4, role));
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{role}");
+        let m = &result.creature;
+        assert_eq!(constants_of(m).len(), MAX_SUPPORT_CONSTANTS, "{role}");
+        // existing 0.4 + beta * w_B = 0.4 + 0.3 * 0.25 = 0.475.
+        let c_edges = edges_from_into_t(m, "c-1");
+        assert_eq!(c_edges.len(), 1, "{role}");
+        assert_close(c_edges[0].weight, 0.4 + BETA * W_B);
+        assert!(edges_from_into_t(m, "c-2").is_empty(), "{role}");
+        assert_probe_parity(&input, m);
+    }
+}
+
+#[test]
+fn a_constant_with_an_edge_in_a_different_role_is_not_added_to() {
+    // c-1 feeds t in `positive`; B feeds t in `condition`, so the constant
+    // needs a second edge (a constant may feed an IF in two roles).
+    let mut input = if_target_pair("condition", &[("c-1", 1.0)]);
+    input.synapses.push(typed("c-1", "t", 0.4, "positive"));
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    let edges = edges_from_into_t(m, "c-1");
+    assert_eq!(edges.len(), 2);
+    let weight_in = |role: &str| {
+        edges
+            .iter()
+            .find(|s| s.synapse_type.as_deref() == Some(role))
+            .unwrap()
+            .weight
+    };
+    assert_close(weight_in("positive"), 0.4);
+    assert_close(weight_in("condition"), BETA * W_B);
+    assert_eq!(constants_of(m).len(), 1);
+    assert_probe_parity(&input, m);
+}
+
+fn full_of_other_biases() -> [(&'static str, f64); 3] {
+    [("k-1", 0.5), ("k-2", 2.0), ("k-3", -1.5)]
+}
+
+#[test]
+fn a_full_cap_of_non_bias_one_constants_declines_an_if_target_that_needs_beta() {
+    assert_eq!(full_of_other_biases().len(), MAX_SUPPORT_CONSTANTS);
+    for role in ROLES {
+        assert_declined(&if_target_pair(role, &full_of_other_biases()));
+        // Positive control: one slot short, a bias-1 constant is minted.
+        let input = if_target_pair(role, &full_of_other_biases()[..MAX_SUPPORT_CONSTANTS - 1]);
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{role}");
+        let m = &result.creature;
+        assert_eq!(constants_of(m).len(), MAX_SUPPORT_CONSTANTS, "{role}");
+        assert_eq!(
+            constants_of(m)
+                .iter()
+                .filter(|n| n.bias == SUPPORT_CONSTANT_BIAS)
+                .count(),
+            1,
+            "{role}"
+        );
+        assert_probe_parity(&input, m);
+    }
+}
+
+#[test]
+fn a_zero_beta_into_an_if_role_needs_no_support_constant() {
+    // b_B = 0.2: c = 0.2 - 2 * 0.1 = 0 exactly, so beta * w_B = 0.
+    for role in ROLES {
+        let input = if_target_pair_with(role, &full_of_other_biases(), 0.2);
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{role}");
+        let m = &result.creature;
+        assert_eq!(constants_of(m).len(), MAX_SUPPORT_CONSTANTS, "{role}");
+        assert!(
+            constants_of(m)
+                .iter()
+                .all(|n| n.bias != SUPPORT_CONSTANT_BIAS),
+            "{role}: no bias-1 constant appears"
+        );
+        for (uuid, _) in full_of_other_biases() {
+            assert!(edges_from_into_t(m, uuid).is_empty(), "{role}");
+        }
+        let a_edges = edges_from_into_t(m, "h-a");
+        assert_close(a_edges[0].weight, W_A + ALPHA * W_B);
+        assert_close(bias_of(m, "t"), 0.15);
+        assert_probe_parity(&input, m);
+    }
+}
+
+/// Insert a constant just before `output-0` (so after `t`) feeding `output-0`.
+fn add_late_constant(c: &mut CreatureExport, uuid: &str, bias: f64) {
+    let at = c.neurons.iter().position(|n| n.uuid == "output-0").unwrap();
+    c.neurons.insert(
+        at,
+        NeuronExport {
+            id: None,
+            neuron_type: "constant".to_string(),
+            uuid: uuid.to_string(),
+            bias,
+            squash: None,
+        },
+    );
+    c.synapses.push(edge(uuid, "output-0", 0.1));
+}
+
+#[test]
+fn a_bias_one_constant_listed_after_the_if_target_is_not_reused() {
+    let mut input = if_target_pair("condition", &[]);
+    add_late_constant(&mut input, "late-1", 1.0);
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    assert!(edges_from_into_t(m, "late-1").is_empty());
+    assert_eq!(constants_of(m).len(), 2);
+    // The minted constant is listed before t.
+    let t_at = m.neurons.iter().position(|n| n.uuid == "t").unwrap();
+    let minted = m
+        .neurons
+        .iter()
+        .position(|n| n.uuid != "late-1" && n.neuron_type == "constant");
+    assert!(minted.unwrap() < t_at);
+    assert_probe_parity(&input, m);
+
+    // Cap full and every bias-1 constant sits after t: nothing usable.
+    let mut full = if_target_pair("condition", &[]);
+    for i in 0..MAX_SUPPORT_CONSTANTS {
+        add_late_constant(&mut full, &format!("late-{i}"), 1.0);
+    }
+    assert_declined(&full);
+}
+
+#[test]
+fn a_removed_neuron_feeding_maximum_is_declined_even_when_it_reaches_an_output() {
+    let mut c = dead_end(BASE, scaled(2.0, 2.0), "MAXIMUM", "hidden");
+    c.synapses.push(edge("t", "output-0", 1.0));
+    assert_declined(&c);
 }
