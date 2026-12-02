@@ -1,8 +1,10 @@
 //! Signature merge of hidden neurons that share their inward sources
-//! (Issues #847 and #848, part of #811).
+//! (Issues #847, #848 and #849, part of #811).
 //!
 //! Two hidden neurons with the same inward `(source, synapse type)` set and
-//! squash are *signature twins*. When their inward weights are proportional and
+//! squash are *signature twins*. Into an `IF` neuron an edge's type is its role
+//! as the forward pass reads it: condition, negative, or positive (a standard
+//! edge counts as positive). When their inward weights are proportional and
 //! the squash makes one an affine image of the other, the later neuron `B` is
 //! redundant: `B = alpha * A + beta` for every input, so its outward synapses
 //! can be folded onto the earlier neuron `A`.
@@ -17,6 +19,7 @@
 //! | exact twin  | every weight and the bias are bit-equal   | `1`     | `0`           |
 //! | `IDENTITY`  | squash is `IDENTITY`                      | `k`     | `c`           |
 //! | `COMPLEMENT`| squash is `COMPLEMENT`                    | `k`     | `1 - k - c`   |
+//! | IF | `IF`; condition weights × one positive factor, positive and negative weights × one shared `k` | `k` | `c` |
 //! | scale       | `RELU` or `LeakyReLU`, `c = 0`, `k > 0`   | `k`     | `0`           |
 //! | scale       | `SQRT`, `c = 0`, `k > 0`                  | `sqrt(k)` | `0`         |
 //! | absolute    | `ABSOLUTE`, `c = 0`                       | `abs(k)` | `0`          |
@@ -24,6 +27,12 @@
 //! | odd mirror  | `TANH`, `SINE`, `ArcTan`, `BIPOLAR_SIGMOID`, `SOFTSIGN`, `HARD_TANH`, `ISRU`, `Cube` or `TAN`; `c = 0`, `k = -1` | `-1` | `0` |
 //! | even mirror | `GAUSSIAN`, `Cosine` or `SQUARE`; `c = 0`, `k = -1` | `1` | `0`   |
 //! | logistic mirror | `LOGISTIC`; `c = 0`, `k = -1`         | `-1`    | `1`           |
+//!
+//! For `IF`, `k` is taken over the positive and negative edges only, and the
+//! condition edges must share their own positive ratio. The condition sum
+//! carries no bias, so a positive factor keeps the same branch taken, and
+//! whichever branch is taken, its sum is scaled by `k`, giving
+//! `B = k * A + b_B - k * b_A`.
 //!
 //! `c = 0` holds within the ratio test's relative tolerance (`1e-9` of the larger
 //! of `|b_B|` and `|k * b_A|`) and `k = -1` within `|k + 1| <= 1e-9`. The first
@@ -39,6 +48,12 @@
 //!   `BENT_IDENTITY`, `Exponential`, `LogSigmoid`, `StdInverse`) stays
 //!   exact-twin only. A threshold branch flip downstream (for example f32
 //!   rounding at a threshold) is caught by the self-guard below.
+//! - An `IF` pair is declined when its condition weights are not proportional,
+//!   its condition factor is negative, or its positive and negative weights do
+//!   not share one factor. A source playing
+//!   different roles in the two neurons puts them in different groups. A
+//!   condition sum within f32 rounding of zero could take the other branch,
+//!   which the self-guard catches.
 //! - A group with any recurrent or self-loop member is left whole: a member
 //!   whose inward source sits at or after it, or whose outward target sits at or
 //!   before it, declines its entire signature group, not just itself. A neuron
@@ -68,8 +83,11 @@ use std::fmt;
 
 use crate::compact_behaviour_guard::exact_behaviour_preserved;
 use crate::compact_parallel_bridge::{activation_position, target_is_not_a_plain_sum};
-use crate::creature::{CreatureExport, parse_squash_name};
+use crate::creature::{
+    CreatureExport, parse_squash_name, parse_synapse_type, synapse_type_name_from,
+};
 use crate::squash::SquashType;
+use crate::synapse_type::SynapseType;
 
 /// Relative tolerance on the ratio of proportional inward weights.
 const RATIO_TOLERANCE: f64 = 1e-9;
@@ -127,7 +145,9 @@ struct OutputMap {
 
 /// What the inward edges and biases of a pair say about their relation.
 struct InwardFit {
-    /// Common ratio `w_B / w_A` (`1.0` when there is no non-zero pair).
+    /// Common ratio `w_B / w_A` (`1.0` when there is no non-zero pair). For an
+    /// `IF` neuron it is taken over the positive and negative edges only; the
+    /// condition edges carry their own positive ratio.
     k: f64,
     /// `b_B - k * b_A`.
     c: f64,
@@ -145,6 +165,7 @@ enum Relation {
     ExactTwin,
     Identity,
     Complement,
+    IfBranch,
     Scale,
     Absolute,
     Threshold,
@@ -153,10 +174,11 @@ enum Relation {
     LogisticMirror,
 }
 
-const RELATIONS: [Relation; 9] = [
+const RELATIONS: [Relation; 10] = [
     Relation::ExactTwin,
     Relation::Identity,
     Relation::Complement,
+    Relation::IfBranch,
     Relation::Scale,
     Relation::Absolute,
     Relation::Threshold,
@@ -184,6 +206,10 @@ impl Relation {
             Self::Complement => (squash == SquashType::Complement).then_some(OutputMap {
                 alpha: fit.k,
                 beta: 1.0 - fit.k - fit.c,
+            }),
+            Self::IfBranch => (squash == SquashType::If).then_some(OutputMap {
+                alpha: fit.k,
+                beta: fit.c,
             }),
             Self::Scale => {
                 if !fit.c_is_zero || fit.k <= 0.0 {
@@ -252,7 +278,9 @@ impl Relation {
 struct Candidate<'a> {
     /// Index into `creature.neurons`.
     index: usize,
-    /// Inward `(source, type, weight)`, sorted by `(source, type)`.
+    /// Inward `(source, type, weight)`, sorted by `(source, type)` with ties
+    /// broken by the parsed synapse type. For an `IF` neuron the type is the
+    /// edge's role (a standard edge keyed as positive).
     inward: Vec<(&'a str, &'a str, f64)>,
 }
 
@@ -379,7 +407,12 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
                 recurrent = true;
             }
         }
-        let mut edges: Vec<(&str, &str, f64)> = Vec::new();
+        // Each edge also carries its parsed type, the last sort key: an `IF`
+        // may take a standard and a `positive` edge from one source, which
+        // share a `(source, role)` key, and `validate_no_duplicate_synapses`
+        // makes the parsed type unique per source, so the tie breaks the same
+        // way whichever order the creature lists the two in.
+        let mut keyed: Vec<((&str, &str, f64), SynapseType)> = Vec::new();
         for &i in inward
             .get(neuron.uuid.as_str())
             .map_or(&[][..], Vec::as_slice)
@@ -391,13 +424,21 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
             if p >= own {
                 recurrent = true;
             }
-            edges.push((
-                s.from_uuid.as_str(),
-                s.synapse_type.as_deref().unwrap_or(""),
-                s.weight,
+            keyed.push((
+                (
+                    s.from_uuid.as_str(),
+                    if squash == SquashType::If {
+                        if_role(s.synapse_type.as_deref())
+                    } else {
+                        s.synapse_type.as_deref().unwrap_or("")
+                    },
+                    s.weight,
+                ),
+                parse_synapse_type(s.synapse_type.as_deref()),
             ));
         }
-        edges.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        keyed.sort_by(|(a, ta), (b, tb)| (a.0, a.1, ta).cmp(&(b.0, b.1, tb)));
+        let edges: Vec<(&str, &str, f64)> = keyed.into_iter().map(|(e, _)| e).collect();
         let key: Key<'_> = (squash as u8, edges.iter().map(|e| (e.0, e.1)).collect());
         let slot = *group_of.entry(key).or_insert_with(|| {
             groups.push((squash, Vec::new(), false));
@@ -433,7 +474,7 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
                 if !removable(b) {
                     continue;
                 }
-                let Some(fit) = fit_inward(creature, a, b) else {
+                let Some(fit) = fit_inward(creature, a, b, *squash) else {
                     continue;
                 };
                 if let Some(map) = RELATIONS.iter().find_map(|r| r.output_map(*squash, &fit)) {
@@ -448,19 +489,24 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
     None
 }
 
-/// Align `a` and `b` (same key, so same edge order) and fit `B = k * A + c`.
-fn fit_inward(
-    creature: &CreatureExport,
-    a: &Candidate<'_>,
-    b: &Candidate<'_>,
-) -> Option<InwardFit> {
-    let bias_a = creature.neurons[a.index].bias;
-    let bias_b = creature.neurons[b.index].bias;
+/// The role an inward edge plays in an `IF` neuron, as the forward pass reads
+/// it: a standard edge (untyped or any unrecognised type) feeds the positive sum.
+fn if_role(synapse_type: Option<&str>) -> &'static str {
+    // `if_role` never returns Standard, the only type without a name, so the
+    // default is unreachable.
+    synapse_type_name_from(parse_synapse_type(synapse_type).if_role()).unwrap_or_default()
+}
+
+/// Whether an `IF` role key names the condition role.
+fn is_condition_role(role: &str) -> bool {
+    synapse_type_name_from(SynapseType::Condition) == Some(role)
+}
+
+/// Common ratio `w_B / w_A` over `(w_A, w_B)` pairs, or `None` when the pairs
+/// are not proportional. A `0/0` pair is skipped; `1.0` when none remain.
+fn common_ratio(pairs: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
     let mut k: Option<f64> = None;
-    let mut bit_identical = bias_a == bias_b;
-    for (ea, eb) in a.inward.iter().zip(&b.inward) {
-        let (wa, wb) = (ea.2, eb.2);
-        bit_identical &= wa == wb;
+    for (wa, wb) in pairs {
         if wa == 0.0 && wb == 0.0 {
             continue;
         }
@@ -481,7 +527,40 @@ fn fit_inward(
             }
         }
     }
-    let k = k.unwrap_or(1.0);
+    Some(k.unwrap_or(1.0))
+}
+
+/// Align `a` and `b` (same key, so same edge order) and fit `B = k * A + c`.
+fn fit_inward(
+    creature: &CreatureExport,
+    a: &Candidate<'_>,
+    b: &Candidate<'_>,
+    squash: SquashType,
+) -> Option<InwardFit> {
+    let bias_a = creature.neurons[a.index].bias;
+    let bias_b = creature.neurons[b.index].bias;
+    let mut bit_identical = bias_a == bias_b;
+    for (ea, eb) in a.inward.iter().zip(&b.inward) {
+        bit_identical &= ea.2 == eb.2;
+    }
+    let pairs = || a.inward.iter().zip(&b.inward);
+    let k = if squash == SquashType::If {
+        let condition = common_ratio(
+            pairs()
+                .filter(|(ea, _)| is_condition_role(ea.1))
+                .map(|(ea, eb)| (ea.2, eb.2)),
+        )?;
+        if condition <= 0.0 {
+            return None;
+        }
+        common_ratio(
+            pairs()
+                .filter(|(ea, _)| !is_condition_role(ea.1))
+                .map(|(ea, eb)| (ea.2, eb.2)),
+        )?
+    } else {
+        common_ratio(pairs().map(|(ea, eb)| (ea.2, eb.2)))?
+    };
     let c = bias_b - k * bias_a;
     let c_is_zero = c.abs() <= RATIO_TOLERANCE * bias_b.abs().max((k * bias_a).abs());
     Some(InwardFit {

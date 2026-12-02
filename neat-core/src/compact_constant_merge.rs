@@ -501,10 +501,10 @@ impl ConsumerView<'_> {
         if !self.is_if() {
             return POSITIVE;
         }
-        match parse_synapse_type(role) {
+        match parse_synapse_type(role).if_role() {
             SynapseType::Condition => CONDITION,
             SynapseType::Negative => NEGATIVE,
-            SynapseType::Positive | SynapseType::Standard => POSITIVE,
+            _ => POSITIVE,
         }
     }
 
