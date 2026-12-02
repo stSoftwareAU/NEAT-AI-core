@@ -278,8 +278,9 @@ impl Relation {
 struct Candidate<'a> {
     /// Index into `creature.neurons`.
     index: usize,
-    /// Inward `(source, type, weight)`, sorted by `(source, type)`. For an `IF`
-    /// neuron the type is the edge's role (a standard edge keyed as positive).
+    /// Inward `(source, type, weight)`, sorted by `(source, type)` with ties
+    /// broken by the parsed synapse type. For an `IF` neuron the type is the
+    /// edge's role (a standard edge keyed as positive).
     inward: Vec<(&'a str, &'a str, f64)>,
 }
 
@@ -406,7 +407,12 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
                 recurrent = true;
             }
         }
-        let mut edges: Vec<(&str, &str, f64)> = Vec::new();
+        // Each edge also carries its parsed type, the last sort key: an `IF`
+        // may take a standard and a `positive` edge from one source, which
+        // share a `(source, role)` key, and `validate_no_duplicate_synapses`
+        // makes the parsed type unique per source, so the tie breaks the same
+        // way whichever order the creature lists the two in.
+        let mut keyed: Vec<((&str, &str, f64), SynapseType)> = Vec::new();
         for &i in inward
             .get(neuron.uuid.as_str())
             .map_or(&[][..], Vec::as_slice)
@@ -418,17 +424,21 @@ fn find_group(creature: &CreatureExport) -> Option<(usize, Vec<(usize, OutputMap
             if p >= own {
                 recurrent = true;
             }
-            edges.push((
-                s.from_uuid.as_str(),
-                if squash == SquashType::If {
-                    if_role(s.synapse_type.as_deref())
-                } else {
-                    s.synapse_type.as_deref().unwrap_or("")
-                },
-                s.weight,
+            keyed.push((
+                (
+                    s.from_uuid.as_str(),
+                    if squash == SquashType::If {
+                        if_role(s.synapse_type.as_deref())
+                    } else {
+                        s.synapse_type.as_deref().unwrap_or("")
+                    },
+                    s.weight,
+                ),
+                parse_synapse_type(s.synapse_type.as_deref()),
             ));
         }
-        edges.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        keyed.sort_by(|(a, ta), (b, tb)| (a.0, a.1, ta).cmp(&(b.0, b.1, tb)));
+        let edges: Vec<(&str, &str, f64)> = keyed.into_iter().map(|(e, _)| e).collect();
         let key: Key<'_> = (squash as u8, edges.iter().map(|e| (e.0, e.1)).collect());
         let slot = *group_of.entry(key).or_insert_with(|| {
             groups.push((squash, Vec::new(), false));

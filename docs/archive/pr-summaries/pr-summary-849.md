@@ -36,14 +36,25 @@ target-bias fold the pass already had. Closes #849.
   `positive`. A source that plays different roles in the two neurons therefore
   puts them in different signature groups, so the pair is never fitted at all.
   Non-`IF` neurons keep the raw type-string key unchanged.
+- Ties within one `(source, role)` key are broken by the parsed synapse type
+  (`neat-core/src/compact_signature_merge.rs:440`). An `IF` neuron may legally
+  take both a standard and a `positive` edge from one source, and both key as
+  `positive`. Without the tie-break, the sort kept each neuron's listing order.
+  So an exact-twin pair that listed those two edges in opposite orders paired
+  A's standard edge with B's `positive` one, failed the ratio fit, and came back
+  unmerged. Before this change the pair merged, because its key was the raw
+  type string. `validate_no_duplicate_synapses` keys on the parsed type, so the
+  parsed type is unique for each source and target, and the order no longer
+  depends on how the creature lists the edges. The group key is still
+  `(source, role)`.
 - "A standard synapse feeds the positive sum" now has one owner,
   `SynapseType::if_role` (`neat-core/src/synapse_type.rs:29`). It is called by
-  the new key (`if_role` at `neat-core/src/compact_signature_merge.rs:484`) and
+  the new key (`if_role` at `neat-core/src/compact_signature_merge.rs:494`) and
   by `ConsumerView::lane` in `neat-core/src/compact_constant_merge.rs:500`,
   which had restated the rule. The forward-pass arms in `network.rs` and
   `batch_scoring.rs` are hot paths and were left alone.
 - The proportionality test was extracted into `common_ratio`
-  (`neat-core/src/compact_signature_merge.rs:497`) with unchanged semantics: a
+  (`neat-core/src/compact_signature_merge.rs:507`) with unchanged semantics: a
   relative tolerance of `1e-9`, `0/0` pairs skipped, zero against non-zero
   refused, and `1.0` when no non-zero pair remains. Both `IF` ratios and the
   non-`IF` ratio go through it.
@@ -91,6 +102,7 @@ reverted before commit):
 | Drop the `− k·bias_A` term (`c = bias_b`)                                    | red: 16 tests, including `an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases` and `a_standard_edge_into_an_if_pairs_with_a_positive_edge` |
 | Accept a negative condition factor (`condition <= 0.0` → `condition == 0.0`) | red: `an_if_pair_whose_condition_factor_is_negative_is_declined`                                                                                                   |
 | Make the `IF` edge key role-blind (`if_role(..)` → `""`)                     | red: 6 tests, including `an_if_pair_whose_sources_differ_by_role_is_declined`                                                                                      |
+| Drop the parsed-type tie-break (sort by `(source, role)` only)               | red: `an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed` (`opposite order`: 0 removed, expected 1)                                      |
 
 Issue numbers cited as provenance:
 
@@ -146,6 +158,13 @@ Issue numbers cited as provenance:
   `./quality.sh < /dev/null` exited 0 on the final code, with 116
   `test result: ok` lines and none failed — reviewer: missing — reason: the
   reviewer is read-only and could not run the gate; it was run here and passed.
+- **met** — (pre-PR verifier finding) an exact-twin `IF` pair that the pass
+  merged before this change still merges when its standard and `positive` edges
+  from one source are listed in opposite orders — evidence:
+  `neat-core/tests/compact_signature_merge.rs::an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed`
+  — reviewer: not re-reviewed — reason: this was fixed after the reviewer pass
+  in response to the verifier. The test is red without the tie-break and green
+  with it.
 - **unrequested** — the `README.md` "Signature merge" section names Issue #849
   and describes the `IF` relation — reviewer: unrequested — reason: the code
   change describes behaviour that README section documents, so the docs change
@@ -185,10 +204,19 @@ Issue numbers cited as provenance:
   - `an_if_pair_whose_positive_and_negative_factors_differ_is_declined`
   - `an_if_pair_whose_sources_differ_by_role_is_declined`
   - `an_if_pair_whose_condition_weights_are_not_proportional_is_declined`
+  - `an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed`:
+    a bit-identical `IF` pair, each taking an untyped edge (0.5) and a
+    `positive` edge (0.9) from `input-0`. B lists the two in the same order as
+    A, then in the opposite order. Both must merge with `w(h-a → out) = 0.75`
+    and the output bias unchanged at `0.2`. A fixture guard checks that the
+    creature compiles. This test was added after the pre-PR verifier's finding.
+    It went red at the previous head (`opposite order`: 0 removed) and passes
+    with the tie-break.
 
   Each decline test uses a dead-end fixture, where B feeds only a hidden neuron
   with no path to an output. That way only the decline rule can refuse the
   merge, not the self-guard, and each test has a control that merges.
+
 - TDD: the six tests were written first and observed failing against the unfixed
   pass (6 failed, 29 passed), then passing after the change.
 - No existing test was edited. The header comment of

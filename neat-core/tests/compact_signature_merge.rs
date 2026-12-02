@@ -1078,3 +1078,57 @@ fn an_if_pair_whose_condition_weights_are_not_proportional_is_declined() {
     assert_declined(&fixture([2.0, 3.0]));
     assert_merges_one(&fixture([2.0, 2.0]), "control: x2 on both");
 }
+
+/// An exact-twin `IF` pair where each neuron takes both an untyped (standard)
+/// edge and a `positive` edge from `input-0` — legal, since only the parsed
+/// types must differ. Both edges play the positive role, so they share a
+/// `(source, role)` key; `b_reversed` lists B's two in the opposite order to
+/// A's. The two weights differ, so pairing A's untyped edge with B's positive
+/// one would see ratios 0.9/0.5 and 0.5/0.9 and refuse a pair that is in fact
+/// bit-identical.
+fn if_twin_with_untyped_and_positive_from_one_source(b_reversed: bool) -> CreatureExport {
+    let shared = |to: &str| {
+        (
+            edge("input-0", to, 0.5),
+            typed("input-0", to, 0.9, "positive"),
+        )
+    };
+    let mut synapses = Vec::new();
+    for (to, reversed) in [("h-a", false), ("h-b", b_reversed)] {
+        let (untyped, positive) = shared(to);
+        if reversed {
+            synapses.extend([positive, untyped]);
+        } else {
+            synapses.extend([untyped, positive]);
+        }
+        synapses.push(typed("input-1", to, 0.6, "condition"));
+        synapses.push(typed("input-1", to, 0.8, "negative"));
+    }
+    synapses.push(edge("h-a", "output-0", 0.5));
+    synapses.push(edge("h-b", "output-0", 0.25));
+    let neurons = vec![
+        neuron("hidden", "h-a", 0.3, "IF"),
+        neuron("hidden", "h-b", 0.3, "IF"),
+        neuron("output", "output-0", 0.2, "IDENTITY"),
+    ];
+    creature_of(INPUTS, true, neurons, synapses)
+}
+
+#[test]
+fn an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed() {
+    // Fixture guard: the creature compiles, so both edges from input-0 are legal.
+    let reordered = if_twin_with_untyped_and_positive_from_one_source(true);
+    compile_creature(&reordered).expect("an untyped and a positive edge from one source compile");
+    for (b_reversed, what) in [(false, "same order"), (true, "opposite order")] {
+        let input = if_twin_with_untyped_and_positive_from_one_source(b_reversed);
+        let result = merge_shared_signature_neurons(&input).unwrap();
+        assert_eq!(result.removed_neurons, 1, "{what}");
+        let m = &result.creature;
+        assert_b_gone(&input, m);
+        assert_probe_parity(&input, m);
+        // Exact twins: k = 1, c = 0, so w(h-a -> out) = 0.5 + 0.25 = 0.75 and
+        // the output bias is unchanged at 0.2.
+        assert_close(weight_of(m, "h-a", "output-0"), 0.75);
+        assert_close(bias_of(m, "output-0"), 0.2);
+    }
+}
