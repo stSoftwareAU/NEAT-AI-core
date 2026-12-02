@@ -1388,3 +1388,127 @@ fn a_removed_neuron_feeding_maximum_is_declined_even_when_it_reaches_an_output()
     c.synapses.push(edge("t", "output-0", 1.0));
     assert_declined(&c);
 }
+
+/// Both signs of `cond(row)` appear across the probe rows, none near zero.
+fn assert_both_signs_clear_of_zero(what: &str, cond: impl Fn(&[f32]) -> f64) {
+    let (mut pos, mut neg) = (0, 0);
+    for row in probe_rows() {
+        let c = cond(&row);
+        assert!(c.abs() > 0.02, "{what}: condition {c} too near zero");
+        if c > 0.0 {
+            pos += 1;
+        } else {
+            neg += 1;
+        }
+    }
+    assert!(pos > 0 && neg > 0, "{what}: {pos} positive, {neg} negative");
+}
+
+#[test]
+fn an_if_edge_in_a_role_the_survivor_does_not_feed_is_redirected_not_folded_into_another_role() {
+    // A feeds t in `positive`; B feeds t in `condition`. A source may feed an
+    // IF in two roles, so B's edge has no partner under A's (t, condition)
+    // key and is redirected to A rather than folded into A's positive edge.
+    let mut input = if_target_pair("positive", &[]);
+    input
+        .synapses
+        .iter_mut()
+        .find(|s| s.from_uuid == "h-b" && s.to_uuid == "t")
+        .unwrap()
+        .synapse_type = Some("condition".to_string());
+    // condition = x0 + 0.55 * x1 + W_B * (2 * s + 0.5), with s = BASE . x,
+    // computed in plain f64 and checked against both signs.
+    assert_both_signs_clear_of_zero("redirected role", |row| {
+        let (x0, x1) = (f64::from(row[0]), f64::from(row[1]));
+        let s = BASE[0] * x0 + BASE[1] * x1;
+        x0 + 0.55 * x1 + W_B * (2.0 * s + 0.5)
+    });
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    assert!(!has_neuron(m, "h-b"));
+    let a_edges = edges_from_into_t(m, "h-a");
+    assert_eq!(a_edges.len(), 2);
+    let weight_in = |role: &str| {
+        a_edges
+            .iter()
+            .find(|s| s.synapse_type.as_deref() == Some(role))
+            .unwrap()
+            .weight
+    };
+    // positive stays W_A = 0.6; condition is alpha * w_B = 2.0 * 0.25 = 0.5.
+    assert_close(weight_in("positive"), W_A);
+    assert_close(weight_in("condition"), ALPHA * W_B);
+    // beta * w_B = 0.3 * 0.25 = 0.075 on a minted constant, condition role.
+    let consts = constants_of(m);
+    assert_eq!(consts.len(), 1);
+    assert_eq!(consts[0].bias, SUPPORT_CONSTANT_BIAS);
+    let c_edges = edges_from_into_t(m, &consts[0].uuid);
+    assert_eq!(c_edges.len(), 1);
+    assert_close(c_edges[0].weight, BETA * W_B);
+    assert_eq!(c_edges[0].synapse_type.as_deref(), Some("condition"));
+    assert_close(bias_of(m, "t"), 0.15);
+    assert_probe_parity(&input, m);
+}
+
+#[test]
+fn an_untyped_edge_into_an_if_folds_into_the_survivors_positive_edge() {
+    // An untyped edge into an IF counts as role positive, so B's edge folds
+    // into A's positive edge.
+    let mut input = if_target_pair("positive", &[]);
+    input
+        .synapses
+        .iter_mut()
+        .find(|s| s.from_uuid == "h-b" && s.to_uuid == "t")
+        .unwrap()
+        .synapse_type = None;
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 1);
+    let m = &result.creature;
+    // w(h-a -> t) = W_A + alpha * W_B = 0.6 + 0.5 = 1.1, typed positive.
+    let a_edges = edges_from_into_t(m, "h-a");
+    assert_eq!(a_edges.len(), 1);
+    assert_close(a_edges[0].weight, W_A + ALPHA * W_B);
+    assert_eq!(a_edges[0].synapse_type.as_deref(), Some("positive"));
+    // The minted constant carries beta * w_B = 0.075 and keeps B's (absent) type.
+    let consts = constants_of(m);
+    assert_eq!(consts.len(), 1);
+    let c_edges = edges_from_into_t(m, &consts[0].uuid);
+    assert_eq!(c_edges.len(), 1);
+    assert_close(c_edges[0].weight, BETA * W_B);
+    assert_eq!(c_edges[0].synapse_type, None);
+    assert_probe_parity(&input, m);
+}
+
+#[test]
+fn two_removed_neurons_share_one_minted_support_constant() {
+    // h-c: bias 0.7, inward scale 3, so k = 3 and beta = 0.7 - 3 * 0.1 = 0.4.
+    let mut input = if_target_pair("condition", &[]);
+    let at = input.neurons.iter().position(|n| n.uuid == "t").unwrap();
+    input
+        .neurons
+        .insert(at, neuron("hidden", "h-c", 0.7, "IDENTITY"));
+    input.synapses.extend(inward("h-c", 3.0));
+    input.synapses.push(typed("h-c", "t", 0.2, "condition"));
+    // condition = W_A * (s + 0.1) + W_B * (2s + 0.5) + 0.2 * (3s + 0.7).
+    assert_both_signs_clear_of_zero("three-member group", |row| {
+        let s = BASE[0] * f64::from(row[0]) + BASE[1] * f64::from(row[1]);
+        W_A * (s + 0.1) + W_B * (2.0 * s + 0.5) + 0.2 * (3.0 * s + 0.7)
+    });
+    let result = merge_shared_signature_neurons(&input).unwrap();
+    assert_eq!(result.removed_neurons, 2);
+    let m = &result.creature;
+    assert!(!has_neuron(m, "h-b") && !has_neuron(m, "h-c"));
+    // w(h-a -> t) = 0.6 + 2 * 0.25 + 3 * 0.2 = 1.7.
+    let a_edges = edges_from_into_t(m, "h-a");
+    assert_eq!(a_edges.len(), 1);
+    assert_close(a_edges[0].weight, W_A + 2.0 * W_B + 3.0 * 0.2);
+    // One shared constant: 0.3 * 0.25 + 0.4 * 0.2 = 0.155.
+    let consts = constants_of(m);
+    assert_eq!(consts.len(), 1);
+    assert_eq!(consts[0].bias, SUPPORT_CONSTANT_BIAS);
+    let c_edges = edges_from_into_t(m, &consts[0].uuid);
+    assert_eq!(c_edges.len(), 1);
+    assert_close(c_edges[0].weight, 0.3 * W_B + 0.4 * 0.2);
+    assert_probe_parity(&input, m);
+}
