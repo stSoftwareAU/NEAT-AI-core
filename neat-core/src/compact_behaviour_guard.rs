@@ -24,9 +24,10 @@
 //! [`crate::network::CompiledNetwork::activate`]), never through a batched
 //! kernel.
 //!
-//! The probe is reached only through [`crate::compact_creature`], which calls
-//! [`exact_behaviour_preserved`] after its safe pass. Nothing here is public:
-//! consumers that want the verdict call `compact_creature`.
+//! The probe has two callers: [`crate::compact_creature`], after its safe pass,
+//! and [`crate::merge_shared_signature_neurons`] as its self-guard (Issue #847).
+//! [`exact_behaviour_preserved`] stays `pub(crate)`: consumers that want the
+//! verdict call one of those two.
 
 use crate::creature::{CreatureExport, NeuronExport, compile_creature, parse_squash_name};
 use crate::network::CompiledNetwork;

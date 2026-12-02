@@ -22,6 +22,18 @@ pub enum SynapseType {
     Positive = 3,
 }
 
+impl SynapseType {
+    /// The role this synapse plays in an `IF` neuron, as the forward pass reads
+    /// it: a [`SynapseType::Standard`] synapse feeds the positive sum, so it is
+    /// [`SynapseType::Positive`]; every other type is its own role.
+    pub(crate) fn if_role(self) -> Self {
+        match self {
+            Self::Standard => Self::Positive,
+            other => other,
+        }
+    }
+}
+
 impl From<u8> for SynapseType {
     fn from(v: u8) -> Self {
         match v {
