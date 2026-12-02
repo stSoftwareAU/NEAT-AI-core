@@ -42,8 +42,8 @@ target-bias fold the pass already had. Closes #849.
   `positive`. Without the tie-break, the sort kept each neuron's listing order.
   So an exact-twin pair that listed those two edges in opposite orders paired
   A's standard edge with B's `positive` one, failed the ratio fit, and came back
-  unmerged. Before this change the pair merged, because its key was the raw
-  type string. `validate_no_duplicate_synapses` keys on the parsed type, so the
+  unmerged. Before this change the pair merged, because its key was the raw type
+  string. `validate_no_duplicate_synapses` keys on the parsed type, so the
   parsed type is unique for each source and target, and the order no longer
   depends on how the creature lists the edges. The group key is still
   `(source, role)`.
@@ -152,13 +152,34 @@ Remaining risk: none known.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — An IF pair with condition weights ×2, positive and negative weights ×−1.5, and different biases merges. The test asserts: one fewer neuron; the removed neuron's condition, positive and negative inward synapses are gone; outputs within 1e-5 on 25 probe rows, with the expected values from the input cr — evidence: `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases (if_pair(2.0, -1.5, -1.5), biases 0.3 / -0.2; checks removed_neurons == 1 and assert_b_gone; checks that no condition/positive/negative synapse enters h-b; assert_probe_parity runs` — reviewer: met
-- **met** — Each of these is returned unmodified: an IF pair whose condition factor is negative; a pair whose positive and negative factors differ; a pair whose sources differ by role (the same source as condition in one and positive in the other). — evidence: `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_condition_factor_is_negative_is_declined, ::an_if_pair_whose_positive_and_negative_factors_differ_is_declined, ::an_if_pair_whose_sources_differ_by_role_is_declined (assert_declined checks removed_neurons == 0 and that the result equals th` — reviewer: met
-- **met** — Mutation evidence is recorded in the PR summary: dropping the − k·bias_A term turns the suite red. Revert the mutation before commit. — evidence: `docs/archive/pr-summaries/pr-summary-849.md mutation table: 'Drop the − k·bias_A term ( c = bias_b )' turned 16 tests red, including the β test; compact_signature_merge.rs on the branch still computes c = bias_b - k * bias_a , so the mutation was reverted` — reviewer: met
-- **met** — cargo test --workspace and ./quality.sh pass. — evidence: `cargo test --workspace on HEAD 43a2a3a: 1663 passed, 0 failed; cargo fmt --check and cargo clippy --workspace --all-targets -D warnings are clean; pr-summary-849.md records ./quality.sh < /dev/null exiting 0 on the final code` — reviewer: met
+- **met** — An IF pair with condition weights ×2, positive and negative weights
+  ×−1.5, and different biases merges. The test asserts: one fewer neuron; the
+  removed neuron's condition, positive and negative inward synapses are gone;
+  outputs within 1e-5 on 25 probe rows, with the expected values from the input
+  cr — evidence:
+  `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases (if_pair(2.0, -1.5, -1.5), biases 0.3 / -0.2; checks removed_neurons == 1 and assert_b_gone; checks that no condition/positive/negative synapse enters h-b; assert_probe_parity runs`
+  — reviewer: met
+- **met** — Each of these is returned unmodified: an IF pair whose condition
+  factor is negative; a pair whose positive and negative factors differ; a pair
+  whose sources differ by role (the same source as condition in one and positive
+  in the other). — evidence:
+  `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_condition_factor_is_negative_is_declined, ::an_if_pair_whose_positive_and_negative_factors_differ_is_declined, ::an_if_pair_whose_sources_differ_by_role_is_declined (assert_declined checks removed_neurons == 0 and that the result equals th`
+  — reviewer: met
+- **met** — Mutation evidence is recorded in the PR summary: dropping the −
+  k·bias_A term turns the suite red. Revert the mutation before commit. —
+  evidence:
+  `docs/archive/pr-summaries/pr-summary-849.md mutation table: 'Drop the − k·bias_A term ( c = bias_b )' turned 16 tests red, including the β test; compact_signature_merge.rs on the branch still computes c = bias_b - k * bias_a , so the mutation was reverted`
+  — reviewer: met
+- **met** — cargo test --workspace and ./quality.sh pass. — evidence:
+  `cargo test --workspace on HEAD 43a2a3a: 1663 passed, 0 failed; cargo fmt --check and cargo clippy --workspace --all-targets -D warnings are clean; pr-summary-849.md records ./quality.sh < /dev/null exiting 0 on the final code`
+  — reviewer: met
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **clean** — No CODING-STANDARDS.md exists in this repository, so the diff was checked against AGENTS.md and the family principles it links. Findings: Australian English ('unrecognised'); TDD, with what-tests named after behaviour; no vacuous oracles (expected values derived beside each assertion, a guard that b
+- **clean** — No CODING-STANDARDS.md exists in this repository, so the diff was
+  checked against AGENTS.md and the family principles it links. Findings:
+  Australian English ('unrecognised'); TDD, with what-tests named after
+  behaviour; no vacuous oracles (expected values derived beside each assertion,
+  a guard that b
