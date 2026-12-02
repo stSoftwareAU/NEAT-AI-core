@@ -112,87 +112,6 @@ Issue numbers cited as provenance:
   exact twins, IDENTITY and COMPLEMENT
 - #811: the parent milestone issue
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **met** — An IF pair with condition weights ×2, positive and negative weights
-  ×−1.5, and different biases merges — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases`
-  — reviewer: met
-- **met** — one fewer neuron — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases`
-  (`removed_neurons == 1`, `assert_b_gone`) — reviewer: met
-- **met** — the removed neuron's condition, positive and negative inward
-  synapses are gone — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases`
-  (no synapse into `h-b` for any of the three roles) — reviewer: met
-- **met** — outputs within 1e-5 on 25 probe rows, with the expected values from
-  the input creature through `compile_creature` + `activate` — evidence:
-  `assert_probe_parity` in the same test, plus a check that the probe rows
-  exercise both branches — reviewer: met
-- **met** — the derived `β`, with the derivation written beside it — evidence:
-  same test, `β = −0.2 − (−1.5)(0.3) = 0.25`, asserted through the folded output
-  bias `0.2625` and weight `0.125` — reviewer: met
-- **met** — an IF pair whose condition factor is negative — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_condition_factor_is_negative_is_declined`
-  (dead-end fixture, so only the decline rule can refuse it; positive control at
-  ×2) — reviewer: met
-- **met** — a pair whose positive and negative factors differ — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_positive_and_negative_factors_differ_is_declined`
-  (dead-end fixture plus control) — reviewer: met
-- **met** — a pair whose sources differ by role (the same source as condition in
-  one and positive in the other) — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_sources_differ_by_role_is_declined`
-  — reviewer: partial — reason: the reviewer saw a role-swap fixture that left B
-  with A's `(source, role)` set, so the condition ratio refused it instead of
-  role keying. The test was rewritten (`role_keyed_if_pair`): `input-0` is
-  condition in A and positive in B, and every weight is ×2 so a role-blind key
-  would merge. It goes red when the key ignores roles.
-- **met** — Mutation evidence is recorded in the PR summary: dropping the
-  `− k·bias_A` term turns the suite red — evidence: the mutation table under
-  Evidence above — reviewer: missing — reason: the reviewer saw only the diff,
-  before this summary was written; the mutation was run, turned 16 tests red,
-  and was reverted.
-- **met** — `cargo test --workspace` and `./quality.sh` pass — evidence:
-  `./quality.sh < /dev/null` exited 0 on the final code, with 116
-  `test result: ok` lines and none failed — reviewer: missing — reason: the
-  reviewer is read-only and could not run the gate; it was run here and passed.
-- **met** — (pre-PR verifier finding) an exact-twin `IF` pair that the pass
-  merged before this change still merges when its standard and `positive` edges
-  from one source are listed in opposite orders — evidence:
-  `neat-core/tests/compact_signature_merge.rs::an_exact_twin_if_pair_merges_whatever_order_its_shared_role_edges_are_listed`
-  — reviewer: not re-reviewed — reason: this was fixed after the reviewer pass
-  in response to the verifier. The test is red without the tie-break and green
-  with it.
-- **unrequested** — the `README.md` "Signature merge" section names Issue #849
-  and describes the `IF` relation — reviewer: unrequested — reason: the code
-  change describes behaviour that README section documents, so the docs change
-  rides with it.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — a refusal test must be refused by the rule it names: the
-  role-differ test was refused by the condition-ratio rule — evidence:
-  `neat-core/tests/compact_signature_merge.rs:1045` — reason: fixed in this diff
-  (rewritten with `role_keyed_if_pair`; a role-blind key mutation turns it red)
-- **violation** — DRY, one owner per rule: `if_role` restated the
-  standard-is-positive mapping already in `ConsumerView::lane` — evidence:
-  `neat-core/src/compact_signature_merge.rs:484` — reason: fixed in this diff
-  (`SynapseType::if_role` in `neat-core/src/synapse_type.rs` now owns the rule,
-  and both passes call it)
-- **clean** — `IF` maths against the forward pass; the `fit_inward` refactor
-  preserves the non-`IF` path and `bit_identical`; the independent
-  `compile_creature`/`activate` oracle; no vacuous oracle (both branches
-  exercised); "Check where you insert" (review-enforced); "Adding a member owes
-  a docs change" (relation table, Declines, `InwardFit.k` doc, README);
-  what-not-how tests; Australian English; no existing test expectation changed.
-  The optional notes were also addressed: the table row order, the
-  non-proportional condition bullet, the `Candidate.inward` doc, the test header
-  line and the unreachable `"positive"` fallback.
-
 ## Test Plan
 
 - Added to `neat-core/tests/compact_signature_merge.rs`:
@@ -228,3 +147,18 @@ Issue numbers cited as provenance:
 
 Not checked: the wasm32 and wasm64 builds, since no wasm-gated code was touched.
 Remaining risk: none known.
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — An IF pair with condition weights ×2, positive and negative weights ×−1.5, and different biases merges. The test asserts: one fewer neuron; the removed neuron's condition, positive and negative inward synapses are gone; outputs within 1e-5 on 25 probe rows, with the expected values from the input cr — evidence: `neat-core/tests/compact_signature_merge.rs::an_if_pair_with_proportional_role_weights_merges_with_beta_from_both_biases (if_pair(2.0, -1.5, -1.5), biases 0.3 / -0.2; checks removed_neurons == 1 and assert_b_gone; checks that no condition/positive/negative synapse enters h-b; assert_probe_parity runs` — reviewer: met
+- **met** — Each of these is returned unmodified: an IF pair whose condition factor is negative; a pair whose positive and negative factors differ; a pair whose sources differ by role (the same source as condition in one and positive in the other). — evidence: `neat-core/tests/compact_signature_merge.rs::an_if_pair_whose_condition_factor_is_negative_is_declined, ::an_if_pair_whose_positive_and_negative_factors_differ_is_declined, ::an_if_pair_whose_sources_differ_by_role_is_declined (assert_declined checks removed_neurons == 0 and that the result equals th` — reviewer: met
+- **met** — Mutation evidence is recorded in the PR summary: dropping the − k·bias_A term turns the suite red. Revert the mutation before commit. — evidence: `docs/archive/pr-summaries/pr-summary-849.md mutation table: 'Drop the − k·bias_A term ( c = bias_b )' turned 16 tests red, including the β test; compact_signature_merge.rs on the branch still computes c = bias_b - k * bias_a , so the mutation was reverted` — reviewer: met
+- **met** — cargo test --workspace and ./quality.sh pass. — evidence: `cargo test --workspace on HEAD 43a2a3a: 1663 passed, 0 failed; cargo fmt --check and cargo clippy --workspace --all-targets -D warnings are clean; pr-summary-849.md records ./quality.sh < /dev/null exiting 0 on the final code` — reviewer: met
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — No CODING-STANDARDS.md exists in this repository, so the diff was checked against AGENTS.md and the family principles it links. Findings: Australian English ('unrecognised'); TDD, with what-tests named after behaviour; no vacuous oracles (expected values derived beside each assertion, a guard that b
