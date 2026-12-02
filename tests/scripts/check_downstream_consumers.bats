@@ -29,7 +29,13 @@ setup() {
 printf '%s|%s|%s\n' "$(basename "$PWD")" "$*" "${RUSTFLAGS-<unset>}" >>"$CARGO_LOG"
 case " ${FAKE_CARGO_FAIL:-} " in
   *" $(basename "$PWD") "*)
-    echo 'error[E0616]: field `neurons` of struct `CompiledNetwork` is private' >&2
+    if [[ "${FAKE_CARGO_NO_ERROR_PREFIX:-}" == 1 ]]; then
+      echo 'compiler terminated unexpectedly' >&2
+    elif [[ "${CARGO_TERM_COLOR:-}" == always ]]; then
+      printf '\033[31merror[E0616]: field neurons is private\033[0m\n' >&2
+    else
+      echo 'error[E0616]: field `neurons` of struct `CompiledNetwork` is private' >&2
+    fi
     exit 101
     ;;
 esac
@@ -83,6 +89,22 @@ run_gate() {
   [[ "$output" == *"❌ stSoftwareAU/Beta no longer compiles"* ]]
   [[ "$output" == *"2 of 2 registered consumers broke"* ]]
   [ "$(wc -l <"$CARGO_LOG" | tr -d ' ')" -eq 2 ]
+}
+
+@test "forced cargo colour does not hide compiler errors or stop the remaining consumers" {
+  run_gate CARGO_TERM_COLOR=always FAKE_CARGO_FAIL="Alpha Beta"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"E0616"* ]]
+  [[ "$output" == *"❌ stSoftwareAU/Beta no longer compiles"* ]]
+  [[ "$output" == *"2 of 2 registered consumers broke"* ]]
+}
+
+@test "a failed command without an error prefix still reports its diagnostic and continues" {
+  run_gate FAKE_CARGO_NO_ERROR_PREFIX=1 FAKE_CARGO_FAIL=Alpha
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"compiler terminated unexpectedly"* ]]
+  [[ "$output" == *"✅ stSoftwareAU/Beta compiles"* ]]
+  [[ "$output" == *"1 of 2 registered consumers broke"* ]]
 }
 
 @test "RUSTFLAGS from the environment never reach a consumer build" {
