@@ -1725,6 +1725,36 @@ result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
+### Signature merge (Issues #847, #848, #849 and #850)
+
+`merge_shared_signature_neurons` (part of #811) merges hidden neurons that share
+the same inward sources and synapse roles with proportional weights, folding the
+removed neuron's outward weights and biases into the earliest member. These
+relations apply: exact twins (any squash, bit-identical weights and bias),
+`IDENTITY` (`B = k*A + c`) and `COMPLEMENT` (`B = k*A + 1 - k - c`), plus, when
+`c = 0` within tolerance (Issue #848): scale (`RELU`/`LeakyReLU` at `k > 0`,
+`B = k*A`; `SQRT` at `k > 0`, `B = sqrt(k)*A`), `ABSOLUTE` (`B = |k|*A`),
+threshold (`STEP`/`BIPOLAR` at `k > 0`, `B = A`), and mirrors at `k = -1` (odd
+squashes `B = -A`, even squashes `B = A`, `LOGISTIC` `B = 1 - A`). `STEP` and
+`BIPOLAR` are declined at `k < 0` because both map 0 to their low value; every
+other point-wise squash (`RELU6`, `SELU`, `ELU`, `Softplus`, `Swish`, `Mish`,
+`GELU`, `BENT_IDENTITY`, `Exponential`, `LogSigmoid`, `StdInverse`) stays
+exact-twin only. Issue #849 adds `IF`: two hidden `IF` neurons reading the same
+sources in each role, whose condition weights share one positive factor and whose
+positive and negative weights share one factor `k` (a standard edge counts as
+positive), merge as `B = k*A + bias_B - k*bias_A`. It declines
+a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate other than `IF`
+(`MAXIMUM`, `MINIMUM`, `MEAN`, `HYPOT`, `HYPOTv2`), a constant or an unparsable-squash target.
+Issue #850 lets a removed neuron feed an `IF` target: the survivor's edge in the
+same role absorbs `alpha * w_B`, the `IF` bias is untouched, and `beta * w_B`
+rides a bias-1 support constant's edge in that role (the first bias-1 constant
+listed before the `IF`, else a minted `constant-N` while fewer than three
+constants exist, else the merge is declined). It
+iterates to a fixed point, then self-guards: if the exactness probe sees an output
+move beyond its tolerance (`max(1e-5, 1e-4 * scale)`), the input comes back unchanged. It is **not** wired into
+`compact_creature` or `cleanup_creature` (the #775 freeze, #779 parity
+unchanged) and has no WASM export yet.
+
 ### Creature validation contract (Issue #559)
 
 `neat-core/src/creature_validate.rs` is the Rust home of NEAT-AI's

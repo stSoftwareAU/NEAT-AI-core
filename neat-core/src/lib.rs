@@ -22,7 +22,7 @@ pub mod batch_scoring;
 pub mod compact_aggressive_prune;
 pub mod compact_backward_synapse;
 // Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
-// `compact_creature`.
+// `compact_creature` and `merge_shared_signature_neurons`.
 mod compact_behaviour_guard;
 pub mod compact_complement_bypass;
 pub mod compact_constant_fold;
@@ -33,6 +33,7 @@ pub mod compact_identity_chain;
 pub mod compact_if_collapse;
 pub mod compact_parallel_bridge;
 pub mod compact_remove_neuron;
+pub mod compact_signature_merge;
 pub mod compact_simplify_large_weights;
 pub mod compact_unity_constant;
 pub mod compact_unused_choice;
@@ -136,6 +137,10 @@ pub use compact_identity_chain::{IdentityChainFold, fold_identity_chain};
 // Issue #777 — exact parallel-bridge merging from the safe compact pass.
 pub use compact_parallel_bridge::{
     ParallelBridgeMerge, ParallelBridgeMergeError, merge_parallel_bridges,
+};
+// Issue #847 — signature merge of hidden neurons sharing inward sources (part of #811).
+pub use compact_signature_merge::{
+    SignatureMerge, SignatureMergeError, merge_shared_signature_neurons,
 };
 // Issue #778 — speculative low-weight pruning (the aggressive compact pass).
 pub use compact_aggressive_prune::{
