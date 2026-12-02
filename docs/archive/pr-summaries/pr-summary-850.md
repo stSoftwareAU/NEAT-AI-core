@@ -92,15 +92,63 @@ flowchart LR
     M -- no --> X["decline the group"]
 ```
 
-**Mutation evidence.** The executor sub-agent ran both mutations in this run and
-reverted each before commit. I did not re-run them myself.
+**The probe oracle sees `β` in every role.** The pre-PR verifier found that the
+first condition-role fixture hid `β` from the probe. Its condition sum was
+`1.1·s + 0.185`, and no probe row lands where `β·w_B = 0.075` flips its sign.
+Losing that term changed 0 of 25 rows, so on the condition role only the weight
+checks could see it, not the output check. The fix:
 
-- **Dropping the constant edge.** Both the add-to-existing and the push-new-edge
-  code were disabled in `apply_group`. Four tests went red:
+- **Fixture.** `if_target_pair("condition", ..)` adds `input-0 → t` in the
+  condition role with weight `COND_X0 = -1.0`.
+  - Rows 1 and 12 sit just above zero, so dropping `β` flips their branch.
+  - Row 8 sits just below zero, so doubling `β` flips its branch.
+  - On the three-member fixture rows 0 and 21 do the same, with `β = 0.155`.
+  - Every margin is at least 0.02.
+- **Guard.** `assert_beta_decides_a_branch` works in plain f64 from the fixture
+  constants. It requires a probe row that flips when `β` is dropped and one
+  that flips when it is doubled. It runs beside
+  `assert_condition_takes_both_branches` for the condition role and on the
+  three-member fixture.
+- **Oracle self-test.** `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
+  is a test of the oracle itself (AGENTS.md oracle rule 5). It takes the correct
+  merge in each role, scales the constant's edge into `t` by 0, -1 and 2, and
+  requires `probe_mismatches` to report at least one row. `assert_probe_parity`
+  now asserts that the same `probe_mismatches` list is empty.
+
+  A mutation in `apply_group` alone cannot show this. The pass's behaviour guard
+  sees the changed output and declines the merge, so the tests fail at
+  `removed_neurons` before they reach the parity check.
+- **Red check.** I set `COND_X0 = 0.0`, which restores the old condition sum,
+  and ran the suite. Three tests went red, then I reverted the change:
   - `a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant`
-  - `an_existing_bias_one_constant_absorbs_beta_into_its_edge_in_that_role`
-  - `a_constant_with_an_edge_in_a_different_role_is_not_added_to`
-  - `a_full_cap_of_non_bias_one_constants_declines_an_if_target_that_needs_beta`
+    ("condition: no probe row where dropping beta flips the branch")
+  - `two_removed_neurons_share_one_minted_support_constant`
+    ("three-member group: …")
+  - `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
+    ("condition: constant edge scaled by 0 is invisible to the probe")
+
+  An earlier draft that shifted the condition sum through `input-1` passed the
+  drop check but not the doubling check. That is why the guard checks both
+  directions.
+
+**Mutation evidence.** Scaling the carried `β·w_B` in `apply_group` by 0, -1 or
+2 changed both the add-to-existing and the push-new-edge code. I ran each
+mutation on the final head and reverted it before commit. Each turned 9 of 46
+tests red:
+
+- `a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant`
+- `an_existing_bias_one_constant_absorbs_beta_into_its_edge_in_that_role`
+- `a_constant_with_an_edge_in_a_different_role_is_not_added_to`
+- `a_full_cap_of_non_bias_one_constants_declines_an_if_target_that_needs_beta`
+- `a_bias_one_constant_listed_after_the_if_target_is_not_reused`
+- `an_if_edge_in_a_role_the_survivor_does_not_feed_is_redirected_not_folded_into_another_role`
+- `an_untyped_edge_into_an_if_folds_into_the_survivors_positive_edge`
+- `two_removed_neurons_share_one_minted_support_constant`
+- `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
+
+An earlier run by the executor sub-agent, which only disabled the edge, also
+checked a second mutation:
+
 - **Ignoring the role when matching survivor edges.** The survivor-edge map was
   keyed by target only.
   `an_if_edge_in_a_role_the_survivor_does_not_feed_is_redirected_not_folded_into_another_role`
@@ -124,8 +172,12 @@ against the unchanged source. Six of them failed, each with `removed_neurons` 0:
   The test asserts: the IF reads the survivor and a bias-1 constant in that
   role; the constant edge weight is the derived `β·w_B`; outputs are within 1e-5
   on 25 probe rows, with the expected values from the input creature through
-  `compile_creature` + `activate`. — evidence:
-  `neat-core/tests/compact_signature_merge.rs::a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant`
+  `compile_creature` + `activate`. The probe check sees `β` here:
+  `assert_beta_decides_a_branch` shows that dropping or doubling `β` flips a
+  probe row's branch. The oracle self-test turns red when the constant edge is
+  scaled by 0, -1 or 2. — evidence:
+  `neat-core/tests/compact_signature_merge.rs::a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant`,
+  `neat-core/tests/compact_signature_merge.rs::the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
   — reviewer: met
 - **met** — The same merge into a positive role and into a negative role passes
   the same three checks. — evidence:
@@ -146,7 +198,8 @@ against the unchanged source. Six of them failed, each with `removed_neurons` 0:
   — reviewer: met
 - **met** — Mutation evidence is recorded in the PR summary: dropping the
   constant edge turns the suite red. Revert the mutation before commit. —
-  evidence: the Evidence section above (four tests red, mutation reverted) —
+  evidence: the Evidence section above (nine tests red for each of three
+  mutations, each reverted) —
   reviewer: missing — reason: the reviewer saw only the diff, before this
   summary was written; the evidence is recorded above
 - **met** — `cargo test --workspace` and `./quality.sh` pass. — evidence: both
@@ -222,6 +275,9 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer worked from
 - `an_if_edge_in_a_role_the_survivor_does_not_feed_is_redirected_not_folded_into_another_role`
 - `an_untyped_edge_into_an_if_folds_into_the_survivors_positive_edge`
 - `two_removed_neurons_share_one_minted_support_constant`
+- `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`. This is
+  the oracle self-test. The condition-role fixture also gained the `COND_X0`
+  edge and the `assert_beta_decides_a_branch` guard; see Evidence.
 
 **Removed:** `removed_neuron_feeding_an_if_target_is_declined`. It pinned the
 decline of an `IF` target, which the issue reverses ("Let the signature-merge
@@ -235,9 +291,11 @@ loops over `HYPOT` and `HYPOTv2`. Its existing assertions are unchanged, and the
 
 **Results on the final head:**
 
-- `cargo test -p neat-core --test compact_signature_merge`: 45 passed, 0 failed.
-- `cargo test --workspace`: 1672 passed, 0 failed.
-- `./quality.sh < /dev/null`: exit 0, "All quality checks passed!".
+- `cargo test -p neat-core --test compact_signature_merge`: 46 passed, 0 failed.
+- `cargo test --workspace`: 1673 passed, 0 failed.
+- `cargo clippy -p neat-core --all-targets -- -D warnings`: clean.
+- `./quality.sh < /dev/null` ran on the head before this test fix and exited 0.
+  The worker re-runs it before raising the PR.
 
 **Not checked:**
 

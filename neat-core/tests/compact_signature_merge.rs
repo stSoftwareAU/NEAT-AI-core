@@ -154,18 +154,26 @@ fn outputs(creature: &CreatureExport, row: &[f32]) -> Vec<f32> {
     net.activate(row, creature.output)
 }
 
-fn assert_probe_parity(input: &CreatureExport, merged: &CreatureExport) {
+/// Every probe-row output where `merged` differs from `input` by more than
+/// `OUT_TOL`, as `(row, expected, got)`.
+fn probe_mismatches(input: &CreatureExport, merged: &CreatureExport) -> Vec<(Vec<f32>, f32, f32)> {
     assert_eq!(input.output, merged.output);
+    let mut out = Vec::new();
     for row in probe_rows() {
         let expected = outputs(input, &row);
         let got = outputs(merged, &row);
         for (e, g) in expected.iter().zip(&got) {
-            assert!(
-                (e - g).abs() <= OUT_TOL,
-                "row {row:?}: expected {e}, got {g}"
-            );
+            if (e - g).abs() > OUT_TOL {
+                out.push((row.clone(), *e, *g));
+            }
         }
     }
+    out
+}
+
+fn assert_probe_parity(input: &CreatureExport, merged: &CreatureExport) {
+    let bad = probe_mismatches(input, merged);
+    assert!(bad.is_empty(), "(row, expected, got): {bad:?}");
 }
 
 fn assert_close(a: f64, b: f64) {
@@ -1127,9 +1135,15 @@ const W_B: f64 = 0.25;
 /// `k = 2` and `beta = 0.5 - 2 * 0.1 = 0.3` for the default biases.
 const ALPHA: f64 = 2.0;
 const BETA: f64 = 0.3;
+/// `input-0`'s extra condition weight in the condition-role fixture. It shifts
+/// the condition sum so that on some probe rows `beta * w_B` alone decides
+/// which branch is taken (see `assert_beta_decides_a_branch`).
+const COND_X0: f64 = -1.0;
 
 /// `h-a` / `h-b` (IDENTITY, k = 2) both feed the IF `t` in `role`; `t`'s other
 /// two roles come from the inputs. Each listed constant feeds `output-0`.
+/// When `role` is `condition`, `input-0` also feeds the condition role with
+/// `COND_X0`, so the probe rows see the `beta * w_B` term.
 fn if_target_pair_with(role: &str, constants: &[(&str, f64)], b_bias: f64) -> CreatureExport {
     let mut neurons: Vec<NeuronExport> = constants
         .iter()
@@ -1149,6 +1163,9 @@ fn if_target_pair_with(role: &str, constants: &[(&str, f64)], b_bias: f64) -> Cr
     synapses.extend(inward("h-b", 2.0));
     synapses.push(typed("h-a", "t", W_A, role));
     synapses.push(typed("h-b", "t", W_B, role));
+    if role == "condition" {
+        synapses.push(typed("input-0", "t", COND_X0, role));
+    }
     // The two roles the pair does not feed.
     for other in ROLES.iter().filter(|r| **r != role) {
         match *other {
@@ -1192,7 +1209,7 @@ fn condition_sum(role: &str, row: &[f32]) -> f64 {
     if role == "condition" {
         let a = BASE[0] * x0 + BASE[1] * x1 + 0.1;
         let b = 2.0 * (BASE[0] * x0 + BASE[1] * x1) + 0.5;
-        W_A * a + W_B * b
+        W_A * a + W_B * b + COND_X0 * x0
     } else {
         x0 + 0.55 * x1
     }
@@ -1212,6 +1229,32 @@ fn assert_condition_takes_both_branches(role: &str) {
     assert!(
         pos > 0 && non_pos > 0,
         "{role}: {pos} positive, {non_pos} not"
+    );
+}
+
+/// Vacuous-oracle guard for the condition role, in plain f64 from the fixture
+/// constants. `cond` is the condition sum with `beta_term` included. Some probe
+/// row must be positive with it and negative without it (so dropping the
+/// constant edge flips a branch), and some row must be negative with it and
+/// positive with it doubled (so doubling the edge flips a branch). Every
+/// value compared is clear of zero by 0.02.
+fn assert_beta_decides_a_branch(what: &str, beta_term: f64, cond: impl Fn(&[f32]) -> f64) {
+    let rows = probe_rows();
+    let flips_when_dropped = rows.iter().any(|row| {
+        let c = cond(row);
+        c > 0.02 && c - beta_term < -0.02
+    });
+    let flips_when_doubled = rows.iter().any(|row| {
+        let c = cond(row);
+        c < -0.02 && c + beta_term > 0.02
+    });
+    assert!(
+        flips_when_dropped,
+        "{what}: no probe row where dropping beta flips the branch"
+    );
+    assert!(
+        flips_when_doubled,
+        "{what}: no probe row where doubling beta flips the branch"
     );
 }
 
@@ -1243,6 +1286,37 @@ fn a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constan
         assert_close(c_edges[0].weight, BETA * W_B);
         assert_eq!(c_edges[0].synapse_type.as_deref(), Some(role));
         assert_condition_takes_both_branches(role);
+        if role == "condition" {
+            assert_beta_decides_a_branch(role, BETA * W_B, |row| condition_sum(role, row));
+        }
+    }
+}
+
+#[test]
+fn the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role() {
+    // Oracle self-test (AGENTS.md oracle rule 5). The pass's own behaviour
+    // guard declines a merge that drops beta, so a mutation in `apply_group`
+    // never reaches `assert_probe_parity`. Damage the correct merge directly
+    // instead: the oracle must see the constant edge lost, negated or doubled.
+    for role in ROLES {
+        let input = if_target_pair(role, &[]);
+        let merged = merge_shared_signature_neurons(&input).unwrap().creature;
+        assert!(probe_mismatches(&input, &merged).is_empty(), "{role}");
+        let constant = constants_of(&merged)[0].uuid.clone();
+        for scale in [0.0, -1.0, 2.0] {
+            let mut damaged = merged.clone();
+            for s in damaged
+                .synapses
+                .iter_mut()
+                .filter(|s| s.from_uuid == constant && s.to_uuid == "t")
+            {
+                s.weight *= scale;
+            }
+            assert!(
+                !probe_mismatches(&input, &damaged).is_empty(),
+                "{role}: constant edge scaled by {scale} is invisible to the probe"
+            );
+        }
     }
 }
 
@@ -1490,11 +1564,16 @@ fn two_removed_neurons_share_one_minted_support_constant() {
         .insert(at, neuron("hidden", "h-c", 0.7, "IDENTITY"));
     input.synapses.extend(inward("h-c", 3.0));
     input.synapses.push(typed("h-c", "t", 0.2, "condition"));
-    // condition = W_A * (s + 0.1) + W_B * (2s + 0.5) + 0.2 * (3s + 0.7).
-    assert_both_signs_clear_of_zero("three-member group", |row| {
-        let s = BASE[0] * f64::from(row[0]) + BASE[1] * f64::from(row[1]);
-        W_A * (s + 0.1) + W_B * (2.0 * s + 0.5) + 0.2 * (3.0 * s + 0.7)
-    });
+    // condition = W_A * (s + 0.1) + W_B * (2s + 0.5) + 0.2 * (3s + 0.7)
+    //           + COND_X0 * x0.
+    let cond = |row: &[f32]| {
+        let x0 = f64::from(row[0]);
+        let s = BASE[0] * x0 + BASE[1] * f64::from(row[1]);
+        W_A * (s + 0.1) + W_B * (2.0 * s + 0.5) + 0.2 * (3.0 * s + 0.7) + COND_X0 * x0
+    };
+    assert_both_signs_clear_of_zero("three-member group", cond);
+    // The shared constant carries 0.3 * 0.25 + 0.4 * 0.2 = 0.155.
+    assert_beta_decides_a_branch("three-member group", 0.3 * W_B + 0.4 * 0.2, cond);
     let result = merge_shared_signature_neurons(&input).unwrap();
     assert_eq!(result.removed_neurons, 2);
     let m = &result.creature;
