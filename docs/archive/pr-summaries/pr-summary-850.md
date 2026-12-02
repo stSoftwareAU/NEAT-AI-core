@@ -105,12 +105,13 @@ checks could see it, not the output check. The fix:
   - On the three-member fixture rows 0 and 21 do the same, with `β = 0.155`.
   - Every margin is at least 0.02.
 - **Guard.** `assert_beta_decides_a_branch` works in plain f64 from the fixture
-  constants. It requires a probe row that flips when `β` is dropped and one
-  that flips when it is doubled. It runs beside
+  constants. It requires a probe row that flips when `β` is dropped and one that
+  flips when it is doubled. It runs beside
   `assert_condition_takes_both_branches` for the condition role and on the
   three-member fixture.
-- **Oracle self-test.** `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
-  is a test of the oracle itself (AGENTS.md oracle rule 5). It takes the correct
+- **Oracle self-test.**
+  `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role` is a
+  test of the oracle itself (AGENTS.md oracle rule 5). It takes the correct
   merge in each role, scales the constant's edge into `t` by 0, -1 and 2, and
   requires `probe_mismatches` to report at least one row. `assert_probe_parity`
   now asserts that the same `probe_mismatches` list is empty.
@@ -122,8 +123,8 @@ checks could see it, not the output check. The fix:
   and ran the suite. Three tests went red, then I reverted the change:
   - `a_removed_neuron_feeding_an_if_role_merges_with_beta_on_a_new_support_constant`
     ("condition: no probe row where dropping beta flips the branch")
-  - `two_removed_neurons_share_one_minted_support_constant`
-    ("three-member group: …")
+  - `two_removed_neurons_share_one_minted_support_constant` ("three-member
+    group: …")
   - `the_probe_oracle_sees_a_lost_or_missized_beta_edge_in_every_if_role`
     ("condition: constant edge scaled by 0 is invisible to the probe")
 
@@ -199,9 +200,8 @@ against the unchanged source. Six of them failed, each with `removed_neurons` 0:
 - **met** — Mutation evidence is recorded in the PR summary: dropping the
   constant edge turns the suite red. Revert the mutation before commit. —
   evidence: the Evidence section above (nine tests red for each of three
-  mutations, each reverted) —
-  reviewer: missing — reason: the reviewer saw only the diff, before this
-  summary was written; the evidence is recorded above
+  mutations, each reverted) — reviewer: missing — reason: the reviewer saw only
+  the diff, before this summary was written; the evidence is recorded above
 - **met** — `cargo test --workspace` and `./quality.sh` pass. — evidence: both
   run on the final head (see Test Plan) — reviewer: missing — reason: the
   reviewer is read-only and could not run them; they were run here and passed
