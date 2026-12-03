@@ -2095,12 +2095,13 @@ mod interleaved_mse_parity {
     fn aggregate_dispatch_stays_on_scattered_path() {
         let input_size = 6;
         let values_per_record = input_size + 1;
-        // Squash codes 35 and 36 are refused on load since Issue #831, so they
-        // are no longer swept here.
+        #[allow(deprecated)] // #832: sweeps every aggregate, including the deprecated pair
         for squash in [
             SquashType::Minimum,
             SquashType::Maximum,
             SquashType::If,
+            SquashType::Hypotenuse,
+            SquashType::HypotenuseV2,
             SquashType::Mean,
         ] {
             let mut net = build_network(input_size, squash);

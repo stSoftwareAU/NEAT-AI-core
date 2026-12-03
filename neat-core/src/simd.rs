@@ -7,38 +7,25 @@
 //!
 //! - **Dual accumulator**: [`weighted_sum_simd`] uses two independent SIMD
 //!   accumulators to hide FMA latency by allowing out-of-order execution of
-//!   independent multiply-add chains. The other single-record kernel,
-//!   [`weighted_sum_no_bias_simd`], runs a single accumulator in chunks of four.
+//!   independent multiply-add chains. The other three single-record kernels run
+//!   a single accumulator in chunks of four.
 //! - **FMA (fused multiply-add)**: Uses `f32x4_relaxed_madd` from relaxed-simd to
 //!   perform multiply and add in a single instruction with better precision.
 //! - **Multi-record batching**: Processes the same neuron across 4 or 8 input records
 //!   in parallel, amortising weight loads across records.
 //! - **Native (`not(wasm32)`)**: `simd_native.rs` uses **AVX2** (8-wide) and **FMA+SSE** (4-wide)
 //!   on `x86_64`, **NEON** on `aarch64`; otherwise scalar (same numerics as the old fallback).
+//! - **SIMD aggregate helpers**: `weighted_sum_of_squares_simd` for Hypotenuse
+//!   and `weighted_sum_for_mean_simd` for Mean activation functions.
 //! - **ISA-neutral scalar layer**: the reference scalar kernels and the
 //!   small-count guard live once in [`scalar`] (Issue #447) and are shared by
 //!   the wasm and native paths.
 //! - **Shared chunk-walk scaffold**: the wasm kernels gather, reduce and finish
 //!   their remainder through one set of helpers (Issue #448) so an improvement
 //!   to the walk cannot land on one kernel only.
-//!
-//! ## Removed kernels
-//!
-//! The sum-of-squares kernels were removed in Issue #833: they served only the
-//! `HYPOT`/`HYPOTv2` squashes, which Issue #832 removed.
-//!
-//! ```
-//! // A kernel that stays resolves.
-//! let _kernel = neat_core::simd::weighted_sum_no_bias_simd;
-//! ```
-//!
-//! ```compile_fail,E0425
-//! // Removed in Issue #833 with the HYPOT/HYPOTv2 squashes it served.
-//! let _kernel = neat_core::simd::weighted_sum_of_squares_simd;
-//! ```
 
 // Issue #447 - the ISA-neutral scalar layer: reference kernels, the saturating
-// count guard, and the seed-taking tail helper, shared by the wasm kernels
+// count guard, and the seed-taking tail helpers, shared by the wasm kernels
 // below and the native kernels in `simd_native.rs`.
 pub mod scalar;
 
@@ -57,7 +44,7 @@ use crate::network::SynapseData;
 // Issue #1197 - Added f32x4_relaxed_madd for FMA optimisation
 #[cfg(target_family = "wasm")]
 use crate::wasm_arch::{
-    f32x4, f32x4_add, f32x4_extract_lane, f32x4_relaxed_madd, f32x4_splat, v128,
+    f32x4, f32x4_add, f32x4_extract_lane, f32x4_mul, f32x4_relaxed_madd, f32x4_splat, v128,
 };
 
 // ============================================================================
@@ -65,13 +52,13 @@ use crate::wasm_arch::{
 //
 // One home for *how* a wasm kernel walks a synapse span: gather four synapses
 // into `f32x4` lanes, reduce the lanes back to a scalar, then finish the 0..3
-// remainder through the seed-taking `scalar::tail_sum` helper. Every
+// remainder through the seed-taking tail helpers in [`scalar`]. Every
 // single-record kernel below calls these, so an improvement to the walk cannot
 // land on one copy only — which is exactly how the Issue #1197 dual-accumulator
 // rework came to sit on `weighted_sum_simd` alone.
 //
 // The *fold* deliberately stays in each kernel: these are calls, not a
-// parameterised super-helper. Unifying the two folds would need a mode flag,
+// parameterised super-helper. Unifying the four folds would need a mode flag,
 // and a flag is what makes a shared helper drift back apart.
 //
 // Every helper here touches `v128`/`f32x4_*`, so each repeats the
@@ -79,7 +66,7 @@ use crate::wasm_arch::{
 // and the vector arguments do not inline into the caller.
 //
 // Index precondition (Issue #207): the 0..3 remainder runs through the
-// `scalar::tail_sum` helper, which indexes `activations` with `get_unchecked`, so
+// `scalar::tail_*` helpers, which index `activations` with `get_unchecked`, so
 // every `from_index` in `start..end` must be a valid index into `activations`.
 // `CompiledNetwork::new` enforces exactly that at load time
 // (`NetworkError::InvalidSynapseIndex`), which is why the native kernels have
@@ -122,7 +109,7 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
 /// Identical lanes in identical order to the checked control above — it only
 /// drops the per-lane bounds checks. This is the **one** place the scaffold's
 /// `unsafe` lives: every other helper and kernel is unchanged, and
-/// every kernel reaches the unchecked reads only through this function.
+/// `gather4_products` reaches the unchecked reads only through this function.
 ///
 /// # Safety
 ///
@@ -135,7 +122,7 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
 ///    `activations` — `CompiledNetwork::new` rejects any network whose
 ///    `from_index >= num_neurons` with `NetworkError::InvalidSynapseIndex`, and
 ///    `activations` is sized to exactly `num_neurons`. That is the same
-///    load-time invariant the `scalar::tail_sum` helper already relies on
+///    load-time invariant the `scalar::tail_*` helpers already rely on
 ///    (`AGENTS.md`, "Unsafe & SIMD invariants").
 #[cfg(all(target_family = "wasm", not(feature = "checked-gather4")))]
 #[target_feature(enable = "simd128", enable = "relaxed-simd")]
@@ -144,7 +131,7 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
     // SAFETY: obligation 1 holds because the chunk loops in the kernels below
     // never advance past `end`, and obligation 2 is the load-time
     // `InvalidSynapseIndex` validation in `CompiledNetwork::new` — the same
-    // precondition each kernel already documents for its `scalar::tail_sum`
+    // precondition each kernel already documents for its `scalar::tail_*`
     // remainder.
     unsafe {
         let s0 = synapses.get_unchecked(base);
@@ -162,6 +149,19 @@ fn gather4(synapses: &[SynapseData], activations: &[f32], base: usize) -> (v128,
             ),
         )
     }
+}
+
+/// Lane-wise `activation[from] * weight` for the four synapses at
+/// `base..base + 4`.
+///
+/// Bit-identical to computing each product scalar-wise and packing the lanes:
+/// `f32x4_mul` is a plain IEEE-754 multiply per lane, not a relaxed operation.
+#[cfg(target_family = "wasm")]
+#[target_feature(enable = "simd128", enable = "relaxed-simd")]
+#[inline]
+fn gather4_products(synapses: &[SynapseData], activations: &[f32], base: usize) -> v128 {
+    let (weights, acts) = gather4(synapses, activations, base);
+    f32x4_mul(weights, acts)
 }
 
 /// Horizontal sum of the four lanes, in lane order.
@@ -278,6 +278,71 @@ pub unsafe fn weighted_sum_simd_unchecked(
     unsafe { scalar::tail_sum(synapses, activations, i, end, scalar_sum) }
 }
 
+/// Issue #1178 - SIMD-optimised sum of squared weighted activations for Hypotenuse.
+///
+/// Computes sum((activation[from] * weight)^2) using SIMD.
+/// Used by the Hypotenuse squash function: sqrt(sum_sq) + bias.
+///
+/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
+/// out-of-bounds span is refused with a panic, never read unchecked, and it
+/// panics on the same conditions. Validated callers should use [`weighted_sum_of_squares_simd_unchecked`].
+///
+#[cfg(target_family = "wasm")]
+#[target_feature(enable = "simd128", enable = "relaxed-simd")]
+#[inline]
+pub fn weighted_sum_of_squares_simd(
+    synapses: &[SynapseData],
+    activations: &[f32],
+    start: usize,
+    end: usize,
+) -> f32 {
+    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
+        bounds::reject_span("weighted_sum_of_squares_simd");
+    }
+    // SAFETY: `span_in_bounds` has just established the kernel's index
+    // precondition for this span.
+    unsafe { weighted_sum_of_squares_simd_unchecked(synapses, activations, start, end) }
+}
+
+/// [`weighted_sum_of_squares_simd`] without the [`bounds`] pre-pass.
+///
+/// Shares the chunk-walk scaffold ([`gather4_products`], [`reduce4`], the
+/// seed-taking tail) with the other single-record kernels, and runs a single
+/// accumulator over chunks of four.
+///
+/// # Safety
+/// Same contract as [`weighted_sum_simd_unchecked`].
+#[cfg(target_family = "wasm")]
+#[target_feature(enable = "simd128", enable = "relaxed-simd")]
+#[inline]
+pub unsafe fn weighted_sum_of_squares_simd_unchecked(
+    synapses: &[SynapseData],
+    activations: &[f32],
+    start: usize,
+    end: usize,
+) -> f32 {
+    let count = scalar::synapse_count(start, end);
+    if count < scalar::SINGLE_RECORD_SIMD_MIN {
+        return scalar::weighted_sum_of_squares(synapses, activations, start, end);
+    }
+
+    let mut acc = f32x4_splat(0.0);
+    let chunks = count / 4;
+
+    for chunk in 0..chunks {
+        // Square and accumulate: acc += products * products
+        let products = gather4_products(synapses, activations, start + chunk * 4);
+        acc = f32x4_relaxed_madd(products, products, acc);
+    }
+
+    let scalar_sum = reduce4(acc);
+    let remainder_start = start + chunks * 4;
+
+    // SAFETY: same contract as `weighted_sum_simd`'s tail — load-time index
+    // validation in `CompiledNetwork::new`.
+    unsafe { scalar::tail_sum_of_squares(synapses, activations, remainder_start, end, scalar_sum) }
+}
+
 /// Issue #1178 - SIMD-optimised weighted sum for Mean activation.
 ///
 /// Computes the plain weighted sum (without bias) using SIMD, intended for
@@ -341,6 +406,84 @@ pub unsafe fn weighted_sum_no_bias_simd_unchecked(
     // SAFETY: same contract as `weighted_sum_simd`'s tail — load-time index
     // validation in `CompiledNetwork::new`.
     unsafe { scalar::tail_sum(synapses, activations, remainder_start, end, scalar_sum) }
+}
+
+/// Issue #1178 - SIMD-optimised sum of squared (bias + weighted activation) for HypotenuseV2.
+///
+/// Computes sum((bias + activation[from] * weight)^2) using SIMD.
+/// Used by the HypotenuseV2 squash function: sqrt(sum_sq).
+///
+/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
+/// out-of-bounds span is refused with a panic, never read unchecked, and it
+/// panics on the same conditions. Validated callers should use [`weighted_sum_of_squares_v2_simd_unchecked`].
+///
+#[cfg(target_family = "wasm")]
+#[target_feature(enable = "simd128", enable = "relaxed-simd")]
+#[inline]
+pub fn weighted_sum_of_squares_v2_simd(
+    synapses: &[SynapseData],
+    activations: &[f32],
+    start: usize,
+    end: usize,
+    bias: f32,
+) -> f32 {
+    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
+        bounds::reject_span("weighted_sum_of_squares_v2_simd");
+    }
+    // SAFETY: `span_in_bounds` has just established the kernel's index
+    // precondition for this span.
+    unsafe { weighted_sum_of_squares_v2_simd_unchecked(synapses, activations, start, end, bias) }
+}
+
+/// [`weighted_sum_of_squares_v2_simd`] without the [`bounds`] pre-pass.
+///
+/// Shares the chunk-walk scaffold ([`gather4_products`], [`reduce4`], the
+/// seed-taking tail) with the other single-record kernels, and runs a single
+/// accumulator over chunks of four.
+///
+/// # Safety
+/// Same contract as [`weighted_sum_simd_unchecked`].
+#[cfg(target_family = "wasm")]
+#[target_feature(enable = "simd128", enable = "relaxed-simd")]
+#[inline]
+pub unsafe fn weighted_sum_of_squares_v2_simd_unchecked(
+    synapses: &[SynapseData],
+    activations: &[f32],
+    start: usize,
+    end: usize,
+    bias: f32,
+) -> f32 {
+    let count = scalar::synapse_count(start, end);
+    if count < scalar::SINGLE_RECORD_SIMD_MIN {
+        return scalar::weighted_sum_of_squares_v2(synapses, activations, start, end, bias);
+    }
+
+    let bias_vec = f32x4_splat(bias);
+    let mut acc = f32x4_splat(0.0);
+    let chunks = count / 4;
+
+    for chunk in 0..chunks {
+        // Compute bias + activation * weight, then square and accumulate
+        let weighted = gather4_products(synapses, activations, start + chunk * 4);
+        let vals = f32x4_add(bias_vec, weighted);
+        acc = f32x4_relaxed_madd(vals, vals, acc);
+    }
+
+    let scalar_sum = reduce4(acc);
+    let remainder_start = start + chunks * 4;
+
+    // SAFETY: same contract as `weighted_sum_simd`'s tail — load-time index
+    // validation in `CompiledNetwork::new`.
+    unsafe {
+        scalar::tail_sum_of_squares_v2(
+            synapses,
+            activations,
+            remainder_start,
+            end,
+            scalar_sum,
+            bias,
+        )
+    }
 }
 
 /// Issue #1202 - SIMD-optimised weighted sum for 4 records simultaneously.
@@ -737,7 +880,9 @@ pub use simd_native::{
     MAX_INTERLEAVED_LANES, avx2_fma_kernels_enabled, weighted_sum_interleaved,
     weighted_sum_interleaved_8, weighted_sum_interleaved_8_unchecked,
     weighted_sum_interleaved_unchecked, weighted_sum_no_bias_simd,
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
+    weighted_sum_no_bias_simd_unchecked, weighted_sum_of_squares_simd,
+    weighted_sum_of_squares_simd_unchecked, weighted_sum_of_squares_v2_simd,
+    weighted_sum_of_squares_v2_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
     weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records,
     weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
 };

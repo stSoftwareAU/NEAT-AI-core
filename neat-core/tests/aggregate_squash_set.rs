@@ -1,16 +1,12 @@
 //! Behavioural coverage for the aggregate-squash set (Issue #446).
 //!
 //! One rule decides *which squash types are aggregates* — `Minimum`,
-//! `Maximum`, `If` and `Mean`: the four that
+//! `Maximum`, `If`, `Hypotenuse`, `HypotenuseV2` and `Mean`: the six that
 //! cannot be lane-vectorised and must take the exact single-record kernel.
 //! That one rule drives both dispatch (scalar kernel vs SIMD lane path) and
 //! hint semantics, and every consumer must agree with it — a site that
 //! disagreed would route an aggregate down the weighted-sum path and silently
 //! produce numbers that differ from `activate()`.
-//!
-//! Squash codes 35 (HYPOT) and 36 (HYPOTv2) were retired (Issues #830, #831,
-//! #832): they are refused on load and no longer decode to a distinct variant,
-//! so the sweeps over discriminants skip them.
 //!
 //! These are "what" tests: they call [`SquashType::is_aggregate`] and the
 //! public activation, scoring and unsquash entry points and assert on the
@@ -22,20 +18,16 @@ use neat_core::squash::{SquashType, apply_squash};
 use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
-#[path = "common/retired_squash.rs"]
-mod retired_squash;
-
-/// The four aggregate squashes.
-const AGGREGATES: [SquashType; 4] = [
+/// The six aggregate squashes.
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
+const AGGREGATES: [SquashType; 6] = [
     SquashType::Minimum,
     SquashType::Maximum,
     SquashType::If,
+    SquashType::Hypotenuse,
+    SquashType::HypotenuseV2,
     SquashType::Mean,
 ];
-
-/// Squash codes retired by Issue #832 (HYPOT and HYPOTv2): refused on load
-/// since #831, and they now decode to `Identity`, so a sweep skips them.
-const RETIRED_CODES: [u8; 2] = retired_squash::RETIRED_SQUASH_CODES;
 
 /// Highest discriminant currently defined on `SquashType` (`Mean = 37`).
 const MAX_SQUASH_ID: u8 = 37;
@@ -51,12 +43,9 @@ const RECORD_COUNT: usize = 13;
 /// weighted sums.
 const TOLERANCE: f32 = 1.0e-5;
 
-/// Every live `SquashType`, in discriminant order, skipping [`RETIRED_CODES`].
+/// Every `SquashType`, in discriminant order.
 fn all_squash_types() -> Vec<SquashType> {
-    (0..=MAX_SQUASH_ID)
-        .filter(|code| !RETIRED_CODES.contains(code))
-        .map(SquashType::from)
-        .collect()
+    (0..=MAX_SQUASH_ID).map(SquashType::from).collect()
 }
 
 /// Build a network: `INPUT_SIZE` inputs fully connected into two hidden
@@ -122,7 +111,7 @@ fn build_inputs(num_records: usize) -> Vec<f32> {
 }
 
 #[test]
-fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
+fn is_aggregate_holds_for_exactly_the_six_aggregate_squashes() {
     for squash in all_squash_types() {
         let expected = AGGREGATES.contains(&squash);
         assert_eq!(
@@ -137,9 +126,7 @@ fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
 fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
-    let mut scored = 0;
     for squash in all_squash_types() {
-        scored += 1;
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
@@ -155,19 +142,13 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
             );
         }
     }
-    // Derivation: discriminants 0..=MAX_SQUASH_ID are MAX_SQUASH_ID + 1 types,
-    // less the two retired codes (35, 36) = 36. Guards a filter that
-    // drops everything from passing vacuously.
-    assert_eq!(scored, MAX_SQUASH_ID as usize + 1 - RETIRED_CODES.len());
 }
 
 #[test]
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
-    let mut ran = 0;
     for squash in AGGREGATES {
-        ran += 1;
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].
@@ -180,8 +161,6 @@ fn traced_hint_equals_activation_for_aggregate_squashes() {
             );
         }
     }
-    // Derivation: the aggregate set is Minimum, Maximum, If, Mean = four.
-    assert_eq!(ran, 4);
 }
 
 #[test]

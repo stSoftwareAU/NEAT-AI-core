@@ -65,13 +65,13 @@
 //! terms (every point-wise squash, and an `IF` within one role). A
 //! `MINIMUM` / `MAXIMUM` target instead takes the smaller / larger of the two
 //! constant terms, which is exact because a constant contributes the same term
-//! on every record; a `MEAN` divides by its edge **count**, so a plain
-//! merge there would change the value and cleanup refuses to do it — it keeps
-//! the constants apart instead, and never trades
+//! on every record; a `MEAN` divides by its edge **count** and a `HYPOT`
+//! squares each term, so a plain merge there would change the value and cleanup
+//! refuses to do it — it keeps the constants apart instead, and never trades
 //! correctness for the constant budget. The one exception is the constant cap
 //! (Issue #810): it merges onto a `MEAN` by summing the two edges and scaling
 //! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
-//! arithmetic. A sum merge
+//! arithmetic. A `HYPOT` collision still keeps the constants apart. A sum merge
 //! into a target whose value reaches a decision, or into an `IF` condition, is
 //! made only when the two edges are that sum's only terms and the target's
 //! bias-seeded `f32` sum is bit-identical either way (Issue #826); otherwise the
@@ -221,8 +221,9 @@ pub struct CleanupOutcome {
     /// would have been exact, named rather than left for a caller to discover.
     ///
     /// Empty in the canonical case. It fills only where a surplus constant
-    /// lands on a target where one edge cannot carry what two did — cleanup keeps
-    /// the constants apart rather than change what the creature computes, and says so here. A
+    /// lands on a target that squares each term (`HYPOT` / `HYPOTv2`), where
+    /// one edge cannot carry what two did — cleanup keeps the constants apart
+    /// rather than change what the creature computes, and says so here. A
     /// `MEAN` no longer fills it: the cap merges there and rescales the `MEAN`'s
     /// inward weights (Issue #810). It also fills when a constant kept at its
     /// own bias (Issue #819) cannot be merged at scale one.
@@ -675,8 +676,8 @@ enum MergeRule {
     /// `MAXIMUM`, by the same argument as [`MergeRule::MinWeight`] with the
     /// two orderings swapped.
     MaxWeight,
-    /// The target reads its inward **count** (`MEAN`), so no single edge
-    /// carries the same value.
+    /// The target reads its inward **count** (`MEAN`) or squares each term
+    /// (`HYPOT`, `HYPOTv2`), so no single edge carries the same value.
     Never,
 }
 
@@ -693,7 +694,8 @@ fn merge_rule(squash: SquashType) -> MergeRule {
     match squash {
         SquashType::Minimum => MergeRule::MinWeight,
         SquashType::Maximum => MergeRule::MaxWeight,
-        SquashType::Mean => MergeRule::Never,
+        #[allow(deprecated)] // #832: merge rule for the deprecated variants
+        SquashType::Mean | SquashType::Hypotenuse | SquashType::HypotenuseV2 => MergeRule::Never,
         _ => MergeRule::Sum,
     }
 }
@@ -1192,12 +1194,13 @@ impl Engine {
     /// record list names it.
     ///
     /// The one-term repair is exact for the scalar squashes and for `MINIMUM`,
-    /// `MAXIMUM` and `MEAN`, which compute `bias` from `1 · 0` just as they do
-    /// from no terms (see [`zero_inward_activation`]). A neuron that is `0` on
-    /// every record is `0` a tick late as well, so it takes the ordinary fold
-    /// instead (as does any squash whose empty-input activation is `0`). `IF`,
-    /// which needs its three roles, cannot be kept exact with one term, but it
-    /// never reaches here:
+    /// `MAXIMUM`, `MEAN` and `HYPOT`, which compute `bias` from `1 · 0` just as
+    /// they do from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps
+    /// its bias inside the per-synapse square, so one term would give `|bias|`
+    /// where no terms give `0` — but a neuron that is `0` on every record is `0`
+    /// a tick late as well, so it takes the ordinary fold instead (as does any
+    /// squash whose empty-input activation is `0`). `IF`, which needs its three
+    /// roles, cannot be kept exact with one term, but it never reaches here:
     /// `repair_if_neurons` runs first in every pass and both `IfRepair`
     /// policies flatten a zero-inward `IF` to `IDENTITY`, which is then fed or
     /// folded like any `IDENTITY`. The `IF` arm below is defensive only.
@@ -1228,7 +1231,7 @@ impl Engine {
                         continue;
                     }
                     // A neuron that is `0` on every record is `0` a tick late
-                    // too, so the ordinary fold is exact.
+                    // too, so the ordinary fold is exact (`HYPOTv2` always).
                     if zero_inward_activation(squash, neuron.bias) != 0.0 {
                         let uuid = neuron.uuid.clone();
                         self.feed_with_zero_weight(&uuid);
@@ -1337,9 +1340,9 @@ impl Engine {
 
     /// Would moving every outward edge of `from` onto `onto` stay exact?
     ///
-    /// A second edge landing on a `MEAN` is refused under
-    /// [`MeanCollision::Refuse`] and allowed under [`MeanCollision::Rescale`],
-    /// where the caller then makes the merge
+    /// A second edge landing on a `HYPOT` / `HYPOTv2` is always refused. One
+    /// landing on a `MEAN` is refused under [`MeanCollision::Refuse`] and allowed
+    /// under [`MeanCollision::Rescale`], where the caller then makes the merge
     /// exact with [`Engine::merge_onto_mean_rescaled`] (Issue #810).
     ///
     /// `scale` is the factor each moved weight is multiplied by on arrival: `1.0`
@@ -1675,9 +1678,9 @@ impl Engine {
     ///
     /// | Refusal | Why |
     /// |---|---|
-    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM`/`MEAN` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
+    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM`/`MEAN`/`HYPOT` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
     /// | an `IF` target and a bias, in a creature carrying no support constant | the `IF` adds its bias to **whichever** branch runs, so the relay's constant has to ride a role-scoped edge instead of the target's bias — and minting a node to retire one is no gain |
-    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: a `MEAN` reads its inward count, so one row cannot say what two said |
+    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: a `MEAN` reads its inward count and a `HYPOT` squares each term, so one row cannot say what two said |
     /// | a product, bias fold or merged weight the forward pass cannot carry ([`representable`]) | the compiled network computes in `f32`, so a value past that range reaches it as an infinity |
     /// | more than [`MAX_NET_NEW_SYNAPSES_PER_SPLICE`] net new synapses | the score's 10:1 neuron-to-synapse ratio: past nine, the trade stops paying |
     ///
@@ -1953,7 +1956,8 @@ impl Engine {
     /// `compact_creature`'s Safe exactness probe (Issue #814), which runs when the
     /// input carries a role-typed `IF` or a discontinuous squash; a direct
     /// cleanup or prune call runs no probe and accepts the drift.
-    /// A merge that cannot be made exactly — a sum into a
+    /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
+    /// `HYPOTv2` target that already reads the host constant, or a sum into a
     /// target that reaches a decision (or into an `IF` condition) whose
     /// bias-seeded `f32` sum is not provably bit-identical (Issue #826) — is skipped: the next host
     /// is tried, and otherwise its constant survives. The budget is an invariant of
@@ -2158,7 +2162,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// This has to mirror [`crate::network::CompiledNetwork::activate`] exactly,
 /// and [`apply_squash`] alone does not: the aggregate squashes are handled
 /// outside the sum-then-squash path there, and `apply_squash` documents itself
-/// as a single-value *fallback* for them (`MEAN(x) = x`), which is not what
+/// as a single-value *fallback* for them (`HYPOT(x) = |x|`), which is not what
 /// an empty aggregate produces. Getting this wrong is silent — the creature
 /// keeps scoring, just differently — so each aggregate is spelled out:
 ///
@@ -2167,6 +2171,8 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// | `MINIMUM` / `MAXIMUM` | `bias` | no terms, so the extreme falls back to the bias |
 /// | `MEAN` | `bias` | `n == 0`, so the division is skipped |
 /// | `IF` | `bias` | the condition sum is `0`, so the empty negative branch is taken |
+/// | `HYPOT` | `bias` | `sqrt(0) + bias` |
+/// | `HYPOTv2` | `0` | the bias lives *inside* the per-synapse square, so an empty sum never sees it |
 /// | anything else | `squash(bias)` | the ordinary weighted-sum path with a sum of zero |
 ///
 /// The result goes through [`apply_limit_range`] because the forward pass does.
@@ -2181,7 +2187,14 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
     let bias = bias as f32;
     let raw = match squash {
-        SquashType::Minimum | SquashType::Maximum | SquashType::Mean | SquashType::If => bias,
+        #[allow(deprecated)] // #832: empty-input rule for the deprecated Hypotenuse variant
+        SquashType::Minimum
+        | SquashType::Maximum
+        | SquashType::Mean
+        | SquashType::Hypotenuse
+        | SquashType::If => bias,
+        #[allow(deprecated)] // #832: empty-input rule for the deprecated HypotenuseV2 variant
+        SquashType::HypotenuseV2 => 0.0,
         _ => apply_squash(squash, bias),
     };
     apply_limit_range(squash, raw)

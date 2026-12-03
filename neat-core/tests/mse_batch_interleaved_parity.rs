@@ -140,10 +140,10 @@ fn interleaved_path_matches_scalar_reference() {
     }
 }
 
-// Aggregate-squash networks (Minimum/Maximum/If/Mean; codes 35/36, HYPOT and
-// HYPOTv2, are refused on load since Issue #831) keep the exact per-lane
-// scattered path — the dispatch routes them away from the interleaved gather,
-// leaving their result bit-identical to the pre-#384 code. That bit-identity is proven directly against the scattered kernel in
+// Aggregate-squash networks (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean)
+// keep the exact per-lane scattered path — the dispatch routes them away from
+// the interleaved gather, leaving their result bit-identical to the pre-#384
+// code. That bit-identity is proven directly against the scattered kernel in
 // `loss::interleaved_mse_parity::aggregate_dispatch_stays_on_scattered_path`
 // (a unit test, since it compares the two private kernels), which is a tighter
 // guard than an approximate scalar-reference comparison here.

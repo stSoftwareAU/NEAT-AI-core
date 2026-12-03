@@ -8,9 +8,6 @@
 
 use std::collections::BTreeMap;
 
-#[path = "common/retired_squash.rs"]
-mod retired_squash;
-
 use neat_core::{
     CreatureExport, MemeticExport, MemeticWeights, NeuronExport, RemoveNeuronError, SquashType,
     SynapseExport, ValidateOptions, compile_creature, creature_to_json, creature_validate,
@@ -368,13 +365,8 @@ fn removal_clears_the_memetic_record_and_a_refusal_keeps_it() {
     assert_eq!(base.memetic, Some(memetic()), "the input is never modified");
 }
 
-fn name_of(case: &Value) -> &str {
-    case["name"].as_str().unwrap()
-}
-
-/// Every squash TypeScript sends down the constant branch and core still
-/// recognises is refused, taken from the frozen captures rather than listed
-/// here (the HYPOT / HYPOTv2 records are retired, Issue #830): each capture records
+/// Every squash TypeScript sends down the constant branch is refused, taken
+/// from the frozen captures rather than listed here: each capture records
 /// `definesPropagate`, a successful removal and a unity constant neuron wired in
 /// with the target's bias untouched.
 #[test]
@@ -390,14 +382,15 @@ fn every_propagate_squash_target_is_refused_as_the_unported_constant_branch() {
     let cases: Vec<&Value> = all
         .iter()
         .filter(|c| c["operation"] == "removeNeuronConstantBranch")
-        // Core rejects HYPOT / HYPOTv2 on load (Issue #830).
-        .filter(|c| !retired_squash::is_retired("compact_legacy_metadata.json", name_of(c)))
         .collect();
     let squashes: Vec<&str> = cases
         .iter()
         .map(|c| c["squash"].as_str().unwrap())
         .collect();
-    assert_eq!(squashes, ["IF", "MINIMUM", "MAXIMUM", "MEAN"]);
+    assert_eq!(
+        squashes,
+        ["IF", "MINIMUM", "MAXIMUM", "MEAN", "HYPOT", "HYPOTv2"]
+    );
     for case in cases {
         let squash = case["squash"].as_str().unwrap();
         assert_eq!(case["definesPropagate"], true, "{squash}");
@@ -437,7 +430,7 @@ fn every_propagate_squash_target_is_refused_as_the_unported_constant_branch() {
 
 /// The refusal follows core's aggregate set, not a list kept beside it: every
 /// `SquashType` for which `is_aggregate()` holds is refused as a target, and
-/// every other one folds. A fifth aggregate added to `squash.rs` therefore
+/// every other one folds. A seventh aggregate added to `squash.rs` therefore
 /// fails here, or is refused, instead of being folded into silently.
 #[test]
 fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
@@ -484,9 +477,9 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
             folded += 1;
         }
     }
-    // The four aggregates SquashType::is_aggregate names (Minimum, Maximum, If,
-    // Mean), and a guard against a vacuous sweep that reached none of the others.
-    assert_eq!(refused, 4, "the sweep did not reach four aggregates");
+    // The six aggregates SquashType::is_aggregate names, and a guard against a
+    // vacuous sweep that reached none of the others.
+    assert_eq!(refused, 6, "the sweep did not reach six aggregates");
     assert!(
         folded > 20,
         "the sweep reached only {folded} point-wise squashes"

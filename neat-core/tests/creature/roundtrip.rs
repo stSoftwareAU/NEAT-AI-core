@@ -13,9 +13,7 @@ use neat_core::{
 };
 use neat_core::{SquashType, SynapseType};
 
-/// Every variant `parse_squash_name` accepts the canonical name of: every
-/// `SquashType` variant, with no exception (Issue #832 removed the last two
-/// that were not round-trippable).
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
@@ -53,6 +51,8 @@ fn all_squash_variants() -> &'static [SquashType] {
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::If,
+        SquashType::Hypotenuse,
+        SquashType::HypotenuseV2,
         SquashType::Mean,
     ]
 }

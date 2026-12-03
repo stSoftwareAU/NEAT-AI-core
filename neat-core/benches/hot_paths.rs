@@ -18,8 +18,9 @@ use std::hint::black_box;
 use neat_core::loss::mse_sum_batch_packed;
 use neat_core::network::SynapseData;
 use neat_core::simd::{
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records_unchecked,
-    weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
+    weighted_sum_no_bias_simd_unchecked, weighted_sum_of_squares_simd_unchecked, weighted_sum_simd,
+    weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records_unchecked,
+    weighted_sum_simd_unchecked,
 };
 use neat_core::squash::{SquashType, apply_squash};
 use neat_core::squash_simd::squash_x4;
@@ -481,6 +482,21 @@ fn bench_activation_primitives(c: &mut Criterion) {
             // kernels' index precondition holds for the whole span.
             black_box(unsafe {
                 weighted_sum_no_bias_simd_unchecked(
+                    black_box(&synapses),
+                    black_box(&activations),
+                    0,
+                    end,
+                )
+            })
+        });
+    });
+    sum_group.bench_function("of_squares", |b| {
+        b.iter(|| {
+            // SAFETY: the fixture's `from_index` values are `0..synapse_count`
+            // and every activation buffer is `synapse_count` long, so the
+            // kernels' index precondition holds for the whole span.
+            black_box(unsafe {
+                weighted_sum_of_squares_simd_unchecked(
                     black_box(&synapses),
                     black_box(&activations),
                     0,

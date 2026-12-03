@@ -1514,6 +1514,19 @@ fn cut_by_hand(json: &str, from: &str, to: &str) -> CreatureExport {
     twin
 }
 
+/// The same creature with one neuron's squash rewritten — used to show that a
+/// conversion the rules refuse would genuinely have changed the answer.
+fn with_squash(creature: &CreatureExport, uuid: &str, squash: &str) -> CreatureExport {
+    let mut twin = creature.clone();
+    let target = twin
+        .neurons
+        .iter_mut()
+        .find(|n| n.uuid == uuid)
+        .unwrap_or_else(|| panic!("no neuron {uuid}"));
+    target.squash = Some(squash.to_string());
+    twin
+}
+
 fn squash_of(creature: &CreatureExport, uuid: &str) -> String {
     neuron(creature, uuid)
         .squash
@@ -1533,6 +1546,10 @@ fn expected_single_edge_output(squash: &str, bias: f64, probe: &[f32]) -> f64 {
     let aggregate = match squash {
         // The extreme of one term is that term; a mean over one term is it too.
         "MINIMUM" | "MAXIMUM" | "MEAN" => term + bias,
+        // `HYPOT` takes the root of the sum of squares and *then* adds its bias.
+        "HYPOT" => term.abs() + bias,
+        // `HYPOTv2` squares `bias + w·a`, so the bias is inside the root.
+        "HYPOTv2" => (bias + term).abs(),
         other => panic!("no derivation for {other}"),
     };
     0.3 + 2.0 * (x0 + 0.1) + aggregate
@@ -1599,6 +1616,82 @@ fn a_minimum_maximum_or_mean_left_with_one_edge_becomes_identity() {
             expected_single_edge_output(squash, 0.2, probe)
         });
     }
+}
+
+#[test]
+fn a_hypot_at_zero_bias_and_a_hypot_v2_become_absolute() {
+    for (squash, bias) in [("HYPOT", 0.0), ("HYPOTv2", -0.35)] {
+        let json = aggregate_json(squash, bias);
+        let result = pruned(
+            &creature(&json),
+            &key("h-1", "h-agg", SynapseType::Standard),
+            None,
+        );
+
+        assert_valid(squash, &result.creature);
+        assert_eq!(
+            squash_of(&result.creature, "h-agg"),
+            "ABSOLUTE",
+            "{squash} left with one edge was not rewritten"
+        );
+        assert_eq!(
+            result.converted_neurons,
+            vec![SquashConversion {
+                uuid: "h-agg".to_string(),
+                from: squash,
+                to: "ABSOLUTE",
+            }],
+            "{squash}: the conversion was not reported"
+        );
+        assert_close(
+            &format!("{squash}: the bias is carried over unchanged"),
+            neuron(&result.creature, "h-agg").bias,
+            bias,
+        );
+        assert_same_function_within(
+            squash,
+            CONVERSION_TOL,
+            &result.creature,
+            &cut_by_hand(&json, "h-1", "h-agg"),
+        );
+        assert_computes(squash, &result.creature, |probe| {
+            expected_single_edge_output(squash, bias, probe)
+        });
+    }
+}
+
+#[test]
+fn a_hypot_with_a_non_zero_bias_keeps_its_squash() {
+    let json = aggregate_json("HYPOT", 0.2);
+    let result = pruned(
+        &creature(&json),
+        &key("h-1", "h-agg", SynapseType::Standard),
+        None,
+    );
+
+    assert_valid("hypot_with_bias", &result.creature);
+    assert_eq!(
+        squash_of(&result.creature, "h-agg"),
+        "HYPOT",
+        "a HYPOT that adds a non-zero bias was rewritten anyway"
+    );
+    assert!(
+        result.converted_neurons.is_empty(),
+        "{:?}",
+        result.converted_neurons
+    );
+    assert_computes("hypot_with_bias", &result.creature, |probe| {
+        expected_single_edge_output("HYPOT", 0.2, probe)
+    });
+
+    // Why it is kept: `HYPOT` adds its bias to `|w·a|` where `ABSOLUTE` folds it
+    // inside, so the rewrite would have changed the answer.
+    let kept = cut_by_hand(&json, "h-1", "h-agg");
+    assert_different_function(
+        "ABSOLUTE is not HYPOT at a non-zero bias",
+        &kept,
+        &with_squash(&kept, "h-agg", "ABSOLUTE"),
+    );
 }
 
 #[test]
@@ -1876,18 +1969,20 @@ fn unusable_statistics_still_refuse_an_aggregate_prune() {
 }
 
 #[test]
+#[allow(deprecated)] // #832: the bound table names the deprecated Hypotenuse and HypotenuseV2 variants
 fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     // The guard inside `prune_rewrite` reads `apply_get_range`, so asserting one
     // range against the other would move both sides of the comparison when that
     // table changes. The independent oracle is the documented bound *literals*:
     // `F32_LARGE` either side for the unbounded squashes, and a `0` floor for
-    // `ABSOLUTE`.
+    // `ABSOLUTE` and `HYPOTv2`.
     const LARGE: f32 = 3.4028235e38;
     for squash in [
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::Mean,
         SquashType::Identity,
+        SquashType::Hypotenuse,
     ] {
         assert_eq!(
             apply_get_range(squash),
@@ -1895,14 +1990,17 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
             "{squash:?} is documented as unbounded either side"
         );
     }
-    assert_eq!(
-        apply_get_range(SquashType::Absolute),
-        (0.0, LARGE),
-        "ABSOLUTE is documented as floored at zero"
-    );
+    for squash in [SquashType::Absolute, SquashType::HypotenuseV2] {
+        assert_eq!(
+            apply_get_range(squash),
+            (0.0, LARGE),
+            "{squash:?} is documented as floored at zero"
+        );
+    }
 }
 
 #[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn the_replacement_clamps_every_converted_activation_the_same_way() {
     // A conversion is only exact if the forward pass's own output clamp treats
     // the replacement as it treated the aggregate, so the rule table is only
@@ -1920,6 +2018,7 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
         (SquashType::Minimum, SquashType::Identity),
         (SquashType::Maximum, SquashType::Identity),
         (SquashType::Mean, SquashType::Identity),
+        (SquashType::HypotenuseV2, SquashType::Absolute),
     ] {
         for value in probes {
             assert_eq!(
@@ -1929,13 +2028,30 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
             );
         }
     }
+
+    // `HYPOT → ABSOLUTE` is the one rule whose replacement clamps more tightly
+    // — `ABSOLUTE` floors at `0` — which is exactly why it is taken only at
+    // bias `0`, where the activation is `|w·a|` and the floor cannot bite.
+    for value in [0.0_f32, 2.5, 3.3e38, f32::INFINITY, f32::NAN] {
+        assert_eq!(
+            apply_limit_range(SquashType::Hypotenuse, value).to_bits(),
+            apply_limit_range(SquashType::Absolute, value).to_bits(),
+            "HYPOT -> ABSOLUTE clamps the non-negative {value} differently"
+        );
+    }
+    assert_ne!(
+        apply_limit_range(SquashType::Hypotenuse, -2.5).to_bits(),
+        apply_limit_range(SquashType::Absolute, -2.5).to_bits(),
+        "the ABSOLUTE floor is what the bias-0 condition protects"
+    );
 }
 
 // --- a target left with no inward edge takes the fold (Ockham #196) ----------
 //
-// A zero-edge `MINIMUM`, `MAXIMUM` or `MEAN` evaluates to its bias in the
-// forward pass, so the fold each of them is owed is derived here from that
-// forward-pass form rather than read back out of the code under test.
+// A zero-edge `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOT` evaluates to its bias in
+// the forward pass, and a zero-edge `HYPOTv2` to `0` with its bias ignored, so
+// the fold each of them is owed is derived here from those forward-pass forms
+// rather than read back out of the code under test.
 
 // The three creatures these cases run on — an output whose only source is a
 // hidden neuron, one whose only source is a constant, and one whose only
@@ -1961,9 +2077,9 @@ const HIDDEN_AGGREGATE_LAST_EDGE_JSON: &str = r#"{
 }"#;
 
 /// The removed term's weight and the mean the caller measured for its source,
-/// shared by the aggregate cases below. The weight stays negative so the
-/// expected values remain as originally derived; each case reduces a single
-/// term, where `MINIMUM`, `MAXIMUM` and `MEAN` all read `w·a + bias`.
+/// shared by the aggregate cases below. The weight is **negative** so the
+/// `HYPOT` forms, which read `|w·μ|`, answer a different number from the
+/// summing forms.
 const AGG_WEIGHT: f64 = -2.0;
 const AGG_MEAN: f64 = 0.6;
 const AGG_BIAS: f64 = 0.25;
@@ -2120,6 +2236,93 @@ fn a_summing_aggregate_output_left_with_no_inward_edge_takes_the_fold() {
 }
 
 #[test]
+fn a_hypot_output_left_with_no_inward_edge_folds_the_absolute_term() {
+    // `HYPOT` computes `sqrt(Σ(w·a)²) + bias`, so one term is worth `|w·a|`.
+    let json = aggregate_output_json("HYPOT");
+    let before = creature(&json);
+    let result = pruned(
+        &before,
+        &key("h-1", "output-0", SynapseType::Standard),
+        Some(&mean_only(AGG_MEAN)),
+    );
+
+    let expected = AGG_BIAS + (AGG_WEIGHT * AGG_MEAN).abs();
+    assert_close(
+        "HYPOT fold",
+        neuron(&result.creature, "output-0").bias,
+        expected,
+    );
+    assert_eq!(
+        neuron(&result.creature, "output-0").squash.as_deref(),
+        Some("HYPOT"),
+        "HYPOT keeps its squash"
+    );
+    assert_eq!(result.uncompensated, vec![]);
+    assert_valid("HYPOT", &result.creature);
+    assert_output_on_every_probe("HYPOT", &result.creature, 0, expected);
+    // The sign matters: a plain `w·μ` fold would have landed below the bias.
+    assert!(
+        expected > AGG_BIAS,
+        "the absolute term is added, not subtracted"
+    );
+}
+
+#[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
+fn a_hypot_v2_output_left_with_no_inward_edge_becomes_an_absolute() {
+    // `HYPOTv2` computes `sqrt(Σ(bias + w·a)²)`, so one term is worth
+    // `|bias + w·a|` — and with no term at all it is `0` and its bias is never
+    // read. `ABSOLUTE` over the folded bias is the closest form.
+    let json = aggregate_output_json("HYPOTv2");
+    let before = creature(&json);
+    let result = pruned(
+        &before,
+        &key("h-1", "output-0", SynapseType::Standard),
+        Some(&mean_only(AGG_MEAN)),
+    );
+
+    let folded_bias = AGG_BIAS + AGG_WEIGHT * AGG_MEAN;
+    assert_close(
+        "HYPOTv2 fold",
+        neuron(&result.creature, "output-0").bias,
+        folded_bias,
+    );
+    assert_eq!(
+        neuron(&result.creature, "output-0").squash.as_deref(),
+        Some("ABSOLUTE"),
+        "HYPOTv2 is rewritten to the form that reads its bias"
+    );
+    // A squash the caller sent in and did not get back is **reported**, the
+    // same way the single-edge conversion is (Ockham #201): a consumer reading
+    // the report must never have to discover it by diffing the creature.
+    assert_eq!(
+        result.converted_neurons,
+        vec![SquashConversion {
+            uuid: "output-0".to_string(),
+            from: "HYPOTv2",
+            to: "ABSOLUTE",
+        }],
+        "the zero-edge rewrite went unreported"
+    );
+    assert_eq!(result.uncompensated, vec![]);
+    assert_valid("HYPOTv2", &result.creature);
+    assert_output_on_every_probe("HYPOTv2", &result.creature, 0, folded_bias.abs());
+
+    // The assumption the rewrite rests on, asserted rather than assumed: the
+    // forward pass clamps `HYPOTv2` and `ABSOLUTE` identically, so the
+    // replacement cannot answer a value the original would have bounded away.
+    for value in [-4.0f32, -0.95, 0.0, 0.95, 4.0, f32::NAN, f32::INFINITY] {
+        let hypot = apply_limit_range(SquashType::HypotenuseV2, value);
+        let absolute = apply_limit_range(SquashType::Absolute, value);
+        assert_eq!(
+            hypot.to_bits(),
+            absolute.to_bits(),
+            "the two forms clamp {value} differently"
+        );
+    }
+}
+
+#[test]
 fn a_hidden_aggregate_left_with_no_inward_edge_becomes_a_support_constant() {
     let before = creature(HIDDEN_AGGREGATE_LAST_EDGE_JSON);
     let result = pruned(
@@ -2250,6 +2453,37 @@ fn a_bare_aggregate_reports_the_residual_its_form_can_justify() {
             .residual_variance
             .expect("a supplied variance yields a residual"),
         AGG_WEIGHT * AGG_WEIGHT * variance,
+    );
+
+    // `HYPOTv2` folds `W·μ` into a bias the squash then takes the magnitude
+    // of, exactly as `LOGISTIC` squashes the point-wise path's sum, so its
+    // residual keeps the same shape.
+    let json = aggregate_output_json("HYPOTv2");
+    let hypot_v2 = pruned(
+        &creature(&json),
+        &key("h-1", "output-0", SynapseType::Standard),
+        Some(&stats),
+    );
+    assert_close(
+        "the HYPOTv2 residual",
+        hypot_v2.bias_folds[0]
+            .residual_variance
+            .expect("a supplied variance yields a residual"),
+        AGG_WEIGHT * AGG_WEIGHT * variance,
+    );
+
+    // `HYPOT` is the exception: what folds is the magnitude `|W·μ|`, whose
+    // residual is `Var(|W·a|)` — a number the caller's `σ²` does not describe,
+    // so none is claimed rather than one that cannot be justified.
+    let json = aggregate_output_json("HYPOT");
+    let hypot = pruned(
+        &creature(&json),
+        &key("h-1", "output-0", SynapseType::Standard),
+        Some(&stats),
+    );
+    assert_eq!(
+        hypot.bias_folds[0].residual_variance, None,
+        "HYPOT claimed a linear residual for a magnitude fold"
     );
 
     // A structurally fixed source leaves nothing over under any form.

@@ -246,6 +246,11 @@ pub(crate) const fn squash_profile(squash_type: SquashType) -> SquashProfile {
         SquashType::Minimum => constant(UNBOUNDED, 0.0),
         SquashType::Maximum => constant(UNBOUNDED, 0.0),
         SquashType::If => constant(UNBOUNDED, 0.0),
+        #[allow(deprecated)] // #832: profile row for the deprecated Hypotenuse variant
+        SquashType::Hypotenuse => constant(UNBOUNDED, 0.0),
+        // HYPOTv2 takes a square root last, so its output is non-negative.
+        #[allow(deprecated)] // #832: profile row for the deprecated HypotenuseV2 variant
+        SquashType::HypotenuseV2 => constant(NON_NEGATIVE, 0.0),
         SquashType::Mean => constant(UNBOUNDED, 0.0),
     }
 }

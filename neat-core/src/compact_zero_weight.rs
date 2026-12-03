@@ -5,8 +5,8 @@
 //! is exactly `0` (including `-0`) does not change a summed forward pass, so
 //! dropping it is an algebraic no-op there. It does change an aggregate that
 //! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term,
-//! and `MEAN` divides by the inward edge count. A zero synapse into one of
-//! those is kept (Issue #823). The other
+//! `MEAN` divides by the inward edge count, and `HYPOTv2` adds the bias into
+//! every term. A zero synapse into one of those is kept (Issue #823). The other
 //! guards below are the existing TypeScript ones; this pass does not invent a
 //! threshold or a new removal.
 //!
@@ -64,12 +64,12 @@ impl ZeroWeightPrune {
 ///
 /// A synapse is removed only when its weight is finite and exactly zero, it
 /// has no role (`type`), and its target is not an `IF` neuron or an aggregate
-/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`;
-/// Issue #823). Further guards keep a row that would otherwise
+/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`,
+/// `HYPOTv2`; Issue #823). Further guards keep a row that would otherwise
 /// qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
-///   counts the term. Every point-wise squash still drops it;
+///   counts the term. `HYPOT` and every point-wise squash still drop it;
 /// - any role (`condition`, `positive`, `negative`, or any other non-empty
 ///   `type`) stays, because dropping it changes an `IF` or strips a role the
 ///   load-side repair would reinvent;
@@ -207,7 +207,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron.
+/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
 ///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).
@@ -240,11 +240,19 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 ///   can be that extreme.
 /// - `Mean` divides by the inward edge count, so a zero term moves the mean
 ///   towards zero.
+/// - `HypotenuseV2` is `sqrt(sum((bias + w * a)^2))`, so each synapse adds
+///   `bias^2` even at weight zero.
 ///
-/// Point-wise squashes see only the weighted sum, so none is listed.
+/// `Hypotenuse` is `sqrt(sum((w * a)^2)) + bias`, where a zero term adds nothing,
+/// and point-wise squashes see only the weighted sum, so neither is listed.
+#[allow(deprecated)] // #832: the zero-term rule names the deprecated HypotenuseV2 variant
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
-        SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
+        SquashType::If
+            | SquashType::Minimum
+            | SquashType::Maximum
+            | SquashType::Mean
+            | SquashType::HypotenuseV2
     )
 }

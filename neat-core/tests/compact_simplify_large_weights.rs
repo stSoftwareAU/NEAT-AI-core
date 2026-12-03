@@ -11,9 +11,6 @@ use neat_core::{
     weight_bias_penalty,
 };
 
-#[path = "common/retired_squash.rs"]
-mod retired_squash;
-
 fn records() -> Vec<serde_json::Value> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -87,17 +84,11 @@ fn creature_from(value: &serde_json::Value, with_memetic: bool) -> CreatureExpor
 #[test]
 fn frozen_captures_replay_bit_for_bit() {
     let mut replayed = 0;
-    let mut retired = 0;
     for r in records() {
         if r["operation"] != "simplifyLargeWeights" {
             continue;
         }
         let name = r["name"].as_str().unwrap().to_string();
-        // Core rejects the squash this capture names (Issue #830).
-        if retired_squash::is_retired("compact_legacy_simplify.json", &name) {
-            retired += 1;
-            continue;
-        }
         let input = creature_from(&r["input"], true);
         let draw = r["draw"].as_f64();
         let mut calls = 0u64;
@@ -160,15 +151,8 @@ fn frozen_captures_replay_bit_for_bit() {
         replayed += 1;
     }
     // 15 hand-made cases plus the 8 per-squash fixtures of the original
-    // `CompactCreatureSimplifyLargeWeightsSupportedSquashes.ts`, less the
-    // retired records, all of which must be in this capture's operation.
-    let retired_here = retired_squash::RETIRED_RECORDS
-        .iter()
-        .filter(|(file, _)| *file == "compact_legacy_simplify.json")
-        .map(|(_, names)| names.len())
-        .sum::<usize>();
-    assert_eq!(retired, retired_here, "every retired record is skipped");
-    assert_eq!(replayed, 15 + 8 - retired_here);
+    // `CompactCreatureSimplifyLargeWeightsSupportedSquashes.ts`.
+    assert_eq!(replayed, 15 + 8);
 }
 
 #[test]
@@ -246,6 +230,8 @@ fn rescaling_preserves_behaviour() {
         "supported_MAXIMUM",
         "supported_MINIMUM",
         "supported_IF",
+        "supported_HYPOT",
+        "supported_HYPOTv2",
         "supported_MEAN",
     ] {
         let r = record(name);
@@ -288,7 +274,7 @@ fn rescaling_preserves_behaviour() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 10);
+    assert_eq!(checked, 12);
 }
 
 #[test]

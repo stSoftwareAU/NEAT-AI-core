@@ -535,8 +535,8 @@ fn the_golden_record_covers_the_shapes_the_wasm_bundle_is_graded_on() {
     );
 
     // The IF/typed edge cases and the cascade this milestone is about, then
-    // the corner cases the pruning guarantee is stated in (Ockham #201) that
-    // a JSON entry point can still reach. A record that stopped carrying one of these would leave that
+    // the twelve corner cases the pruning guarantee is stated in (Ockham
+    // #201). A record that stopped carrying one of these would leave that
     // shape ungraded on the built bundle.
     for required in [
         "if_repair_coalesces_roles",
@@ -552,6 +552,7 @@ fn the_golden_record_covers_the_shapes_the_wasm_bundle_is_graded_on() {
         "output_if_rewritten_in_place",
         "no_statistic_prunes_uncompensated",
         "single_edge_aggregate_converted",
+        "single_edge_hypot_v2_becomes_absolute",
         "aggregate_keeps_its_squash_with_two_edges",
         "zero_edge_aggregate_outputs_fold",
         "three_deep_chain_collapses",
@@ -562,15 +563,19 @@ fn the_golden_record_covers_the_shapes_the_wasm_bundle_is_graded_on() {
         );
     }
 
-    // The one-edge conversion a JSON request can still reach.
-    assert!(
-        golden.iter().any(|c| c.response["convertedNeurons"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(
-                |conversion| conversion["from"] == "MINIMUM" && conversion["to"] == "IDENTITY"
-            ))),
-        "no golden case converts MINIMUM to IDENTITY"
-    );
+    // Both halves of the one-edge conversion table, and the one squash a
+    // zero-edge fold rewrites: a record carrying only `IDENTITY` conversions
+    // would let the `ABSOLUTE` arm go ungraded.
+    for (from, to) in [("MINIMUM", "IDENTITY"), ("HYPOTv2", "ABSOLUTE")] {
+        assert!(
+            golden.iter().any(|c| c.response["convertedNeurons"]
+                .as_array()
+                .is_some_and(|list| list
+                    .iter()
+                    .any(|conversion| conversion["from"] == from && conversion["to"] == to))),
+            "no golden case converts {from} to {to}"
+        );
+    }
 }
 
 #[test]
@@ -699,7 +704,8 @@ fn a_report_with_no_conversion_and_no_magnitude_omits_both_keys() {
 // Two oracles, deliberately: the wire/native comparison **shares** the rewrite
 // — that is the claim, since this module is a translation layer and nothing
 // else — so each test also asserts the numbers the documented forward-pass
-// forms require (`W · μ` into a bias, the squash a conversion lands on), derived in the test rather than read back out of the
+// forms require (`W · μ` into a bias, `|W · μ|` for a `HYPOT`, the squash a
+// conversion lands on), derived in the test rather than read back out of the
 // answer. A fault in the rewrite moves both sides of the first assertion and
 // exactly one side of the second.
 
@@ -1044,6 +1050,21 @@ fn corner_case_8_an_aggregate_left_with_one_edge_becomes_identity() {
 }
 
 #[test]
+fn corner_case_9_a_hypot_v2_left_with_one_edge_becomes_absolute() {
+    let response = crosses_unchanged("single_edge_hypot_v2_becomes_absolute");
+    let creature = response.creature.clone().expect("ok");
+
+    let conversion = &response.converted_neurons[0];
+    assert_eq!(conversion.uuid, "h-agg");
+    assert_eq!(conversion.from, "HYPOTv2");
+    assert_eq!(conversion.to, "ABSOLUTE");
+    assert_eq!(squash_of(&creature, "h-agg"), "ABSOLUTE");
+    // `|bias + w·a|` is what both forms compute with one term, so the bias
+    // stays where it was.
+    assert!((bias_of(&creature, "h-agg") - -0.35).abs() < 1e-12);
+}
+
+#[test]
 fn corner_case_10_an_aggregate_left_with_two_edges_reports_the_dropped_term() {
     let response = crosses_unchanged("aggregate_keeps_its_squash_with_two_edges");
     let creature = response.creature.clone().expect("ok");
@@ -1078,6 +1099,11 @@ fn corner_case_11_every_aggregate_left_with_no_inward_edge_takes_the_fold() {
         ("output-0", "MINIMUM", summed),
         ("output-1", "MAXIMUM", summed),
         ("output-2", "MEAN", summed),
+        // `HYPOT` reads one term as `|w·a|`, so a magnitude is what folds.
+        ("output-3", "HYPOT", summed.abs()),
+        // `HYPOTv2` never reads its bias with nothing to square, so the fold
+        // only means something with the squash rewritten (Ockham #196).
+        ("output-4", "ABSOLUTE", summed),
     ] {
         assert_fold(&response, uuid, delta);
         assert_eq!(squash_of(&creature, uuid), squash, "{uuid}: squash");
@@ -1092,12 +1118,19 @@ fn corner_case_11_every_aggregate_left_with_no_inward_edge_takes_the_fold() {
         "a bare aggregate went uncompensated: {:?}",
         response.uncompensated
     );
-    // No squash moved, so nothing is reported as converted.
-    assert!(
-        response.converted_neurons.is_empty(),
+    // The one squash that moved is **reported**, and only that one: a caller
+    // reading the report must never have to discover a rewrite by diffing the
+    // creature it got back against the one it sent.
+    assert_eq!(
+        response.converted_neurons.len(),
+        1,
         "{:?}",
         response.converted_neurons
     );
+    let conversion = &response.converted_neurons[0];
+    assert_eq!(conversion.uuid, "output-4");
+    assert_eq!(conversion.from, "HYPOTv2");
+    assert_eq!(conversion.to, "ABSOLUTE");
 }
 
 #[test]

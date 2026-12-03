@@ -1551,7 +1551,13 @@ fn squash_of(creature: &CreatureExport, uuid: &str) -> String {
 fn an_aggregate_the_removal_leaves_with_one_edge_becomes_point_wise() {
     // The same table `prune_synapse` is graded on, reached through the neuron
     // entry point: both halves of the request surface run the conversion.
-    for (squash, bias) in [("MINIMUM", 0.2), ("MAXIMUM", 0.2), ("MEAN", 0.2)] {
+    for (squash, bias, expected) in [
+        ("MINIMUM", 0.2, "IDENTITY"),
+        ("MAXIMUM", 0.2, "IDENTITY"),
+        ("MEAN", 0.2, "IDENTITY"),
+        ("HYPOT", 0.0, "ABSOLUTE"),
+        ("HYPOTv2", -0.35, "ABSOLUTE"),
+    ] {
         let json = single_edge_aggregate_json(squash, bias);
         let result = pruned(&creature(&json), "h-1", None);
 
@@ -1561,26 +1567,46 @@ fn an_aggregate_the_removal_leaves_with_one_edge_becomes_point_wise() {
             vec![SquashConversion {
                 uuid: "h-agg".to_string(),
                 from: squash,
-                to: "IDENTITY",
+                to: expected,
             }],
             "{squash}: the conversion was not reported"
         );
 
-        // Issue #688: an `IDENTITY` forwards `bias + Σ w·a` and nothing
-        // else, so the conversion is immediately followed by the splice.
-        // The report above is still what names the rewrite; the neuron it
-        // names has gone, and its bias with it into the target it fed.
-        assert_eq!(
-            result.spliced_neurons,
-            vec!["h-agg".to_string()],
-            "{squash}: the converted relay was not spliced"
-        );
-        assert!(!has_neuron(&result.creature, "h-agg"));
-        assert_close(
-            &format!("{squash}: the relay's bias lands on the target it fed"),
-            neuron(&result.creature, "output-0").bias,
-            0.3 + bias,
-        );
+        if expected == "IDENTITY" {
+            // Issue #688: an `IDENTITY` forwards `bias + Σ w·a` and nothing
+            // else, so the conversion is immediately followed by the splice.
+            // The report above is still what names the rewrite; the neuron it
+            // names has gone, and its bias with it into the target it fed.
+            assert_eq!(
+                result.spliced_neurons,
+                vec!["h-agg".to_string()],
+                "{squash}: the converted relay was not spliced"
+            );
+            assert!(!has_neuron(&result.creature, "h-agg"));
+            assert_close(
+                &format!("{squash}: the relay's bias lands on the target it fed"),
+                neuron(&result.creature, "output-0").bias,
+                0.3 + bias,
+            );
+        } else {
+            // `ABSOLUTE` is not a pass-through: it reads `|bias + Σ w·a|`, so
+            // there is nothing to splice and the neuron stays as converted.
+            assert!(
+                result.spliced_neurons.is_empty(),
+                "{squash}: an ABSOLUTE was spliced: {:?}",
+                result.spliced_neurons
+            );
+            assert_eq!(
+                squash_of(&result.creature, "h-agg"),
+                expected,
+                "{squash} left with one edge was not rewritten"
+            );
+            assert_close(
+                &format!("{squash}: the bias is carried over unchanged"),
+                neuron(&result.creature, "h-agg").bias,
+                bias,
+            );
+        }
 
         assert_same_function_within(
             squash,
@@ -1589,6 +1615,29 @@ fn an_aggregate_the_removal_leaves_with_one_edge_becomes_point_wise() {
             &removal_by_hand(&json, "h-1"),
         );
     }
+}
+
+#[test]
+fn a_hypot_adding_a_non_zero_bias_survives_a_neuron_removal_unrewritten() {
+    let json = single_edge_aggregate_json("HYPOT", 0.2);
+    let result = pruned(&creature(&json), "h-1", None);
+
+    assert_eq!(
+        squash_of(&result.creature, "h-agg"),
+        "HYPOT",
+        "a HYPOT that adds a non-zero bias was rewritten anyway"
+    );
+    assert!(
+        result.converted_neurons.is_empty(),
+        "{:?}",
+        result.converted_neurons
+    );
+    assert_same_function_within(
+        "hypot at a non-zero bias",
+        CONVERSION_TOL,
+        &result.creature,
+        &removal_by_hand(&json, "h-1"),
+    );
 }
 
 #[test]
@@ -1848,16 +1897,19 @@ fn a_removed_aggregate_folds_its_mean_into_each_target_like_any_other_source() {
     }
 }
 
-/// `h-1` is the only source of an aggregate output that reads a term as `w·a`.
+/// `h-1` is the only source of two aggregate outputs — one that reads a term
+/// as `w·a` and one that reads it as `|bias + w·a|`.
 const SOLE_SOURCE_OF_AGGREGATE_OUTPUTS_JSON: &str = r#"{
-  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":2,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
-    {"type":"output","uuid":"output-0","bias":0.25,"squash":"MEAN"}
+    {"type":"output","uuid":"output-0","bias":0.25,"squash":"MEAN"},
+    {"type":"output","uuid":"output-1","bias":0.25,"squash":"HYPOTv2"}
   ],
   "synapses":[
     {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
-    {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-0"}
+    {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-0"},
+    {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-1"}
   ]
 }"#;
 
@@ -1866,8 +1918,8 @@ fn an_aggregate_target_left_with_no_inward_edge_takes_the_fold() {
     let before = creature(SOLE_SOURCE_OF_AGGREGATE_OUTPUTS_JSON);
     let result = pruned(&before, "h-1", Some(&mean_only(0.6)));
 
-    // Removing the neuron takes the output's last inward edge, so it is
-    // foldable — the same rule `prune_synapse` applies, reached from the
+    // Removing the neuron takes the last inward edge of both outputs, so both
+    // are foldable — the same rule `prune_synapse` applies, reached from the
     // other caller.
     let folded = 0.25 + -2.0 * 0.6;
     assert_close(
@@ -1875,16 +1927,37 @@ fn an_aggregate_target_left_with_no_inward_edge_takes_the_fold() {
         neuron(&result.creature, "output-0").bias,
         folded,
     );
+    assert_close(
+        "the HYPOTv2 fold",
+        neuron(&result.creature, "output-1").bias,
+        folded,
+    );
     assert_eq!(
         neuron(&result.creature, "output-0").squash.as_deref(),
         Some("MEAN"),
         "a summing aggregate keeps its squash"
     );
-    // A form that reads its bias needs no rewrite, so none is reported.
-    assert_eq!(result.converted_neurons, vec![]);
+    assert_eq!(
+        neuron(&result.creature, "output-1").squash.as_deref(),
+        Some("ABSOLUTE"),
+        "HYPOTv2 ignores its bias with no term, so it becomes ABSOLUTE"
+    );
+    // Reported, not left to be discovered — the same promise the single-edge
+    // conversion makes (Ockham #201). The `MEAN` keeps its squash, so the one
+    // rewrite is the only entry.
+    assert_eq!(
+        result.converted_neurons,
+        vec![SquashConversion {
+            uuid: "output-1".to_string(),
+            from: "HYPOTv2",
+            to: "ABSOLUTE",
+        }],
+        "the zero-edge rewrite went unreported"
+    );
     assert_eq!(result.uncompensated, vec![]);
-    assert_valid("aggregate target", &result.creature);
+    assert_valid("aggregate targets", &result.creature);
     assert_output_on_every_probe("MEAN target", &result.creature, 0, folded);
+    assert_output_on_every_probe("HYPOTv2 target", &result.creature, 1, folded.abs());
 }
 
 /// `h-a` is `if-1`'s **only** source, on all three roles at once. Removing it

@@ -5,9 +5,8 @@
 //! a single-record scalar tail. Every group size must compute a neuron's
 //! activation by the same rule as the single-record reference
 //! ([`CompiledNetwork::activate_into`], reached with `forward_only = false`),
-//! including the aggregate squashes — `Minimum`, `Maximum`, `If` and `Mean` —
-//! which are not a weighted sum. Squash codes 35 (HYPOT) and 36 (HYPOTv2) are
-//! refused on load since Issue #831, so they are no longer scored here.
+//! including the aggregate squashes — `Minimum`, `Maximum`, `If`,
+//! `Hypotenuse`, `HypotenuseV2` and `Mean` — which are not a weighted sum.
 //!
 //! These are "what" tests: they score a real aggregate-squash network through
 //! the public packed entry points at record counts that leave a non-empty tail
@@ -23,11 +22,14 @@ use neat_core::loss::{
 use neat_core::squash::SquashType;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
-/// Every loadable aggregate squash the activation rule dispatches on.
-const AGGREGATES: [SquashType; 4] = [
+/// Every aggregate squash the activation rule dispatches on.
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
+const AGGREGATES: [SquashType; 6] = [
     SquashType::Minimum,
     SquashType::Maximum,
     SquashType::If,
+    SquashType::Hypotenuse,
+    SquashType::HypotenuseV2,
     SquashType::Mean,
 ];
 

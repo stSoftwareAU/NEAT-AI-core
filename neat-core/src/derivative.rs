@@ -186,7 +186,16 @@ pub fn apply_derivative(squash_type: SquashType, x: f32) -> f32 {
 
         // f(x) = (sqrt(x^2 + 1) - 1) / 2 + x
         // f'(x) = x / (2 * sqrt(x^2 + 1)) + 1
-        SquashType::BentIdentity => x / (2.0 * (x * x + 1.0).sqrt()) + 1.0,
+        SquashType::BentIdentity => {
+            if (x * x).is_finite() {
+                x / (2.0 * (x * x + 1.0).sqrt()) + 1.0
+            } else {
+                // The f64 fallback only runs once `x * x` overflows f32, so every
+                // currently finite result stays bit-identical (Issue #875).
+                let xf = f64::from(x);
+                (xf / (2.0 * (xf * xf + 1.0).sqrt()) + 1.0) as f32
+            }
+        }
 
         // f(x) = 2 / (1 + exp(-x)) - 1
         // f'(x) = (1 - f(x)^2) / 2
@@ -299,6 +308,7 @@ pub fn apply_derivative(squash_type: SquashType, x: f32) -> f32 {
         // Aggregate functions don't have traditional derivatives
         // Return 0 as a safe default
         SquashType::Minimum | SquashType::Maximum | SquashType::If => 0.0,
-        SquashType::Mean => 0.0,
+        #[allow(deprecated)] // #832: deprecated aggregates have no derivative
+        SquashType::Hypotenuse | SquashType::HypotenuseV2 | SquashType::Mean => 0.0,
     }
 }

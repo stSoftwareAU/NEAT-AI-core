@@ -102,3 +102,37 @@ fn test_derivative_aggregate_functions() {
     assert_eq!(apply_derivative(SquashType::Maximum, 1.0), 0.0);
     assert_eq!(apply_derivative(SquashType::If, 1.0), 0.0);
 }
+
+#[test]
+fn bent_identity_derivative_matches_formula_for_ordinary_inputs() {
+    assert_eq!(apply_derivative(SquashType::BentIdentity, 0.0), 1.0);
+
+    // x = 4/3: sqrt((4/3)^2 + 1) = 5/3, so (4/3) / (2 * 5/3) = 0.4, plus 1 = 1.4.
+    let positive = apply_derivative(SquashType::BentIdentity, 4.0 / 3.0);
+    assert!((positive - 1.4).abs() < 1e-6, "got {positive}");
+
+    // x = -4/3: -0.4 + 1 = 0.6.
+    let negative = apply_derivative(SquashType::BentIdentity, -4.0 / 3.0);
+    assert!((negative - 0.6).abs() < 1e-6, "got {negative}");
+}
+
+#[test]
+fn bent_identity_derivative_just_below_square_overflow_stays_finite_and_exact() {
+    // Largest f32 below 2^64; its square is still finite in f32.
+    let below = f32::from_bits(2.0_f32.powi(64).to_bits() - 1);
+    assert!((below * below).is_finite());
+
+    assert_eq!(apply_derivative(SquashType::BentIdentity, below), 1.5);
+    assert_eq!(apply_derivative(SquashType::BentIdentity, -below), 0.5);
+}
+
+#[test]
+fn bent_identity_derivative_survives_square_overflow() {
+    // sqrt(x^2 + 1) equals |x| to f64 precision at these magnitudes, so
+    // x / (2|x|) = +/-0.5 and the derivative is exactly 1.5 / 0.5.
+    for x in [2.0_f32.powi(64), 2e19_f32, f32::MAX] {
+        assert!(!(x * x).is_finite(), "fixture must overflow f32 square");
+        assert_eq!(apply_derivative(SquashType::BentIdentity, x), 1.5);
+        assert_eq!(apply_derivative(SquashType::BentIdentity, -x), 0.5);
+    }
+}

@@ -33,9 +33,8 @@
 //!   [`crate::compact_unused_choice::choose_unused_neuron`]; this function only
 //!   rewrites;
 //! - the **constant branch**: when any outward target is an `IF`, `MINIMUM`,
-//!   `MAXIMUM` or `MEAN` neuron (the aggregates whose names core still parses;
-//!   `HYPOT` and `HYPOTv2` are unknown names since Issue #830 and take the bias
-//!   fold like any other unknown squash), TypeScript rewires through a
+//!   `MAXIMUM`, `MEAN`, `HYPOT` or `HYPOTv2` neuron (the six squashes that
+//!   define `propagate` at the frozen revision), TypeScript rewires through a
 //!   reusable constant neuron keyed on the
 //!   `compact-unity-slot` neuron tag.
 //!   [`crate::creature::NeuronExport`] carries no tags, so this function still
@@ -124,13 +123,11 @@ impl std::error::Error for RemoveNeuronError {}
 /// branch: it does for every squash whose TypeScript activation defines
 /// `propagate`. Those are exactly the aggregates, so the set is read from
 /// [`SquashType::is_aggregate`], the single home of that rule (Issue #446),
-/// rather than restated here: a fifth aggregate is refused without an edit.
+/// rather than restated here: a seventh aggregate is refused without an edit.
 /// `neat-core/tests/golden/compact_legacy_metadata.json` records TypeScript
 /// taking that branch for each of the six at the frozen revision, and
-/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate core can
-/// still parse. `HYPOT` and `HYPOTv2` are not among them: since
-/// Issue #830 their names do not parse, and a name core cannot parse is not an
-/// aggregate.
+/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate. A name
+/// core cannot parse is not an aggregate.
 fn needs_constant_branch(squash: Option<&str>) -> bool {
     squash
         .and_then(|name| parse_squash_name(name).ok())
@@ -159,8 +156,7 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// for an input or output, [`RemoveNeuronError::DanglingTarget`] for an
 /// outward synapse into no listed neuron,
 /// [`RemoveNeuronError::ConstantBranchNotPorted`] for an
-/// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN` target (a `HYPOT`/`HYPOTv2` name is unknown
-/// since Issue #830, so it takes the bias fold instead), and
+/// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN`/`HYPOT`/`HYPOTv2` target, and
 /// [`RemoveNeuronError::DrawOutOfRange`] for a draw outside `[0, 1)`.
 ///
 /// # Examples

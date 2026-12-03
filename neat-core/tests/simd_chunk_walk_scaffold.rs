@@ -1,6 +1,6 @@
 //! Chunk-walk scaffold parity (Issue #448).
 //!
-//! The two single-record weighted-sum kernels share one walk over a synapse
+//! The four single-record weighted-sum kernels share one walk over a synapse
 //! span: gather four synapses into lanes, fold, reduce the lanes, then finish
 //! the 0..3 remainder from the running accumulator. This file pins the
 //! observable consequence of that walk — **every** kernel reproduces its
@@ -18,7 +18,10 @@
 
 use neat_core::network::SynapseData;
 use neat_core::simd::scalar;
-use neat_core::simd::{weighted_sum_no_bias_simd, weighted_sum_simd};
+use neat_core::simd::{
+    weighted_sum_no_bias_simd, weighted_sum_of_squares_simd, weighted_sum_of_squares_v2_simd,
+    weighted_sum_simd,
+};
 
 /// Widest span the sweep builds: two dual-accumulator chunks of eight, a
 /// trailing chunk of four, and a 1..3 scalar remainder, from any offset.
@@ -72,6 +75,16 @@ fn every_kernel_matches_its_reference_from_any_offset() {
                 scalar::weighted_sum_no_bias(&synapses, &activations, start, end),
                 &format!("weighted_sum_no_bias_simd {at}"),
             );
+            assert_close(
+                weighted_sum_of_squares_simd(&synapses, &activations, start, end),
+                scalar::weighted_sum_of_squares(&synapses, &activations, start, end),
+                &format!("weighted_sum_of_squares_simd {at}"),
+            );
+            assert_close(
+                weighted_sum_of_squares_v2_simd(&synapses, &activations, start, end, bias),
+                scalar::weighted_sum_of_squares_v2(&synapses, &activations, start, end, bias),
+                &format!("weighted_sum_of_squares_v2_simd {at}"),
+            );
         }
     }
 }
@@ -120,6 +133,14 @@ fn an_empty_or_reversed_span_is_the_kernel_seed() {
         );
         assert_eq!(
             weighted_sum_no_bias_simd(&synapses, &activations, start, end),
+            0.0
+        );
+        assert_eq!(
+            weighted_sum_of_squares_simd(&synapses, &activations, start, end),
+            0.0
+        );
+        assert_eq!(
+            weighted_sum_of_squares_v2_simd(&synapses, &activations, start, end, bias),
             0.0
         );
     }

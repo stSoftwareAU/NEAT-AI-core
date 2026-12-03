@@ -110,18 +110,13 @@ Deno.test("the fixture exercises both inline-squash tiers and the aggregate set"
     const aggregate of [
       SQUASH.MINIMUM,
       SQUASH.MAXIMUM,
+      SQUASH.HYPOTENUSE,
       SQUASH.MEAN,
     ]
   ) {
     assert(
       squashes.has(aggregate),
       `aggregate squash ${aggregate} missing from the fixture`,
-    );
-  }
-  for (const retired of [35, 36]) {
-    assert(
-      !squashes.has(retired),
-      `retired squash code ${retired} is refused on load (Issue #831)`,
     );
   }
 });

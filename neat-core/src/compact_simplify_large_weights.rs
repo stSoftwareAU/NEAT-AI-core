@@ -32,7 +32,7 @@ use crate::creature::CreatureExport;
 use crate::magnitude_penalty::mean_magnitude_penalty;
 
 /// Squash names whose scale-homogeneity this pass relies on (exact strings).
-const CANDIDATE_SQUASHES: [&str; 8] = [
+const CANDIDATE_SQUASHES: [&str; 10] = [
     "ABSOLUTE",
     "IDENTITY",
     "ReLU",
@@ -40,6 +40,8 @@ const CANDIDATE_SQUASHES: [&str; 8] = [
     "MAXIMUM",
     "MINIMUM",
     "IF",
+    "HYPOT",
+    "HYPOTv2",
     "MEAN",
 ];
 

@@ -92,7 +92,7 @@ fn classify(network: &CompiledNetwork, index: usize, num_outputs: usize) -> Node
 /// Canonical name for a squash (activation) function.
 ///
 /// Names match those accepted by [`crate::creature::parse_squash_name`], so a
-/// JSON export round-trips through the TypeScript contract.
+/// JSON export round-trips through the TypeScript contract where possible.
 pub fn squash_name(ty: SquashType) -> &'static str {
     match ty {
         SquashType::Identity => "IDENTITY",
@@ -130,6 +130,10 @@ pub fn squash_name(ty: SquashType) -> &'static str {
         SquashType::Minimum => "MINIMUM",
         SquashType::Maximum => "MAXIMUM",
         SquashType::If => "IF",
+        #[allow(deprecated)] // #832: export name for the deprecated variant
+        SquashType::Hypotenuse => "HYPOT",
+        #[allow(deprecated)] // #832: export name for the deprecated variant
+        SquashType::HypotenuseV2 => "HYPOTv2",
         SquashType::Mean => "MEAN",
     }
 }

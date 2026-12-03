@@ -70,7 +70,7 @@
 //!
 //! | What the removal left | Rewrite |
 //! |---|---|
-//! | a non-`IF` **aggregate** with exactly one inward edge | the point-wise squash that reduces to the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY` — named on [`PruneResult::converted_neurons`] ([`mod@crate::prune_rewrite`], Ockham #197) |
+//! | a non-`IF` **aggregate** with exactly one inward edge | the point-wise squash that reduces to the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY`, `HYPOTv2` (and `HYPOT` at bias `0`) to `ABSOLUTE` — named on [`PruneResult::converted_neurons`] ([`mod@crate::prune_rewrite`], Ockham #197) |
 //!
 //! Neither is a compensation: they restore what the creature *already*
 //! computed once the requested edge was gone, so they never make a prune look
@@ -96,7 +96,7 @@
 //!   removed, so the share lands nowhere and the whole prune is refused with
 //!   [`PruneError::MissingProxyEdge`] rather than half-applied;
 //! - where the target **aggregates** and the cut leaves it something to
-//!   aggregate — `MINIMUM`, `MAXIMUM`, `MEAN`, or an `IF` reading one
+//!   aggregate — `MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, or an `IF` reading one
 //!   role's sum — no bias fold stands in for the term, so none is attempted
 //!   and the target is named on [`PruneResult::uncompensated`] with the role it
 //!   lost. That entry carries the magnitude of what went on
@@ -105,7 +105,10 @@
 //!   magnitude refuses a prune (Ockham #197);
 //! - where the cut leaves an aggregate with **no inward edge at all**, the
 //!   forward pass reads it from its bias alone, so it takes the fold after all
-//!   — `bias += W·μ` (Ockham #196). `prune_neuron::fold_policy` is the one rule both
+//!   — `bias += W·μ`, or `bias += |W·μ|` for `HYPOT`, whose term is a
+//!   magnitude, or `bias += W·μ` **with the squash rewritten to `ABSOLUTE`**
+//!   for `HYPOTv2`, which never reads its bias with nothing to square
+//!   (Ockham #196). `prune_neuron::fold_policy` is the one rule both
 //!   entry points ask. An `IF` is excluded whatever it is left with: what it
 //!   lost is a role, and [`IfRepair`] owns that.
 //!
@@ -229,7 +232,8 @@ pub fn prune_synapse(
     let mut bias_folds = Vec::new();
     let mut weight_shares = Vec::new();
     let mut uncompensated = Vec::new();
-    // The single-edge conversion below lands here.
+    // Both rewrites a request can perform land here: the zero-edge fold's
+    // `HYPOTv2 → ABSOLUTE` and the single-edge conversion below.
     let mut converted_neurons: Vec<SquashConversion> = Vec::new();
 
     if !fold_policy(squash, inward_edge_count(&cut, &key.to_uuid)) {
@@ -253,7 +257,10 @@ pub fn prune_synapse(
             invariant_value,
             effective_stats,
         )? {
-            TargetOutcome::Folded(fold) => bias_folds.push(fold),
+            TargetOutcome::Folded(fold, conversion) => {
+                bias_folds.push(fold);
+                converted_neurons.extend(conversion);
+            }
             TargetOutcome::Uncompensated(entry) => uncompensated.push(entry),
         }
     } else if let Some(compensation) = compensate(invariant_value, effective_stats, weight_sum) {

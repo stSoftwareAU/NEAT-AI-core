@@ -188,7 +188,7 @@ wasm `simd128`) instead of eight scattered per-lane loads, and each neuron's
 eight outputs are a single contiguous store. This extends the #230 batched-SIMD
 approach to the gather itself; it is layout-driven, so the win is portable
 across the native and `wasm32` builds. Networks containing aggregate squashes
-(Minimum/Maximum/If/Mean) keep the original per-lane
+(Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean) keep the original per-lane
 path; the all-standard-squash production topology takes the fast path.
 
 **Methodology (controls for the laptop thermal band above).** Because separate
