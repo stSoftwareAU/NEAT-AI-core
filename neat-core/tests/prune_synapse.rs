@@ -1969,6 +1969,7 @@ fn unusable_statistics_still_refuse_an_aggregate_prune() {
 }
 
 #[test]
+#[allow(deprecated)] // #832: the bound table names the deprecated Hypotenuse and HypotenuseV2 variants
 fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     // The guard inside `prune_rewrite` reads `apply_get_range`, so asserting one
     // range against the other would move both sides of the comparison when that
@@ -1999,6 +2000,7 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
 }
 
 #[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn the_replacement_clamps_every_converted_activation_the_same_way() {
     // A conversion is only exact if the forward pass's own output clamp treats
     // the replacement as it treated the aggregate, so the rule table is only
@@ -2266,6 +2268,7 @@ fn a_hypot_output_left_with_no_inward_edge_folds_the_absolute_term() {
 }
 
 #[test]
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn a_hypot_v2_output_left_with_no_inward_edge_becomes_an_absolute() {
     // `HYPOTv2` computes `sqrt(Σ(bias + w·a)²)`, so one term is worth
     // `|bias + w·a|` — and with no term at all it is `0` and its bias is never

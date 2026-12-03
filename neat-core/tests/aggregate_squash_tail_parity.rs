@@ -23,6 +23,7 @@ use neat_core::squash::SquashType;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 /// Every aggregate squash the activation rule dispatches on.
+#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 const AGGREGATES: [SquashType; 6] = [
     SquashType::Minimum,
     SquashType::Maximum,

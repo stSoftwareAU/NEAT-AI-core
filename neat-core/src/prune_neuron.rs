@@ -1032,6 +1032,7 @@ pub(crate) enum TargetOutcome {
 /// nothing inward, so none of them is rewritten.
 fn zero_edge_rewrite(squash: SquashType) -> Option<SquashType> {
     match squash {
+        #[allow(deprecated)] // #832: zero-edge rewrite for the deprecated HypotenuseV2 variant
         SquashType::HypotenuseV2 => Some(SquashType::Absolute),
         _ => None,
     }
@@ -1102,6 +1103,7 @@ pub(crate) fn fold_bare_aggregate(
     // `W² σ²` shape every other fold reports, and the magnitude it is read
     // through afterwards is the squash's, exactly as `LOGISTIC` is on the
     // point-wise path.
+    #[allow(deprecated)] // #832: fold rule for the deprecated Hypotenuse variant
     let folds_a_magnitude = squash == SquashType::Hypotenuse;
     let bias_delta = if folds_a_magnitude {
         compensation.bias_delta.abs()
