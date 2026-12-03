@@ -230,6 +230,8 @@ mkdir -p "$LOG_DIR"
 # A warning the consumer already carries — or the #[deprecated] this PR adds —
 # is not a break. Only "does not compile" fails the gate.
 unset RUSTFLAGS
+# The diagnostic filters below consume plain text, even when CI forces colour.
+export CARGO_TERM_COLOR=never
 
 echo "🧩 ${#entries[@]} registered downstream consumer(s), core under test: $CORE ($MODE mode, workspace $WORKSPACE)"
 
@@ -288,7 +290,11 @@ for entry in "${entries[@]}"; do
     fi
   else
     echo "❌ $entry no longer compiles against this core ($((SECONDS - started))s) — log: $log"
-    grep -E '^error' "$log" | head -n 20 | sed 's/^/    /'
+    # Missing error prefixes must not abort the loop under errexit/pipefail.
+    # Limit grep itself rather than piping through head (which can SIGPIPE).
+    if ! grep -m 20 -E '^error' "$log" | sed 's/^/    /'; then
+      tail -n 20 "$log" | sed 's/^/    /'
+    fi
     failed+=("$entry")
   fi
 done
