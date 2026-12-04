@@ -166,9 +166,9 @@ boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
   crate for std`). No wasm-specific code changed.
 
 Not checked: execution of a WASM artefact, and a benchmark timing comparison on
-a quiet machine. The
-fold's exactness is shown through `CompiledNetwork::activate` and argued for the
-batched/SIMD kernels; it is not exercised through them.
+a quiet machine. The fold's exactness is shown through
+`CompiledNetwork::activate` and argued for the batched/SIMD kernels; it is not
+exercised through them.
 
 Part of #864.
 
