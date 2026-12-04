@@ -38,13 +38,13 @@ before search. Closes #898.
   - `ContradictsCreature`: `static_condition_branch` decides the other branch
     from the creature alone.
   - `Cleanup`: the creature fails the shared width or cleanup rules. The
-    cleanup's reference rules (known endpoints, finite weights and biases,
-    known squash names) run on the creature **as supplied**, before any
-    flatten. Without that, a dangling endpoint or a non-finite weight on a
-    condition or dead-branch edge would be dropped by the flatten, and the
-    defect silently repaired instead of refused. The rules are not restated:
-    the cleanup engine's `check_references` became a `pub(crate)` free
-    function, which `cleanup_creature_with` and this entry point both call.
+    cleanup's reference rules (known endpoints, finite weights and biases, known
+    squash names) run on the creature **as supplied**, before any flatten.
+    Without that, a dangling endpoint or a non-finite weight on a condition or
+    dead-branch edge would be dropped by the flatten, and the defect silently
+    repaired instead of refused. The rules are not restated: the cleanup
+    engine's `check_references` became a `pub(crate)` free function, which
+    `cleanup_creature_with` and this entry point both call.
 - **The return value.** It is a `CleanupOutcome` covering the whole call.
   `static_if_neurons` lists the caller's entries in the order given, then any
   `IF` the cleanup flattened itself. `removed_synapses` lists the flatten's
@@ -57,8 +57,8 @@ before search. Closes #898.
   constant-sourced live branch is folded straight into its reader.
 - **No JSON/WASM wrapper.** `cleanup_creature` has none either, so this adds
   only the Rust API. It is additive, so it ships on a patch bump under
-  `RELEASING.md` and needs no breaking-change entry. The `check_references`
-  move is crate-private and changes no cleanup behaviour.
+  `RELEASING.md` and needs no breaking-change entry. The `check_references` move
+  is crate-private and changes no cleanup behaviour.
 
 ### Undiscoverable Facts
 
@@ -71,9 +71,9 @@ before search. Closes #898.
     and the same query for `INTENT.md`. Both returned no commits, and the
     repository has no `INTENT.md`.
 - Several owner comments on #898 removed the dead branch by hand on the
-  production sampler and kept a zero-weight edge of the missing role so the `IF` still validated.
-  This entry point flattens the `IF` instead, as those comments ask, so no such
-  edge is needed.
+  production sampler and kept a zero-weight edge of the missing role so the `IF`
+  still validated. This entry point flattens the `IF` instead, as those comments
+  ask, so no such edge is needed.
 - The comments on removing surplus condition inputs from an `IF` that stays an
   `IF` are subsumed: a flatten drops every condition edge.
 
@@ -118,15 +118,15 @@ flowchart LR
   - `one_call_decides_two_ifs_and_the_cascade_removes_two_levels` covers the
     sweep: two `IF`s in one call, a two-level cascade, and a shared feeder that
     survives.
-  - Each refusal is asserted by its specific variant. Each of these eight
-    tests also has an accepted control: the same creature with the defect
-    removed, or the same creature naming the real `IF`.
+  - Each refusal is asserted by its specific variant. Each of these eight tests
+    also has an accepted control: the same creature with the defect removed, or
+    the same creature naming the real `IF`.
     - `a_unknown_or_non_if_uuid_is_refused_and_an_if_is_accepted`
     - `a_non_branch_role_is_refused_and_a_branch_is_accepted`
     - `the_same_if_twice_is_refused_and_once_is_accepted`
     - `a_claim_the_creature_itself_contradicts_is_refused`
-    - `an_unknown_squash_name_surfaces_as_a_cleanup_creature_error` (the
-      control restores `h-a` to `IDENTITY` and names the same `if-1`)
+    - `an_unknown_squash_name_surfaces_as_a_cleanup_creature_error` (the control
+      restores `h-a` to `IDENTITY` and names the same `if-1`)
     - `a_constant_declaring_if_is_not_an_if_and_is_refused` (the control names
       `if-1` in the same creature)
     - `a_dangling_endpoint_on_an_edge_the_flatten_drops_is_refused`:
@@ -145,7 +145,8 @@ flowchart LR
       un-named, constant-conditioned `if-2` listed after the caller's `if-1`.
     - `an_unnamed_role_short_if_is_repaired_exactly_not_downgraded` covers an
       un-named `if-3` that has no negative arm. It keeps `IF`, gets a restored
-      negative role, and `downgraded_if_neurons` stays empty (`IfRepair::Rewrite`).
+      negative role, and `downgraded_if_neurons` stays empty
+      (`IfRepair::Rewrite`).
   - `the_input_creature_is_left_unchanged` checks the input is not mutated.
 - Mutation evidence. Each single-line mutation of `prune_corpus_if.rs` was
   applied alone, the suite was run, and the mutation was reverted:
