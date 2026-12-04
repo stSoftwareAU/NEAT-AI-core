@@ -22,19 +22,19 @@ cannot happen from this run (see Acceptance Criteria). Part of #864.
 
 ### Intent and Rationale
 
-- Ockham's old exact cleanup collapsed input-fed relays; core v0.27.x kept
-  them. The issue asks for a provably safe equivalent in the shared primitive,
-  not an Ockham rule.
+- Ockham's old exact cleanup collapsed input-fed relays; core v0.27.x kept them.
+  The issue asks for a provably safe equivalent in the shared primitive, not an
+  Ockham rule.
 - PR #865 showed that admitting every input-fed relay is wrong: the relay's
   overflow clamp and its subnormal rounding are observable. So the subset is
   chosen where the relay is the identity map. With weight ±1 and bias ±0, the
   relay's value is exactly `±x` for every finite `x`, so the consumer's term
   `w_out·relay` and the merged term `(±w_out)·x` are the same `f32` product.
 - Putting the merged edge in the outgoing edge's slot keeps the consumer's
-  summation order. That makes the result independent of the kernel: scalar,
-  SIMD lanes or FMA. Only the sign of a zero term can differ, and that changes
-  a sum only when the accumulator starts at `-0`, hence the `-0`
-  consumer-bias refusal.
+  summation order. That makes the result independent of the kernel: scalar, SIMD
+  lanes or FMA. Only the sign of a zero term can differ, and that changes a sum
+  only when the accumulator starts at `-0`, hence the `-0` consumer-bias
+  refusal.
 
 ### Essential Design Decisions
 
@@ -43,28 +43,27 @@ cannot happen from this run (see Acceptance Criteria). Part of #864.
   NaN to 0 and ±inf to ±`f32::MAX`. The zero-weight prune already makes this
   assumption when it drops a `0·x` input edge.
 - **Shapes left refused, each with a counterexample:** the non-zero-bias relay,
-  the doubling relay (weight 2), an existing parallel edge and fan-in or
-  fan-out relays. Only one-in/one-out relays fold, so each fold removes one
-  neuron and one net synapse and growth never increases.
-- **TypeScript parity:** folds from a listed source still append the merged
-  edge at the end and add `w_out·b` to the consumer bias. Only the observation
-  path places the edge in its slot and leaves the bias untouched.
+  the doubling relay (weight 2), an existing parallel edge and fan-in or fan-out
+  relays. Only one-in/one-out relays fold, so each fold removes one neuron and
+  one net synapse and growth never increases.
+- **TypeScript parity:** folds from a listed source still append the merged edge
+  at the end and add `w_out·b` to the consumer bias. Only the observation path
+  places the edge in its slot and leaves the bias untouched.
 - **Versioning:** this is treated as a documented runtime behaviour change. It
   is marked breaking (`feat(compact)!`) and recorded as `0.30.0` in the
-  breaking-change log. That log's completeness check then needed entries for
-  the unrecorded 0.28.0 and 0.29.0, so both were added from their GitHub
-  history.
+  breaking-change log. That log's completeness check then needed entries for the
+  unrecorded 0.28.0 and 0.29.0, so both were added from their GitHub history.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed Develop@3400978ec89a — since
   2026-12-01T05:15:57Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**. PR #865 (merged
-  before that record) added the boundary probes and kept #864 open for "a
-  proved safe extension and the remaining original Ockham cases". This PR is
-  that extension, and those probes stay green.
-- Ockham #295 is closed and Ockham PR #297 is merged; Ockham's
-  `canonical.rs` already calls core `compact_creature`.
+  before that record) added the boundary probes and kept #864 open for "a proved
+  safe extension and the remaining original Ockham cases". This PR is that
+  extension, and those probes stay green.
+- Ockham #295 is closed and Ockham PR #297 is merged; Ockham's `canonical.rs`
+  already calls core `compact_creature`.
 - Through `compact_creature`, the later cleanup step re-orders synapses for
   every creature it processes, which is pre-existing behaviour. The bit-exact
   claim therefore covers the fold itself, which the tests compare bitwise
@@ -84,19 +83,18 @@ flowchart LR
 ```
 
 Downstream check: in a scratch copy of NEAT-AI-Ockham at `47d9a5f`, neat-core
-was patched to this branch (`cargo update -p neat-core` plus a
-`[patch]` override). `cargo test -p neat_ai_ockham --lib` then gave 778
-passed, 0 failed, the same count as at the pinned v0.27.8.
-`cargo test -p neat_ai_ockham --tests` passed every integration-test target,
-including `additivity_bench` (22). Two `connection_budget` example tests
-failed with `"cannot identify code revision"`, because the scratch copy has no
-`.git` directory. That failure comes from the environment, not from this core
-change.
+was patched to this branch (`cargo update -p neat-core` plus a `[patch]`
+override). `cargo test -p neat_ai_ockham --lib` then gave 778 passed, 0 failed,
+the same count as at the pinned v0.27.8. `cargo test -p neat_ai_ockham --tests`
+passed every integration-test target, including `additivity_bench` (22). Two
+`connection_budget` example tests failed with `"cannot identify code revision"`,
+because the scratch copy has no `.git` directory. That failure comes from the
+environment, not from this core change.
 
 Issue numbers cited: #864 (this issue), #865 (input relay overflow/underflow
-boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR),
-#888 (signature-merge milestone), #896 (HYPOT removal milestone rollup),
-Ockham #295 / #297 (compaction migration 4B).
+boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
+(signature-merge milestone), #896 (HYPOT removal milestone rollup), Ockham #295
+/ #297 (compaction migration 4B).
 
 ## Acceptance Criteria
 
@@ -108,8 +106,8 @@ Ockham #295 / #297 (compaction migration 4B).
   tag is cut by `release.yml` only on merge to `Develop`. Moving Ockham's
   `neat-core` tag pin is Ockham's family-pins step after that release exists.
 - **missing** — "link findings back to #295" — reason: this run's `gh` writes
-  are limited to NEAT-AI-core, so it cannot comment on Ockham #295 (closed).
-  The findings are recorded in
+  are limited to NEAT-AI-core, so it cannot comment on Ockham #295 (closed). The
+  findings are recorded in
   `docs/research/compaction-ockham-collapse-assertions.md` (section "Exact
   observation-fed subset (#864)").
 
@@ -117,45 +115,46 @@ Ockham #295 / #297 (compaction migration 4B).
 
 - New: `neat-core/tests/compact_input_relay_fold.rs`, 15 tests.
   - **Folds:** unit and negated-unit relays fold with bitwise-identical outputs
-    over a finite probe set (±0, subnormals, ±`f32::MAX`, 1e±30). The Safe
-    entry point and the JSON boundary return the same creature.
-  - **Slot and index:** `the_merged_edge_keeps_the_consumers_summation_slot`
-    and `the_observation_width_and_index_are_preserved` (a 3-input creature,
-    relay on `input-2`).
-  - **Refusals:** `an_observation_outside_the_declared_width_is_not_folded`.
-    The Ockham shapes (non-zero bias, doubling, parallel edge, fan-in/fan-out)
-    are refused with literal counterexamples. The recursive chain composes in
-    two folds to one edge of weight -2.5.
+    over a finite probe set (±0, subnormals, ±`f32::MAX`, 1e±30). The Safe entry
+    point and the JSON boundary return the same creature.
+  - **Slot and index:** `the_merged_edge_keeps_the_consumers_summation_slot` and
+    `the_observation_width_and_index_are_preserved` (a 3-input creature, relay
+    on `input-2`).
+  - **Refusals:** `an_observation_outside_the_declared_width_is_not_folded`. The
+    Ockham shapes (non-zero bias, doubling, parallel edge, fan-in/fan-out) are
+    refused with literal counterexamples. The recursive chain composes in two
+    folds to one edge of weight -2.5.
   - **Kept guards:** ordering, aggregate consumer, IF-condition reachability,
     `-0` consumer bias and an existing typed edge each block the fold, each
     beside an allowed control where one applies.
-  - **Red run before the source change:** 8 failed (the fold-expected tests
-    and controls returned `removed_neuron: None`, or the later relay) and 7
-    refusal tests passed. After the change, all 15 pass.
+  - **Red run before the source change:** 8 failed (the fold-expected tests and
+    controls returned `removed_neuron: None`, or the later relay) and 7 refusal
+    tests passed. After the change, all 15 pass.
 - Edited: `neat-core/tests/compact_identity_chain.rs`.
   - Nine tests (`only_one_relay_folds_per_call`, the IF-condition, threshold,
     StdInverse, Exponential, LogSigmoid and TAN tests, and the helpers
-    `threshold_consumer`/`jump_consumer`) wired `input-0 → a` at weight 1.0
-    with `a` at bias 0. That made `a` an exact observation relay, so their
-    controls saw `a` fold before `b`. The weight is now 1.5, as `chain()`
-    already uses, so they still exercise `b`'s listed-source fold.
-  - Their refusal assertions are unchanged. Their derivations evaluate at
-    x = 0, so the weight does not affect them. Only the expected rows
+    `threshold_consumer`/`jump_consumer`) wired `input-0 → a` at weight 1.0 with
+    `a` at bias 0. That made `a` an exact observation relay, so their controls
+    saw `a` fold before `b`. The weight is now 1.5, as `chain()` already uses,
+    so they still exercise `b`'s listed-source fold.
+  - Their refusal assertions are unchanged. Their derivations evaluate at x = 0,
+    so the weight does not affect them. Only the expected rows
     `("input-0", "a", 1.0)` became `1.5` in `only_one_relay_folds_per_call`.
-  - `a_relay_fed_directly_by_an_input_is_not_folded` keeps its assertions.
-    Its message now names the real reason: inbound weight 1.5 is not ±1.
-- Edited header only: `neat-core/tests/compact_input_relay_boundaries.rs`.
-  Both tests are unchanged and pass.
-- `./quality.sh < /dev/null` on the final code head: passed ("All quality
-  checks passed!"). That covers fmt, clippy, the workspace tests including the
-  new file, the bats suites and the release build.
+  - `a_relay_fed_directly_by_an_input_is_not_folded` keeps its assertions. Its
+    message now names the real reason: inbound weight 1.5 is not ±1.
+- Edited header only: `neat-core/tests/compact_input_relay_boundaries.rs`. Both
+  tests are unchanged and pass.
+- `./quality.sh < /dev/null` on the final code head: passed ("All quality checks
+  passed!"). That covers fmt, clippy, the workspace tests including the new
+  file, the bats suites and the release build.
 - `cargo check -p neat-core --target wasm32-unknown-unknown`: not run to
-  completion. The toolchain here lacks the wasm32 `std` (`E0463: can't find
+  completion. The toolchain here lacks the wasm32 `std`
+  (`E0463: can't find
   crate for std`). No wasm-specific code changed.
 
-Not checked: execution of a WASM artefact, and a separate Ockham benchmark.
-The fold's exactness is shown through `CompiledNetwork::activate` and argued
-for the batched/SIMD kernels; it is not exercised through them.
+Not checked: execution of a WASM artefact, and a separate Ockham benchmark. The
+fold's exactness is shown through `CompiledNetwork::activate` and argued for the
+batched/SIMD kernels; it is not exercised through them.
 
 Part of #864.
 
