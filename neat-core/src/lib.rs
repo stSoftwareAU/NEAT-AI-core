@@ -56,6 +56,7 @@ pub mod network;
 pub mod parallel_scoring;
 pub mod propagate_codec;
 pub mod prune_cleanup;
+pub mod prune_corpus_if;
 pub mod prune_fixtures;
 pub mod prune_json;
 pub mod prune_neuron;
@@ -192,6 +193,8 @@ pub use prune_cleanup::{
     MAX_SUPPORT_CONSTANTS, SUPPORT_CONSTANT_BIAS, StaticIfRewrite, SynapseKey, cleanup_creature,
     cleanup_creature_with,
 };
+// Issue #898 — flatten an `IF` whose condition the corpus decides.
+pub use prune_corpus_if::{CorpusIfError, flatten_corpus_decided_ifs};
 // Issue #588 — the TypeScript pruning behaviour, captured as parity fixtures.
 pub use prune_fixtures::{PRUNE_PARITY_CASES, PruneCase, PruneRequest};
 // Issue #590 — hidden-neuron pruning with optional statistical compensation.

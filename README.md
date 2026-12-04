@@ -1172,6 +1172,45 @@ role is rewritten exactly whichever way the caller asked for the removal, and
 `cleanup_creature` default so the parity captures keep a caller that reproduces
 them.
 
+#### Flattening an `IF` the corpus decides (Issue #898)
+
+The cleanup flattens an `IF` only when the creature alone proves its branch, and
+`fixed_activation` deliberately still treats an observation `input-N` as
+varying: a value constant on one corpus is not constant on another. A worker
+that holds the corpus can prove more, and hands the proof back:
+
+```rust
+pub fn flatten_corpus_decided_ifs(
+    creature: &CreatureExport,
+    decided: &[StaticIfRewrite],
+    splice_identity: bool,
+) -> Result<CleanupOutcome, CorpusIfError>
+```
+
+Each entry asserts that the `IF`'s `f32` condition selector is `> 0` on every
+record it will be scored on (`SynapseType::Positive`) or `<= 0` on every record
+(`SynapseType::Negative`; exactly zero takes the negative arm). The proof must
+cover the forward pass as the scorer runs it, back-edge reads on a reset tick
+included. The function cannot check the corpus; it refuses a request it
+cannot carry out (`NotAnIf`, `NotABranch`, `RepeatedIf`), a claim the creature
+itself contradicts (`ContradictsCreature`), and a creature the shared
+width/cleanup rules reject (`Cleanup`). No creature is produced on any refusal.
+
+It reuses the one flatten (`flatten_static_if`) and then the canonical cleanup
+cascade, so the untaken branch's feeders are removed the ordinary way. A worker
+runs it before search, so evolution stops spending time on a branch the
+condition never takes.
+
+```mermaid
+flowchart LR
+    W["worker: condition keeps one sign on the corpus"] --> F["flatten_corpus_decided_ifs"]
+    F --> V{"entries valid and not contradicted?"}
+    V -- no --> E["CorpusIfError, no creature"]
+    V -- yes --> S["flatten_static_if per entry"]
+    S --> C["cleanup_creature_with, IfRepair::Rewrite"]
+    C --> O["CleanupOutcome"]
+```
+
 #### Splicing out `IDENTITY` pass-throughs (Issue #688)
 
 An `IDENTITY` hidden neuron forwards `bias + Σ w·a` and nothing else, so it can
