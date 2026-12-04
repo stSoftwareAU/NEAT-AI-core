@@ -12,11 +12,17 @@ runs from that input to the consumer.
 The merged edge `w_in·w_out` replaces the outgoing edge in its slot, and the
 consumer bias is left untouched. Folds from a listed source behave exactly as
 before. The Ockham collapse cases are restored as shared core fixtures. Each one
-either folds bit-exactly or is refused, and every refusal has a literal
-counterexample showing the algebraic rewrite would change the output.
+either folds bit-exactly or is refused. Every numeric refusal (non-zero bias,
+doubling, parallel edge) has a literal counterexample showing the algebraic
+rewrite would change the output. The fan-in/fan-out and aggregate refusals are
+structural: they rest on the growth and aggregate guards, not on a
+counterexample.
 
-Publishing the release, moving the Ockham pin and writing back to Ockham #295
-cannot happen from this run (see Acceptance Criteria). Part of #864.
+The findings for Ockham are written up below under "Findings for
+stSoftwareAU/NEAT-AI-Ockham#295". Because they use the full cross-repository
+reference, raising this PR puts a link to them on #295's timeline. Cutting the
+`v0.30.0` release and moving Ockham's pin can only happen after merge (see
+Acceptance Criteria). Part of #864.
 
 ## Spec
 
@@ -110,19 +116,61 @@ neat-core was patched to this branch (`cargo update -p neat-core` plus a
 
 Issue numbers cited: #864 (this issue), #865 (input relay overflow/underflow
 boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
-(signature-merge milestone), #896 (HYPOT removal milestone rollup), Ockham #295
-/ #297 (compaction migration 4B).
+(signature-merge milestone), #896 (HYPOT removal milestone rollup),
+stSoftwareAU/NEAT-AI-Ockham#295 and stSoftwareAU/NEAT-AI-Ockham#297
+(compaction migration 4B).
+
+## Findings for stSoftwareAU/NEAT-AI-Ockham#295
+
+This section is the write-back for stSoftwareAU/NEAT-AI-Ockham#295, the
+compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
+
+- **What core now folds:** a hidden IDENTITY relay fed directly by `input-N`,
+  with one inbound and one outbound edge, inbound weight exactly ±1, relay bias
+  ±0, a consumer bias that is not `-0`, and no existing edge from `input-N` to
+  the consumer. The result is bit-exact for every finite observation.
+- **What core still refuses, and why:** each numeric refusal has a literal
+  counterexample in `neat-core/tests/compact_input_relay_fold.rs`. The
+  structural refusals (the last two bullets) carry none.
+  - Non-zero relay bias (0.5, in 2, out 3): at x = 1e-8 the relay graph gives
+    1.5 but the algebraic fold gives 1.5 + 2^-23.
+  - Doubling relay (in 2): with output bias -`f32::MAX` and x = `f32::MAX`, the
+    relay clamps 2·MAX to MAX and gives 0, but the direct edge gives `f32::MAX`.
+  - Parallel direct edge: at x = 2^-149 the relay graph gives 2^-149, but the
+    merged weight-1.5 edge gives 2^-148.
+  - Fan-in and fan-out relays: only one-in/one-out folds, so growth never
+    increases. The test checks that the Safe result keeps the outputs
+    unchanged and does not grow.
+  - Aggregate consumer: an aggregate reads each input on its own.
+- **Recursive composition:** input → r1 → r2 → output (weights 1, -1, 2.5)
+  folds in two steps to one edge of weight -2.5.
+- **Ockham impact:** Ockham's tests passed (lib suite 778, the same count as at
+  the pinned v0.27.8) with neat-core patched to this branch. On
+  `exact_cleanup_bench` the removed structure was unchanged and nothing was
+  rolled back. That benchmark's input relays have weight 0.5, so they fall
+  outside the exact subset. The benchmark's doc comment ("never folds an
+  input-fed relay") is now true only outside that subset. Ockham's
+  score-adoption guard is untouched.
+- **Full write-up:** `docs/research/compaction-ockham-collapse-assertions.md`,
+  section "Exact observation-fed subset (#864)".
 
 ## Acceptance Criteria
 
-- **missing** — "publish through normal release pins" — reason: the `v0.30.0`
-  tag is cut by `release.yml` only on merge to `Develop`. Moving Ockham's
-  `neat-core` tag pin is Ockham's family-pins step after that release exists.
-- **missing** — "link findings back to #295" — reason: this run's `gh` writes
-  are limited to NEAT-AI-core, so it cannot comment on Ockham #295 (closed). The
-  findings are recorded in
-  `docs/research/compaction-ockham-collapse-assertions.md` (section "Exact
-  observation-fed subset (#864)").
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — "publish through normal release pins" — evidence:
+  `RELEASING.md` (`0.30.0` breaking-change entry), `feat(compact)!` commit
+  `01706fa`, `.github/workflows/release.yml` — reviewer: partial — reason: the
+  normal path is set up (CI bumps 0.29.0 to 0.30.0 on the PR and `release.yml`
+  tags `v0.30.0` on merge), but nothing is published before merge, and moving
+  Ockham's `neat-core` pin is an Ockham-side step this run cannot take.
+- **partial** — "link findings back to #295" — evidence: this summary's
+  "Findings for stSoftwareAU/NEAT-AI-Ockham#295" section and
+  `docs/research/compaction-ockham-collapse-assertions.md` ("Exact
+  observation-fed subset (#864)") — reviewer: partial — reason: raising this PR
+  adds a cross-reference on #295's timeline that links to these findings. The
+  findings are not posted on #295 itself, because this run's `gh` guard allows
+  writes only to NEAT-AI-core.
 
 ## Test Plan
 
