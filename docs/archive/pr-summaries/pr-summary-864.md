@@ -82,14 +82,31 @@ flowchart LR
     C -- yes --> O["merged edge in the outgoing slot,<br/>consumer bias untouched"]
 ```
 
-Downstream check: in a scratch copy of NEAT-AI-Ockham at `47d9a5f`, neat-core
-was patched to this branch (`cargo update -p neat-core` plus a `[patch]`
-override). `cargo test -p neat_ai_ockham --lib` then gave 778 passed, 0 failed,
-the same count as at the pinned v0.27.8. `cargo test -p neat_ai_ockham --tests`
-passed every integration-test target, including `additivity_bench` (22). Two
-`connection_budget` example tests failed with `"cannot identify code revision"`,
-because the scratch copy has no `.git` directory. That failure comes from the
-environment, not from this core change.
+Downstream check: in a scratch `git clone` of NEAT-AI-Ockham at `47d9a5f`,
+neat-core was patched to this branch (`cargo update -p neat-core` plus a
+`[patch]` override, resolving neat-core 0.29.0 from this checkout).
+
+- **Tests:** `cargo test -p neat_ai_ockham` passed every target with 0 failures:
+  the lib suite (778 passed, the same count as at the pinned v0.27.8), every
+  integration-test target including `additivity_bench` (22), the
+  `connection_budget` example tests and the doctests.
+- **Benchmark:** `cargo run --release --example exact_cleanup_bench` (Ockham's
+  benchmark of core `compact_creature` through `canonicalise`) ran at the pinned
+  v0.27.8 and again on this branch. Both removed the same structure, with no
+  rewrite rolled back: hidden↓ 25 / 100 / 250 / 500 and growth↓ 30 / 120 / 300 /
+  600. Its input-fed relays carry weight 0.5, outside the exact subset, so they
+  stay as the benchmark's control. Pass times were 6.8 / 37.7 / 191.3 / 631.7 ms
+  pinned against 7.9 / 31.1 / 248.8 / 640.6 ms on this branch. These are
+  indicative only, from one run each on a shared, parallel host.
+- **Unit-weight variant:** with only the relay weight changed to 1.0 in the
+  scratch copy, hidden↓ became 26 / 101 / 251 / 501 and growth↓ 31.1 / 121.1 /
+  301.1 / 601.1, again with no rollback. Exactly one relay per creature folds.
+  Every relay in that fixture runs from `input-0` to `output-0`, so the first
+  fold creates the direct edge, and the parallel-edge refusal then blocks the
+  rest.
+- **Stale Ockham comment:** the benchmark's doc comment says core "never folds
+  an input-fed relay". On this branch that holds only outside the exact subset.
+  That file lives in Ockham, so this run cannot change it.
 
 Issue numbers cited: #864 (this issue), #865 (input relay overflow/underflow
 boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
@@ -98,10 +115,6 @@ boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
 
 ## Acceptance Criteria
 
-- **missing** — "Run existing core tests and downstream Ockham tests/benchmark"
-  — reason: core tests and the Ockham lib and integration tests ran (see
-  Evidence), but no separate Ockham benchmark run was made beyond its
-  `additivity_bench` test target.
 - **missing** — "publish through normal release pins" — reason: the `v0.30.0`
   tag is cut by `release.yml` only on merge to `Develop`. Moving Ockham's
   `neat-core` tag pin is Ockham's family-pins step after that release exists.
@@ -152,7 +165,8 @@ boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
   (`E0463: can't find
   crate for std`). No wasm-specific code changed.
 
-Not checked: execution of a WASM artefact, and a separate Ockham benchmark. The
+Not checked: execution of a WASM artefact, and a benchmark timing comparison on
+a quiet machine. The
 fold's exactness is shown through `CompiledNetwork::activate` and argued for the
 batched/SIMD kernels; it is not exercised through them.
 
