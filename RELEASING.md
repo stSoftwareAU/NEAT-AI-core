@@ -230,6 +230,56 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.30.0` — `compact_creature` folds exact observation-fed IDENTITY relays (Issue #864)
+
+No public item changed: this is a **documented runtime behaviour** bump, the
+kind [What counts as breaking](#what-counts-as-breaking) lists last.
+
+`fold_identity_chain` (and so `compact_creature`'s Safe step 2) used to skip a
+hidden IDENTITY relay fed straight by an observation input, because an input is
+not a listed neuron. It now folds one when the inbound weight is exactly ±1,
+no synapse already runs from that input to the consumer, every existing guard
+holds, and either the relay bias is -0 (any consumer) or the relay bias is +0,
+the relay's edge is the consumer's only inbound synapse and the consumer's bias
+is not -0 in `f32`. The fold is also refused when cleanup's source-index sort
+would move the merged term past another of the consumer's terms.
+Outputs are bit-identical for every finite observation; NaN and infinite
+observations are outside the contract.
+
+**Migration** — none compiles differently. What moves is the content of a
+result a caller already handles:
+
+- a creature with such a relay now comes back with one neuron and one synapse
+  fewer;
+- the merged edge sits in the outgoing edge's slot rather than at the end, and
+  the consumer bias is unchanged (a listed-source fold is unchanged);
+- a caller comparing against the TypeScript `buildSafeCompact` capture sees
+  this as a new divergence.
+
+### `0.29.0` — no public-API or behaviour change (#896)
+
+Recorded so the log has no gap. `v0.29.0` was tagged at the milestone rollup
+PR #896 (milestone #817, `HYPOT` removal), whose diff against `v0.28.0` touches
+only the version in `Cargo.toml`, `Cargo.lock` and `wasm-bench/Cargo.lock`. No
+migration is required.
+
+### `0.28.0` — `HYPOT` and `HYPOTv2` are deprecated (Issue #829)
+
+`v0.28.0` was tagged at PR #884, phase 1 of the three-phase flow:
+`SquashType::Hypotenuse` and `SquashType::HypotenuseV2` carry `#[deprecated]`.
+Behaviour is unchanged: both names and both numeric codes (35, 36) still load
+and run. The same range also added the signature-merge pass
+`merge_shared_signature_neurons` (milestone #811, PR #888), which is additive
+and not called by `compact_creature`.
+
+Migration: stop naming either variant, and use `SquashType::is_aggregate()`
+where the code asks "is this an aggregate". A consumer that builds with
+`deny(deprecated)` or `-D warnings` sees the deprecation as an error until it
+does.
+
+Recorded so the log has no gap; that PR's own description expected a patch
+bump.
+
 ### `0.27.0` — the constant cap merges onto a `MEAN` (Issue #810)
 
 No public item changed: this is a **documented runtime behaviour** bump, the

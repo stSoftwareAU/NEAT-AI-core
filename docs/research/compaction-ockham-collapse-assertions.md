@@ -53,12 +53,87 @@ The probes ran on Linux x86_64 with Rust 1.100.0 (`0ef1bc386`, 2026-11-09):
 CARGO_INCREMENTAL=0 cargo test --locked -p neat-core --test compact_input_relay_boundaries
 ```
 
-This slice adds no rewrite and does not close #864 or Ockham #295. A future
-extension needs a proved safe subset or an explicit input-domain contract,
-plus the original nonzero-bias, parallel-edge, recursive and cost-refusal
-cases and the other guards requested in #864. The existing opt-in cleanup
-splice is a separate contract; these tests do not certify it. The original
-suite and the historical static comparison below retain their stated scope.
+These probes stay true: each relay above has a non-unit inbound weight or a
+non-zero bias, and stays refused. They were the evidence for choosing the
+narrow subset in the next subsection. The existing opt-in cleanup splice is a
+separate contract; these tests do not certify it. The original suite and the
+historical static comparison below retain their stated scope.
+
+### Exact observation-fed subset (#864)
+
+Since #864, `fold_identity_chain` (and so `compact_creature` Safe step 2) also
+folds a hidden IDENTITY relay fed directly by an observation input `input-N`.
+This is a deliberate departure from TypeScript `buildSafeCompact`, and it
+applies only when all of these hold:
+
+- `N` is a canonical index below the declared `input` width;
+- the inbound weight is exactly +1 or -1;
+- the relay bias is -0 (any consumer), **or** the relay bias is +0, the relay's
+  outgoing edge is the consumer's only inbound synapse and the consumer's bias
+  is not -0 in `f32`;
+- every existing guard holds: one untyped inbound and one untyped outbound,
+  hidden IDENTITY relay, non-aggregate consumer, relay listed before consumer,
+  no IF-condition or discontinuous-squash reachability, no self loop and a
+  finite merged weight;
+- no synapse of any type already runs from that input to the consumer;
+- the merged term keeps its place after cleanup's sort: every other synapse into
+  the consumer comes from an observation of a lower index than `N`, or from a
+  listed `hidden` / `output` neuron placed after the relay.
+
+The merged edge (`w_in·w_out`, untyped) replaces the outgoing edge in its
+slot, so the consumer's summation order is unchanged, and the consumer bias is
+left untouched. A listed-source fold is unchanged: the merged edge is appended
+at the end and `w_out·b` is added to the consumer bias, as in TypeScript.
+Through `compact_creature` the later cleanup step sorts a target's synapses by
+source index, and an `f32` sum is not associative, so the slot alone is not
+enough: the merged edge sorts at the observation's index, ahead of every other
+term whose source lies between the observation and the relay. The last
+condition above refuses exactly those folds (for example `input-0 -> relay`
+beside a direct `input-1` term into a bias of 2^24: `(2^24 + -2^24) + 1 = 1`,
+but in sorted order `(2^24 + 1) + -2^24 = 0`). The tests compare outputs
+bitwise before and after the fold through `compact_creature` and
+`compact_creature_json`, on `CompiledNetwork::activate` and the 4-record batch
+path.
+
+**Proof.** With `w_in = ±1` and a relay bias of -0, the relay's value is
+bit-for-bit ±x for every finite `x` (`-0 + y = y`, zero signs included). The
+consumer's term `w_out·relay` and the merged `(±w_out)·x` are therefore the
+same `f32` product, in the same slot, for every kernel (scalar, SIMD lanes,
+FMA), whatever the accumulator holds.
+
+With a relay bias of +0 the relay turns an `x` of -0 into +0, so the two terms
+can differ in the sign of a zero, and a zero's sign changes a sum only when the
+accumulator is -0 at that point. That is not limited to a -0 bias: an FMA kernel
+rounds an exact tiny negative result (an underflowing product, or one cancelling
+a subnormal bias) to -0, so any earlier term of a fan-in consumer can leave the
+accumulator at -0. A consumer whose only term is the relay's has no earlier
+term: its sum is `bias + term`, which is the same bits for either zero when the
+bias is not -0. Hence the sole-inbound and bias-not-`-0` conditions for a +0
+relay. A +0 relay into a fan-in consumer is refused; its counterexample is
+`a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach_negative_zero`.
+
+**Domain.** Bit-exact for every finite observation. NaN and infinite
+observations are outside the contract (the relay limit maps NaN to 0 and
+±inf to ±`f32::MAX`). The zero-weight prune already makes the same
+finite-observation assumption when it drops a `0·x` input edge.
+
+The Ockham `collapse.rs` cases #864 names, plus two of their neighbours, are
+restored as core regression fixtures in
+`neat-core/tests/compact_input_relay_fold.rs`:
+
+| Ockham case | Core verdict | Test |
+|---|---|---|
+| Unit inbound, zero bias, input to IDENTITY to output | Folds to one observation edge | `a_unit_input_relay_with_zero_bias_folds_into_one_observation_edge` |
+| `non_zero_bias_updates_downstream_exactly` (bias 0.5, in 2, out 3) | Refused: at x = 1e-8 the relay graph gives 1.5 and the algebraic candidate (weight 6, bias 1.5) gives 1.5 + 2^-23 | `ockham_non_zero_bias_relay_is_refused_because_the_fold_rounds_differently` |
+| `zero_bias_one_in_one_out_collapses_to_the_product_synapse` (in 2, out 1, bias 0) | Refused: with an output bias of -`f32::MAX`, x = `f32::MAX` gives 0 through the relay (it clamps 2·MAX to MAX) but `f32::MAX` direct | `ockham_zero_bias_doubling_relay_is_refused_because_the_relay_clamps` |
+| `parallel_synapses_merge_by_adding_weights` | Refused: no existing edge may be merged; at x = 2^-149 the relay graph gives 2^-149 and the merged weight-1.5 edge gives 2^-148 | `ockham_parallel_direct_edge_is_refused_because_merging_reassociates` |
+| Recursive composition input to r1 to r2 to output (weights 1, -1, 2.5, zero biases) | Two successive folds reach one input-to-output edge of weight -2.5 | `ockham_recursive_relay_chain_composes_to_one_observation_edge` |
+| `cost_increasing_automatic_collapse_is_rejected` and multiple-in-multiple-out shapes | Refused: only one-in/one-out folds, and each fold removes one neuron and one net synapse, so growth never increases | `ockham_cost_increasing_fan_in_fan_out_is_refused` |
+| `an_aggregate_target_is_a_finding_about_the_collapse_not_a_category` (aggregate target) | Refused as before: an aggregate reads each input on its own | `an_input_relay_into_an_aggregate_consumer_is_not_folded` |
+
+Downstream Ockham adoption (Ockham #295 / PR #297) and its score-adoption
+guard are unchanged by this core change. This is a native-only verification:
+no WASM artefact was executed.
 
 [input-relay-issue]: https://github.com/stSoftwareAU/NEAT-AI-core/issues/864
 [input-relay-tests]: ../../neat-core/tests/compact_input_relay_boundaries.rs
@@ -171,6 +246,9 @@ them before adding another graph rewriter:
 | Aggregate target | Refuses the collapse | Refuses the fold | Aggregate guard permits a one-inbound, zero-bias relay shape, subject to the remaining collision/representability guards |
 | Cost policy | Strict decrease after cleanup unless caller explicitly overrides | No Ockham cost override or targeted refusal contract | At most nine net new synapses per splice; no equivalent cost override |
 | Outcome | Target-specific success report or structured refusal | Creature and optional removed neuron | Cleanup result/report; different scope and refusal/report semantics |
+
+Since #864 the chain fold also admits the exact observation-fed subset
+described above; the table rows are pinned to the historical revision.
 
 The chain fold additionally guards ordering, role types, non-finite arithmetic
 and paths reaching IF conditions or discontinuous squashes. Cleanup splicing

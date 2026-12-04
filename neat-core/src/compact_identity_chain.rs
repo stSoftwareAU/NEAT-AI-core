@@ -30,10 +30,11 @@
 //!   reads each input on its own, so the sum identity above does not hold), and
 //!   neither synapse carries a role (`type`), because the merged synapse is
 //!   plain and would strip it;
-//! - the source is a **listed** neuron. A relay fed straight by an observation
-//!   input is not folded, because an input is not in `neurons` (TypeScript
-//!   looks it up in the neuron map and skips on a miss);
-//! - the source and the relay both carry exactly `IDENTITY`;
+//! - the source is a **listed** IDENTITY neuron (the TypeScript rule), or, as a
+//!   departure, an observation input under the exact subset in
+//!   [Observation-fed relays](#observation-fed-relays-issue-864) below
+//!   (TypeScript looks the source up in the neuron map and skips on a miss);
+//! - the relay carries exactly `IDENTITY`, and so does a listed source;
 //! - neither synapse is a self loop;
 //! - the source is not already wired to the consumer by an untyped synapse
 //!   (TypeScript skips the fold rather than sum two edges);
@@ -52,7 +53,74 @@
 //!   a point an `f32` ulp can straddle, so the same one-ulp difference moves
 //!   their output between levels (at an input of zero for `STEP`).
 //!
-//! The new synapse is appended at the **end** of `synapses`, as TypeScript
+//! ## Observation-fed relays (Issue #864)
+//!
+//! A relay fed directly by `input-N` folds only for a provably bit-exact
+//! subset. Admission requires all of: `N < creature.input` in canonical form;
+//! an inbound weight of exactly `+1` or `-1`; no existing synapse of any type
+//! from that observation to the consumer; a finite merged weight; a term order
+//! that survives cleanup's sort (see below); and one of the two relay shapes
+//! below. The shared guards (ordering, `IF`, discontinuous
+//! squash, self loop, roles, aggregate consumer) still apply.
+//!
+//! - **A relay bias of `-0`** (bit pattern `0x8000_0000` in `f32`). Any
+//!   consumer.
+//! - **A relay bias of `+0`**, only when the relay's outgoing synapse is the
+//!   consumer's **only** inbound synapse and the consumer bias is not `-0` in
+//!   `f32`.
+//!
+//! **Proof.** The relay computes `b + (+/-1) * x`. Multiplying by `+/-1` is
+//! exact, so the relay's value is `+/-x` for every finite `x` and the IDENTITY
+//! limit leaves it unchanged. With `b = -0` the add is exact **including the
+//! sign of a zero** (`-0 + y = y` for every `y`, `-0 + +0 = +0`, `-0 + -0 = -0`),
+//! so the relay is bit-for-bit `+/-x`. The consumer's term `w_out * relay` and
+//! the merged term `(+/-w_out) * x` are then the same `f32` product in every
+//! kernel (scalar, SIMD lanes, FMA), and the merged edge takes the **outgoing
+//! edge's slot** so every kernel's summation order is unchanged. Nothing else is
+//! needed: the accumulator's state does not matter.
+//!
+//! **Term order survives the Safe pipeline.** Keeping the slot only holds for
+//! this primitive. `compact_creature` finishes with
+//! `cleanup_creature`, which sorts a target's synapses by source index
+//! (observations first, then the neurons in canonical `constant`, `hidden`,
+//! `output` order), and an `f32` sum is not associative: `(16777216 + 1) -
+//! 16777216` is `0` while `(1 + -16777216) + 16777216` is `1`. The merged edge
+//! sorts at the observation's index, **earlier** than the relay's, so it would
+//! overtake every other term whose source index lies between the two. The fold
+//! is therefore admitted only when each other synapse into the consumer comes
+//! from an observation with a lower index than the relay's (it sorts before
+//! both), or from a listed `hidden` / `output` neuron placed after the relay
+//! (it sorts after both, since hidden neurons keep their relative order and a
+//! `constant` would move ahead of the relay). Anything else is refused.
+//!
+//! With `b = +0` the relay turns an `x` of `-0` into `+0`
+//! (`+0 + -0 = +0`), so the two terms can differ **in the sign of a zero**, and
+//! only then. That sign changes a sum only when the accumulator holding the
+//! term is `-0` at that point. A bias of `-0` is one way to reach that state, but
+//! not the only one: an FMA kernel rounds an exact tiny negative result
+//! (an underflowing product, or a product that cancels a subnormal bias) to
+//! `-0`, so **any earlier term of a fan-in consumer** can leave the accumulator
+//! at `-0` for a suitable finite input. Only a consumer whose sole term is the
+//! relay's has no earlier term: its sum is `bias + term`, which for a `bias`
+//! that is not `-0` is the same bits whichever zero the term is (`+0 + +/-0 = +0`,
+//! and a non-zero bias absorbs a zero). Hence both conditions of the second
+//! shape.
+//!
+//! **Domain.** Exact for every finite observation. A NaN or infinite
+//! observation is outside the contract (the relay's limit maps NaN to 0 and
+//! `+/-inf` to `+/-f32::MAX`, which the consumer does not reproduce), the same
+//! finite-observation assumption the zero-weight prune already makes when it
+//! drops a `0 * x` input edge.
+//!
+//! **Refused, with reason.** A non-unit inbound weight (relay overflow clamp and
+//! subnormal rounding, see `tests/compact_input_relay_boundaries.rs`); a
+//! non-zero relay bias (`b + x` rounds); a `+0` relay into a fan-in consumer or
+//! one with a `-0` bias (zero-sign divergence above); an existing direct edge
+//! (merging re-associates the sum); and fan-in or fan-out relays (only
+//! one-in/one-out relays fold, so a fold always removes one neuron and one net
+//! synapse and never increases growth).
+//!
+//! For a listed source the new synapse is appended at the **end** of `synapses`, as TypeScript
 //! pushes it. Synapse **tags** are not carried by
 //! [`CreatureExport`], so tag merging stays on the TypeScript adapter. The
 //! memetic record is trimmed with [`CreatureExport::prune_memetic`].
@@ -62,7 +130,9 @@ use std::collections::HashMap;
 use crate::compact_constant_fold::{
     listing_positions, reaches_discontinuous_squash, reaches_if_condition,
 };
-use crate::creature::{CreatureExport, NeuronExport, SynapseExport, parse_squash_name};
+use crate::creature::{
+    CreatureExport, NeuronExport, SynapseExport, canonical_input_index, parse_squash_name,
+};
 
 /// Result of [`fold_identity_chain`].
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +149,78 @@ impl IdentityChainFold {
     pub fn changed(&self) -> bool {
         self.removed_neuron.is_some()
     }
+}
+
+/// The observation-specific conditions of the exact subset (Issue #864).
+///
+/// `consumer_inbound` is the number of synapses into `consumer`, the relay's
+/// outgoing one included. A relay bias of `-0` makes the relay bit-for-bit `+/-x`
+/// and admits any consumer; a bias of `+0` normalises an `x` of `-0` to `+0`, so
+/// it is admitted only where the consumer's sum is `bias + term` and the bias is
+/// not `-0`. See the module docs for the full proof and the finite-observation
+/// domain.
+fn exact_observation_relay(
+    creature: &CreatureExport,
+    incoming: &SynapseExport,
+    relay: &NeuronExport,
+    consumer: &NeuronExport,
+    consumer_inbound: usize,
+) -> bool {
+    let unit_input = canonical_input_index(&incoming.from_uuid)
+        .is_some_and(|index| index < creature.input as usize)
+        && incoming.weight.abs() == 1.0;
+    if !unit_input {
+        return false;
+    }
+    if relay.bias.to_bits() == (-0.0f64).to_bits() {
+        return true;
+    }
+    relay.bias == 0.0
+        && consumer_inbound == 1
+        && (consumer.bias as f32).to_bits() != (-0.0f32).to_bits()
+}
+
+/// Whether the merged edge keeps its place among the consumer's terms once
+/// cleanup sorts the synapses by source index (Issue #864).
+///
+/// The relay's outgoing synapse (`out_index`) is the term being replaced. Every
+/// other synapse into `consumer` must sort on the same side of the relay and of
+/// the observation `from`: an observation of a lower index sorts before both, a
+/// listed `hidden` / `output` neuron placed after the relay sorts after both.
+/// Any other source (a higher-index observation, an earlier neuron, a
+/// `constant`, an unlisted one) lets the sort move the merged term past it, and
+/// the `f32` sum is not associative. An existing edge from `from` itself is not
+/// judged here: the direct-edge guard in [`fold_identity_chain`] refuses it.
+fn keeps_canonical_term_order(
+    creature: &CreatureExport,
+    by_uuid: &HashMap<&str, &NeuronExport>,
+    position: &HashMap<String, usize>,
+    from: &str,
+    relay: &NeuronExport,
+    consumer: &NeuronExport,
+    out_index: usize,
+) -> bool {
+    let Some(observation) = canonical_input_index(from) else {
+        return false;
+    };
+    creature
+        .synapses
+        .iter()
+        .enumerate()
+        .filter(|(index, synapse)| {
+            *index != out_index && synapse.to_uuid == consumer.uuid && synapse.from_uuid != from
+        })
+        .all(|(_, synapse)| {
+            if let Some(index) = canonical_input_index(&synapse.from_uuid) {
+                return index < observation;
+            }
+            by_uuid
+                .get(synapse.from_uuid.as_str())
+                .is_some_and(|source| {
+                    matches!(source.neuron_type.as_str(), "hidden" | "output")
+                        && position[source.uuid.as_str()] > position[relay.uuid.as_str()]
+                })
+        })
 }
 
 /// Fold at most one IDENTITY relay into its consumer. See the module docs for
@@ -185,18 +327,40 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
         if !consumer_sums {
             continue;
         }
-        let Some(&from) = by_uuid.get(incoming.from_uuid.as_str()) else {
-            continue;
-        };
-        if from.squash.as_deref() != Some("IDENTITY")
-            || neuron.squash.as_deref() != Some("IDENTITY")
-        {
+        if neuron.squash.as_deref() != Some("IDENTITY") {
             continue;
         }
-        if !(position[from.uuid.as_str()] < position[neuron.uuid.as_str()]
-            && position[neuron.uuid.as_str()] < position[to.uuid.as_str()])
-        {
-            continue;
+        let source = by_uuid.get(incoming.from_uuid.as_str()).copied();
+        match source {
+            Some(from) => {
+                if from.squash.as_deref() != Some("IDENTITY")
+                    || !(position[from.uuid.as_str()] < position[neuron.uuid.as_str()]
+                        && position[neuron.uuid.as_str()] < position[to.uuid.as_str()])
+                {
+                    continue;
+                }
+            }
+            None => {
+                if !exact_observation_relay(
+                    creature,
+                    incoming,
+                    neuron,
+                    to,
+                    inbound.get(to.uuid.as_str()).map_or(0, |entry| entry.0),
+                ) || position[neuron.uuid.as_str()] >= position[to.uuid.as_str()]
+                    || !keeps_canonical_term_order(
+                        creature,
+                        &by_uuid,
+                        &position,
+                        &incoming.from_uuid,
+                        neuron,
+                        to,
+                        out_index,
+                    )
+                {
+                    continue;
+                }
+            }
         }
         if reaching.contains(&to.uuid) || reaching.contains(&neuron.uuid) {
             continue;
@@ -207,14 +371,35 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
             continue;
         }
         let already_wired = creature.synapses.iter().any(|s| {
-            s.from_uuid == from.uuid
+            s.from_uuid == incoming.from_uuid
                 && s.to_uuid == to.uuid
-                && matches!(s.synapse_type.as_deref(), None | Some(""))
+                && (source.is_none() || matches!(s.synapse_type.as_deref(), None | Some("")))
         });
         if already_wired {
             continue;
         }
         let combined = incoming.weight * outgoing.weight;
+        if source.is_none() {
+            if !combined.is_finite() {
+                continue;
+            }
+            // Exact observation relay: the merged edge takes the outgoing
+            // edge's slot and the consumer's bias is untouched.
+            let mut folded = creature.clone();
+            folded.synapses[out_index] = SynapseExport {
+                from_uuid: incoming.from_uuid.clone(),
+                to_uuid: to.uuid.clone(),
+                weight: combined,
+                synapse_type: None,
+            };
+            folded.synapses.remove(in_index);
+            folded.neurons.retain(|n| n.uuid != neuron.uuid);
+            folded.prune_memetic();
+            return IdentityChainFold {
+                creature: folded,
+                removed_neuron: Some(neuron.uuid.clone()),
+            };
+        }
         let consumer_bias = to.bias + outgoing.weight * neuron.bias;
         if !combined.is_finite() || !consumer_bias.is_finite() {
             continue;
@@ -231,7 +416,7 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
             keep
         });
         folded.synapses.push(SynapseExport {
-            from_uuid: from.uuid.clone(),
+            from_uuid: incoming.from_uuid.clone(),
             to_uuid: to.uuid.clone(),
             weight: combined,
             synapse_type: None,

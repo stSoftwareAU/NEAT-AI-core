@@ -192,8 +192,15 @@ than TypeScript in these ways.
   `StdInverse` at zero, `Exponential` at its cap from 36, `LogSigmoid` at its cap
   from -709, `TAN` across its asymptote), so the same ulp moves the output
   between levels. A non-finite combined weight or consumer bias leaves the creature
-  unchanged where TypeScript asserts and throws. An observation input is not
-  listed, so a relay fed straight by an input is not folded.
+  unchanged where TypeScript asserts and throws. Since Issue #864 it also folds
+  a hidden IDENTITY relay fed straight by an observation input, a deliberate
+  departure from TypeScript, but only for the exact subset (inbound weight
+  ±1, no existing edge from that input to the consumer, every other inbound
+  synapse of the consumer sorting on the same side of the relay and of the
+  observation under cleanup's source-index order, and either relay bias
+  -0, or relay bias +0 into a consumer whose only inbound synapse is the relay
+  and whose bias is not -0). The merged edge takes the outgoing edge's slot and the consumer
+  bias is unchanged; see the module docs of `compact_identity_chain.rs`.
 - `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.
   It keeps a backward edge into an aggregate target (MAXIMUM, MINIMUM, MEAN,
   HYPOT, HYPOTv2, IF, or an unparsable squash), because the aggregate reads its
