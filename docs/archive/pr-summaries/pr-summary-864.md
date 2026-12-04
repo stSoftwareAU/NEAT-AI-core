@@ -117,8 +117,8 @@ neat-core was patched to this branch (`cargo update -p neat-core` plus a
 Issue numbers cited: #864 (this issue), #865 (input relay overflow/underflow
 boundaries), #829 (deprecate HYPOT and HYPOTv2), #884 (its phase-1 PR), #888
 (signature-merge milestone), #896 (HYPOT removal milestone rollup),
-stSoftwareAU/NEAT-AI-Ockham#295 and stSoftwareAU/NEAT-AI-Ockham#297
-(compaction migration 4B).
+stSoftwareAU/NEAT-AI-Ockham#295 and stSoftwareAU/NEAT-AI-Ockham#297 (compaction
+migration 4B).
 
 ## Findings for stSoftwareAU/NEAT-AI-Ockham#295
 
@@ -139,11 +139,11 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
   - Parallel direct edge: at x = 2^-149 the relay graph gives 2^-149, but the
     merged weight-1.5 edge gives 2^-148.
   - Fan-in and fan-out relays: only one-in/one-out folds, so growth never
-    increases. The test checks that the Safe result keeps the outputs
-    unchanged and does not grow.
+    increases. The test checks that the Safe result keeps the outputs unchanged
+    and does not grow.
   - Aggregate consumer: an aggregate reads each input on its own.
-- **Recursive composition:** input → r1 → r2 → output (weights 1, -1, 2.5)
-  folds in two steps to one edge of weight -2.5.
+- **Recursive composition:** input → r1 → r2 → output (weights 1, -1, 2.5) folds
+  in two steps to one edge of weight -2.5.
 - **Ockham impact:** Ockham's tests passed (lib suite 778, the same count as at
   the pinned v0.27.8) with neat-core patched to this branch. On
   `exact_cleanup_bench` the removed structure was unchanged and nothing was
@@ -158,11 +158,11 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — "publish through normal release pins" — evidence:
-  `RELEASING.md` (`0.30.0` breaking-change entry), `feat(compact)!` commit
-  `01706fa`, `.github/workflows/release.yml` — reviewer: partial — reason: the
-  normal path is set up (CI bumps 0.29.0 to 0.30.0 on the PR and `release.yml`
-  tags `v0.30.0` on merge), but nothing is published before merge, and moving
+- **partial** — "publish through normal release pins" — evidence: `RELEASING.md`
+  (`0.30.0` breaking-change entry), `feat(compact)!` commit `01706fa`,
+  `.github/workflows/release.yml` — reviewer: partial — reason: the normal path
+  is set up (CI bumps 0.29.0 to 0.30.0 on the PR and `release.yml` tags
+  `v0.30.0` on merge), but nothing is published before merge, and moving
   Ockham's `neat-core` pin is an Ockham-side step this run cannot take.
 - **partial** — "link findings back to #295" — evidence: this summary's
   "Findings for stSoftwareAU/NEAT-AI-Ockham#295" section and
