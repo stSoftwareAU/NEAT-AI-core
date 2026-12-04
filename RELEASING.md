@@ -253,6 +253,30 @@ result a caller already handles:
 - a caller comparing against the TypeScript `buildSafeCompact` capture sees
   this as a new divergence.
 
+### `0.29.0` — no public-API or behaviour change (#896)
+
+Recorded so the log has no gap. `v0.29.0` was tagged at the milestone rollup
+PR #896 (milestone #817, `HYPOT` removal), whose diff against `v0.28.0` touches
+only the version in `Cargo.toml`, `Cargo.lock` and `wasm-bench/Cargo.lock`. No
+migration is required.
+
+### `0.28.0` — `HYPOT` and `HYPOTv2` are deprecated (Issue #829)
+
+`v0.28.0` was tagged at PR #884, phase 1 of the three-phase flow:
+`SquashType::Hypotenuse` and `SquashType::HypotenuseV2` carry `#[deprecated]`.
+Behaviour is unchanged: both names and both numeric codes (35, 36) still load
+and run. The same range also added the signature-merge pass
+`merge_shared_signature_neurons` (milestone #811, PR #888), which is additive
+and not called by `compact_creature`.
+
+Migration: stop naming either variant, and use `SquashType::is_aggregate()`
+where the code asks "is this an aggregate". A consumer that builds with
+`deny(deprecated)` or `-D warnings` sees the deprecation as an error until it
+does.
+
+Recorded so the log has no gap; that PR's own description expected a patch
+bump.
+
 ### `0.27.0` — the constant cap merges onto a `MEAN` (Issue #810)
 
 No public item changed: this is a **documented runtime behaviour** bump, the
