@@ -176,6 +176,9 @@ fn a_negated_unit_input_relay_carries_the_sign_on_the_merged_edge() {
 
 #[test]
 fn the_merged_edge_keeps_the_consumers_summation_slot() {
+    // The relay's observation (input-2) has the highest index, so the merged
+    // edge sorts after input-0 and input-1 exactly where the relay's edge did:
+    // the consumer's term order is the same through the Safe pipeline's sort.
     let original = build(
         3,
         1,
@@ -184,31 +187,19 @@ fn the_merged_edge_keeps_the_consumers_summation_slot() {
             {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.5}
         ]),
         json!([
-            {"fromUUID": "input-1", "toUUID": "output-0", "weight": 0.7},
-            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
-            {"fromUUID": "relay", "toUUID": "output-0", "weight": 0.3},
-            {"fromUUID": "input-2", "toUUID": "output-0", "weight": 1e-3}
+            {"fromUUID": "input-0", "toUUID": "output-0", "weight": 0.7},
+            {"fromUUID": "input-1", "toUUID": "output-0", "weight": 1e-3},
+            {"fromUUID": "input-2", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 0.3}
         ]),
     );
-    // The Safe entry point also sorts synapses by source (an unrelated rule), so
-    // it is compared as a set here; the fold itself is checked in order.
-    let folded = fold_identity_chain(&original);
-    assert_eq!(folded.removed_neuron.as_deref(), Some("relay"));
-    let folded = folded.creature;
-    let mut safe = via_safe(&original);
-    let mut expected = folded.clone();
-    for creature in [&mut safe, &mut expected] {
-        creature
-            .synapses
-            .sort_by(|a, b| a.from_uuid.cmp(&b.from_uuid));
-    }
-    assert_eq!(safe, expected, "safe entry point, up to synapse order");
+    let folded = assert_folds(&original, "relay");
     assert_eq!(
         rows(&folded),
         vec![
-            ("input-1", "output-0", 0.7, None),
-            ("input-0", "output-0", 0.3, None),
-            ("input-2", "output-0", 1e-3, None),
+            ("input-0", "output-0", 0.7, None),
+            ("input-1", "output-0", 1e-3, None),
+            ("input-2", "output-0", 0.3, None),
         ]
     );
     let values = [1.0f32, 1e-8, -1.0, 3e7, 0.1];
@@ -420,9 +411,9 @@ fn an_input_relay_into_an_aggregate_consumer_is_not_folded() {
                 {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.0}
             ]),
             json!([
-                {"fromUUID": "input-0", "toUUID": "r", "weight": 1.0},
+                {"fromUUID": "input-0", "toUUID": "m", "weight": 1.0},
+                {"fromUUID": "input-1", "toUUID": "r", "weight": 1.0},
                 {"fromUUID": "r", "toUUID": "m", "weight": 2.0},
-                {"fromUUID": "input-1", "toUUID": "m", "weight": 1.0},
                 {"fromUUID": "m", "toUUID": "output-0", "weight": 1.0}
             ]),
         )
@@ -506,10 +497,31 @@ fn batch_one(creature: &CreatureExport, record: &[f32]) -> u32 {
     result[4].to_bits()
 }
 
-/// `input-0 -> relay -> output-0` plus `input-1 -> output-0` listed **first**.
-/// The output bias is 2^-149 and the direct weight -2^-126, so with
-/// `input-1 = 2^-23 * (1 + 2^-23)` the exact product is -2^-149 - 2^-172; an
-/// FMA adds the bias to it and rounds the exact -2^-172 to -0.
+/// Whether the 4-record batch kernel runs a fused multiply-add here: FMA on
+/// x86-64 when the CPU reports it, NEON on aarch64. Anywhere else (or on an
+/// x86-64 CPU or hypervisor that masks FMA) it is the scalar loop, which rounds
+/// each product before the add.
+fn batch_uses_fused_multiply_add() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("fma")
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        std::arch::is_aarch64_feature_detected!("neon")
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        false
+    }
+}
+
+/// `input-1 -> relay -> output-0` plus `input-0 -> output-0` as the consumer's
+/// **first** term (input-0 sorts before the relay's observation, so the order
+/// survives the Safe pipeline's sort). The output bias is 2^-149 and the direct
+/// weight -2^-126, so with `input-0 = 2^-23 * (1 + 2^-23)` the exact product is
+/// -2^-149 - 2^-172; an FMA adds the bias to it and rounds the exact -2^-172 to
+/// -0.
 fn fan_in_with_underflowing_first_term(relay_bias: f64) -> CreatureExport {
     build(
         2,
@@ -520,8 +532,8 @@ fn fan_in_with_underflowing_first_term(relay_bias: f64) -> CreatureExport {
              "bias": f32::from_bits(1) as f64}
         ]),
         json!([
-            {"fromUUID": "input-1", "toUUID": "output-0", "weight": -(f32::MIN_POSITIVE as f64)},
-            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "input-0", "toUUID": "output-0", "weight": -(f32::MIN_POSITIVE as f64)},
+            {"fromUUID": "input-1", "toUUID": "relay", "weight": 1.0},
             {"fromUUID": "relay", "toUUID": "output-0", "weight": 1.0}
         ]),
     )
@@ -529,7 +541,7 @@ fn fan_in_with_underflowing_first_term(relay_bias: f64) -> CreatureExport {
 
 fn underflowing_record() -> [f32; 2] {
     let tiny = 2f32.powi(-23) * (1.0 + 2f32.powi(-23));
-    [-0.0, tiny]
+    [tiny, -0.0]
 }
 
 #[test]
@@ -543,39 +555,45 @@ fn a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach
     assert_eq!(batch_one(&original, &record), 0);
     assert_eq!(run(&original, &record)[0], 0);
     // The rewrite this refusal prevents: the direct term is -0 and -0 + -0 = -0,
-    // so the algebraic candidate flips the sign of the output on the FMA path.
+    // so the algebraic candidate flips the sign of the output on a fused path.
     let candidate = build(
         2,
         1,
         json!([{"type": "output", "uuid": "output-0", "squash": "IDENTITY",
                 "bias": f32::from_bits(1) as f64}]),
         json!([
-            {"fromUUID": "input-1", "toUUID": "output-0", "weight": -(f32::MIN_POSITIVE as f64)},
-            {"fromUUID": "input-0", "toUUID": "output-0", "weight": 1.0}
+            {"fromUUID": "input-0", "toUUID": "output-0", "weight": -(f32::MIN_POSITIVE as f64)},
+            {"fromUUID": "input-1", "toUUID": "output-0", "weight": 1.0}
         ]),
     );
-    assert_eq!(batch_one(&candidate, &record), 0x8000_0000);
+    // Without a fused multiply-add the product is rounded on its own to -2^-149,
+    // the +2^-149 bias then gives +0, and adding the final -0 leaves +0, so the
+    // candidate agrees with the original there. Only the candidate's expectation
+    // depends on the dispatched path; the refusal above and the original's
+    // output do not.
+    let expected = if batch_uses_fused_multiply_add() {
+        0x8000_0000
+    } else {
+        0
+    };
+    assert_eq!(batch_one(&candidate, &record), expected);
 }
 
 #[test]
 fn a_negative_zero_relay_into_a_fan_in_consumer_folds_bit_exactly_on_the_batch_path() {
     let original = fan_in_with_underflowing_first_term(-0.0);
-    // The Safe entry point also sorts synapses by source (an unrelated rule), so
-    // the fold itself is checked here and the order it keeps is asserted.
-    let folded = fold_identity_chain(&original);
-    assert_eq!(folded.removed_neuron.as_deref(), Some("relay"));
-    let folded = folded.creature;
+    let folded = assert_folds(&original, "relay");
     assert_eq!(
         rows(&folded),
         vec![
-            ("input-1", "output-0", -(f32::MIN_POSITIVE as f64), None),
-            ("input-0", "output-0", 1.0, None),
+            ("input-0", "output-0", -(f32::MIN_POSITIVE as f64), None),
+            ("input-1", "output-0", 1.0, None),
         ]
     );
 
     let tiny = 2f32.powi(-23) * (1.0 + 2f32.powi(-23));
-    for a in [-0.0f32, 0.0, 1.0, -3.0, f32::from_bits(1)] {
-        for b in [0.0f32, -0.0, tiny, -tiny, 1e-8, 5.0] {
+    for a in [0.0f32, -0.0, tiny, -tiny, 1e-8, 5.0] {
+        for b in [-0.0f32, 0.0, 1.0, -3.0, f32::from_bits(1)] {
             let record = [a, b];
             assert_eq!(
                 batch_one(&original, &record),
@@ -589,6 +607,184 @@ fn a_negative_zero_relay_into_a_fan_in_consumer_folds_bit_exactly_on_the_batch_p
             );
         }
     }
+}
+
+/// A -0 relay fed by `input-{relay_source}` and a direct term from
+/// `input-{direct_source}` into an output of bias 2^24, every weight 1, listed
+/// in canonical (sorted) synapse order when `direct_source < relay_source`.
+fn summation_order_fixture(relay_source: usize, direct_source: usize) -> CreatureExport {
+    build(
+        2,
+        1,
+        json!([
+            {"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": -0.0},
+            {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 16777216.0}
+        ]),
+        json!([
+            {"fromUUID": format!("input-{direct_source}"), "toUUID": "output-0", "weight": 1.0},
+            {"fromUUID": format!("input-{relay_source}"), "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 1.0}
+        ]),
+    )
+}
+
+#[test]
+fn a_fold_that_cleanup_would_reorder_past_another_term_is_refused_through_safe_and_json() {
+    // Cleanup sorts a consumer's synapses by source index, so the merged edge
+    // from input-0 would sort ahead of input-1's term and change the f32 sum.
+    let original = build(
+        2,
+        1,
+        json!([
+            {"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": -0.0},
+            {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 16777216.0}
+        ]),
+        json!([
+            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "input-1", "toUUID": "output-0", "weight": 1.0},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 1.0}
+        ]),
+    );
+    assert_refused_everywhere(&original);
+    // Hand-derived: (2^24 + -2^24) + 1 = 1, in the single and the batch path.
+    let record = [1.0f32, -16777216.0];
+    assert_eq!(run(&original, &record)[0], 1.0f32.to_bits());
+    assert_eq!(batch_one(&original, &record), 1.0f32.to_bits());
+    // The rewrite this refusal prevents, in cleanup's order: (2^24 + 1) - 2^24 = 0.
+    let reordered = build(
+        2,
+        1,
+        json!([{"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 16777216.0}]),
+        json!([
+            {"fromUUID": "input-0", "toUUID": "output-0", "weight": 1.0},
+            {"fromUUID": "input-1", "toUUID": "output-0", "weight": 1.0}
+        ]),
+    );
+    assert_eq!(run(&reordered, &record)[0], 0);
+    assert_eq!(batch_one(&reordered, &record), 0);
+}
+
+#[test]
+fn a_fold_that_keeps_the_consumers_term_order_is_exact_through_safe_and_json() {
+    // The same shape with the roles of the two inputs swapped: the merged edge
+    // from input-1 sorts after input-0's term, where the relay's edge sat.
+    let original = summation_order_fixture(1, 0);
+    let folded = assert_folds(&original, "relay");
+    assert_eq!(
+        rows(&folded),
+        vec![
+            ("input-0", "output-0", 1.0, None),
+            ("input-1", "output-0", 1.0, None),
+        ]
+    );
+    for record in [
+        [-16777216.0f32, 1.0],
+        [1.0, -16777216.0],
+        [0.0, -0.0],
+        [3.5, 1e-8],
+    ] {
+        assert_eq!(batch_one(&original, &record), batch_one(&folded, &record));
+        assert_eq!(run(&original, &record), run(&folded, &record));
+    }
+}
+
+#[test]
+fn a_later_listed_neuron_term_does_not_block_the_fold() {
+    // `late` is a hidden neuron listed after the relay: it sorts after the
+    // relay's edge and after the merged edge alike.
+    let original = build(
+        2,
+        1,
+        json!([
+            {"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": -0.0},
+            {"type": "hidden", "uuid": "late", "squash": "IDENTITY", "bias": 0.5},
+            {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.25}
+        ]),
+        json!([
+            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "input-1", "toUUID": "late", "weight": 2.0},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 3.0},
+            {"fromUUID": "late", "toUUID": "output-0", "weight": 0.5}
+        ]),
+    );
+    // The primitive keeps the relay's slot; the Safe pipeline's sort puts the
+    // merged edge in the same place relative to `late`. Compare bitwise.
+    let folded = fold_identity_chain(&original);
+    assert_eq!(folded.removed_neuron.as_deref(), Some("relay"));
+    let safe = via_safe(&original);
+    assert!(safe.neurons.iter().all(|n| n.uuid != "relay"));
+    for record in [[1.0f32, -1.0], [3.5, 1e-8], [0.0, -0.0], [-0.0, 0.0]] {
+        assert_eq!(run(&original, &record), run(&folded.creature, &record));
+        assert_eq!(run(&original, &record), run(&safe, &record));
+        assert_eq!(
+            batch_one(&original, &record),
+            batch_one(&folded.creature, &record)
+        );
+    }
+}
+
+#[test]
+fn an_earlier_listed_neuron_term_blocks_the_fold() {
+    // `early` is listed before the relay, so cleanup keeps its term ahead of
+    // the relay's edge but the merged observation edge would sort ahead of it.
+    let original = build(
+        2,
+        1,
+        json!([
+            {"type": "hidden", "uuid": "early", "squash": "IDENTITY", "bias": 0.5},
+            {"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": -0.0},
+            {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.25}
+        ]),
+        json!([
+            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "input-1", "toUUID": "early", "weight": 2.0},
+            {"fromUUID": "early", "toUUID": "output-0", "weight": 0.5},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 3.0}
+        ]),
+    );
+    // Only the observation fold is under test: other Safe rules may still
+    // rewrite this creature, so the primitive is asserted on its own.
+    assert_fold_refused(&original);
+}
+
+/// `input-0 -> relay -> output-0` with a **-0** relay bias, so the observation
+/// admission passes, plus a direct `input-0 -> output-0` edge of the given role.
+/// Only the existing-edge guard can refuse it.
+fn relay_with_direct_edge(direct_type: Option<&str>) -> CreatureExport {
+    let mut direct = json!({"fromUUID": "input-0", "toUUID": "output-0", "weight": 0.5});
+    if let Some(role) = direct_type {
+        direct["type"] = json!(role);
+    }
+    build(
+        1,
+        1,
+        json!([
+            {"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": -0.0},
+            {"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.0}
+        ]),
+        json!([
+            {"fromUUID": "input-0", "toUUID": "relay", "weight": 1.0},
+            {"fromUUID": "relay", "toUUID": "output-0", "weight": 1.0},
+            direct
+        ]),
+    )
+}
+
+#[test]
+fn a_negative_zero_relay_with_an_untyped_direct_edge_is_refused_by_the_existing_edge_guard() {
+    assert_fold_refused(&relay_with_direct_edge(None));
+}
+
+#[test]
+fn a_negative_zero_relay_with_a_typed_direct_edge_is_refused_by_the_existing_edge_guard() {
+    assert_fold_refused(&relay_with_direct_edge(Some("positive")));
+}
+
+#[test]
+fn the_same_negative_zero_relay_without_a_direct_edge_folds() {
+    // The control for the two refusals above: only the direct edge differs.
+    let control = unit_relay(1.0, -0.0, 1.0, 0.0);
+    assert_folds(&control, "relay");
 }
 
 #[test]

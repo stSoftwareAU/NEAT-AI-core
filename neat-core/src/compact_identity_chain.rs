@@ -58,8 +58,9 @@
 //! A relay fed directly by `input-N` folds only for a provably bit-exact
 //! subset. Admission requires all of: `N < creature.input` in canonical form;
 //! an inbound weight of exactly `+1` or `-1`; no existing synapse of any type
-//! from that observation to the consumer; a finite merged weight; and one of the
-//! two relay shapes below. The shared guards (ordering, `IF`, discontinuous
+//! from that observation to the consumer; a finite merged weight; a term order
+//! that survives cleanup's sort (see below); and one of the two relay shapes
+//! below. The shared guards (ordering, `IF`, discontinuous
 //! squash, self loop, roles, aggregate consumer) still apply.
 //!
 //! - **A relay bias of `-0`** (bit pattern `0x8000_0000` in `f32`). Any
@@ -77,6 +78,20 @@
 //! kernel (scalar, SIMD lanes, FMA), and the merged edge takes the **outgoing
 //! edge's slot** so every kernel's summation order is unchanged. Nothing else is
 //! needed: the accumulator's state does not matter.
+//!
+//! **Term order survives the Safe pipeline.** Keeping the slot only holds for
+//! this primitive. `compact_creature` finishes with
+//! `cleanup_creature`, which sorts a target's synapses by source index
+//! (observations first, then the neurons in canonical `constant`, `hidden`,
+//! `output` order), and an `f32` sum is not associative: `(16777216 + 1) -
+//! 16777216` is `0` while `(1 + -16777216) + 16777216` is `1`. The merged edge
+//! sorts at the observation's index, **earlier** than the relay's, so it would
+//! overtake every other term whose source index lies between the two. The fold
+//! is therefore admitted only when each other synapse into the consumer comes
+//! from an observation with a lower index than the relay's (it sorts before
+//! both), or from a listed `hidden` / `output` neuron placed after the relay
+//! (it sorts after both, since hidden neurons keep their relative order and a
+//! `constant` would move ahead of the relay). Anything else is refused.
 //!
 //! With `b = +0` the relay turns an `x` of `-0` into `+0`
 //! (`+0 + -0 = +0`), so the two terms can differ **in the sign of a zero**, and
@@ -163,6 +178,49 @@ fn exact_observation_relay(
     relay.bias == 0.0
         && consumer_inbound == 1
         && (consumer.bias as f32).to_bits() != (-0.0f32).to_bits()
+}
+
+/// Whether the merged edge keeps its place among the consumer's terms once
+/// cleanup sorts the synapses by source index (Issue #864).
+///
+/// The relay's outgoing synapse (`out_index`) is the term being replaced. Every
+/// other synapse into `consumer` must sort on the same side of the relay and of
+/// the observation `from`: an observation of a lower index sorts before both, a
+/// listed `hidden` / `output` neuron placed after the relay sorts after both.
+/// Any other source (a higher-index observation, an earlier neuron, a
+/// `constant`, an unlisted one) lets the sort move the merged term past it, and
+/// the `f32` sum is not associative. An existing edge from `from` itself is not
+/// judged here: the direct-edge guard in [`fold_identity_chain`] refuses it.
+fn keeps_canonical_term_order(
+    creature: &CreatureExport,
+    by_uuid: &HashMap<&str, &NeuronExport>,
+    position: &HashMap<String, usize>,
+    from: &str,
+    relay: &NeuronExport,
+    consumer: &NeuronExport,
+    out_index: usize,
+) -> bool {
+    let Some(observation) = canonical_input_index(from) else {
+        return false;
+    };
+    creature
+        .synapses
+        .iter()
+        .enumerate()
+        .filter(|(index, synapse)| {
+            *index != out_index && synapse.to_uuid == consumer.uuid && synapse.from_uuid != from
+        })
+        .all(|(_, synapse)| {
+            if let Some(index) = canonical_input_index(&synapse.from_uuid) {
+                return index < observation;
+            }
+            by_uuid
+                .get(synapse.from_uuid.as_str())
+                .is_some_and(|source| {
+                    matches!(source.neuron_type.as_str(), "hidden" | "output")
+                        && position[source.uuid.as_str()] > position[relay.uuid.as_str()]
+                })
+        })
 }
 
 /// Fold at most one IDENTITY relay into its consumer. See the module docs for
@@ -290,6 +348,15 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
                     to,
                     inbound.get(to.uuid.as_str()).map_or(0, |entry| entry.0),
                 ) || position[neuron.uuid.as_str()] >= position[to.uuid.as_str()]
+                    || !keeps_canonical_term_order(
+                        creature,
+                        &by_uuid,
+                        &position,
+                        &incoming.from_uuid,
+                        neuron,
+                        to,
+                        out_index,
+                    )
                 {
                     continue;
                 }

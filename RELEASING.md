@@ -241,7 +241,8 @@ not a listed neuron. It now folds one when the inbound weight is exactly ±1,
 no synapse already runs from that input to the consumer, every existing guard
 holds, and either the relay bias is -0 (any consumer) or the relay bias is +0,
 the relay's edge is the consumer's only inbound synapse and the consumer's bias
-is not -0 in `f32`.
+is not -0 in `f32`. The fold is also refused when cleanup's source-index sort
+would move the merged term past another of the consumer's terms.
 Outputs are bit-identical for every finite observation; NaN and infinite
 observations are outside the contract.
 

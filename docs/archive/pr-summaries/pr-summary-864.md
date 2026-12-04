@@ -9,7 +9,8 @@ a zero: inbound weight exactly ±1, and either a relay bias of `-0` (any
 consumer) or a relay bias of `+0` into a consumer whose only inbound synapse is
 the relay and whose bias is not `-0` in `f32`. Every existing guard still
 applies, and the fold is refused when any synapse already runs from that input
-to the consumer.
+to the consumer, or when the Safe pipeline's synapse sort would move the merged
+term past another of the consumer's terms (an `f32` sum is not associative).
 
 The merged edge `w_in·w_out` replaces the outgoing edge in its slot, and the
 consumer bias is left untouched. Folds from a listed source behave exactly as
@@ -41,8 +42,16 @@ Acceptance Criteria). Part of #864.
   signs included), so the consumer's term `w_out·relay` and the merged term
   `(±w_out)·x` are the same `f32` product whatever the accumulator holds.
 - Putting the merged edge in the outgoing edge's slot keeps the consumer's
-  summation order. That makes the result independent of the kernel: scalar, SIMD
-  lanes or FMA.
+  summation order inside the primitive. That makes the result independent of the
+  kernel: scalar, SIMD lanes or FMA.
+- The slot does not survive the Safe pipeline on its own: `compact_creature`
+  ends in `cleanup_creature`, which sorts a target's synapses by source index,
+  and the merged edge sorts at the observation's index, ahead of the relay's.
+  Review found a canonical creature (relay on `input-0`, direct `input-1` term,
+  output bias 2^24, inputs `[1, -2^24]`) where that turns `(2^24 + -2^24) + 1 =
+  1` into `(2^24 + 1) + -2^24 = 0`. The fold is now admitted only when every
+  other synapse into the consumer sorts on the same side of the relay and of the
+  observation, so the sorted order is unchanged.
 - A relay bias of `+0` turns an `x` of `-0` into `+0`, so the two terms can
   differ in the sign of a zero, and that changes a sum only when the accumulator
   is `-0` at that point. Review found that this is not limited to a `-0` bias:
@@ -59,11 +68,22 @@ Acceptance Criteria). Part of #864.
   assumption when it drops a `0·x` input edge.
 - **Shapes left refused, each with a counterexample:** the non-zero-bias relay,
   the doubling relay (weight 2), an existing parallel edge, a `+0` relay into a
-  fan-in consumer, and fan-in or fan-out relays. Only one-in/one-out relays fold, so each fold removes one neuron and
-  one net synapse and growth never increases.
+  fan-in consumer, a fold whose merged term the Safe pipeline's sort would
+  reorder, and fan-in or fan-out relays. Only one-in/one-out relays fold, so each
+  fold removes one neuron and one net synapse and growth never increases.
 - **TypeScript parity:** folds from a listed source still append the merged edge
   at the end and add `w_out·b` to the consumer bias. Only the observation path
   places the edge in its slot and leaves the bias untouched.
+- **Term-order admission rule:** each other synapse into the consumer must come
+  from an observation of a lower index than the relay's (it sorts before both),
+  or from a listed `hidden` / `output` neuron placed after the relay (it sorts
+  after both: hidden neurons keep their relative order under cleanup, outputs
+  follow them). An observation of a higher index, an earlier-listed neuron, a
+  `constant` (cleanup moves it ahead of the relay) or an unlisted source is
+  refused. An edge from the relay's own observation is left to the direct-edge
+  guard, so that guard is exercised on its own. Cost: a relay on a low-index
+  observation into a consumer that also reads a higher-index observation no
+  longer folds; a relay on the highest-index observation still does.
 - **Cost of the signed-zero rule:** a `+0`-bias input relay into a consumer with
   other inbound synapses no longer folds; only a `-0`-bias relay does. Relays
   with bias `+0` into a sole-inbound consumer, the common input → relay →
@@ -83,11 +103,13 @@ Acceptance Criteria). Part of #864.
   extension, and those probes stay green.
 - Ockham #295 is closed and Ockham PR #297 is merged; Ockham's `canonical.rs`
   already calls core `compact_creature`.
-- Through `compact_creature`, the later cleanup step re-orders synapses for
-  every creature it processes, which is pre-existing behaviour. The bit-exact
-  claim therefore covers the fold itself, which the tests compare bitwise
-  through `CompiledNetwork::activate` and the 4-record
-  `activate_and_trace_batch_4way` path (FMA on x86-64, NEON on aarch64).
+- Through `compact_creature`, the later cleanup step sorts synapses by source
+  index for every creature it processes, which is pre-existing behaviour. The
+  fold's admission rule accounts for it (see the term-order rule above), so the
+  bit-exact claim covers the full Safe and JSON pipeline. The tests compare
+  bitwise through `CompiledNetwork::activate` and the 4-record
+  `activate_and_trace_batch_4way` path (FMA on x86-64, NEON on aarch64, the
+  scalar loop elsewhere).
 
 ## Evidence
 
@@ -97,7 +119,7 @@ Backend-only change. The tests below are the evidence.
 flowchart LR
     R["relay: hidden IDENTITY<br/>1 in, 1 out"] --> S{"source listed?"}
     S -- yes --> L["TypeScript rule:<br/>append w_in·w_out at end,<br/>consumer bias += w_out·b"]
-    S -- "no: input-N" --> C{"N < width, w_in = ±1,<br/>no input→consumer edge,<br/>relay bias -0, or relay bias +0 with<br/>sole-inbound consumer, bias ≠ -0"}
+    S -- "no: input-N" --> C{"N < width, w_in = ±1,<br/>no input→consumer edge,<br/>term order survives cleanup's sort,<br/>relay bias -0, or relay bias +0 with<br/>sole-inbound consumer, bias ≠ -0"}
     C -- no --> K["refused, unchanged"]
     C -- yes --> O["merged edge in the outgoing slot,<br/>consumer bias untouched"]
 ```
@@ -108,8 +130,9 @@ an earlier head of this branch (`cargo update -p neat-core` plus a `[patch]`
 override, resolving neat-core 0.29.0 from this checkout). That head admitted a
 `+0` relay into any consumer, which the fix narrows, so the numbers below
 describe the earlier rule. The benchmark's control relays (weight 0.5) are
-outside the subset under both rules, so its structure counts are unaffected; the
-unit-weight variant is not.
+outside the subset under every version of the rule, so its structure counts are
+unaffected; the unit-weight variant is not. The later term-order rule was not
+run against Ockham either.
 
 - **Tests:** `cargo test -p neat_ai_ockham` passed every target with 0 failures:
   the lib suite (778 passed, the same count as at the pinned v0.27.8), every
@@ -149,8 +172,10 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
   with one inbound and one outbound edge, inbound weight exactly ±1, no existing
   edge from `input-N` to the consumer, and either relay bias `-0` (any consumer)
   or relay bias `+0` into a consumer whose only inbound synapse is the relay and
-  whose bias is not `-0`. The result is bit-exact for every finite observation,
-  zero signs included, on the single-record and the 4-record FMA/NEON paths.
+  whose bias is not `-0`, and where the Safe pipeline's synapse sort leaves the
+  consumer's term order unchanged. The result is bit-exact for every finite
+  observation, zero signs included, on the single-record and the 4-record
+  FMA/NEON paths, through `compact_creature` and `compact_creature_json`.
 - **What core still refuses, and why:** each numeric refusal has a literal
   counterexample in `neat-core/tests/compact_input_relay_fold.rs`. The
   structural refusals (the last two bullets) carry none.
@@ -167,6 +192,9 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
   - Fan-in and fan-out relays: only one-in/one-out folds, so growth never
     increases. The test checks that the Safe result keeps the outputs unchanged
     and does not grow.
+  - Term order: relay on `input-0`, direct `input-1` term, output bias 2^24,
+    inputs `[1, -2^24]`: the original gives 1; folding would sort the merged
+    edge first and give `(2^24 + 1) + -2^24 = 0`.
   - Aggregate consumer: an aggregate reads each input on its own.
 - **Recursive composition:** input → r1 → r2 → output (weights 1, -1, 2.5) folds
   in two steps to one edge of weight -2.5.
@@ -200,7 +228,7 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
 
 ## Test Plan
 
-- New: `neat-core/tests/compact_input_relay_fold.rs`, 18 tests.
+- New: `neat-core/tests/compact_input_relay_fold.rs`, 25 tests.
   - **Folds:** unit and negated-unit relays fold with bitwise-identical outputs
     over a finite probe set (±0, subnormals, ±`f32::MAX`, 1e±30). The Safe entry
     point and the JSON boundary return the same creature.
@@ -208,18 +236,41 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
     `compile_creature` and the 4-record `activate_and_trace_batch_4way` path.
     `a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach_negative_zero`
     is the reviewer's fixture: the fold is refused, the original gives `+0`, and
-    the algebraic candidate gives `0x8000_0000`.
+    the algebraic candidate gives `0x8000_0000` where the batch kernel fuses the
+    multiply-add (FMA on x86-64 when the CPU reports it, NEON on aarch64) and
+    `+0` on the scalar loop, which rounds the product first (the expectation
+    follows the dispatched path; the refusal and the original's output do not).
     `a_negative_zero_relay_into_a_fan_in_consumer_folds_bit_exactly_on_the_batch_path`
     sweeps ±0, subnormal and ordinary inputs on the same shape with a `-0` relay
-    bias and compares single and batch bits before and after the fold.
+    bias and compares single and batch bits before and after the fold, now also
+    through the Safe and JSON entry points.
     `a_positive_zero_relay_into_a_sole_inbound_consumer_folds_bit_exactly_on_the_batch_path`
     sweeps consumer biases (including ±2^-149), outgoing weights and both
     inbound signs over the finite probe set.
-  - **Slot and index:** `the_merged_edge_keeps_the_consumers_summation_slot` and
-    `the_observation_width_and_index_are_preserved` (a 3-input creature, relay
-    on `input-2`). Both fan-in fixtures now use a `-0` relay bias, and so does
-    the allowed control in
-    `an_input_relay_into_an_aggregate_consumer_is_not_folded`.
+  - **Term order through the Safe pipeline (review round):** the two fan-in
+    fixtures and `the_merged_edge_keeps_the_consumers_summation_slot` now put the
+    relay on the highest-index observation, so the sorted order is unchanged and
+    the fold is compared against `compact_creature` and `compact_creature_json`
+    exactly. `a_fold_that_cleanup_would_reorder_past_another_term_is_refused_through_safe_and_json`
+    is the reviewer's canonical fixture: refused everywhere, the original gives
+    1 (hand-derived `(2^24 + -2^24) + 1`) on the single and the batch path, and
+    the reordered candidate gives 0. `a_fold_that_keeps_the_consumers_term_order_is_exact_through_safe_and_json`
+    is its control with the inputs swapped.
+    `a_later_listed_neuron_term_does_not_block_the_fold` and
+    `an_earlier_listed_neuron_term_blocks_the_fold` cover the neuron-source half
+    of the rule.
+  - **Existing-edge guard (review round):**
+    `a_negative_zero_relay_with_an_untyped_direct_edge_is_refused_by_the_existing_edge_guard`
+    and the typed twin use a `-0` relay bias, so the observation admission
+    passes and only the existing-edge guard can refuse;
+    `the_same_negative_zero_relay_without_a_direct_edge_folds` is the control.
+    The historical Ockham fixtures (`+0` bias, kept) stay as the numerical
+    counterexamples.
+  - **Slot and index:** `the_observation_width_and_index_are_preserved` (a
+    3-input creature, relay on `input-2`). The fan-in fixtures use a `-0` relay
+    bias, and so does the allowed control in
+    `an_input_relay_into_an_aggregate_consumer_is_not_folded`, whose direct term
+    now reads `input-0` and whose relay reads `input-1`.
   - **Refusals:** `an_observation_outside_the_declared_width_is_not_folded`. The
     Ockham shapes (non-zero bias, doubling, parallel edge, fan-in/fan-out) are
     refused with literal counterexamples. The recursive chain composes in two
@@ -230,11 +281,15 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
   - **Red run before the source change:** 8 failed (the fold-expected tests and
     controls returned `removed_neuron: None`, or the later relay) and 7 refusal
     tests passed. After the change, all 15 passed.
-  - **Mutation check for the review fix:** changing the sole-inbound condition
-    `consumer_inbound == 1` to `>= 1` (admit a `+0` relay into any consumer)
-    fails
-    `a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach_negative_zero`
-    (17 passed, 1 failed on aarch64/NEON). The mutation was reverted.
+  - **Mutation checks:** (earlier round) changing `consumer_inbound == 1` to
+    `>= 1` fails
+    `a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach_negative_zero`.
+    (This round, on x86-64) disabling the term-order guard fails
+    `a_fold_that_cleanup_would_reorder_past_another_term_is_refused_through_safe_and_json`
+    and `an_earlier_listed_neuron_term_blocks_the_fold`; reverting the
+    existing-edge guard to untyped-only fails
+    `a_negative_zero_relay_with_a_typed_direct_edge_is_refused_by_the_existing_edge_guard`
+    alone (a separate run). Every mutation was reverted.
 - Edited: `neat-core/tests/compact_identity_chain.rs`.
   - Nine tests (`only_one_relay_folds_per_call`, the IF-condition, threshold,
     StdInverse, Exponential, LogSigmoid and TAN tests, and the helpers
@@ -249,7 +304,7 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
     message now names the real reason: inbound weight 1.5 is not ±1.
 - Edited header only: `neat-core/tests/compact_input_relay_boundaries.rs`. Both
   tests are unchanged and pass.
-- `./quality.sh < /dev/null` on the review-fixed working tree: passed ("All quality checks
+- `./quality.sh < /dev/null` on the working tree after the term-order and test fixes (x86-64): passed ("All quality checks
   passed!"). That covers fmt, clippy, the workspace tests including the new
   file, the bats suites and the release build.
 - `cargo check -p neat-core --target wasm32-unknown-unknown`: not run to
@@ -257,12 +312,13 @@ compaction migration that stSoftwareAU/NEAT-AI-Ockham#297 merged.
   (`E0463: can't find
   crate for std`). No wasm-specific code changed.
 
-Not checked: execution of a WASM artefact, and a benchmark timing comparison on
-a quiet machine, and a re-run of the Ockham downstream tests and benchmark on the
+Not checked: execution of a WASM artefact, a benchmark timing comparison on a
+quiet machine, and a re-run of the Ockham downstream tests and benchmark on the
 review-fixed head. The fold's exactness is shown through
-`CompiledNetwork::activate` and the 4-record batch path on aarch64 (NEON). The
-x86-64 AVX2/FMA kernels and the wasm kernels are covered by the argument in the
-module docs, not by a run.
+`CompiledNetwork::activate` and the 4-record batch path, run on x86-64 in the
+review round (the FMA path where the CPU reports it) and on aarch64 (NEON)
+earlier. The wasm kernels are covered by the argument in the module docs, not
+by a run.
 
 Part of #864.
 

@@ -195,7 +195,9 @@ than TypeScript in these ways.
   unchanged where TypeScript asserts and throws. Since Issue #864 it also folds
   a hidden IDENTITY relay fed straight by an observation input, a deliberate
   departure from TypeScript, but only for the exact subset (inbound weight
-  ±1, no existing edge from that input to the consumer, and either relay bias
+  ±1, no existing edge from that input to the consumer, every other inbound
+  synapse of the consumer sorting on the same side of the relay and of the
+  observation under cleanup's source-index order, and either relay bias
   -0, or relay bias +0 into a consumer whose only inbound synapse is the relay
   and whose bias is not -0). The merged edge takes the outgoing edge's slot and the consumer
   bias is unchanged; see the module docs of `compact_identity_chain.rs`.

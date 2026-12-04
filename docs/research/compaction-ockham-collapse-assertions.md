@@ -75,17 +75,25 @@ applies only when all of these hold:
   hidden IDENTITY relay, non-aggregate consumer, relay listed before consumer,
   no IF-condition or discontinuous-squash reachability, no self loop and a
   finite merged weight;
-- no synapse of any type already runs from that input to the consumer.
+- no synapse of any type already runs from that input to the consumer;
+- the merged term keeps its place after cleanup's sort: every other synapse into
+  the consumer comes from an observation of a lower index than `N`, or from a
+  listed `hidden` / `output` neuron placed after the relay.
 
 The merged edge (`w_in·w_out`, untyped) replaces the outgoing edge in its
 slot, so the consumer's summation order is unchanged, and the consumer bias is
 left untouched. A listed-source fold is unchanged: the merged edge is appended
 at the end and `w_out·b` is added to the consumer bias, as in TypeScript.
-Through `compact_creature`, the later cleanup step may still re-order synapses,
-as it already does for every creature it processes; that order is cleanup's
-contract, not this fold's, so the bit-exact claim here is for the fold itself
-(the tests compare `CompiledNetwork::activate` outputs bitwise before and after
-the fold).
+Through `compact_creature` the later cleanup step sorts a target's synapses by
+source index, and an `f32` sum is not associative, so the slot alone is not
+enough: the merged edge sorts at the observation's index, ahead of every other
+term whose source lies between the observation and the relay. The last
+condition above refuses exactly those folds (for example `input-0 -> relay`
+beside a direct `input-1` term into a bias of 2^24: `(2^24 + -2^24) + 1 = 1`,
+but in sorted order `(2^24 + 1) + -2^24 = 0`). The tests compare outputs
+bitwise before and after the fold through `compact_creature` and
+`compact_creature_json`, on `CompiledNetwork::activate` and the 4-record batch
+path.
 
 **Proof.** With `w_in = ±1` and a relay bias of -0, the relay's value is
 bit-for-bit ±x for every finite `x` (`-0 + y = y`, zero signs included). The
