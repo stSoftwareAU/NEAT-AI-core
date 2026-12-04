@@ -16,8 +16,8 @@
 
 use crate::creature::{CreatureError, CreatureExport, validate_creature_width};
 use crate::prune_cleanup::{
-    CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, cleanup_creature_with,
-    flatten_static_if, squash_of, static_condition_branch,
+    CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, check_references,
+    cleanup_creature_with, flatten_static_if, squash_of, static_condition_branch,
 };
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
@@ -142,7 +142,10 @@ impl From<CreatureError> for CorpusIfError {
 /// - [`CorpusIfError::ContradictsCreature`] — the creature alone decides the
 ///   other branch.
 /// - [`CorpusIfError::Cleanup`] — the creature failed the shared width or
-///   cleanup rules, including an unknown squash name.
+///   cleanup rules, including an unknown squash name. The cleanup's reference
+///   rules (known endpoints, finite weights and biases, …) are applied to the
+///   creature **as supplied**, before any flatten, so a defect on an edge the
+///   flatten would drop is still refused.
 ///
 /// # Examples
 ///
@@ -187,6 +190,10 @@ pub fn flatten_corpus_decided_ifs(
     splice_identity: bool,
 ) -> Result<CleanupOutcome, CorpusIfError> {
     validate_creature_width(creature)?;
+    // The cleanup's reference rules, on the creature as supplied: the flatten
+    // drops condition and dead-branch edges, so a dangling endpoint or a
+    // non-finite weight on one of them must be refused here, not erased.
+    check_references(creature)?;
 
     let mut seen = HashSet::new();
     for entry in decided {

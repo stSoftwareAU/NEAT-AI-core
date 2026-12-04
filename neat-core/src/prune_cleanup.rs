@@ -584,8 +584,8 @@ pub fn cleanup_creature_with(
 ) -> Result<CleanupOutcome, CleanupError> {
     validate_creature_width(creature)?;
 
+    check_references(creature)?;
     let mut engine = Engine::new(creature.clone(), options);
-    engine.check_references()?;
 
     let cap = 8 + 4 * (creature.neurons.len() + creature.synapses.len());
     let mut passes = 0usize;
@@ -859,61 +859,6 @@ impl Engine {
             .iter()
             .find(|n| n.uuid == uuid && n.neuron_type == "constant")
             .map(|n| n.bias)
-    }
-
-    /// Reject what cleanup cannot repair exactly, before any pass runs.
-    ///
-    /// These are defects in the creature as supplied — an edge naming a neuron
-    /// that never existed, a value that is not a number — not wreckage a
-    /// removal left behind, so they fail loudly instead of being papered over.
-    fn check_references(&mut self) -> Result<(), CleanupError> {
-        let mut known: HashSet<String> = (0..self.creature.input).map(input_wire_uuid).collect();
-        let inputs = known.clone();
-        let mut constants: HashSet<String> = HashSet::new();
-
-        for neuron in &self.creature.neurons {
-            let kind = kind_of(neuron)?;
-            squash_of(neuron)?;
-            if !neuron.bias.is_finite() {
-                return Err(CleanupError::NonFiniteBias {
-                    uuid: neuron.uuid.clone(),
-                });
-            }
-            if !known.insert(neuron.uuid.clone()) {
-                return Err(CleanupError::DuplicateUuid {
-                    uuid: neuron.uuid.clone(),
-                });
-            }
-            if kind == Kind::Constant {
-                constants.insert(neuron.uuid.clone());
-            }
-        }
-
-        for synapse in &self.creature.synapses {
-            for uuid in [&synapse.from_uuid, &synapse.to_uuid] {
-                if !known.contains(uuid) {
-                    return Err(CleanupError::UnknownEndpoint { uuid: uuid.clone() });
-                }
-            }
-            if inputs.contains(&synapse.to_uuid) {
-                return Err(CleanupError::SynapseTargetsInput {
-                    uuid: synapse.to_uuid.clone(),
-                });
-            }
-            if constants.contains(&synapse.to_uuid) {
-                return Err(CleanupError::ConstantHasInward {
-                    uuid: synapse.to_uuid.clone(),
-                });
-            }
-            if !synapse.weight.is_finite() {
-                return Err(CleanupError::NonFiniteWeight {
-                    from_uuid: synapse.from_uuid.clone(),
-                    to_uuid: synapse.to_uuid.clone(),
-                    weight: synapse.weight,
-                });
-            }
-        }
-        Ok(())
     }
 
     /// Repair every `IF` neuron a removal left short of a role, under the
@@ -2179,7 +2124,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// | anything else | `squash(bias)` | the ordinary weighted-sum path with a sum of zero |
 ///
 /// The result goes through [`apply_limit_range`] because the forward pass does.
-/// That clamp is a no-op for every bias [`Engine::check_references`] admits —
+/// That clamp is a no-op for every bias [`check_references`] admits —
 /// `apply_squash` already bounds its own outputs, and a finite bias is in range
 /// for each aggregate arm above — so it is here to keep the mirror complete
 /// rather than because a test can tell it apart.
@@ -2265,6 +2210,66 @@ pub(crate) fn fixed_read(
     read_late: bool,
 ) -> Result<Option<f32>, CleanupError> {
     Ok(fixed_activation(creature, uuid)?.filter(|value| !read_late || *value == 0.0))
+}
+
+/// Reject what cleanup cannot repair exactly, before any pass runs.
+///
+/// These are defects in the creature as supplied — an edge naming a neuron
+/// that never existed, a value that is not a number — not wreckage a
+/// removal left behind, so they fail loudly instead of being papered over.
+///
+/// [`cleanup_creature_with`] runs it on the creature it is given, and
+/// [`crate::flatten_corpus_decided_ifs`] runs it on the creature *before* its
+/// flatten, so a defect on an edge the flatten would drop is refused rather
+/// than silently repaired (Issue #898).
+pub(crate) fn check_references(creature: &CreatureExport) -> Result<(), CleanupError> {
+    let mut known: HashSet<String> = (0..creature.input).map(input_wire_uuid).collect();
+    let inputs = known.clone();
+    let mut constants: HashSet<String> = HashSet::new();
+
+    for neuron in &creature.neurons {
+        let kind = kind_of(neuron)?;
+        squash_of(neuron)?;
+        if !neuron.bias.is_finite() {
+            return Err(CleanupError::NonFiniteBias {
+                uuid: neuron.uuid.clone(),
+            });
+        }
+        if !known.insert(neuron.uuid.clone()) {
+            return Err(CleanupError::DuplicateUuid {
+                uuid: neuron.uuid.clone(),
+            });
+        }
+        if kind == Kind::Constant {
+            constants.insert(neuron.uuid.clone());
+        }
+    }
+
+    for synapse in &creature.synapses {
+        for uuid in [&synapse.from_uuid, &synapse.to_uuid] {
+            if !known.contains(uuid) {
+                return Err(CleanupError::UnknownEndpoint { uuid: uuid.clone() });
+            }
+        }
+        if inputs.contains(&synapse.to_uuid) {
+            return Err(CleanupError::SynapseTargetsInput {
+                uuid: synapse.to_uuid.clone(),
+            });
+        }
+        if constants.contains(&synapse.to_uuid) {
+            return Err(CleanupError::ConstantHasInward {
+                uuid: synapse.to_uuid.clone(),
+            });
+        }
+        if !synapse.weight.is_finite() {
+            return Err(CleanupError::NonFiniteWeight {
+                from_uuid: synapse.from_uuid.clone(),
+                to_uuid: synapse.to_uuid.clone(),
+                weight: synapse.weight,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Turn the statically-decided `IF` `uuid` into the `IDENTITY` sum of the
