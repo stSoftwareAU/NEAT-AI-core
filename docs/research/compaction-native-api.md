@@ -195,8 +195,9 @@ than TypeScript in these ways.
   unchanged where TypeScript asserts and throws. Since Issue #864 it also folds
   a hidden IDENTITY relay fed straight by an observation input, a deliberate
   departure from TypeScript, but only for the exact subset (inbound weight
-  ±1, relay bias ±0, consumer bias not -0, no existing edge from that input to
-  the consumer). The merged edge takes the outgoing edge's slot and the consumer
+  ±1, no existing edge from that input to the consumer, and either relay bias
+  -0, or relay bias +0 into a consumer whose only inbound synapse is the relay
+  and whose bias is not -0). The merged edge takes the outgoing edge's slot and the consumer
   bias is unchanged; see the module docs of `compact_identity_chain.rs`.
 - `remove_backward_synapses` (step 7) runs only when `feedbackLoop` is false.
   It keeps a backward edge into an aggregate target (MAXIMUM, MINIMUM, MEAN,

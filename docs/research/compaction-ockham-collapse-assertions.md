@@ -68,8 +68,9 @@ applies only when all of these hold:
 
 - `N` is a canonical index below the declared `input` width;
 - the inbound weight is exactly +1 or -1;
-- the relay bias is +0 or -0;
-- the consumer's bias is not -0 in `f32`;
+- the relay bias is -0 (any consumer), **or** the relay bias is +0, the relay's
+  outgoing edge is the consumer's only inbound synapse and the consumer's bias
+  is not -0 in `f32`;
 - every existing guard holds: one untyped inbound and one untyped outbound,
   hidden IDENTITY relay, non-aggregate consumer, relay listed before consumer,
   no IF-condition or discontinuous-squash reachability, no self loop and a
@@ -86,12 +87,22 @@ contract, not this fold's, so the bit-exact claim here is for the fold itself
 (the tests compare `CompiledNetwork::activate` outputs bitwise before and after
 the fold).
 
-**Proof.** With `w_in = ±1` and a relay bias of ±0, the relay's value is
-exactly ±x for every finite `x`. The consumer's term `w_out·relay` and the
-merged `(±w_out)·x` are therefore the same `f32` product, in the same slot, for
-every kernel (scalar, SIMD lanes, FMA). Only the sign of a zero term can
-differ, which matters only when the consumer's accumulator starts at -0 (a -0
-`f32` bias); hence that refusal.
+**Proof.** With `w_in = ±1` and a relay bias of -0, the relay's value is
+bit-for-bit ±x for every finite `x` (`-0 + y = y`, zero signs included). The
+consumer's term `w_out·relay` and the merged `(±w_out)·x` are therefore the
+same `f32` product, in the same slot, for every kernel (scalar, SIMD lanes,
+FMA), whatever the accumulator holds.
+
+With a relay bias of +0 the relay turns an `x` of -0 into +0, so the two terms
+can differ in the sign of a zero, and a zero's sign changes a sum only when the
+accumulator is -0 at that point. That is not limited to a -0 bias: an FMA kernel
+rounds an exact tiny negative result (an underflowing product, or one cancelling
+a subnormal bias) to -0, so any earlier term of a fan-in consumer can leave the
+accumulator at -0. A consumer whose only term is the relay's has no earlier
+term: its sum is `bias + term`, which is the same bits for either zero when the
+bias is not -0. Hence the sole-inbound and bias-not-`-0` conditions for a +0
+relay. A +0 relay into a fan-in consumer is refused; its counterexample is
+`a_positive_zero_relay_into_a_fan_in_consumer_is_refused_because_fma_can_reach_negative_zero`.
 
 **Domain.** Bit-exact for every finite observation. NaN and infinite
 observations are outside the contract (the relay limit maps NaN to 0 and

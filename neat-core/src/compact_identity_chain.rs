@@ -57,24 +57,39 @@
 //!
 //! A relay fed directly by `input-N` folds only for a provably bit-exact
 //! subset. Admission requires all of: `N < creature.input` in canonical form;
-//! an inbound weight of exactly `+1` or `-1`; a relay bias of `+0` or `-0`; a
-//! consumer bias that is not `-0` in `f32`; no existing synapse of any type from
-//! that observation to the consumer; and a finite merged weight. The shared
-//! guards (ordering, `IF`, discontinuous squash, self loop, roles, aggregate
-//! consumer) still apply.
+//! an inbound weight of exactly `+1` or `-1`; no existing synapse of any type
+//! from that observation to the consumer; a finite merged weight; and one of the
+//! two relay shapes below. The shared guards (ordering, `IF`, discontinuous
+//! squash, self loop, roles, aggregate consumer) still apply.
 //!
-//! **Proof.** With inbound weight `+/-1` and relay bias `+/-0`, the relay's sum
-//! is `+/-0 + (+/-1) * x`, which is exactly `+/-x` for every finite `x`
-//! (multiplying by `+/-1` is exact, adding a zero is exact), and the IDENTITY
-//! limit leaves a finite value unchanged. So the consumer's term `w_out * relay`
-//! and the merged term `(+/-w_out) * x` are the same `f32` product (the `f64`
-//! product `+/-1 * w_out` rounds to the same `f32` as `w_out`, negated), up to
-//! the sign of a zero. The merged edge takes the **outgoing edge's slot**, so
-//! every kernel's summation order (scalar, SIMD lanes, FMA) is unchanged. The
-//! only remaining difference is a zero term's sign when `x` is `+/-0`, and a
-//! zero's sign changes a sum only when every accumulator starts at `-0`, which
-//! is a consumer bias of `-0` in `f32`; hence that refusal. The consumer's bias
-//! is left exactly as it was.
+//! - **A relay bias of `-0`** (bit pattern `0x8000_0000` in `f32`). Any
+//!   consumer.
+//! - **A relay bias of `+0`**, only when the relay's outgoing synapse is the
+//!   consumer's **only** inbound synapse and the consumer bias is not `-0` in
+//!   `f32`.
+//!
+//! **Proof.** The relay computes `b + (+/-1) * x`. Multiplying by `+/-1` is
+//! exact, so the relay's value is `+/-x` for every finite `x` and the IDENTITY
+//! limit leaves it unchanged. With `b = -0` the add is exact **including the
+//! sign of a zero** (`-0 + y = y` for every `y`, `-0 + +0 = +0`, `-0 + -0 = -0`),
+//! so the relay is bit-for-bit `+/-x`. The consumer's term `w_out * relay` and
+//! the merged term `(+/-w_out) * x` are then the same `f32` product in every
+//! kernel (scalar, SIMD lanes, FMA), and the merged edge takes the **outgoing
+//! edge's slot** so every kernel's summation order is unchanged. Nothing else is
+//! needed: the accumulator's state does not matter.
+//!
+//! With `b = +0` the relay turns an `x` of `-0` into `+0`
+//! (`+0 + -0 = +0`), so the two terms can differ **in the sign of a zero**, and
+//! only then. That sign changes a sum only when the accumulator holding the
+//! term is `-0` at that point. A bias of `-0` is one way to reach that state, but
+//! not the only one: an FMA kernel rounds an exact tiny negative result
+//! (an underflowing product, or a product that cancels a subnormal bias) to
+//! `-0`, so **any earlier term of a fan-in consumer** can leave the accumulator
+//! at `-0` for a suitable finite input. Only a consumer whose sole term is the
+//! relay's has no earlier term: its sum is `bias + term`, which for a `bias`
+//! that is not `-0` is the same bits whichever zero the term is (`+0 + +/-0 = +0`,
+//! and a non-zero bias absorbs a zero). Hence both conditions of the second
+//! shape.
 //!
 //! **Domain.** Exact for every finite observation. A NaN or infinite
 //! observation is outside the contract (the relay's limit maps NaN to 0 and
@@ -84,10 +99,11 @@
 //!
 //! **Refused, with reason.** A non-unit inbound weight (relay overflow clamp and
 //! subnormal rounding, see `tests/compact_input_relay_boundaries.rs`); a
-//! non-zero relay bias (`b + x` rounds); an existing direct edge (merging
-//! re-associates the sum); and fan-in or fan-out relays (only one-in/one-out
-//! relays fold, so a fold always removes one neuron and one net synapse and never
-//! increases growth).
+//! non-zero relay bias (`b + x` rounds); a `+0` relay into a fan-in consumer or
+//! one with a `-0` bias (zero-sign divergence above); an existing direct edge
+//! (merging re-associates the sum); and fan-in or fan-out relays (only
+//! one-in/one-out relays fold, so a fold always removes one neuron and one net
+//! synapse and never increases growth).
 //!
 //! For a listed source the new synapse is appended at the **end** of `synapses`, as TypeScript
 //! pushes it. Synapse **tags** are not carried by
@@ -120,23 +136,32 @@ impl IdentityChainFold {
     }
 }
 
-/// The four observation-specific conditions of the exact subset (Issue #864).
+/// The observation-specific conditions of the exact subset (Issue #864).
 ///
-/// With inbound weight `+/-1` and relay bias `+/-0` the relay computes `+/-x`
-/// exactly for every finite `x`, so the merged edge `(+/-w_out) * x` is the same
-/// `f32` product as the consumer's `w_out * relay`, up to the sign of a zero.
-/// That sign matters only when every accumulator starts at `-0`, i.e. a consumer
-/// bias of `-0` in `f32`, which is refused. See the module docs for the full
-/// proof and the finite-observation domain.
+/// `consumer_inbound` is the number of synapses into `consumer`, the relay's
+/// outgoing one included. A relay bias of `-0` makes the relay bit-for-bit `+/-x`
+/// and admits any consumer; a bias of `+0` normalises an `x` of `-0` to `+0`, so
+/// it is admitted only where the consumer's sum is `bias + term` and the bias is
+/// not `-0`. See the module docs for the full proof and the finite-observation
+/// domain.
 fn exact_observation_relay(
     creature: &CreatureExport,
     incoming: &SynapseExport,
     relay: &NeuronExport,
     consumer: &NeuronExport,
+    consumer_inbound: usize,
 ) -> bool {
-    canonical_input_index(&incoming.from_uuid).is_some_and(|index| index < creature.input as usize)
-        && incoming.weight.abs() == 1.0
-        && relay.bias == 0.0
+    let unit_input = canonical_input_index(&incoming.from_uuid)
+        .is_some_and(|index| index < creature.input as usize)
+        && incoming.weight.abs() == 1.0;
+    if !unit_input {
+        return false;
+    }
+    if relay.bias.to_bits() == (-0.0f64).to_bits() {
+        return true;
+    }
+    relay.bias == 0.0
+        && consumer_inbound == 1
         && (consumer.bias as f32).to_bits() != (-0.0f32).to_bits()
 }
 
@@ -258,8 +283,13 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
                 }
             }
             None => {
-                if !exact_observation_relay(creature, incoming, neuron, to)
-                    || position[neuron.uuid.as_str()] >= position[to.uuid.as_str()]
+                if !exact_observation_relay(
+                    creature,
+                    incoming,
+                    neuron,
+                    to,
+                    inbound.get(to.uuid.as_str()).map_or(0, |entry| entry.0),
+                ) || position[neuron.uuid.as_str()] >= position[to.uuid.as_str()]
                 {
                     continue;
                 }
