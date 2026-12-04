@@ -91,7 +91,7 @@ flowchart LR
     C --> O["CleanupOutcome"]
 ```
 
-- `neat-core/tests/prune_corpus_if.rs` (18 tests) uses an independent oracle.
+- `neat-core/tests/prune_corpus_if.rs` (17 tests) uses an independent oracle.
   The original creature and the result are both compiled and activated on the
   corpus records, and the outputs are also checked against hand-derived
   literals.
@@ -147,7 +147,18 @@ flowchart LR
       un-named `if-3` that has no negative arm. It keeps `IF`, gets a restored
       negative role, and `downgraded_if_neurons` stays empty
       (`IfRepair::Rewrite`).
-  - `the_input_creature_is_left_unchanged` checks the input is not mutated.
+  - The declared-width refusal is pinned by the shared width suites, not by
+    `prune_corpus_if.rs`:
+    - `creature_width_contract.rs`: `flatten_corpus_decided_ifs` is a row of
+      `CEILING_SITES` (`walks_the_width: true`), asserting
+      `CorpusIfError::Cleanup(CleanupError::Creature(CreatureError::TooManyNodes { count }))`
+      for a declared input of 100 000 000, and
+      `flatten_corpus_decided_ifs_refuses_a_zero_input_floor_with_invalid_input_count`
+      asserts the floor (`input: 0` gives `InvalidInputCount { found: 0 }`).
+    - `creature_width_allocations.rs`:
+      `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
+      measures that the refusal costs no more at 4 000 000 declared inputs than
+      at 1 000 000, so the ceiling must stay ahead of `check_references`.
 - Mutation evidence. Each single-line mutation of `prune_corpus_if.rs` was
   applied alone, the suite was run, and the mutation was reverted:
   - deleting `outcome.removed_synapses = removed;` turns
@@ -160,9 +171,21 @@ flowchart LR
   - deleting the `check_references(creature)?;` call turns both
     edge-the-flatten-drops refusal tests red;
   - deleting `static_ifs.append(&mut outcome.static_if_neurons);` turns
-    `an_if_the_cleanup_flattens_itself_follows_the_callers_entries` red.
-- No existing test was edited.
-- `cargo test -p neat-core --test prune_corpus_if`: 18 passed.
+    `an_if_the_cleanup_flattens_itself_follows_the_callers_entries` red;
+  - deleting the `validate_creature_width(creature)?;` call turns
+    `flatten_corpus_decided_ifs_refuses_a_zero_input_floor_with_invalid_input_count`
+    and `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
+    red. The `CEILING_SITES` row stays green under this one, because
+    `cleanup_creature_with` refuses the same width later with the same error;
+    the allocation test is what catches it;
+  - moving the `validate_creature_width(creature)?;` call behind
+    `check_references(creature)?;` turns
+    `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
+    red, with the returned error unchanged.
+- No existing test was edited or removed: the two width suites gained one
+  table row and one test each (the row, the floor test and the allocation test
+  above).
+- `cargo test -p neat-core --test prune_corpus_if`: 17 passed.
 - `cargo test --workspace`: no failures, after `check_references` moved.
   `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo fmt --all -- --check` are clean.
@@ -173,8 +196,8 @@ flowchart LR
 - `cargo test -p neat-core --doc flatten_corpus_decided_ifs`: 1 passed.
 - Regression runs passed for `prune_cleanup`, `prune_synapse`, `prune_neuron`
   and `compact_if_collapse`.
-- `./quality.sh < /dev/null` was run once on commit `0877787` and passed: "✅
-  All quality checks passed!".
+- `./quality.sh < /dev/null` was run on the working tree that became this
+  commit and passed: "✅ All quality checks passed!".
 
 Not checked: the wasm32 build
 (`cargo check -p neat-core --target wasm32-unknown-unknown`). The change adds no

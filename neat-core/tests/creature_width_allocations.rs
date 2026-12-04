@@ -38,9 +38,10 @@ use std::cell::Cell;
 use neat_core::if_graft::{GraftError, validate_creature_topology};
 use neat_core::network::MAX_NODE_COUNT;
 use neat_core::{
-    CreatureError, CreatureExport, MemeticExport, MemeticWeightRowExport, MemeticWeights,
-    NeuronExport, SynapseExport, ValidateOptions, ValidationFailure, ValidationStats,
-    compile_creature, creature_validate, validate_synapse_and_memetic_rules,
+    CleanupError, CorpusIfError, CreatureError, CreatureExport, MemeticExport,
+    MemeticWeightRowExport, MemeticWeights, NeuronExport, SynapseExport, ValidateOptions,
+    ValidationFailure, ValidationStats, compile_creature, creature_validate,
+    flatten_corpus_decided_ifs, validate_synapse_and_memetic_rules,
 };
 use std::collections::BTreeMap;
 
@@ -224,6 +225,20 @@ fn topology_validation_refuses_an_oversized_declared_input_without_paying_for_it
         matches!(
             validate_creature_topology(creature),
             Err(GraftError::Creature(CreatureError::TooManyNodes { .. }))
+        )
+    });
+}
+
+#[test]
+fn corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it() {
+    // Issue #898 — the corpus entry point builds the per-input reference set in
+    // `check_references`, so the width ceiling must answer ahead of it.
+    assert_width_is_not_walked("flatten_corpus_decided_ifs", |creature| {
+        matches!(
+            flatten_corpus_decided_ifs(creature, &[], false),
+            Err(CorpusIfError::Cleanup(CleanupError::Creature(
+                CreatureError::TooManyNodes { .. }
+            )))
         )
     });
 }

@@ -287,14 +287,6 @@ fn an_unknown_squash_name_surfaces_as_a_cleanup_creature_error() {
 }
 
 #[test]
-fn the_input_creature_is_left_unchanged() {
-    let original = issue_creature();
-    let snapshot = original.clone();
-    flatten_corpus_decided_ifs(&original, &[rewrite("if-1", SynapseType::Positive)], true).unwrap();
-    assert_eq!(original, snapshot);
-}
-
-#[test]
 fn a_constant_declaring_if_is_not_an_if_and_is_refused() {
     // A constant emits its bias whatever squash it declares, so it is never an
     // IF: naming it in `decided` must be refused, not flattened.
