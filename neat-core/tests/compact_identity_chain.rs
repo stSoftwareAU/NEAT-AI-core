@@ -130,6 +130,8 @@ fn a_relay_bias_lands_on_the_consumer() {
 
 #[test]
 fn only_one_relay_folds_per_call() {
+    // The 1.5 on input-0 -> a keeps `a` outside the Issue #864 observation-relay
+    // subset (exact +-1 weight), so `b` is the first relay to fold.
     // input -> a -> b -> c -> output: both b and c are foldable relays.
     let input = creature(
         vec![
@@ -139,7 +141,7 @@ fn only_one_relay_folds_per_call() {
             neuron("output", "output-0", 0.0, "IDENTITY"),
         ],
         vec![
-            edge("input-0", "a", 1.0),
+            edge("input-0", "a", 1.5),
             edge("a", "b", 2.0),
             edge("b", "c", 3.0),
             edge("c", "output-0", 4.0),
@@ -151,7 +153,7 @@ fn only_one_relay_folds_per_call() {
     assert_eq!(
         rows(&first.creature),
         vec![
-            ("input-0", "a", 1.0),
+            ("input-0", "a", 1.5),
             ("c", "output-0", 4.0),
             ("a", "c", 6.0)
         ]
@@ -161,7 +163,7 @@ fn only_one_relay_folds_per_call() {
     // 6 * 4 = 24.
     assert_eq!(
         rows(&second.creature),
-        vec![("input-0", "a", 1.0), ("a", "output-0", 24.0)]
+        vec![("input-0", "a", 1.5), ("a", "output-0", 24.0)]
     );
     assert!(!fold_identity_chain(&second.creature).changed());
 }
@@ -209,7 +211,8 @@ fn an_aggregate_consumer_is_not_folded() {
 
 #[test]
 fn a_relay_fed_directly_by_an_input_is_not_folded() {
-    // `a` is fed by `input-0`, which is not a listed neuron.
+    // `a` is fed by `input-0` with weight 1.5. An observation-fed relay folds only
+    // for an inbound weight of exactly +/-1 (Issue #864), so this one is refused.
     let input = chain(0.0, "IDENTITY", 0.5);
     let result = fold_identity_chain(&input);
     assert_eq!(
@@ -224,7 +227,10 @@ fn a_relay_fed_directly_by_an_input_is_not_folded() {
         ],
         vec![edge("input-0", "a", 1.5), edge("a", "output-0", 2.0)],
     );
-    assert_refused(&only_a, "an observation input is not a listed neuron");
+    assert_refused(
+        &only_a,
+        "inbound weight 1.5 is not +/-1 (Issue #864 exact subset)",
+    );
 }
 
 #[test]
@@ -268,7 +274,7 @@ fn a_consumer_that_feeds_an_if_condition_is_not_folded() {
                 neuron("output", "output-0", 0.0, "IDENTITY"),
             ],
             vec![
-                edge("input-0", "a", 1.0),
+                edge("input-0", "a", 1.5),
                 edge("a", "b", 2.0),
                 edge("b", "c", 3.0),
                 typed(condition_source, "if-0", 1.0, "condition"),
@@ -296,8 +302,9 @@ fn a_non_finite_merged_weight_leaves_the_creature_unchanged() {
     assert_refused(&input, "1e200 * 1e200 overflows to infinity");
 }
 
-/// `input-0 -> a -> b -> output-0` with relay bias 0.1, weights 1, 2, 3 and the
-/// output bias -0.3. In `f32` the output sum at `x = 0` is exactly 0, while the
+/// `input-0 -> a -> b -> output-0` with relay bias 0.1, weights 1.5, 2, 3 and the
+/// output bias -0.3. The 1.5 keeps `a` outside the Issue #864 observation-relay
+/// subset. In `f32` the output sum at `x = 0` is exactly 0, while the
 /// folded bias `-0.3 + 3 * 0.1` is about `5.55e-17` in `f64`.
 fn threshold_consumer(output_squash: &str) -> CreatureExport {
     creature(
@@ -307,7 +314,7 @@ fn threshold_consumer(output_squash: &str) -> CreatureExport {
             neuron("output", "output-0", -0.3, output_squash),
         ],
         vec![
-            edge("input-0", "a", 1.0),
+            edge("input-0", "a", 1.5),
             edge("a", "b", 2.0),
             edge("b", "output-0", 3.0),
         ],
@@ -340,7 +347,7 @@ fn a_consumer_that_feeds_a_threshold_neuron_is_not_folded() {
                 neuron("output", "output-0", 0.0, output_squash),
             ],
             vec![
-                edge("input-0", "a", 1.0),
+                edge("input-0", "a", 1.5),
                 edge("a", "b", 2.0),
                 edge("b", "c", 3.0),
                 edge("c", "output-0", 1.0),
@@ -353,7 +360,8 @@ fn a_consumer_that_feeds_a_threshold_neuron_is_not_folded() {
     assert_eq!(control.removed_neuron.as_deref(), Some("b"));
 }
 
-/// `input-0 -> a -> b -> output-0` with weights 1, 2, `w_out`, relay bias
+/// `input-0 -> a -> b -> output-0` with weights 1.5 (keeping `a` outside the Issue
+/// #864 observation-relay subset), 2, `w_out`, relay bias
 /// `relay_bias` and output bias `output_bias`. The pair is chosen so the `f32`
 /// pre-activation of `output-0` at `x = 0` sits exactly on the squash's jump,
 /// while the folded `f64` bias `output_bias + w_out * relay_bias` lands an ulp to
@@ -371,7 +379,7 @@ fn jump_consumer(
             neuron("output", "output-0", output_bias, output_squash),
         ],
         vec![
-            edge("input-0", "a", 1.0),
+            edge("input-0", "a", 1.5),
             edge("a", "b", 2.0),
             edge("b", "output-0", w_out),
         ],
@@ -431,7 +439,7 @@ fn a_consumer_that_feeds_a_std_inverse_neuron_is_not_folded() {
                 neuron("output", "output-0", 0.0, output_squash),
             ],
             vec![
-                edge("input-0", "a", 1.0),
+                edge("input-0", "a", 1.5),
                 edge("a", "b", 2.0),
                 edge("b", "c", 3.0),
                 edge("c", "output-0", 1.0),

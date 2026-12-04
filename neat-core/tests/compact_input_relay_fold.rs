@@ -90,7 +90,9 @@ fn safe_options() -> CompactOptions {
 }
 
 fn via_safe(creature: &CreatureExport) -> CreatureExport {
-    compact_creature(creature, &safe_options()).unwrap().creature
+    compact_creature(creature, &safe_options())
+        .unwrap()
+        .creature
 }
 
 fn via_json(creature: &CreatureExport) -> CreatureExport {
@@ -186,7 +188,19 @@ fn the_merged_edge_keeps_the_consumers_summation_slot() {
             {"fromUUID": "input-2", "toUUID": "output-0", "weight": 1e-3}
         ]),
     );
-    let folded = assert_folds(&original, "relay");
+    // The Safe entry point also sorts synapses by source (an unrelated rule), so
+    // it is compared as a set here; the fold itself is checked in order.
+    let folded = fold_identity_chain(&original);
+    assert_eq!(folded.removed_neuron.as_deref(), Some("relay"));
+    let folded = folded.creature;
+    let mut safe = via_safe(&original);
+    let mut expected = folded.clone();
+    for creature in [&mut safe, &mut expected] {
+        creature
+            .synapses
+            .sort_by(|a, b| a.from_uuid.cmp(&b.from_uuid));
+    }
+    assert_eq!(safe, expected, "safe entry point, up to synapse order");
     assert_eq!(
         rows(&folded),
         vec![
@@ -321,10 +335,7 @@ fn ockham_recursive_relay_chain_composes_to_one_observation_edge() {
     let step1 = assert_folds(&original, "r1");
     assert_eq!(
         rows(&step1),
-        vec![
-            ("input-0", "r2", -1.0, None),
-            ("r2", "output-0", 2.5, None)
-        ]
+        vec![("input-0", "r2", -1.0, None), ("r2", "output-0", 2.5, None)]
     );
     assert_same_outputs(&original, &step1);
 
@@ -338,7 +349,8 @@ fn ockham_recursive_relay_chain_composes_to_one_observation_edge() {
 
 #[test]
 fn ockham_cost_increasing_fan_in_fan_out_is_refused() {
-    let mut neurons = vec![json!({"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": 0.0})];
+    let mut neurons =
+        vec![json!({"type": "hidden", "uuid": "relay", "squash": "IDENTITY", "bias": 0.0})];
     let mut synapses = Vec::new();
     for i in 0..5 {
         neurons.push(json!({"type": "output", "uuid": format!("output-{i}"), "squash": "IDENTITY", "bias": 0.0}));
@@ -367,7 +379,8 @@ fn an_input_relay_listed_after_its_consumer_is_not_folded() {
     let make = |relay_first: bool| {
         let relay = json!({"type": "hidden", "uuid": "r", "squash": "IDENTITY", "bias": 0.0});
         let consumer = json!({"type": "hidden", "uuid": "c", "squash": "IDENTITY", "bias": 0.0});
-        let output = json!({"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.0});
+        let output =
+            json!({"type": "output", "uuid": "output-0", "squash": "IDENTITY", "bias": 0.0});
         let neurons = if relay_first {
             json!([relay, consumer, output])
         } else {
@@ -414,7 +427,9 @@ fn an_input_relay_into_an_aggregate_consumer_is_not_folded() {
     };
     assert_fold_refused(&make("MEAN"));
     assert_eq!(
-        fold_identity_chain(&make("IDENTITY")).removed_neuron.as_deref(),
+        fold_identity_chain(&make("IDENTITY"))
+            .removed_neuron
+            .as_deref(),
         Some("r")
     );
 }

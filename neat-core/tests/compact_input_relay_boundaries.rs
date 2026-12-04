@@ -1,4 +1,5 @@
-//! Input-fed IDENTITY relays retain observable f32 rounding/clamping (#864).
+//! Input-fed IDENTITY relays with a non-unit inbound weight retain observable f32
+//! rounding/clamping, so they stay refused under the #864 exact subset.
 //! These additional numerical probes are not original Ockham test captures.
 
 use neat_core::{
