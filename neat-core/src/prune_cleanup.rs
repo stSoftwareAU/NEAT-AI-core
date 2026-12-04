@@ -237,7 +237,9 @@ pub struct CleanupOutcome {
     /// exact rewrites that replaced it.
     pub downgraded_if_neurons: Vec<String>,
     /// `IF` neurons flattened to `IDENTITY` because their condition was
-    /// decided by the creature alone (Issue #591).
+    /// decided: by the creature alone (Issue #591), or by the caller's proof
+    /// over its corpus through [`crate::flatten_corpus_decided_ifs`]
+    /// (Issue #898).
     pub static_if_neurons: Vec<StaticIfRewrite>,
     /// Zero-weight support edges added to give an `IF` back a branch role it
     /// lost, without changing what it computes (Issue #591).
@@ -252,8 +254,9 @@ pub struct CleanupOutcome {
     pub spliced_neurons: Vec<String>,
 }
 
-/// One `IF` whose condition the creature itself decides, and the branch that
-/// therefore survives.
+/// One `IF` whose condition is decided — by the creature itself, or by the
+/// caller's proof over its corpus ([`crate::flatten_corpus_decided_ifs`],
+/// Issue #898) — and the branch that therefore survives.
 ///
 /// The other branch cannot be reached on any record, so it is removed and its
 /// feeders go with it through the ordinary dead-structure cascade.
@@ -725,7 +728,7 @@ fn kind_of(neuron: &NeuronExport) -> Result<Kind, CleanupError> {
 
 /// The squash a neuron activates with. A constant emits its bias whatever it
 /// declares, so it reads as `IDENTITY` here (and cleanup strips the field).
-fn squash_of(neuron: &NeuronExport) -> Result<SquashType, CleanupError> {
+pub(crate) fn squash_of(neuron: &NeuronExport) -> Result<SquashType, CleanupError> {
     if neuron.neuron_type == "constant" {
         return Ok(SquashType::Identity);
     }
