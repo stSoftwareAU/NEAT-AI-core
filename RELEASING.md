@@ -230,6 +230,29 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.30.0` — `compact_creature` folds exact observation-fed IDENTITY relays (Issue #864)
+
+No public item changed: this is a **documented runtime behaviour** bump, the
+kind [What counts as breaking](#what-counts-as-breaking) lists last.
+
+`fold_identity_chain` (and so `compact_creature`'s Safe step 2) used to skip a
+hidden IDENTITY relay fed straight by an observation input, because an input is
+not a listed neuron. It now folds one when the inbound weight is exactly ±1,
+the relay bias is ±0, the consumer's bias is not -0 in `f32`, no synapse
+already runs from that input to the consumer, and every existing guard holds.
+Outputs are bit-identical for every finite observation; NaN and infinite
+observations are outside the contract.
+
+**Migration** — none compiles differently. What moves is the content of a
+result a caller already handles:
+
+- a creature with such a relay now comes back with one neuron and one synapse
+  fewer;
+- the merged edge sits in the outgoing edge's slot rather than at the end, and
+  the consumer bias is unchanged (a listed-source fold is unchanged);
+- a caller comparing against the TypeScript `buildSafeCompact` capture sees
+  this as a new divergence.
+
 ### `0.27.0` — the constant cap merges onto a `MEAN` (Issue #810)
 
 No public item changed: this is a **documented runtime behaviour** bump, the
