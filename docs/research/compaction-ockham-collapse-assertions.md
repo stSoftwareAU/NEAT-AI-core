@@ -80,6 +80,11 @@ The merged edge (`w_in·w_out`, untyped) replaces the outgoing edge in its
 slot, so the consumer's summation order is unchanged, and the consumer bias is
 left untouched. A listed-source fold is unchanged: the merged edge is appended
 at the end and `w_out·b` is added to the consumer bias, as in TypeScript.
+Through `compact_creature`, the later cleanup step may still re-order synapses,
+as it already does for every creature it processes; that order is cleanup's
+contract, not this fold's, so the bit-exact claim here is for the fold itself
+(the tests compare `CompiledNetwork::activate` outputs bitwise before and after
+the fold).
 
 **Proof.** With `w_in = ±1` and a relay bias of ±0, the relay's value is
 exactly ±x for every finite `x`. The consumer's term `w_out·relay` and the
@@ -93,7 +98,8 @@ observations are outside the contract (the relay limit maps NaN to 0 and
 ±inf to ±`f32::MAX`). The zero-weight prune already makes the same
 finite-observation assumption when it drops a `0·x` input edge.
 
-Each Ockham `collapse.rs` case is restored as a core regression fixture in
+The Ockham `collapse.rs` cases #864 names, plus two of their neighbours, are
+restored as core regression fixtures in
 `neat-core/tests/compact_input_relay_fold.rs`:
 
 | Ockham case | Core verdict | Test |
@@ -104,7 +110,7 @@ Each Ockham `collapse.rs` case is restored as a core regression fixture in
 | `parallel_synapses_merge_by_adding_weights` | Refused: no existing edge may be merged; at x = 2^-149 the relay graph gives 2^-149 and the merged weight-1.5 edge gives 2^-148 | `ockham_parallel_direct_edge_is_refused_because_merging_reassociates` |
 | Recursive composition input to r1 to r2 to output (weights 1, -1, 2.5, zero biases) | Two successive folds reach one input-to-output edge of weight -2.5 | `ockham_recursive_relay_chain_composes_to_one_observation_edge` |
 | `cost_increasing_automatic_collapse_is_rejected` and multiple-in-multiple-out shapes | Refused: only one-in/one-out folds, and each fold removes one neuron and one net synapse, so growth never increases | `ockham_cost_increasing_fan_in_fan_out_is_refused` |
-| Aggregate target, non-IDENTITY relay | Refused as before | `an_input_relay_into_an_aggregate_consumer_is_not_folded` |
+| `an_aggregate_target_is_a_finding_about_the_collapse_not_a_category` (aggregate target) | Refused as before: an aggregate reads each input on its own | `an_input_relay_into_an_aggregate_consumer_is_not_folded` |
 
 Downstream Ockham adoption (Ockham #295 / PR #297) and its score-adoption
 guard are unchanged by this core change. This is a native-only verification:
