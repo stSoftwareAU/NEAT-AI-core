@@ -27,10 +27,10 @@ before search. Closes #898.
 ### Essential Design Decisions
 
 - **The caller's proof, and what is checked.** `Positive` means the `f32`
-  selector is `> 0` on every record. `Negative` means it is `<= 0`, because
-  zero takes the negative arm as it does in the forward pass. Core cannot check
-  the corpus. All entries are checked before anything is rewritten, and no
-  creature is returned on any refusal:
+  selector is `> 0` on every record. `Negative` means it is `<= 0`, because zero
+  takes the negative arm as it does in the forward pass. Core cannot check the
+  corpus. All entries are checked before anything is rewritten, and no creature
+  is returned on any refusal:
   - `NotAnIf`: the uuid names no neuron, or a neuron that is not an `IF`. This
     is decided by the shared `squash_of`, now `pub(crate)`.
   - `NotABranch`: the branch is neither `Positive` nor `Negative`.
@@ -40,8 +40,9 @@ before search. Closes #898.
   - `Cleanup`: the creature fails the shared width or cleanup rules.
 - **The return value.** It is a `CleanupOutcome` covering the whole call.
   `static_if_neurons` lists the caller's entries in the order given, then any
-  `IF` the cleanup flattened itself. `removed_synapses` lists the flatten's edges
-  first, then the cleanup's. `changed` compares against the input creature.
+  `IF` the cleanup flattened itself. `removed_synapses` lists the flatten's
+  edges first, then the cleanup's. `changed` compares against the input
+  creature.
 - **Splicing is the caller's choice** (`splice_identity: bool`). With `false`
   the flattened neuron stays as the issue describes: the `IDENTITY` sum of the
   branch that fires. With `true` the existing Issue #688 splice removes it too.
@@ -53,15 +54,18 @@ before search. Closes #898.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed Develop@aba6f66c7d22 — since 2026-12-04T00:22:15Z (issue opened) — NOT verified: `prune_cleanup.rs` is named without a directory and is not a file at the root of Develop, so it was not checked.
+- Intent revalidation: unverified — reviewed Develop@aba6f66c7d22 — since
+  2026-12-04T00:22:15Z (issue opened) — NOT verified: `prune_cleanup.rs` is
+  named without a directory and is not a file at the root of Develop, so it was
+  not checked.
   - Classification: **actionable**. The worker's check was unverified, so I ran
     `gh api "repos/stSoftwareAU/NEAT-AI-core/commits?sha=Develop&since=2026-12-04T00:22:15Z&path=neat-core/src/prune_cleanup.rs"`
     and the same query for `INTENT.md`. Both returned no commits, and the
     repository has no `INTENT.md`.
-- Several owner comments on #898 removed the dead branch by hand on
-  GRQ-sampler and kept a zero-weight edge of the missing role so the `IF` still
-  validated. This entry point flattens the `IF` instead, as those comments ask,
-  so no such edge is needed.
+- Several owner comments on #898 removed the dead branch by hand on GRQ-sampler
+  and kept a zero-weight edge of the missing role so the `IF` still validated.
+  This entry point flattens the `IF` instead, as those comments ask, so no such
+  edge is needed.
 - The comments on removing surplus condition inputs from an `IF` that stays an
   `IF` are subsumed: a flatten drops every condition edge.
 
@@ -91,8 +95,8 @@ flowchart LR
 - Red first: before the implementation, `neat-core/tests/prune_corpus_if.rs`
   failed to compile with
   `error[E0432]: unresolved imports neat_core::CorpusIfError, neat_core::flatten_corpus_decided_ifs`.
-- `a_constant_declaring_if_is_not_an_if_and_is_refused` was observed failing
-  (11 passed, 1 failed) against the first draft, which read the squash name
+- `a_constant_declaring_if_is_not_an_if_and_is_refused` was observed failing (11
+  passed, 1 failed) against the first draft, which read the squash name
   directly. It passes once the shared `squash_of` is used.
 - What the tests in `neat-core/tests/prune_corpus_if.rs` cover:
   - `an_observation_condition_is_not_flattened_by_the_creature_alone` is the
@@ -120,7 +124,10 @@ flowchart LR
 - `cargo test -p neat-core --doc flatten_corpus_decided_ifs`: 1 passed.
 - Regression runs passed for `prune_cleanup`, `prune_synapse`, `prune_neuron`
   and `compact_if_collapse`.
-- `./quality.sh < /dev/null` was run once on commit `0877787` and passed:
-  "✅ All quality checks passed!".
+- `./quality.sh < /dev/null` was run once on commit `0877787` and passed: "✅
+  All quality checks passed!".
 
-Not checked: the wasm32 build (`cargo check -p neat-core --target wasm32-unknown-unknown`). The change adds no wasm-specific code. No real GRQ-sampler creature was run through the new entry point, because the production corpus is not reachable from this run.
+Not checked: the wasm32 build
+(`cargo check -p neat-core --target wasm32-unknown-unknown`). The change adds no
+wasm-specific code. No real GRQ-sampler creature was run through the new entry
+point, because the production corpus is not reachable from this run.
