@@ -1,0 +1,146 @@
+{
+  "revision": "ca0a73d326567799f5bf024bb17f68c9d7339ce4",
+  "assetSha256": "3de6ae6402991a73b187d251a550dbdc68bbad8e369acee8e161d20c888bf623",
+  "report": {
+    "checkout": "/workspace/NEAT-AI-cutover-probe",
+    "deno": {
+      "deno": "2.9.8",
+      "v8": "15.0.245.2-rusty",
+      "typescript": "6.0.3"
+    },
+    "seed": 1910,
+    "measuredRepetitions": 3,
+    "runs": [
+      {
+        "warmup": true,
+        "milliseconds": 8019.1411769999995,
+        "heapDelta": 14181448,
+        "rssDelta": 218521600,
+        "counts": {
+          "original": {
+            "neurons": 5292,
+            "synapses": 87096
+          },
+          "safe": {
+            "neurons": 4333,
+            "synapses": 69834
+          },
+          "aggressive": {
+            "neurons": 4331,
+            "synapses": 69620
+          }
+        }
+      },
+      {
+        "warmup": false,
+        "milliseconds": 6393.851865999999,
+        "heapDelta": -47411496,
+        "rssDelta": -19042304,
+        "counts": {
+          "original": {
+            "neurons": 5292,
+            "synapses": 87096
+          },
+          "safe": {
+            "neurons": 4333,
+            "synapses": 69834
+          },
+          "aggressive": {
+            "neurons": 4331,
+            "synapses": 69620
+          }
+        }
+      },
+      {
+        "warmup": false,
+        "milliseconds": 6408.879621,
+        "heapDelta": 60642104,
+        "rssDelta": 55377920,
+        "counts": {
+          "original": {
+            "neurons": 5292,
+            "synapses": 87096
+          },
+          "safe": {
+            "neurons": 4333,
+            "synapses": 69834
+          },
+          "aggressive": {
+            "neurons": 4331,
+            "synapses": 69620
+          }
+        }
+      },
+      {
+        "warmup": false,
+        "milliseconds": 6237.690453000003,
+        "heapDelta": -211022368,
+        "rssDelta": -203112448,
+        "counts": {
+          "original": {
+            "neurons": 5292,
+            "synapses": 87096
+          },
+          "safe": {
+            "neurons": 4333,
+            "synapses": 69834
+          },
+          "aggressive": {
+            "neurons": 4331,
+            "synapses": 69620
+          }
+        }
+      }
+    ]
+  },
+  "scores": {
+    "aggressive": {
+      "score": -14.375335800991945,
+      "error": 15.374206900975835,
+      "complexityPenalty": 0.0011289000161087569,
+      "recordCount": 32,
+      "hiddenNeurons": 4327,
+      "synapseCount": 69620,
+      "forwardOnly": false,
+      "trainingReadBackend": "native_pipelined",
+      "gpuBackend": "cpu-fallback",
+      "readBufLen": 2097120,
+      "activationThreads": 4,
+      "timeTaken": 0.978567316,
+      "compileTimeSecs": 0.454450537,
+      "costName": "MSE"
+    },
+    "original": {
+      "score": -14.375502682875526,
+      "error": 15.374102922875526,
+      "complexityPenalty": 0.00139976,
+      "recordCount": 32,
+      "hiddenNeurons": 5288,
+      "synapseCount": 87096,
+      "forwardOnly": false,
+      "trainingReadBackend": "native_pipelined",
+      "gpuBackend": "cpu-fallback",
+      "readBufLen": 2097120,
+      "activationThreads": 4,
+      "timeTaken": 0.978567316,
+      "compileTimeSecs": 0.454450537,
+      "costName": "MSE"
+    },
+    "safe": {
+      "score": -14.375233601334582,
+      "error": 15.37410236131852,
+      "complexityPenalty": 0.0011312400160618425,
+      "recordCount": 32,
+      "hiddenNeurons": 4329,
+      "synapseCount": 69834,
+      "forwardOnly": false,
+      "trainingReadBackend": "native_pipelined",
+      "gpuBackend": "cpu-fallback",
+      "readBufLen": 2097120,
+      "activationThreads": 4,
+      "timeTaken": 0.978567316,
+      "compileTimeSecs": 0.454450537,
+      "costName": "MSE"
+    }
+  }
+}
