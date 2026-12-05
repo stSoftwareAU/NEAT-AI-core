@@ -12,9 +12,9 @@ migration.
 This redoes PR #869. That PR merged, but the work was dropped when the milestone
 was rebuilt from `Develop`. The PR replays #869 onto the rebuilt milestone and
 merges in `Develop`, because #910 (on `Develop`, not yet on the milestone) adds
-a frozen capture that names `HYPOT` and that NEAT-AI-Ockham's build needs. Two
-criteria wait on checks that run after the push (the version-increment job's
-minor bump, and the PR's own Test Plan and summary being read). Part of #830.
+a frozen capture that names `HYPOT` and that NEAT-AI-Ockham's build needs. The
+branch also carries the minor bump to `0.31.0` itself (`11b27e5`) instead of
+leaving it to CI. Part of #830.
 
 ## Spec
 
@@ -66,25 +66,33 @@ minor bump, and the PR's own Test Plan and summary being read). Part of #830.
   and the gate is green on this head (Evidence).
 - The PR diff against the milestone includes `Develop`'s #907 and #910 commits,
   about 156k lines, mostly golden captures, because the milestone has not synced
-  since. The commits for this issue are `75c3893` and `0604345`.
+  since. The commits for this issue are `75c3893`, `0604345` and `11b27e5` (the
+  version bump).
 
 ## Evidence
 
 Backend-only change (no UI files).
 
-- `./quality.sh < /dev/null` on `0604345`: exit 0. That covers 1816 Rust tests
-  passed and 0 failed, the Deno suites (including
-  `tests/wasm_prune_parity_test.ts`, 17 passed), clippy, fmt, deny, the Mermaid
-  check and the release build.
-- `scripts/check-downstream-consumers.sh` on `0604345` (clone mode, consumers at
-  `Develop`): all 6 registered consumers compile. Against the milestone tip
-  without `Develop` merged in, Ockham fails with
+- `./quality.sh < /dev/null` on the `11b27e5` tree (version `0.31.0`): exit 0.
+  That covers 1816 Rust tests passed and 0 failed, the Deno suites (including
+  `tests/wasm_prune_parity_test.ts`), clippy, fmt, deny, the lockfile-freshness
+  check, the Mermaid check and the release build (`neat-core v0.31.0`). It also
+  passed on `0604345`.
+- `scripts/check-downstream-consumers.sh < /dev/null` on the `11b27e5` tree
+  (clone mode, consumers at `Develop`): all 6 registered consumers compile
+  (scorer, Backpropagation, Rebase, Forests, Ockham, Lamarck), exit 0. Against
+  the milestone tip without `Develop` merged in, Ockham fails with
   `E0425 cannot find function flatten_corpus_decided_ifs`. That is #910's API,
   not this change.
-- `scripts/detect-breaking.sh origin/milestone/817-neat-core-hypot-removal-neat-core..HEAD`
+- **Minor bump, on the branch.** `11b27e5` moves `[workspace.package].version`
+  from `Develop`'s `0.30.2` to `0.31.0` and re-locks `Cargo.lock` and
+  `wasm-bench/Cargo.lock` with `scripts/lockfile-freshness.sh --update`
+  (`--check`: 2 lockfiles OK). `scripts/detect-breaking.sh origin/Develop..HEAD`
   prints `true`, from the `feat(creature)!:` commit and its `BREAKING CHANGE:`
-  footer. The `version-increment` job therefore bumps minor, and `RELEASING.md`
-  carries the matching `0.31.0` entry.
+  footer. `scripts/check-version-bump.sh 0.30.2 0.31.0 true` accepts it (the
+  `version-gate` check), and `scripts/version-bump-needed.sh 0.30.2 0.31.0 true`
+  prints `false`, so CI's `version-increment` job leaves it alone.
+  `RELEASING.md` carries the matching `0.31.0` entry.
 - **Downstream code search.**
   `gh search code --repo <consumer> 'HYPOT' --language rust` ran against each
   consumer listed in `scripts/downstream-consumers.txt`:
@@ -158,12 +166,11 @@ Backend-only change (no UI files).
   name to core. — evidence: Evidence, "Downstream code search" — reviewer:
   missing — reason: the reviewer had only the code diff; the search and its
   results are recorded above.
-- **partial** — `./quality.sh` exits 0, `scripts/check-downstream-consumers.sh`
+- **met** — `./quality.sh` exits 0, `scripts/check-downstream-consumers.sh`
   passes, and the version takes a minor bump. — evidence: `./quality.sh` exit 0
-  and the downstream gate green on `0604345`; `scripts/detect-breaking.sh`
-  reports `true` — reviewer: partial — reason: CI not yet verified — remaining:
-  merge-verification-only. The minor bump is made by CI's `version-increment`
-  job after the push, and checked by `version-gate`.
+  and the downstream gate green (6 of 6) on the `11b27e5` tree; `Cargo.toml`
+  `0.30.2` → `0.31.0` in `11b27e5`, accepted by
+  `scripts/check-version-bump.sh 0.30.2 0.31.0 true` — reviewer: met
 - **unrequested** — `Develop` merged into the branch, bringing #907 and #910 —
   reviewer: unrequested — reason: needed so the change covers #910's
   `HYPOT`-naming capture and so NEAT-AI-Ockham compiles in the downstream gate.
@@ -205,10 +212,13 @@ The repository has no `CODING-STANDARDS.md`, so the reviewer was given
 
 ## Test Plan
 
-- `./quality.sh < /dev/null` on `0604345`: passed (exit 0; 1816 Rust tests, 0
-  failed).
-- `scripts/check-downstream-consumers.sh` on `0604345`: passed, 6 of 6
-  consumers.
+- `./quality.sh < /dev/null` on the `11b27e5` tree: passed (exit 0; 1816 Rust
+  tests, 0 failed).
+- `scripts/check-downstream-consumers.sh < /dev/null` on the `11b27e5` tree:
+  passed, 6 of 6 consumers.
+- Version: `0.31.0` on the branch;
+  `scripts/check-version-bump.sh 0.30.2 0.31.0
+  true` passes.
 - New: `neat-core/tests/retired_squash_names.rs` covers rejection by name, a
   live-name control, `compile_creature`, `prune_neuron`, `prune_synapse` and
   `cleanup_creature` refusals, the differential `simplify_large_weights` /
@@ -272,6 +282,6 @@ non-candidates, like `NOT_A_SQUASH`.
 Not done or not checked: the wasm32/wasm64 builds and
 `scripts/check_wasm_arch_parity.ts` were not run (no wasm code changed). The
 `prune_rewrite.rs` docs describe rules JSON can no longer reach; they go with
-#832. The minor version bump happens in CI after the push.
+#832.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
