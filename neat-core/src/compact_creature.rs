@@ -540,7 +540,9 @@ pub fn compact_creature_variants_until(
         )
         .map(|candidate| finish_report(creature, &aggressive_mode, candidate, steps, None))
     };
-    if let Ok(report) = &aggressive {
+    if let Ok(report) = &aggressive
+        && report.outcome == CompactOutcome::Changed
+    {
         aggressive_tags.retain_for(&report.creature);
     } else {
         aggressive_tags = safe_tags.clone();

@@ -437,3 +437,18 @@ using the full public path. Dedicated tests cover retained validation and an
 invalid duplicate graph becoming valid after a fold. The production exact
 recomputation differential passed again after this optimization (76.67 seconds
 combined, not a speed claim).
+
+When a later fold requires recomputation, the pass may compile an evaluation
+view containing the selected constant closure and inert output placeholders.
+It retains original neuron order, each selected target's complete inbound term
+order, biases and squashes, then calls the same canonical compiler and evaluator.
+No scalar arithmetic is reimplemented. The full graph must already have compiled
+successfully; ambiguous identities, non-finite or non-f32 parameters, explicit
+constant inbound edges, incomplete/non-forward closure, compilation failure or
+non-finite evaluated values fall back to full-graph evaluation. Differential
+coverage includes twelve-term SIMD order, unrelated recurrent/aggregate neurons
+and the conservative fallback cases.
+The production differential passed again with the closure view enabled: one
+passed, zero failed or ignored, with exact graph JSON and removal counts
+(98.64 seconds for reference and optimized evaluation combined). Consumer
+performance remains a separate measured gate.

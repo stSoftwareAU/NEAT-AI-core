@@ -104,3 +104,39 @@ fn native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires() {
         Err(CompactError::DeadlineExceeded { steps_completed: 0 })
     ));
 }
+
+#[test]
+fn noop_variants_preserve_the_callers_unmatched_sidecar_entries() {
+    use neat_core::compact_tags::{CompactTag, CompactionTags};
+    let creature: neat_core::CreatureExport = serde_json::from_value(json!({
+        "input":1,"output":1,
+        "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]
+    }))
+    .unwrap();
+    let mut tags = CompactionTags::default();
+    tags.neurons.insert(
+        "detached".into(),
+        vec![CompactTag {
+            name: "lineage".into(),
+            value: "retained".into(),
+        }],
+    );
+    let both = neat_core::compact_creature_variants_until(
+        &creature,
+        false,
+        0.001,
+        &[],
+        None,
+        &tags,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(both.safe.outcome, neat_core::CompactOutcome::NoOp);
+    assert_eq!(both.safe_tags, tags);
+    assert_eq!(
+        both.aggressive.unwrap().outcome,
+        neat_core::CompactOutcome::NoOp
+    );
+    assert_eq!(both.aggressive_tags, tags);
+}

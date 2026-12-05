@@ -218,7 +218,8 @@ fn constant_values_checked(
             break;
         }
     }
-    let compiled = read_forward_pass_values(creature, &mut values, unique_edges_certified);
+    let compiled =
+        read_forward_pass_values(creature, &mut values, unique_edges_certified, &position);
     (values, compiled)
 }
 
@@ -229,7 +230,14 @@ fn read_forward_pass_values(
     creature: &CreatureExport,
     values: &mut HashMap<String, f64>,
     unique_edges_certified: bool,
+    position: &HashMap<String, usize>,
 ) -> bool {
+    if unique_edges_certified
+        && let Some(replaced) = read_constant_compilation_view(creature, values, position)
+    {
+        values.extend(replaced);
+        return true;
+    }
     let compiled = if unique_edges_certified {
         crate::creature::compile_creature_after_edge_removal(creature)
     } else {
@@ -256,6 +264,106 @@ fn read_forward_pass_values(
     }
     values.extend(replaced);
     true
+}
+
+/// Build an evaluation-only closure after the complete graph has compiled.
+/// Kept neurons and each kept target's inbound terms retain their original
+/// relative order, so the canonical evaluator uses identical f32 SIMD lanes.
+/// Output placeholders satisfy the compiler's width contract but cannot feed
+/// the closure. This never substitutes an arithmetic implementation.
+fn constant_compilation_view(
+    creature: &CreatureExport,
+    values: &HashMap<String, f64>,
+    position: &HashMap<String, usize>,
+) -> Option<CreatureExport> {
+    let mut listed = HashMap::new();
+    let mut hidden = HashSet::new();
+    let mut constants = HashSet::new();
+    for neuron in &creature.neurons {
+        if !neuron.bias.is_finite()
+            || !(neuron.bias as f32).is_finite()
+            || neuron.uuid.starts_with("input-")
+            || listed.insert(neuron.uuid.as_str(), neuron).is_some()
+        {
+            return None;
+        }
+        if neuron.neuron_type == "constant" {
+            constants.insert(neuron.uuid.as_str());
+        } else if neuron.neuron_type == "hidden" && values.contains_key(&neuron.uuid) {
+            hidden.insert(neuron.uuid.as_str());
+        }
+    }
+    let mut needed_constants = HashSet::new();
+    let mut synapses = Vec::new();
+    for edge in &creature.synapses {
+        // Do not mask numeric or unusual constant-input behaviour elsewhere in
+        // the graph, even though the selected closure does not read it.
+        if !edge.weight.is_finite()
+            || !(edge.weight as f32).is_finite()
+            || constants.contains(edge.to_uuid.as_str())
+        {
+            return None;
+        }
+        if hidden.contains(edge.to_uuid.as_str()) {
+            if !is_forward_edge(position, edge) {
+                return None;
+            }
+            if constants.contains(edge.from_uuid.as_str()) {
+                needed_constants.insert(edge.from_uuid.as_str());
+            } else if !hidden.contains(edge.from_uuid.as_str()) {
+                return None;
+            }
+            synapses.push(edge.clone());
+        }
+    }
+    let neurons = creature
+        .neurons
+        .iter()
+        .filter_map(|neuron| {
+            if neuron.neuron_type == "output" {
+                let mut placeholder = neuron.clone();
+                placeholder.bias = 0.0;
+                placeholder.squash = Some("IDENTITY".into());
+                Some(placeholder)
+            } else if hidden.contains(neuron.uuid.as_str())
+                || needed_constants.contains(neuron.uuid.as_str())
+            {
+                Some(neuron.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    Some(CreatureExport {
+        input: creature.input,
+        output: creature.output,
+        neurons,
+        synapses,
+        semantic_version: creature.semantic_version.clone(),
+        forward_only: creature.forward_only,
+        memetic: None,
+    })
+}
+
+fn read_constant_compilation_view(
+    creature: &CreatureExport,
+    values: &HashMap<String, f64>,
+    position: &HashMap<String, usize>,
+) -> Option<Vec<(String, f64)>> {
+    let view = constant_compilation_view(creature, values, position)?;
+    let mut network = compile_creature(&view).ok()?;
+    network.activate(&vec![0.0; view.input], view.output);
+    let mut replaced = Vec::new();
+    for (index, neuron) in view.neurons.iter().enumerate() {
+        if neuron.neuron_type == "hidden" {
+            let value = f64::from(*network.activations().get(view.input + index)?);
+            if !value.is_finite() {
+                return None;
+            }
+            replaced.push((neuron.uuid.clone(), value));
+        }
+    }
+    Some(replaced)
 }
 
 /// Listing index of every neuron. Observation inputs are not listed.
@@ -767,6 +875,110 @@ mod cache_tests {
         assert!(compile_creature(&creature).is_err());
         compare(&creature);
         assert!(compile_creature(&fold_constants(&creature).creature).is_ok());
+    }
+
+    #[test]
+    fn closure_matches_full_recomputation_with_recurrent_and_aggregate_neighbours() {
+        let mut creature: CreatureExport =
+            serde_json::from_value(serde_json::json!({"input":1,"output":1,
+          "neurons":[{"uuid":"a","type":"constant","bias":0.5},
+           {"uuid":"c","type":"hidden","bias":0.125,"squash":"TANH"},
+           {"uuid":"v","type":"hidden","bias":0.25,"squash":"TANH"},
+           {"uuid":"m","type":"hidden","bias":0.0,"squash":"MEAN"},
+           {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+          "synapses":[{"fromUUID":"a","toUUID":"c","weight":0.75},
+           {"fromUUID":"input-0","toUUID":"v","weight":0.25},
+           {"fromUUID":"v","toUUID":"v","weight":0.125},
+           {"fromUUID":"c","toUUID":"m","weight":0.5},
+           {"fromUUID":"input-0","toUUID":"m","weight":0.5},
+           {"fromUUID":"c","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"v","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"m","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}))
+            .unwrap();
+        compare(&creature);
+        creature.synapses.push(SynapseExport {
+            from_uuid: "input-0".into(),
+            to_uuid: "a".into(),
+            weight: 1.0,
+            synapse_type: None,
+        });
+        compare(&creature); // Explicit constant inward edges require the full graph.
+        creature.synapses.pop();
+        creature.neurons[2].bias = 1e308;
+        compare(&creature); // An unrelated non-f32 bias must not be hidden by a view.
+    }
+
+    #[test]
+    fn closure_preserves_simd_term_order_and_refuses_ambiguous_views() {
+        let mut neurons =
+            vec![serde_json::json!({"uuid":"varying","type":"hidden","bias":0.25,"squash":"TANH"})];
+        let mut synapses = vec![
+            serde_json::json!({"fromUUID":"input-0","toUUID":"varying","weight":1.0}),
+            serde_json::json!({"fromUUID":"varying","toUUID":"varying","weight":0.25}),
+        ];
+        let terms = [
+            16777216.0,
+            1.0,
+            -16777216.0,
+            -0.0,
+            0.25,
+            0.5,
+            0.75,
+            -0.5,
+            1.0,
+            -1.0,
+            0.125,
+            0.25,
+        ];
+        for (i, term) in terms.into_iter().enumerate() {
+            neurons.push(serde_json::json!({"uuid":format!("c{i}"),"type":"constant","bias":term}));
+            synapses
+                .push(serde_json::json!({"fromUUID":format!("c{i}"),"toUUID":"sum","weight":1.0}));
+        }
+        neurons.push(
+            serde_json::json!({"uuid":"sum","type":"hidden","bias":-0.0,"squash":"IDENTITY"}),
+        );
+        neurons.push(
+            serde_json::json!({"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}),
+        );
+        synapses.push(serde_json::json!({"fromUUID":"sum","toUUID":"output-0","weight":1.0}));
+        synapses.push(serde_json::json!({"fromUUID":"input-0","toUUID":"output-0","weight":1.0}));
+        let creature: CreatureExport = serde_json::from_value(
+            serde_json::json!({"input":1,"output":1,"neurons":neurons,"synapses":synapses}),
+        )
+        .unwrap();
+        assert!(compile_creature(&creature).is_ok());
+        let (expected, valid) = constant_values_checked(&creature, false);
+        assert!(valid);
+        let (actual, valid) = constant_values_checked(&creature, true);
+        assert!(valid);
+        assert_eq!(expected.len(), actual.len());
+        for (uuid, value) in &expected {
+            assert_eq!(actual[uuid].to_bits(), value.to_bits(), "{uuid}");
+        }
+        let position = listing_positions(&creature);
+        let view = constant_compilation_view(&creature, &expected, &position).unwrap();
+        assert!(view.neurons.len() < creature.neurons.len());
+        assert!(view.synapses.len() < creature.synapses.len());
+        compare(&creature);
+        let mut ambiguous = creature.clone();
+        ambiguous.neurons[0].uuid = ambiguous.neurons[1].uuid.clone();
+        assert!(
+            constant_compilation_view(&ambiguous, &expected, &listing_positions(&ambiguous))
+                .is_none()
+        );
+        let mut inward = creature.clone();
+        inward.synapses.push(SynapseExport {
+            from_uuid: "input-0".into(),
+            to_uuid: "c0".into(),
+            weight: 1.0,
+            synapse_type: None,
+        });
+        assert!(constant_compilation_view(&inward, &expected, &position).is_none());
+        let mut nonfinite = creature.clone();
+        nonfinite.neurons[0].bias = f64::INFINITY;
+        assert!(constant_compilation_view(&nonfinite, &expected, &position).is_none());
     }
 
     #[test]
