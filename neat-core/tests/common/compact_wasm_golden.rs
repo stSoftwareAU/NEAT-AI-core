@@ -42,7 +42,17 @@ pub fn request_text(request: &Value) -> String {
 pub fn normalised_answer(request_text: &str) -> Value {
     let mut answer: Value =
         serde_json::from_str(&compact_creature_json(request_text)).expect("the ABI answers JSON");
+    normalise_versions(&mut answer);
+    answer
+}
+
+fn normalise_versions(answer: &mut Value) {
     if answer["ok"] == true {
+        if answer.get("safe").is_some() {
+            normalise_versions(&mut answer["safe"]);
+            normalise_versions(&mut answer["aggressive"]);
+            return;
+        }
         let provenance = answer["provenance"]
             .as_object_mut()
             .expect("an ok answer carries provenance");
@@ -55,7 +65,6 @@ pub fn normalised_answer(request_text: &str) -> Value {
             "provenance.crateVersion is not this crate's version"
         );
     }
-    answer
 }
 
 /// Writes the record when `UPDATE_COMPACT_GOLDEN` is set, then checks that the

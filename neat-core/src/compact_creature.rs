@@ -461,6 +461,98 @@ pub fn compact_creature_with_tags_until(
     Ok(report)
 }
 
+/// Safe and aggressive reports sharing one canonical safe pass.
+#[derive(Debug)]
+pub struct CompactVariants {
+    /// The complete safe report, identical to a separate safe call.
+    pub safe: CompactReport,
+    /// Metadata belonging to the safe candidate.
+    pub safe_tags: CompactionTags,
+    /// Aggressive continuation, or its refusal without losing the safe result.
+    pub aggressive: Result<CompactReport, CompactError>,
+    /// Metadata belonging to a successful aggressive candidate.
+    pub aggressive_tags: CompactionTags,
+}
+
+/// Produce both legacy variants while consuming the safe rules and RNG once.
+///
+/// The aggressive continuation starts from the same unfinalised safe graph as
+/// a separate aggressive call. Each report retains its ordinary provenance and
+/// full step history. Input graph and metadata remain unchanged.
+///
+/// # Errors
+/// Refuses invalid width, NaN threshold or a failed safe pass. Aggressive-only
+/// errors are returned in the aggressive field so callers can retain safe.
+pub fn compact_creature_variants_until(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    weight_threshold: f64,
+    frozen_synapses: &[SynapseKey],
+    mcmc: Option<McmcAcceptance<'_>>,
+    tags: &CompactionTags,
+    mut expired: impl FnMut() -> bool,
+) -> Result<CompactVariants, CompactError> {
+    validate_creature_width(creature).map_err(CompactError::Creature)?;
+    if weight_threshold.is_nan() {
+        return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
+    }
+    let clock = &mut Deadline {
+        expired: &mut expired,
+    };
+    let mut safe_tags = tags.clone();
+    let mut steps = Vec::new();
+    let safe = safe_pass(
+        creature.clone(),
+        feedback_loop,
+        mcmc,
+        &mut safe_tags,
+        &mut steps,
+        clock,
+    )?;
+    let safe = exactness_probe(creature, safe, &mut steps);
+    if steps.is_empty() {
+        safe_tags = tags.clone();
+    } else {
+        safe_tags.retain_for(&safe);
+    }
+    let safe_report = finish_report(
+        creature,
+        &CompactMode::Safe,
+        safe.clone(),
+        steps.clone(),
+        None,
+    );
+    let mut aggressive_tags = safe_tags.clone();
+    let aggressive_mode = CompactMode::Aggressive {
+        weight_threshold,
+        frozen_synapses: frozen_synapses.to_vec(),
+    };
+    let aggressive = if steps.is_empty() {
+        Ok(finish_report(creature, &aggressive_mode, safe, steps, None))
+    } else {
+        aggressive_pass(
+            safe,
+            weight_threshold,
+            frozen_synapses,
+            &mut aggressive_tags,
+            &mut steps,
+            clock,
+        )
+        .map(|candidate| finish_report(creature, &aggressive_mode, candidate, steps, None))
+    };
+    if let Ok(report) = &aggressive {
+        aggressive_tags.retain_for(&report.creature);
+    } else {
+        aggressive_tags = safe_tags.clone();
+    }
+    Ok(CompactVariants {
+        safe: safe_report,
+        safe_tags,
+        aggressive,
+        aggressive_tags,
+    })
+}
+
 fn compact_pipeline(
     creature: &CreatureExport,
     options: &CompactOptions,
@@ -480,7 +572,6 @@ fn compact_pipeline(
         return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
     }
 
-    let input_forward_only = creature.forward_only;
     let mut steps = Vec::new();
     let mut unity_constant = None;
     let pruned = match &options.mode {
@@ -529,6 +620,22 @@ fn compact_pipeline(
         }
     };
 
+    Ok(finish_report(
+        creature,
+        &options.mode,
+        pruned,
+        steps,
+        unity_constant,
+    ))
+}
+
+fn finish_report(
+    creature: &CreatureExport,
+    mode: &CompactMode,
+    pruned: CreatureExport,
+    steps: Vec<CompactStep>,
+    unity_constant: Option<UnitySlot>,
+) -> CompactReport {
     let old_neurons = creature.neurons.len()
         - creature
             .neurons
@@ -538,35 +645,36 @@ fn compact_pipeline(
     let provenance = CompactProvenance {
         crate_version: env!("CARGO_PKG_VERSION"),
         source_revision: COMPACT_SOURCE_REVISION,
-        mode: mode_name(&options.mode),
+        mode: mode_name(mode),
     };
 
     if steps.is_empty() {
-        return Ok(CompactReport {
+        return CompactReport {
             creature: creature.clone(),
             outcome: CompactOutcome::NoOp,
             steps,
             old_neurons,
             provenance,
             unity_constant: None,
-        });
+        };
     }
 
+    let input_forward_only = creature.forward_only;
     let mut creature = pruned;
-    if !matches!(options.mode, CompactMode::PostPrune) {
+    if !matches!(mode, CompactMode::PostPrune) {
         creature.memetic = None;
         if input_forward_only {
             creature.forward_only = true;
         }
     }
-    Ok(CompactReport {
+    CompactReport {
         creature,
         outcome: CompactOutcome::Changed,
         steps,
         old_neurons,
         provenance,
         unity_constant,
-    })
+    }
 }
 
 /// Run the safe rules in TypeScript order, recording each one that changed.

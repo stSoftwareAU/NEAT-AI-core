@@ -110,7 +110,7 @@ fn fold_constants_cached(
     // of the folded creature's: the guard is conservative.
     let reaching = reaches_decision(creature);
 
-    let (mut values, mut compiled) = constant_values_checked(&next);
+    let (mut values, mut compiled) = constant_values_checked(&next, false);
     while let Some(step) = fold_one(&mut next, &values, &reaching, tags) {
         removed_neurons += step.removed_neurons;
         removed_synapses += step.removed_synapses;
@@ -120,7 +120,10 @@ fn fold_constants_cached(
                 values.remove(&uuid);
             }
         } else {
-            (values, compiled) = constant_values_checked(&next);
+            // A successful compilation certified edge uniqueness. This loop
+            // only deletes edges/neurons and changes biases, so that certificate
+            // remains valid. The reference path always repeats full validation.
+            (values, compiled) = constant_values_checked(&next, reuse_unaffected && compiled);
         }
     }
 
@@ -155,10 +158,13 @@ fn fold_constants_cached(
 /// Callers: [`fold_constants`] (every fixpoint step) and
 /// [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if).
 pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
-    constant_values_checked(creature).0
+    constant_values_checked(creature, false).0
 }
 
-fn constant_values_checked(creature: &CreatureExport) -> (HashMap<String, f64>, bool) {
+fn constant_values_checked(
+    creature: &CreatureExport,
+    unique_edges_certified: bool,
+) -> (HashMap<String, f64>, bool) {
     let position = listing_positions(creature);
     // Keep each target's original edge order while avoiding a full graph scan
     // for every hidden neuron on every constant-fold fixpoint iteration.
@@ -212,15 +218,24 @@ fn constant_values_checked(creature: &CreatureExport) -> (HashMap<String, f64>, 
             break;
         }
     }
-    let compiled = read_forward_pass_values(creature, &mut values);
+    let compiled = read_forward_pass_values(creature, &mut values, unique_edges_certified);
     (values, compiled)
 }
 
 /// Replace each constant hidden neuron's emulated value with its activation in
 /// the forward pass (Issue #820). Leaves `values` untouched when the creature
 /// does not compile or a forward value is not finite.
-fn read_forward_pass_values(creature: &CreatureExport, values: &mut HashMap<String, f64>) -> bool {
-    let Ok(mut network) = compile_creature(creature) else {
+fn read_forward_pass_values(
+    creature: &CreatureExport,
+    values: &mut HashMap<String, f64>,
+    unique_edges_certified: bool,
+) -> bool {
+    let compiled = if unique_edges_certified {
+        crate::creature::compile_creature_after_edge_removal(creature)
+    } else {
+        compile_creature(creature)
+    };
+    let Ok(mut network) = compiled else {
         return false;
     };
     network.activate(&vec![0.0_f32; creature.input], creature.output);
@@ -733,6 +748,25 @@ mod cache_tests {
            {"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}))
             .unwrap(),
         );
+    }
+
+    #[test]
+    fn duplicate_graph_uses_full_validation_until_a_fold_repairs_it() {
+        let creature: CreatureExport =
+            serde_json::from_value(serde_json::json!({"input":1,"output":1,
+          "neurons":[{"uuid":"a","type":"constant","bias":0.5},
+           {"uuid":"b","type":"constant","bias":0.25},
+           {"uuid":"c","type":"hidden","bias":0.0,"squash":"TANH"},
+           {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+          "synapses":[{"fromUUID":"a","toUUID":"c","weight":0.5},
+           {"fromUUID":"a","toUUID":"c","weight":0.25},
+           {"fromUUID":"b","toUUID":"c","weight":0.75},
+           {"fromUUID":"c","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}))
+            .unwrap();
+        assert!(compile_creature(&creature).is_err());
+        compare(&creature);
+        assert!(compile_creature(&fold_constants(&creature).creature).is_ok());
     }
 
     #[test]

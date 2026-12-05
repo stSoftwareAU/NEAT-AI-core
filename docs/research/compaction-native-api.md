@@ -113,6 +113,29 @@ permitted, and exhausting them refuses the whole candidate with
 randomness and can replay the same stream for safe and aggressive comparisons.
 This exposes the already-ported legacy rule; it introduces no new rewrite.
 
+The native callback draws lazily. The JSON boundary receives an already
+materialised stream and consumes only the required prefix. A host that
+preallocates draws from its process-wide random generator advances that
+generator for unused draws too; this does not preserve the legacy generator
+position for later operations in an entire seeded run. Per-candidate conditional
+acceptance parity with the supplied stream is covered; whole-process seeded
+random-stream equivalence is not claimed by this transport.
+
+## Shared safe and aggressive variants
+
+`mode: "variants"` accepts the aggressive mode options and returns
+`{ "ok": true, "safe": <ordinary response>, "aggressive": <ordinary response> }`.
+It runs the canonical safe pass once, consumes the caller's MCMC stream once,
+and continues aggressive pruning from that exact safe graph. Both nested
+reports retain their ordinary provenance, steps and metadata. Safe refusal or
+MCMC exhaustion returns an ordinary outer failure; an aggressive-only refusal
+keeps the successful safe response. A safe no-op produces two no-op reports.
+
+The additive native `compact_creature_variants_until` returns the same reports
+and separate metadata sidecars without mutating the caller's input. This avoids
+repeating the safe pass when a consumer scores both variants; it does not change
+standalone safe or aggressive behavior.
+
 ## Standalone legacy operations and metadata
 
 The JSON ABI also exposes these standalone legacy operations
@@ -405,3 +428,12 @@ not a controlled migration benchmark or a speed claim.
 On 2026-12-05 the final-source production differential passed with no ignored
 tests: cached and recomputed graph JSON and removal counts matched exactly.
 The 75.61-second combined run validates equivalence only.
+
+After one successful public creature compilation, later constant-fold
+compilations may skip duplicate-edge checking because this pass only removes
+edges and changes biases. The private compiler entry shares every other check
+and compilation step with the public compiler. Failed initial compilation keeps
+using the full public path. Dedicated tests cover retained validation and an
+invalid duplicate graph becoming valid after a fold. The production exact
+recomputation differential passed again after this optimization (76.67 seconds
+combined, not a speed claim).

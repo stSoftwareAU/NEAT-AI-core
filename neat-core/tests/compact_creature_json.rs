@@ -722,6 +722,26 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
             }),
         )),
     });
+    cases.push(GoldenCase {
+        name: "variants/shared_safe_pass".to_string(),
+        note: "both reports reuse one safe pass, including one caller-owned random stream"
+            .to_string(),
+        request: json!({"creature": compact_mcmc_fixture::fixture(), "mode": "variants",
+            "mcmc": {"temperature": 1.0, "draws": [0.0]}}),
+    });
+    cases.push(GoldenCase {
+        name: "variants/exhausted_mcmc_stream".to_string(),
+        note: "exhaustion refuses both candidates atomically".to_string(),
+        request: json!({"creature": compact_mcmc_fixture::fixture(), "mode": "variants",
+            "mcmc": {"temperature": 1.0, "draws": []}}),
+    });
+    cases.push(GoldenCase {
+        name: "variants/noop_shared_safe".to_string(),
+        note: "an unchanged safe floor does not launch aggressive pruning".to_string(),
+        request: json!({"mode": "variants", "creature": {"input":1,"output":1,
+            "neurons":[{"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.0}],
+            "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}}),
+    });
     let mut widthless = complement;
     widthless.input = 0;
     cases.push(GoldenCase {

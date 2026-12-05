@@ -38,6 +38,11 @@
 //! stream returns `MCMC_DRAWS_EXHAUSTED` with no candidate; surplus draws are
 //! permitted. Other modes reject this option. No random generator runs in core.
 //!
+//! `"variants"` accepts the same options as aggressive mode and returns nested
+//! `safe` and `aggressive` ordinary responses after one shared safe pass.
+//! A safe refusal or RNG exhaustion fails the whole response; aggressive-only
+//! failure preserves the safe response. Each nested success has its own provenance.
+//!
 //! Standalone `"simplify"` accepts `selectionDraw` in `[0, 1)` (default 0),
 //! and `"tracedConstants"` requires `constants: [{ "uuid", "constantOutput" }]`.
 //! `"mergeDuplicates"` reports `merged`; `"cleanupOrphans"` reports `removed`
@@ -82,7 +87,7 @@ use serde::{Deserialize, Serialize};
 use crate::compact_aggressive_prune::AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD;
 use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactStep,
-    TraceDependentPass, compact_creature_with_tags_until,
+    TraceDependentPass, compact_creature_variants_until, compact_creature_with_tags_until,
 };
 use crate::compact_simplify::simplify_creature;
 use crate::compact_simplify_large_weights::McmcAcceptance;
@@ -241,15 +246,18 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
         return Err("traceDependent is read only in traceDependent mode".to_string());
     }
     if let Some(mcmc) = &request.mcmc {
-        if !matches!(request.mode.as_deref(), None | Some("safe" | "aggressive")) {
-            return Err("mcmc is read only in safe and aggressive modes".to_string());
+        if !matches!(
+            request.mode.as_deref(),
+            None | Some("safe" | "aggressive" | "variants")
+        ) {
+            return Err("mcmc is read only in safe, aggressive and variants modes".to_string());
         }
         if mcmc.draws.iter().any(|draw| !(0.0..1.0).contains(draw)) {
             return Err("mcmc draws must be in [0, 1)".to_string());
         }
     }
     let mode = match request.mode.as_deref() {
-        Some("aggressive") => CompactMode::Aggressive {
+        Some("aggressive" | "variants") => CompactMode::Aggressive {
             weight_threshold: request
                 .weight_threshold
                 .unwrap_or(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD),
@@ -258,7 +266,7 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
         named => {
             if request.weight_threshold.is_some() || request.frozen_synapses.is_some() {
                 return Err(
-                    "weightThreshold and frozenSynapses are read only in aggressive mode"
+                    "weightThreshold and frozenSynapses are read only in aggressive or variants mode"
                         .to_string(),
                 );
             }
@@ -368,6 +376,10 @@ struct CompactResponse {
     removed: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     converted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safe: Option<Box<CompactResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aggressive: Option<Box<CompactResponse>>,
 }
 
 impl CompactResponse {
@@ -437,6 +449,8 @@ impl CompactResponse {
             merged: None,
             removed: None,
             converted: None,
+            safe: None,
+            aggressive: None,
         }
     }
 }
@@ -673,8 +687,46 @@ fn respond(request_text: &str) -> CompactResponse {
         temperature: m.temperature,
         uniform: &mut uniform,
     });
-    let result =
-        compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || false);
+    let response = if request.mode.as_deref() == Some("variants") {
+        let CompactMode::Aggressive {
+            weight_threshold,
+            frozen_synapses,
+        } = &options.mode
+        else {
+            return CompactResponse::malformed("variants requires aggressive options");
+        };
+        match compact_creature_variants_until(
+            &request.creature,
+            options.feedback_loop,
+            *weight_threshold,
+            frozen_synapses,
+            mcmc,
+            &tags,
+            || false,
+        ) {
+            Ok(result) => {
+                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags);
+                let aggressive = match result.aggressive {
+                    Ok(report) => CompactResponse::from_report(&report, &result.aggressive_tags),
+                    Err(error) => CompactResponse::from_error(&error),
+                };
+                CompactResponse {
+                    ok: true,
+                    safe: Some(Box::new(safe)),
+                    aggressive: Some(Box::new(aggressive)),
+                    ..CompactResponse::default()
+                }
+            }
+            Err(error) => CompactResponse::from_error(&error),
+        }
+    } else {
+        match compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || {
+            false
+        }) {
+            Ok(report) => CompactResponse::from_report(&report, &tags),
+            Err(error) => CompactResponse::from_error(&error),
+        }
+    };
     if exhausted {
         return CompactResponse::failed(
             "MCMC_DRAWS_EXHAUSTED",
@@ -682,10 +734,7 @@ fn respond(request_text: &str) -> CompactResponse {
             false,
         );
     }
-    match result {
-        Ok(report) => CompactResponse::from_report(&report, &tags),
-        Err(error) => CompactResponse::from_error(&error),
-    }
+    response
 }
 
 /// Run the canonical compaction described by a JSON request, answering with JSON.

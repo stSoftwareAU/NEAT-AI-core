@@ -1,0 +1,106 @@
+//! A shared safe pass must produce the same independent canonical reports.
+use neat_core::compact_creature_json;
+use serde_json::{Value, json};
+#[path = "common/compact_mcmc_fixture.rs"]
+mod compact_mcmc_fixture;
+fn call(request: &Value) -> Value {
+    serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap()
+}
+#[test]
+fn variants_match_separate_reports_across_recorded_safe_cases() {
+    let records: Vec<Value> =
+        serde_json::from_str(include_str!("golden/compact_wasm_parity.json")).unwrap();
+    let mut checked = 0;
+    for record in records {
+        let mut request = record["request"].clone();
+        if !matches!(request["mode"].as_str(), None | Some("safe" | "aggressive")) {
+            continue;
+        }
+        request["mode"] = json!("safe");
+        let mut safe_request = request.clone();
+        safe_request
+            .as_object_mut()
+            .unwrap()
+            .remove("weightThreshold");
+        safe_request
+            .as_object_mut()
+            .unwrap()
+            .remove("frozenSynapses");
+        let safe = call(&safe_request);
+        if safe["ok"] != true {
+            continue;
+        }
+        request["mode"] = json!("aggressive");
+        let aggressive = call(&request);
+        request["mode"] = json!("variants");
+        let both = call(&request);
+        assert_eq!(both["ok"], true, "{}: {both}", record["name"]);
+        assert_eq!(both["safe"], safe, "{} safe", record["name"]);
+        assert_eq!(
+            both["aggressive"], aggressive,
+            "{} aggressive",
+            record["name"]
+        );
+        checked += 1;
+    }
+    assert!(checked > 20, "exercise the frozen structural cases");
+}
+#[test]
+fn variants_consume_only_one_supplied_mcmc_stream_and_refuse_exhaustion() {
+    let mut request = json!({"mode":"variants","creature":compact_mcmc_fixture::fixture(),"mcmc":{"temperature":1.0,"draws":[0.0]}});
+    let both = call(&request);
+    assert_eq!(both["ok"], true, "{both}");
+    assert_eq!(both["safe"]["outcome"], "changed");
+    assert_eq!(both["aggressive"]["ok"], true);
+    request["mcmc"]["draws"] = json!([]);
+    let refused = call(&request);
+    assert_eq!(refused["failure"]["reason"], "MCMC_DRAWS_EXHAUSTED");
+    assert!(refused.get("safe").is_none());
+}
+
+#[test]
+fn native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires() {
+    use neat_core::compact_creature::{CompactError, compact_creature_variants_until};
+    use neat_core::compact_simplify_large_weights::McmcAcceptance;
+    use neat_core::compact_tags::CompactionTags;
+    let creature: neat_core::CreatureExport =
+        serde_json::from_value(compact_mcmc_fixture::fixture()).unwrap();
+    let tags = CompactionTags::default();
+    let snapshot = creature.clone();
+    let mut draws = 0;
+    let mut uniform = || {
+        draws += 1;
+        0.0
+    };
+    let mut checks = 0;
+    let both = compact_creature_variants_until(
+        &creature,
+        false,
+        0.001,
+        &[],
+        Some(McmcAcceptance {
+            temperature: 1.0,
+            uniform: &mut uniform,
+        }),
+        &tags,
+        || {
+            checks += 1;
+            checks > 10
+        },
+    )
+    .unwrap();
+    assert_eq!(draws, 1);
+    assert_eq!(both.safe.outcome, neat_core::CompactOutcome::Changed);
+    assert!(matches!(
+        both.aggressive,
+        Err(CompactError::DeadlineExceeded { .. })
+    ));
+    assert_eq!(creature, snapshot);
+    assert_eq!(tags, CompactionTags::default());
+    let expired =
+        compact_creature_variants_until(&creature, false, 0.001, &[], None, &tags, || true);
+    assert!(matches!(
+        expired,
+        Err(CompactError::DeadlineExceeded { steps_completed: 0 })
+    ));
+}
