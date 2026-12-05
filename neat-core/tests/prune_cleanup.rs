@@ -20,6 +20,9 @@
 //! rather than the value in its bias — the parity assertion is on the numbers
 //! the two creatures produce, which is the property that actually matters.
 
+#[path = "common/retired_squash.rs"]
+mod retired_squash;
+
 use neat_core::prune_fixtures::{
     CASCADE_ORPHAN_FEEDERS, CONSTANT_MOVES_INTO_PREFIX, EDGE_ROLE_IDENTITY,
     EDGE_TARGET_BECOMES_CONSTANT, IF_REPAIR_COALESCES_ROLES, MEMETIC_DROPPED_ON_REMOVAL,
@@ -717,52 +720,6 @@ fn a_mean_merge_whose_summed_weight_overflows_is_refused() {
 }
 
 #[test]
-fn surplus_constants_on_a_hypot_are_still_reported_rather_than_forced() {
-    // HYPOT and HYPOTv2 are not means: merging two of their inward edges
-    // changes the root of the sum of squares, so cleanup keeps the constants
-    // and names the surplus. Both squashes keep the exception (Issue #810).
-    for squash in ["HYPOT", "HYPOTv2"] {
-        let five_on_a_hypot = creature(&format!(
-            r#"{{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {{"type":"constant","uuid":"c-1","bias":1.0}},
-        {{"type":"constant","uuid":"c-2","bias":1.0}},
-        {{"type":"constant","uuid":"c-3","bias":1.0}},
-        {{"type":"constant","uuid":"c-4","bias":1.0}},
-        {{"type":"constant","uuid":"c-5","bias":1.0}},
-        {{"type":"hidden","uuid":"hyp-1","bias":0.0,"squash":"{squash}"}},
-        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
-      ],
-      "synapses":[
-        {{"weight":1.0,"fromUUID":"input-0","toUUID":"hyp-1"}},
-        {{"weight":0.1,"fromUUID":"c-1","toUUID":"hyp-1"}},
-        {{"weight":0.2,"fromUUID":"c-2","toUUID":"hyp-1"}},
-        {{"weight":0.3,"fromUUID":"c-3","toUUID":"hyp-1"}},
-        {{"weight":0.4,"fromUUID":"c-4","toUUID":"hyp-1"}},
-        {{"weight":0.5,"fromUUID":"c-5","toUUID":"hyp-1"}},
-        {{"weight":1.0,"fromUUID":"hyp-1","toUUID":"output-0"}}
-      ]
-    }}"#
-        ));
-        let outcome = cleaned(&five_on_a_hypot);
-
-        assert_eq!(
-            constants(&outcome.creature).len(),
-            5,
-            "{squash}: cleanup forced the budget and changed what it computes"
-        );
-        assert_eq!(
-            outcome.surplus_constants,
-            vec!["c-4".to_string(), "c-5".to_string()],
-            "{squash}: the constants over budget were not named"
-        );
-        assert!(outcome.merged_constants.is_empty(), "{squash}");
-        assert_same_function(squash, &five_on_a_hypot, &outcome.creature);
-    }
-}
-
-#[test]
 fn no_orphan_survives_cleanup() {
     for scenario in scenarios() {
         let outcome = cleaned(&scenario.creature);
@@ -1238,12 +1195,16 @@ fn a_folded_constant_moves_ahead_of_the_hidden_neurons() {
 fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     // `apply_squash` is a *fallback* for the aggregate squashes, not the
     // forward pass, so a fold that trusted it computed the wrong constant for
-    // HYPOT and HYPOTv2. The oracle is the network itself: fold a stranded
+    // them. The oracle is the network itself: fold a stranded
     // neuron of every squash at several biases and demand the same outputs.
     let mut checked = 0;
     for code in 0u8..=37 {
         let squash = SquashType::from(code);
         let name = neat_core::squash_name_from(squash);
+        // Core rejects the retired names on load since #830.
+        if retired_squash::RETIRED_SQUASH_NAMES.contains(&name) {
+            continue;
+        }
         // The extremes matter: they are where a raw activation leaves the
         // squash's own output range and the forward pass clamps it.
         for bias in [-1.0e6f64, -1.5, -0.5, 0.0, 0.7, 3.0, 1.0e6] {
@@ -1259,7 +1220,11 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 38 * 7, "every squash and bias must be exercised");
+    assert_eq!(
+        checked,
+        (38 - retired_squash::RETIRED_SQUASH_NAMES.len()) * 7,
+        "every squash and bias must be exercised"
+    );
 }
 
 // --- constant support invariants -------------------------------------------
@@ -1623,42 +1588,6 @@ fn a_maximum_target_merges_two_constant_terms_to_the_larger_weight() {
         "the merge did not keep the larger of the two constant terms"
     );
     assert_same_function("maximum_merge", &before, &outcome.creature);
-}
-
-#[test]
-fn a_hypotenuse_target_keeps_one_edge_per_folded_source() {
-    // HYPOT squares each term, so `hypot(a, b) != a + b` and the two folded
-    // sources must stay two edges.
-    let before = creature(
-        r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {"type":"hidden","uuid":"h-a","bias":0.6,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"h-b","bias":0.8,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"hyp-1","bias":0.0,"squash":"HYPOT"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"hyp-1"},
-        {"weight":1.0,"fromUUID":"h-a","toUUID":"hyp-1"},
-        {"weight":1.0,"fromUUID":"h-b","toUUID":"hyp-1"},
-        {"weight":1.0,"fromUUID":"hyp-1","toUUID":"output-0"}
-      ]
-    }"#,
-    );
-    let outcome = cleaned(&before);
-
-    assert_eq!(
-        inward(&outcome.creature, "hyp-1"),
-        3,
-        "a HYPOT target lost an inward edge to a merge"
-    );
-    assert_eq!(
-        constants(&outcome.creature).len(),
-        2,
-        "the two folds must keep their own support constants"
-    );
-    assert_same_function("hypotenuse_targets", &before, &outcome.creature);
 }
 
 #[test]
@@ -2052,11 +1981,11 @@ fn zero_inward_read_late_with(squash: &str) -> CreatureExport {
 
 #[test]
 fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
-    // MINIMUM, MAXIMUM, MEAN and HYPOT read `bias` from no terms, and `bias`
+    // MINIMUM, MAXIMUM and MEAN read `bias` from no terms, and `bias`
     // again from the single zero-weight term `1 · 0`, so the repair is exact.
     // Fresh network, h-z (bias 0.5) read one tick late: 0.75 + 0, then
     // 0.75 + 0.5 once h-z has run, and so on tick for tick.
-    for squash in ["MINIMUM", "MAXIMUM", "MEAN", "HYPOT"] {
+    for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
         let original = zero_inward_read_late_with(squash);
         assert!((outputs(&original, &[0.75])[0] - 0.75).abs() <= ACTIVATION_TOL);
 
@@ -2080,25 +2009,6 @@ fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
             );
         }
     }
-}
-
-#[test]
-fn a_hypotenuse_v2_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
-    // HYPOTv2 keeps its bias inside the per-synapse square, so no terms give 0
-    // and one zero-weight term would give |0.5|. A neuron that is 0 on every
-    // record is 0 a tick late too, so cleanup takes the ordinary fold instead:
-    // h-z becomes a constant and its outward weight is scaled by 0. The output
-    // is the input on every record, exactly as before.
-    let original = zero_inward_read_late_with("HYPOTv2");
-    let records = [0.75_f32, -1.5, 2.0];
-    assert_eq!(stateful_outputs(&original, &records), records.to_vec());
-
-    let outcome = cleaned(&original);
-    assert!(outcome.folded_neurons.contains(&"h-z".to_string()));
-    assert_eq!(
-        stateful_outputs(&outcome.creature, &records),
-        records.to_vec()
-    );
 }
 
 // --- Issue #819: a rescale that would move an IF-reaching term keeps its bias --

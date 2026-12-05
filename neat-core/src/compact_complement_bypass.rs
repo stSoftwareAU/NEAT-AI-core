@@ -16,8 +16,8 @@
 //! missing or aggregate target, or a self-loop. When the creature is
 //! forward-only and feedback is off, an outbound edge that would point
 //! backwards is not folded, and the neuron is still removed — that is the
-//! TypeScript loop. Tags are not on `CreatureExport`; a caller that carries
-//! them keeps them itself.
+//! TypeScript loop. [`bypass_complement_with_tags`] preserves tags through a
+//! sidecar without changing the numerical creature representation.
 
 use crate::creature::{CreatureExport, SynapseExport, parse_squash_name};
 
@@ -45,6 +45,23 @@ impl ComplementBypass {
 /// the neuron list than its target. Input sources are not in that list, so
 /// they never trip the check.
 pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> ComplementBypass {
+    bypass_complement_impl(creature, feedback_loop, None)
+}
+
+/// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+pub fn bypass_complement_with_tags(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ComplementBypass {
+    bypass_complement_impl(creature, feedback_loop, Some(tags))
+}
+
+fn bypass_complement_impl(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> ComplementBypass {
     let Some(candidate) = first_candidate(creature) else {
         return ComplementBypass {
             creature: creature.clone(),
@@ -87,6 +104,9 @@ pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> Comp
                     && role(synapse) == role(in_conn)
             }) {
                 existing.weight += folded;
+                if let Some(tags) = tags.as_deref_mut() {
+                    tags.merge_synapses(existing, &[in_conn, out_conn]);
+                }
             } else {
                 next.synapses.push(SynapseExport {
                     from_uuid: in_conn.from_uuid.clone(),
@@ -94,6 +114,12 @@ pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> Comp
                     weight: folded,
                     synapse_type: None,
                 });
+                if let Some(tags) = tags.as_deref_mut() {
+                    tags.merge_synapses(
+                        next.synapses.last().expect("just pushed"),
+                        &[in_conn, out_conn],
+                    );
+                }
             }
         }
     }
@@ -103,6 +129,9 @@ pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> Comp
     next.synapses
         .retain(|synapse| synapse.from_uuid != removed && synapse.to_uuid != removed);
     next.prune_memetic();
+    if let Some(tags) = tags {
+        tags.retain_for(&next);
+    }
 
     ComplementBypass {
         creature: next,

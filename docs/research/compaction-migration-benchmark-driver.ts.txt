@@ -1,0 +1,45 @@
+// Same-host public synthetic compaction comparison, including JSON/adapter costs.
+const [root, destination] = Deno.args;
+if (!root || !destination) throw new Error('Expected checkout and destination');
+const base = new URL(`file://${root}/`);
+const { productionScaleCreature } = await import(new URL('bench/_productionScaleCreature.ts', base).href);
+const { Creature } = await import(new URL('src/Creature.ts', base).href);
+const { compactCreatureVariants } = await import(new URL('src/compact/CompactCreature.ts', base).href);
+const { createSeededRng, setRandomNumberGenerator } = await import(new URL('src/utils/RandomNumberGenerator.ts', base).href);
+const { initWasmForTests } = await import(new URL('test/_initWasm.ts', base).href);
+await initWasmForTests();
+const original = productionScaleCreature(1910).exportJSON();
+await Deno.mkdir(destination, { recursive: true });
+await Deno.mkdir(`${destination}/creatures`, { recursive: true });
+await Deno.mkdir(`${destination}/data`, { recursive: true });
+const records = new Float32Array(32 * (original.input + original.output));
+for (let row = 0; row < 32; row++) {
+  for (let col = 0; col < original.input; col++) records[row * (original.input + original.output) + col] = ((row * 7 + col * 11) % 31 - 15) / 15;
+  for (let col = 0; col < original.output; col++) records[row * (original.input + original.output) + original.input + col] = ((row * 3 + col * 5) % 17 - 8) / 8;
+}
+await Deno.writeFile(`${destination}/data/records.bin`, new Uint8Array(records.buffer));
+const runs = [];
+let expected: string | undefined;
+const repetitions = Number(Deno.env.get("COMPACT_BENCH_RUNS") ?? 4);
+for (let repetition = 0; repetition < repetitions; repetition++) {
+  setRandomNumberGenerator(createSeededRng(1910));
+  const creature = Creature.fromJSON(original);
+  const snapshot = JSON.stringify(creature.exportJSON());
+  const before = Deno.memoryUsage();
+  const start = performance.now();
+  const result = compactCreatureVariants(creature, false);
+  const milliseconds = performance.now() - start;
+  const after = Deno.memoryUsage();
+  if (JSON.stringify(creature.exportJSON()) !== snapshot) throw new Error('Mutated original');
+  const graphs = Object.fromEntries([['original', creature], ['safe', result.safe], ['aggressive', result.aggressive]].map(([name, graph]) => [name, graph?.exportJSON() ?? null]));
+  const encoded = JSON.stringify(graphs);
+  if (expected !== undefined && expected !== encoded) throw new Error('Non-deterministic candidate');
+  expected = encoded;
+  const counts = Object.fromEntries(Object.entries(graphs).map(([name, graph]: [string, any]) => [name, graph ? { neurons: graph.neurons.length, synapses: graph.synapses.length } : null]));
+  console.log(JSON.stringify({ repetition, milliseconds, counts }));
+  runs.push({ warmup: repetition === 0, milliseconds, heapDelta: after.heapUsed - before.heapUsed, rssDelta: after.rss - before.rss, counts });
+  if (repetition === 0) for (const [name, graph] of Object.entries(graphs)) if (graph) await Deno.writeTextFile(`${destination}/creatures/${name}.json`, JSON.stringify(graph));
+}
+const report = { checkout: root, deno: Deno.version, seed: 1910, measuredRepetitions: repetitions - 1, runs };
+await Deno.writeTextFile(`${destination}/report.json`, JSON.stringify(report, null, 2));
+console.log(JSON.stringify(report, null, 2));

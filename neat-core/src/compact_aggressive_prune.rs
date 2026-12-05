@@ -3,7 +3,7 @@
 //! Ports NEAT-AI `aggressivePrune` (`src/compact/AggressivePrune.ts`) into this
 //! crate. Unlike [`crate::compact_zero_weight`], this pass is **approximate**:
 //! removing a small but non-zero weight changes the forward pass, and it does so
-//! even into aggregate consumers (`MAXIMUM`, `MINIMUM`, `HYPOT`, `HYPOTv2`) that
+//! even into aggregate consumers (`MAXIMUM`, `MINIMUM`) that
 //! the exact pass must never touch. The result is a *candidate*, not a
 //! behaviour-preserving rewrite.
 //!

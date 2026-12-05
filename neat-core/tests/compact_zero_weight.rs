@@ -63,6 +63,40 @@ fn output_with(synapses: Vec<SynapseExport>) -> CreatureExport {
 }
 
 #[test]
+fn late_read_guards_keep_the_last_zero_for_backward_and_missing_targets() {
+    let original = creature(
+        vec![
+            neuron("hidden", "early", 0.1, "IDENTITY"),
+            neuron("hidden", "backward", 0.2, "IDENTITY"),
+            neuron("hidden", "dangling", 0.3, "IDENTITY"),
+            neuron("hidden", "forward", 0.4, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "backward", 0.0),
+            edge("backward", "early", 1.0),
+            edge("input-0", "dangling", -0.0),
+            edge("dangling", "missing", 1.0),
+            edge("input-0", "forward", 0.0),
+            edge("forward", "output-0", 1.0),
+        ],
+    );
+    let pruned = prune_zero_weight_synapses(&original);
+    assert_eq!(pruned.removed_zero_synapses, 1);
+    let mut expected = original.clone();
+    expected.synapses.remove(4);
+    assert_eq!(pruned.creature, expected);
+    assert_eq!(
+        pruned.creature.synapses[2].weight.to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(
+        prune_zero_weight_synapses(&pruned.creature).creature,
+        expected
+    );
+}
+
+#[test]
 fn exact_zero_beside_a_real_edge_is_removed_and_the_rest_stays() {
     let original = output_with(vec![
         edge("input-0", "output-0", 1.25),
@@ -400,22 +434,4 @@ fn an_exact_zero_into_a_minimum_stays_and_the_output_is_unchanged() {
 fn an_exact_zero_into_a_mean_stays_and_the_output_is_unchanged() {
     // (2 + 0) / 2 inward edges = 1; dropping the zero term would give 2.
     assert_zero_kept("MEAN", 0.0, &[2.0, 5.0], 1.0);
-}
-
-#[test]
-fn an_exact_zero_into_a_hypotenuse_v2_stays_and_the_output_is_unchanged() {
-    // sqrt((0.5 + 1)^2 + (0.5 + 0)^2) = sqrt(2.25 + 0.25) = sqrt(2.5) = 1.5811388;
-    // dropping the zero term would give 1.5.
-    assert_zero_kept("HYPOTv2", 0.5, &[1.0, 5.0], 1.581_138_8);
-}
-
-#[test]
-fn an_exact_zero_into_a_hypot_is_still_removed_and_the_output_is_unchanged() {
-    // sqrt((1 * 3)^2 + (0 * 5)^2) + 0.5 = 3 + 0.5 = 3.5 with or without the zero term.
-    let record = [3.0, 5.0];
-    let original = zero_into_aggregate("HYPOT", 0.5);
-    assert!((output_of(&original, &record) - 3.5).abs() < 1e-6);
-    let pruned = prune_zero_weight_synapses(&original);
-    assert_eq!(pruned.removed_zero_synapses, 1);
-    assert!((output_of(&pruned.creature, &record) - 3.5).abs() < 1e-6);
 }

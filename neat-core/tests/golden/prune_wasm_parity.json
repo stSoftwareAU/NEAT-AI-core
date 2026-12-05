@@ -2915,144 +2915,8 @@
     }
   },
   {
-    "name": "single_edge_hypot_v2_becomes_absolute",
-    "note": "a HYPOTv2 left with one edge becomes ABSOLUTE, bias unchanged",
-    "op": "neuron",
-    "request": {
-      "creature": {
-        "forwardOnly": true,
-        "input": 2,
-        "neurons": [
-          {
-            "bias": 0.1,
-            "squash": "IDENTITY",
-            "type": "hidden",
-            "uuid": "h-x"
-          },
-          {
-            "bias": -0.35,
-            "squash": "HYPOTv2",
-            "type": "hidden",
-            "uuid": "h-agg"
-          },
-          {
-            "bias": 0.0,
-            "squash": "IDENTITY",
-            "type": "output",
-            "uuid": "output-0"
-          }
-        ],
-        "output": 1,
-        "semanticVersion": "4.0.0",
-        "synapses": [
-          {
-            "fromUUID": "input-0",
-            "toUUID": "h-x",
-            "weight": 1.0
-          },
-          {
-            "fromUUID": "input-1",
-            "toUUID": "h-agg",
-            "weight": 0.75
-          },
-          {
-            "fromUUID": "h-x",
-            "toUUID": "h-agg",
-            "weight": 0.5
-          },
-          {
-            "fromUUID": "input-0",
-            "toUUID": "output-0",
-            "weight": 1.0
-          },
-          {
-            "fromUUID": "h-agg",
-            "toUUID": "output-0",
-            "weight": 1.0
-          }
-        ]
-      },
-      "stats": {
-        "meanActivation": 0.5
-      },
-      "uuid": "h-x"
-    },
-    "response": {
-      "convertedNeurons": [
-        {
-          "from": "HYPOTv2",
-          "to": "ABSOLUTE",
-          "uuid": "h-agg"
-        }
-      ],
-      "creature": {
-        "forwardOnly": true,
-        "input": 2,
-        "neurons": [
-          {
-            "bias": -0.35,
-            "squash": "ABSOLUTE",
-            "type": "hidden",
-            "uuid": "h-agg"
-          },
-          {
-            "bias": 0.0,
-            "squash": "IDENTITY",
-            "type": "output",
-            "uuid": "output-0"
-          }
-        ],
-        "output": 1,
-        "semanticVersion": "4.0.0",
-        "synapses": [
-          {
-            "fromUUID": "input-0",
-            "toUUID": "output-0",
-            "weight": 1.0
-          },
-          {
-            "fromUUID": "input-1",
-            "toUUID": "h-agg",
-            "weight": 0.75
-          },
-          {
-            "fromUUID": "h-agg",
-            "toUUID": "output-0",
-            "weight": 1.0
-          }
-        ]
-      },
-      "ok": true,
-      "passes": 2,
-      "removedNeuron": "h-x",
-      "removedSynapses": [
-        {
-          "fromUUID": "input-0",
-          "toUUID": "h-x",
-          "type": "standard"
-        },
-        {
-          "fromUUID": "h-x",
-          "toUUID": "h-agg",
-          "type": "standard"
-        }
-      ],
-      "transform": "approximate",
-      "uncompensated": [
-        {
-          "droppedMean": 0.25,
-          "reason": "AGGREGATE_TARGET",
-          "squash": "HYPOTv2",
-          "targetUUID": "h-agg",
-          "type": "standard",
-          "weightSum": 0.5
-        }
-      ]
-    }
-  },
-  {
     "name": "zero_edge_aggregate_outputs_fold",
-    "note": "an aggregate left with no inward edge takes the fold, HYPOTv2 as an ABSOLUTE",
+    "note": "an aggregate left with no inward edge takes the fold",
     "op": "neuron",
     "request": {
       "creature": {
@@ -3082,21 +2946,9 @@
             "squash": "MEAN",
             "type": "output",
             "uuid": "output-2"
-          },
-          {
-            "bias": 0.25,
-            "squash": "HYPOT",
-            "type": "output",
-            "uuid": "output-3"
-          },
-          {
-            "bias": 0.25,
-            "squash": "HYPOTv2",
-            "type": "output",
-            "uuid": "output-4"
           }
         ],
-        "output": 5,
+        "output": 3,
         "semanticVersion": "4.0.0",
         "synapses": [
           {
@@ -3117,16 +2969,6 @@
           {
             "fromUUID": "h-1",
             "toUUID": "output-2",
-            "weight": -2.0
-          },
-          {
-            "fromUUID": "h-1",
-            "toUUID": "output-3",
-            "weight": -2.0
-          },
-          {
-            "fromUUID": "h-1",
-            "toUUID": "output-4",
             "weight": -2.0
           }
         ]
@@ -3155,25 +2997,6 @@
           "exact": false,
           "targetUUID": "output-2",
           "weightSum": -2.0
-        },
-        {
-          "delta": 1.2,
-          "exact": false,
-          "targetUUID": "output-3",
-          "weightSum": -2.0
-        },
-        {
-          "delta": -1.2,
-          "exact": false,
-          "targetUUID": "output-4",
-          "weightSum": -2.0
-        }
-      ],
-      "convertedNeurons": [
-        {
-          "from": "HYPOTv2",
-          "to": "ABSOLUTE",
-          "uuid": "output-4"
         }
       ],
       "creature": {
@@ -3197,21 +3020,9 @@
             "squash": "MEAN",
             "type": "output",
             "uuid": "output-2"
-          },
-          {
-            "bias": 1.45,
-            "squash": "HYPOT",
-            "type": "output",
-            "uuid": "output-3"
-          },
-          {
-            "bias": -0.95,
-            "squash": "ABSOLUTE",
-            "type": "output",
-            "uuid": "output-4"
           }
         ],
-        "output": 5,
+        "output": 3,
         "semanticVersion": "4.0.0",
         "synapses": []
       },
@@ -3237,16 +3048,6 @@
         {
           "fromUUID": "h-1",
           "toUUID": "output-2",
-          "type": "standard"
-        },
-        {
-          "fromUUID": "h-1",
-          "toUUID": "output-3",
-          "type": "standard"
-        },
-        {
-          "fromUUID": "h-1",
-          "toUUID": "output-4",
           "type": "standard"
         }
       ],

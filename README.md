@@ -564,18 +564,32 @@ let outputs = net.score_records_flat(&inputs, stride, num_outputs);
 let outputs = net.score_records_parallel_flat(&inputs, stride, num_outputs);
 ```
 
-### `HYPOT` and `HYPOTv2` squashes are deprecated (Issue #829)
+### `HYPOT` and `HYPOTv2` squashes are deprecated and rejected by name (Issues #829, #830)
 
 `SquashType::Hypotenuse` (`HYPOT`) and `SquashType::HypotenuseV2` (`HYPOTv2`)
 are `#[deprecated]` in `neat-core/src/squash.rs` and scheduled for removal under
-Issue #817; issue #832 deletes them. This is phase 1 of the
+Issue #817; issue #832 deletes them. Issue #829 was phase 1 of the
 [three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow):
-behaviour is unchanged and it ships as a patch bump.
+behaviour was unchanged (the `0.28.0` entry in the breaking-change log).
 
-- In-repo uses carry `#[allow(deprecated)]` naming #832; downstream consumers
-  compile without `-D warnings`, so they see a warning rather than a break.
-- To migrate, stop naming either variant. Where a `match` lists them to
-  classify aggregates, call `SquashType::is_aggregate()` instead; a bare
+Since Issue #830 core **rejects creature JSON naming either squash on load**:
+`parse_squash_name` answers `CreatureError::UnknownSquash`, so `compile_creature`,
+`validate_creature_topology`, `prune_neuron`, `prune_synapse` and
+`cleanup_creature` refuse such a creature, and every compaction pass treats
+either name exactly like an unknown squash. Core does not migrate: the migration
+for a stored creature is NEAT-AI's `upgradeTwo`, which rewrites it into
+`SQUARE`, `SQRT` and `IDENTITY` neurons, because core has no exact
+single-neuron stand-in for a `HYPOT` over two or more edges. See the `0.31.0` entry in the
+[breaking-change log](RELEASING.md#breaking-change-log).
+
+- A compiled `.bin` network carrying squash code 35 or 36 still loads until
+  Issue #831.
+- In-repo uses of the variants carry `#[allow(deprecated)]` naming #832;
+  downstream consumers compile without `-D warnings`, so they see a warning
+  rather than a break.
+- To migrate, stop naming either squash in creature JSON and fixtures, and run a
+  stored creature through `upgradeTwo` first. Where a `match` lists the variants
+  to classify aggregates, call `SquashType::is_aggregate()` instead; a bare
   wildcard arm would route them down the weighted-sum path without warning.
 - `SquashType::Mean` is **not** deprecated.
 
@@ -1140,18 +1154,17 @@ required role can no longer branch at all.
 |---------|-----------------|
 | dead structure removed | nothing reads it, so no output depends on it |
 | hidden with no inward edge → constant | it sums nothing, so its activation is `squash(bias)` on every record; that value moves into its outward **weights**. In `f32` that can move a term by one ulp, so a neuron whose value reaches an `IF` condition or a discontinuous-squash neuron instead becomes a constant kept at its own (`f32`) value, edges unchanged, unless every moved term is bit-identical (Issue #826) |
-| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a neuron that is `0` on every record, such as `HYPOTv2`, is `0` a tick late too and takes the ordinary fold. a zero-inward `IF` never gets here: cleanup's own `IF` repair flattens it to `IDENTITY` first, which is then fed or folded like any `IDENTITY`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
+| hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a zero-inward `IF` never gets here: cleanup's own `IF` repair flattens it to `IDENTITY` first, which is then fed or folded like any `IDENTITY`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
 | constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was in real arithmetic; in `f32` it can move a term by one ulp, so a constant whose value reaches an `IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its bias unless every rescaled term is bit-identical (Issues #819, #820) |
 | two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM` for a constant of bias `b >= 0` (the terms are `b · w`), swapped for `b < 0`, so a constant kept at its own bias merges exactly too (Issue #819). A sum merge into a target whose value reaches a decision, or into an `IF` condition, is made only when the two edges are that sum's only terms and the target's `f32` sum, seeded with its bias as the forward pass seeds it (`0` for an `IF` role sum), is bit-identical in either order: `b + f32(w1) + f32(w2)` equals `b + f32(w1 + w2)`. Otherwise the constants stay apart (Issue #826) |
 | constant cap: two constants' edges into one `MEAN` merged (Issue #810) | the edges' weights sum, so `n` drops by one, and every inward weight of that `MEAN` is scaled by `(n - 1) / n` to restore the divisor; in `f32` the scaled terms can move by a few ulps, and unlike the rescale above this one is **not** withheld near an `IF` condition. The guard is `compact_creature`'s exactness probe (Issue #814), which `Safe` runs whenever the input carries a role-typed `IF` or a discontinuous squash — the shapes an ulp can flip. A direct `cleanup_creature`, `prune_neuron` / `prune_synapse`, or `PostPrune` call runs no probe and accepts that drift |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
 | hidden `IDENTITY` spliced out | it forwards `bias + Σ w·a` and nothing else, so each `(source → target)` pair it sat between is the one edge `w_in · w_out` and the constant it added is `w_out · bias` at each target |
 
-A `MEAN` target divides by its inward **count** and a `HYPOT` squares each term,
-so merging two edges there would change the value — cleanup refuses, keeps the
-constants apart, and never trades correctness for the constant budget. The
-constant cap alone merges onto a `MEAN`, with the `(n - 1) / n` rescale in the
-table above; a `HYPOT` / `HYPOTv2` collision is still refused.
+A `MEAN` target divides by its inward **count**, so merging two edges there
+would change the value — cleanup refuses, keeps the constants apart, and never
+trades correctness for the constant budget. The constant cap alone merges onto a
+`MEAN`, with the `(n - 1) / n` rescale in the table above.
 
 #### Two `IF` repair policies (Issue #591)
 
@@ -1171,6 +1184,45 @@ role is rewritten exactly whichever way the caller asked for the removal, and
 `PruneResult::downgraded_if_neurons` is always empty. The downgrade stays as the
 `cleanup_creature` default so the parity captures keep a caller that reproduces
 them.
+
+#### Flattening an `IF` the corpus decides (Issue #898)
+
+The cleanup flattens an `IF` only when the creature alone proves its branch, and
+`fixed_activation` deliberately still treats an observation `input-N` as
+varying: a value constant on one corpus is not constant on another. A worker
+that holds the corpus can prove more, and hands the proof back:
+
+```rust
+pub fn flatten_corpus_decided_ifs(
+    creature: &CreatureExport,
+    decided: &[StaticIfRewrite],
+    splice_identity: bool,
+) -> Result<CleanupOutcome, CorpusIfError>
+```
+
+Each entry asserts that the `IF`'s `f32` condition selector is `> 0` on every
+record it will be scored on (`SynapseType::Positive`) or `<= 0` on every record
+(`SynapseType::Negative`; exactly zero takes the negative arm). The proof must
+cover the forward pass as the scorer runs it, back-edge reads on a reset tick
+included. The function cannot check the corpus; it refuses a request it
+cannot carry out (`NotAnIf`, `NotABranch`, `RepeatedIf`), a claim the creature
+itself contradicts (`ContradictsCreature`), and a creature the shared
+width/cleanup rules reject (`Cleanup`). No creature is produced on any refusal.
+
+It reuses the one flatten (`flatten_static_if`) and then the canonical cleanup
+cascade, so the untaken branch's feeders are removed the ordinary way. A worker
+runs it before search, so evolution stops spending time on a branch the
+condition never takes.
+
+```mermaid
+flowchart LR
+    W["worker: condition keeps one sign on the corpus"] --> F["flatten_corpus_decided_ifs"]
+    F --> V{"entries valid and not contradicted?"}
+    V -- no --> E["CorpusIfError, no creature"]
+    V -- yes --> S["flatten_static_if per entry"]
+    S --> C["cleanup_creature_with, IfRepair::Rewrite"]
+    C --> O["CleanupOutcome"]
+```
 
 #### Splicing out `IDENTITY` pass-throughs (Issue #688)
 
@@ -1198,9 +1250,9 @@ would not pay for itself:
 |---|---|
 | a **recurrent** creature (`forwardOnly: false`), whatever the caller asked for | a back edge is read one tick late, and the rewire would deliver the value in the same tick — a different function of the record stream |
 | a relay on both ends of one edge (it feeds itself) | the rewire would emit an edge naming the neuron it has just removed; only a recurrent creature can carry one |
-| a target that does not sum its inward terms (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, `HYPOTv2`), unless the neuron has exactly one inward edge and bias `0` | those reduce their whole inward range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
+| a target that does not sum its inward terms (`MINIMUM`, `MAXIMUM`, `MEAN`), unless the neuron has exactly one inward edge and bias `0` | those reduce their whole inward range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
 | an `IF` target and a non-zero bias, in a creature carrying no support constant | an `IF` adds its bias to **whichever** branch runs, so the relay's constant rides a **role-scoped** edge from a bias-1 support constant instead of the target's bias; with no constant to hang it on, minting a node to retire one is no gain |
-| a rewired edge colliding with an existing one that cleanup's own `merge_weights` will not merge | a `MEAN` reads its inward count and a `HYPOT` squares each term, so one row cannot say what two said |
+| a rewired edge colliding with an existing one that cleanup's own `merge_weights` will not merge | a `MEAN` reads its inward count, so one row cannot say what two said |
 | a product, bias fold or merged weight the forward pass cannot carry | the compiled network computes in `f32`, so a value past that range reaches it as an infinity however finite the `f64` export looked |
 | more than `MAX_NET_NEW_SYNAPSES_PER_SPLICE` (`9`) net new synapses | past nine, the score's 10:1 neuron-to-synapse ratio stops paying for the trade |
 
@@ -1233,16 +1285,16 @@ than a bias-1 support constant, and is still listed on
 The cap also merges a surplus constant onto a `MEAN` target that both constants
 already feed (Issue #810): the two edges' weights are summed, then every inward
 weight of that `MEAN` is multiplied by `(n - 1) / n`, `n` being its inward edge
-count before the merge, which keeps the output unchanged in real arithmetic. Only
-a `HYPOT` / `HYPOTv2` collision (or a constant kept under Issue #819) still
-leaves a surplus, named on `CleanupOutcome::surplus_constants`. The absorbed edge
-is reported on `CleanupOutcome::removed_synapses` under the host's key, as every
-other cap merge is. The rescale multiplies **every** inward weight of that
-`MEAN`, including the edge of a constant kept at its own bias under Issue #819,
-so that edge is no longer bit-identical to what it was; the owner accepted that
-float-level drift. Where the input carries a role-typed `IF` or a discontinuous
-squash, `Safe` compaction's probe still discards a result that moves an output
-past `max(1e-5, 1e-4 * scale)`.
+count before the merge, which keeps the output unchanged in real arithmetic. A
+constant kept under Issue #819, or kept apart by the Issue #826 sum-merge rule,
+still leaves a surplus, named on `CleanupOutcome::surplus_constants`. The
+absorbed edge is reported on `CleanupOutcome::removed_synapses` under the host's
+key, as every other cap merge is. The rescale multiplies **every** inward weight
+of that `MEAN`, including the edge of a constant kept at its own bias under
+Issue #819, so that edge is no longer bit-identical to what it was; the owner
+accepted that float-level drift. Where the input carries a role-typed `IF` or a
+discontinuous squash, `Safe` compaction's probe still discards a result that
+moves an output past `max(1e-5, 1e-4 * scale)`.
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*
@@ -1311,8 +1363,8 @@ they are refused too rather than turned into a negative residual variance.
 **Where a bias fold means nothing, it is not attempted.** A point-wise squash
 computes `squash(bias + Σ w·a)`, so `W · μ` in the bias stands where the removed
 term was. An aggregate that still has terms to aggregate does not — `MINIMUM`
-takes the smallest inward term, `MEAN` divides by its inward count, `HYPOT`
-squares each term, and an `IF` reads its condition sum to pick a branch — so
+takes the smallest inward term, `MEAN` divides by its inward count, and an
+`IF` reads its condition sum to pick a branch — so
 those targets are named on `PruneResult::uncompensated` instead, with the same
 entry recording a target left bare because no statistics were supplied at all.
 The entry is per **readable key**, not per target: an `IF` fed on two roles is
@@ -1334,18 +1386,6 @@ the empty form:
 |---|---|---|---|
 | point-wise (`IDENTITY`, `LOGISTIC`, …) | `squash(bias + W·a)` | `squash(bias)` | `bias += W·μ`, whatever it is left with |
 | `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
-| `HYPOT` | `\|W·a\| + bias` | `bias` | `bias += \|W·μ\|` — the term is a magnitude |
-| `HYPOTv2` | `\|bias + W·a\|` | `0`, the bias never read | `bias += W·μ` **and the squash becomes `ABSOLUTE`** |
-
-`HYPOTv2` is the one squash a **zero-edge fold** rewrites — the single-edge
-conversion table above rewrites four more, and both report what they did on
-`PruneResult::converted_neurons` (`convertedNeurons` on the wire). Its bias
-lives inside a per-synapse square, so with no synapse left the forward pass
-answers
-`0` and a bias fold alone would change nothing; `ABSOLUTE` over the folded bias
-computes `|bias + W·μ|`, which is what `HYPOTv2` computed with the term still
-there. The two forms share the `[0, f32::MAX]` activation range, so the
-replacement cannot answer a value the original would have clamped away.
 
 An `IF` is excluded whatever it is left with: rule 12 means an `IF` short an
 edge is short a **role**, and `IfRepair` owns that repair, not a number. Where
@@ -1367,8 +1407,7 @@ own `fold_zero_inward_hidden`, which moves that now-fixed value into its outward
 weights exactly and leaves a bias-1 support constant behind. When such an
 aggregate is read through a back edge (an outward edge into a target listed at
 or before it), cleanup keeps it hidden and feeds it a zero-weight edge, which is
-exact for `MINIMUM`, `MAXIMUM`, `MEAN` and `HYPOT`. `HYPOTv2` is `0` on every
-record, so a late read of it is `0` as well and it takes the ordinary fold. A
+exact for `MINIMUM`, `MAXIMUM` and `MEAN`. A
 zero-inward `IF` never reaches cleanup in that state: both `IfRepair` policies
 flatten it to `IDENTITY` first (Issue #815).
 
@@ -1399,17 +1438,11 @@ rather than leaving them implied.
 |---|---|---|
 | `MINIMUM` / `MAXIMUM` | the extreme of one term, `w·a + bias` | `IDENTITY`, same bias |
 | `MEAN` | `w·a / 1 + bias` | `IDENTITY`, same bias |
-| `HYPOTv2` | `sqrt((bias + w·a)²)` — the magnitude of `bias + w·a` | `ABSOLUTE`, same bias |
-| `HYPOT` at bias `0` | `sqrt((w·a)²) + bias` — the magnitude of `w·a` | `ABSOLUTE`, same bias |
-| `HYPOT` at any other bias | the magnitude of `w·a`, **plus** the bias | **kept** — `HYPOT` adds its bias where `ABSOLUTE` folds it inside the root, so the two agree only at `0`. The `HYPOT` is already exact as it stands |
 | `IF` | the branch its condition sum picks | **kept** — `IfRepair` owns what a lost role means (validation rule 12) |
 
 The forward pass puts every activation through `apply_limit_range`, whose bounds
 depend on the squash, so each rule is checked against those ranges before it is
-taken and a rule whose clamp moved is skipped rather than applied. That is what
-makes the `HYPOT`-at-zero rule sound: `ABSOLUTE` floors at `0` where `HYPOT`
-does not, and at bias `0` the activation is a magnitude that never reaches below
-that floor.
+taken and a rule whose clamp moved is skipped rather than applied.
 
 **`dropped_mean` is reported, never enforced.** It is `W · μ` where the caller
 supplied statistics and `W · a` where the creature itself fixes the source's
@@ -1564,7 +1597,7 @@ activation, so the same compensation table as Issue #590 applies with `W = w`:
 | the creature fixes `a` (a constant, or a source with nothing to sum) and the target reads it through a forward edge, or `a` is `0` | `target.bias += w · a`, exactly; no statistic is needed and a supplied mean never overrides it — `TransformClass::Exact` |
 | the creature fixes a non-zero `a` but the target reads it through a back edge (the source listed at or after the target) | the target reads `0` on a fresh or reset tick and `a` after, so no single bias stands in for it: the row below applies (statistics, or `uncompensated` with `NoStatistics`), and the removal is not `Exact` (Issue #822) |
 | `a` varies and `PruneStats` are supplied | `w · μ` folds into the bias, and a supplied correlated survivor takes `β · w` on its own edge |
-| the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOT`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
+| the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, `MEAN`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
 | the cut leaves the target with **no inward edge at all** | the forward pass reads it from its bias alone, so it takes the fold after all — the prune itself still folds whatever the target's outward edges are; only cleanup's next step changes when the target is read through a back edge, where it keeps the neuron hidden with a zero-weight edge instead of turning it into a support constant (Issue #815) — see [A target left with no inward edge takes the fold](#a-target-left-with-no-inward-edge-takes-the-fold-ockham-196). `IF` is still excluded |
 
 `PruneResult::removed_neuron` is `None` for a synapse prune and
@@ -1651,9 +1684,9 @@ stated in** (Ockham #201), so no shape of rewrite reaches a caller over WASM
 ungraded: the last edge into an output from a hidden, constant or observation
 source; one removal leaving two outputs bare and one leaving only one of
 several; an **output** carrying `IF` repaired in place; a removal with no
-statistics at all; the one-edge conversions to `IDENTITY` and to `ABSOLUTE`; an
+statistics at all; the one-edge conversion to `IDENTITY`; an
 aggregate still reducing two terms, reporting `droppedMean`; every aggregate
-squash left with no inward edge, `HYPOTv2` among them; and a three-deep hidden
+squash left with no inward edge; and a three-deep hidden
 chain collapsing on one cut. `neat-core/tests/prune_json.rs` drives each of
 them through the JSON entry point *and* the native call and asserts the two
 answer the same `PruneResponse` — which is what `impl From<&PruneResult> for
@@ -1732,9 +1765,9 @@ boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back
 edge (Issue #815). The zero-weight prune also keeps an exact-zero untyped
-edge into a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` target as well as an
-`IF`, because a zero term still counts there (it is an extreme, a divisor
-term, or adds `bias²`); TypeScript guards only `IF`, so this is a deliberate
+edge into a `MINIMUM`, `MAXIMUM` or `MEAN` target as well as an
+`IF`, because a zero term still counts there (it is an extreme or a divisor
+term); TypeScript guards only `IF`, so this is a deliberate
 departure (Issue #823). The recorded deviations mean the safe
 result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
@@ -1759,7 +1792,7 @@ sources in each role, whose condition weights share one positive factor and whos
 positive and negative weights share one factor `k` (a standard edge counts as
 positive), merge as `B = k*A + bias_B - k*bias_A`. It declines
 a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate other than `IF`
-(`MAXIMUM`, `MINIMUM`, `MEAN`, `HYPOT`, `HYPOTv2`), a constant or an unparsable-squash target.
+(`MAXIMUM`, `MINIMUM`, `MEAN`), a constant or an unparsable-squash target.
 Issue #850 lets a removed neuron feed an `IF` target: the survivor's edge in the
 same role absorbs `alpha * w_B`, the `IF` bias is untouched, and `beta * w_B`
 rides a bias-1 support constant's edge in that role (the first bias-1 constant

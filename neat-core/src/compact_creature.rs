@@ -20,16 +20,16 @@
 //!
 //! | TypeScript step | Here |
 //! |---|---|
-//! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`] |
-//! | 2. IDENTITY chain fold, one relay per call | [`fold_identity_chain`] |
-//! | 3. `collapseConstantIf` | [`collapse_constant_if`] |
-//! | 4. `foldConstants` | [`fold_constants`] |
-//! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`] |
-//! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
+//! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`](crate::compact_complement_bypass::bypass_complement) |
+//! | 2. IDENTITY chain fold, one relay per call | [`fold_identity_chain`](crate::compact_identity_chain::fold_identity_chain) |
+//! | 3. `collapseConstantIf` | [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if) |
+//! | 4. `foldConstants` | [`fold_constants`](crate::compact_constant_fold::fold_constants) |
+//! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`](crate::compact_constant_merge::merge_redundant_constants) |
+//! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges) |
 //! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
-//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
+//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with optional caller-supplied MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
-//! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
+//! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`](crate::prune_cleanup::cleanup_creature) |
 //! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
 //!
 //! Every safe step of the frozen `buildSafeCompact` is composed here. Steps 2
@@ -79,20 +79,22 @@ use crate::compact_backward_synapse::remove_backward_synapses;
 use crate::compact_behaviour_guard::{
     exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
-use crate::compact_complement_bypass::bypass_complement;
-use crate::compact_constant_fold::fold_constants;
-use crate::compact_constant_merge::merge_redundant_constants;
-use crate::compact_identity_chain::fold_identity_chain;
-use crate::compact_if_collapse::collapse_constant_if;
-use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
-use crate::compact_simplify_large_weights::simplify_large_weights;
+use crate::compact_complement_bypass::bypass_complement_with_tags;
+use crate::compact_constant_fold::fold_constants_with_tags;
+use crate::compact_constant_merge::merge_redundant_constants_with_tags;
+use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
+use crate::compact_identity_chain::fold_identity_chain_with_tags;
+use crate::compact_if_collapse::collapse_constant_if_with_tags;
+use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges_with_tags};
+use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights};
+use crate::compact_tags::CompactionTags;
 use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron};
 use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
 };
 use crate::compact_zero_weight::prune_zero_weight_synapses;
 use crate::creature::{CreatureError, CreatureExport, parse_synapse_type, validate_creature_width};
-use crate::prune_cleanup::{CleanupError, SynapseKey, cleanup_creature};
+use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
 
 /// The NEAT-AI revision whose `buildSafeCompact` and aggressive pass this
 /// module mirrors.
@@ -164,17 +166,17 @@ impl Default for CompactOptions {
 /// One rule that changed the creature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactRule {
-    /// [`bypass_complement`].
+    /// [`bypass_complement`](crate::compact_complement_bypass::bypass_complement).
     ComplementBypass,
-    /// [`fold_identity_chain`].
+    /// [`fold_identity_chain`](crate::compact_identity_chain::fold_identity_chain).
     IdentityChainFold,
-    /// [`collapse_constant_if`].
+    /// [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if).
     ConstantIfCollapse,
-    /// [`fold_constants`].
+    /// [`fold_constants`](crate::compact_constant_fold::fold_constants).
     ConstantFold,
-    /// [`merge_redundant_constants`].
+    /// [`merge_redundant_constants`](crate::compact_constant_merge::merge_redundant_constants).
     ConstantMerge,
-    /// [`merge_parallel_bridges`].
+    /// [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges).
     ParallelBridgeMerge,
     /// [`remove_backward_synapses`].
     BackwardSynapseRemoval,
@@ -184,7 +186,7 @@ pub enum CompactRule {
     ZeroWeightPrune,
     /// [`aggressive_prune`].
     AggressivePrune,
-    /// [`cleanup_creature`].
+    /// [`cleanup_creature`](crate::prune_cleanup::cleanup_creature).
     Cleanup,
     /// [`choose_unused_neuron`] then [`remove_neuron`].
     UnusedNeuronRemoval,
@@ -406,6 +408,158 @@ pub fn compact_creature(
 pub fn compact_creature_until(
     creature: &CreatureExport,
     options: &CompactOptions,
+    expired: impl FnMut() -> bool,
+) -> Result<CompactReport, CompactError> {
+    compact_creature_with_mcmc_until(creature, options, None, expired)
+}
+
+/// Canonical compaction with the legacy probabilistic large-weight acceptance.
+///
+/// Only the safe pipeline (including the safe stage of aggressive mode) reads
+/// `mcmc`. Other modes do not rescale weights or consume draws. Random draws are
+/// supplied lazily by the caller, exactly as in [`simplify_large_weights`].
+/// The ordinary entry points remain greedy and retain their existing signatures.
+///
+/// # Errors
+///
+/// The same errors as [`compact_creature_until`].
+pub fn compact_creature_with_mcmc_until(
+    creature: &CreatureExport,
+    options: &CompactOptions,
+    mcmc: Option<McmcAcceptance<'_>>,
+    expired: impl FnMut() -> bool,
+) -> Result<CompactReport, CompactError> {
+    compact_creature_with_tags_until(
+        creature,
+        options,
+        mcmc,
+        &mut CompactionTags::default(),
+        expired,
+    )
+}
+
+/// Canonical compaction with transactional neuron/synapse tag metadata.
+///
+/// Rewrite owners transfer tags while editing edges. A refusal, expired deadline
+/// or exactness rejection leaves both input and caller metadata unchanged.
+///
+/// # Errors
+/// The same errors as [`compact_creature_until`].
+pub fn compact_creature_with_tags_until(
+    creature: &CreatureExport,
+    options: &CompactOptions,
+    mcmc: Option<McmcAcceptance<'_>>,
+    tags: &mut CompactionTags,
+    expired: impl FnMut() -> bool,
+) -> Result<CompactReport, CompactError> {
+    let mut candidate_tags = tags.clone();
+    let report = compact_pipeline(creature, options, mcmc, &mut candidate_tags, expired)?;
+    if report.outcome == CompactOutcome::Changed {
+        candidate_tags.retain_for(&report.creature);
+        *tags = candidate_tags;
+    }
+    Ok(report)
+}
+
+/// Safe and aggressive reports sharing one canonical safe pass.
+#[derive(Debug)]
+pub struct CompactVariants {
+    /// The complete safe report, identical to a separate safe call.
+    pub safe: CompactReport,
+    /// Metadata belonging to the safe candidate.
+    pub safe_tags: CompactionTags,
+    /// Aggressive continuation, or its refusal without losing the safe result.
+    pub aggressive: Result<CompactReport, CompactError>,
+    /// Metadata belonging to a successful aggressive candidate.
+    pub aggressive_tags: CompactionTags,
+}
+
+/// Produce both legacy variants while consuming the safe rules and RNG once.
+///
+/// The aggressive continuation starts from the same unfinalised safe graph as
+/// a separate aggressive call. Each report retains its ordinary provenance and
+/// full step history. Input graph and metadata remain unchanged.
+///
+/// # Errors
+/// Refuses invalid width, NaN threshold or a failed safe pass. Aggressive-only
+/// errors are returned in the aggressive field so callers can retain safe.
+pub fn compact_creature_variants_until(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    weight_threshold: f64,
+    frozen_synapses: &[SynapseKey],
+    mcmc: Option<McmcAcceptance<'_>>,
+    tags: &CompactionTags,
+    mut expired: impl FnMut() -> bool,
+) -> Result<CompactVariants, CompactError> {
+    validate_creature_width(creature).map_err(CompactError::Creature)?;
+    if weight_threshold.is_nan() {
+        return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
+    }
+    let clock = &mut Deadline {
+        expired: &mut expired,
+    };
+    let mut safe_tags = tags.clone();
+    let mut steps = Vec::new();
+    let safe = safe_pass(
+        creature.clone(),
+        feedback_loop,
+        mcmc,
+        &mut safe_tags,
+        &mut steps,
+        clock,
+    )?;
+    let safe = exactness_probe(creature, safe, &mut steps);
+    if steps.is_empty() {
+        safe_tags = tags.clone();
+    } else {
+        safe_tags.retain_for(&safe);
+    }
+    let safe_report = finish_report(
+        creature,
+        &CompactMode::Safe,
+        safe.clone(),
+        steps.clone(),
+        None,
+    );
+    let mut aggressive_tags = safe_tags.clone();
+    let aggressive_mode = CompactMode::Aggressive {
+        weight_threshold,
+        frozen_synapses: frozen_synapses.to_vec(),
+    };
+    let aggressive = if steps.is_empty() {
+        Ok(finish_report(creature, &aggressive_mode, safe, steps, None))
+    } else {
+        aggressive_pass(
+            safe,
+            weight_threshold,
+            frozen_synapses,
+            &mut aggressive_tags,
+            &mut steps,
+            clock,
+        )
+        .map(|candidate| finish_report(creature, &aggressive_mode, candidate, steps, None))
+    };
+    if let Ok(report) = &aggressive
+        && report.outcome == CompactOutcome::Changed
+    {
+        aggressive_tags.retain_for(&report.creature);
+    } else {
+        aggressive_tags = safe_tags.clone();
+    }
+    Ok(CompactVariants {
+        safe: safe_report,
+        safe_tags,
+        aggressive,
+        aggressive_tags,
+    })
+}
+
+fn compact_pipeline(
+    creature: &CreatureExport,
+    options: &CompactOptions,
+    mcmc: Option<McmcAcceptance<'_>>,
+    tags: &mut CompactionTags,
     mut expired: impl FnMut() -> bool,
 ) -> Result<CompactReport, CompactError> {
     let clock = &mut Deadline {
@@ -420,25 +574,45 @@ pub fn compact_creature_until(
         return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
     }
 
-    let input_forward_only = creature.forward_only;
     let mut steps = Vec::new();
     let mut unity_constant = None;
     let pruned = match &options.mode {
-        CompactMode::PostPrune => cleanup_step(creature.clone(), &mut steps, clock)?,
+        CompactMode::PostPrune => cleanup_step(creature.clone(), tags, &mut steps, clock)?,
         CompactMode::Safe => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
+            let safe = safe_pass(
+                creature.clone(),
+                options.feedback_loop,
+                mcmc,
+                tags,
+                &mut steps,
+                clock,
+            )?;
             exactness_probe(creature, safe, &mut steps)
         }
         CompactMode::Aggressive {
             weight_threshold,
             frozen_synapses,
         } => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
+            let safe = safe_pass(
+                creature.clone(),
+                options.feedback_loop,
+                mcmc,
+                tags,
+                &mut steps,
+                clock,
+            )?;
             let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
             } else {
-                aggressive_pass(safe, *weight_threshold, frozen_synapses, &mut steps, clock)?
+                aggressive_pass(
+                    safe,
+                    *weight_threshold,
+                    frozen_synapses,
+                    tags,
+                    &mut steps,
+                    clock,
+                )?
             }
         }
         CompactMode::TraceDependent(pass) => {
@@ -448,6 +622,22 @@ pub fn compact_creature_until(
         }
     };
 
+    Ok(finish_report(
+        creature,
+        &options.mode,
+        pruned,
+        steps,
+        unity_constant,
+    ))
+}
+
+fn finish_report(
+    creature: &CreatureExport,
+    mode: &CompactMode,
+    pruned: CreatureExport,
+    steps: Vec<CompactStep>,
+    unity_constant: Option<UnitySlot>,
+) -> CompactReport {
     let old_neurons = creature.neurons.len()
         - creature
             .neurons
@@ -457,48 +647,51 @@ pub fn compact_creature_until(
     let provenance = CompactProvenance {
         crate_version: env!("CARGO_PKG_VERSION"),
         source_revision: COMPACT_SOURCE_REVISION,
-        mode: mode_name(&options.mode),
+        mode: mode_name(mode),
     };
 
     if steps.is_empty() {
-        return Ok(CompactReport {
+        return CompactReport {
             creature: creature.clone(),
             outcome: CompactOutcome::NoOp,
             steps,
             old_neurons,
             provenance,
             unity_constant: None,
-        });
+        };
     }
 
+    let input_forward_only = creature.forward_only;
     let mut creature = pruned;
-    if !matches!(options.mode, CompactMode::PostPrune) {
+    if !matches!(mode, CompactMode::PostPrune) {
         creature.memetic = None;
         if input_forward_only {
             creature.forward_only = true;
         }
     }
-    Ok(CompactReport {
+    CompactReport {
         creature,
         outcome: CompactOutcome::Changed,
         steps,
         old_neurons,
         provenance,
         unity_constant,
-    })
+    }
 }
 
 /// Run the safe rules in TypeScript order, recording each one that changed.
 fn safe_pass(
     creature: CreatureExport,
     feedback_loop: bool,
+    mcmc: Option<McmcAcceptance<'_>>,
+    tags: &mut CompactionTags,
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
     let mut current = creature;
 
     clock.check(steps)?;
-    let bypass = bypass_complement(&current, feedback_loop);
+    let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
     if bypass.changed() {
         advance(
             steps,
@@ -510,7 +703,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let chain = fold_identity_chain(&current);
+    let chain = fold_identity_chain_with_tags(&current, tags);
     if chain.changed() {
         advance(
             steps,
@@ -522,7 +715,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let collapsed = collapse_constant_if(&current);
+    let collapsed = collapse_constant_if_with_tags(&current, tags);
     if collapsed.changed() {
         advance(
             steps,
@@ -534,7 +727,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let folded = fold_constants(&current);
+    let folded = fold_constants_with_tags(&current, tags);
     if folded.changed() {
         advance(
             steps,
@@ -546,7 +739,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let merged_constants = merge_redundant_constants(&current);
+    let merged_constants = merge_redundant_constants_with_tags(&current, tags);
     if merged_constants.changed() {
         advance(
             steps,
@@ -558,7 +751,8 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let merged = merge_parallel_bridges(&current).map_err(CompactError::ParallelBridge)?;
+    let merged =
+        merge_parallel_bridges_with_tags(&current, tags).map_err(CompactError::ParallelBridge)?;
     if merged.removed_neurons > 0 {
         advance(
             steps,
@@ -584,7 +778,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let rescaled = simplify_large_weights(&current, None);
+    let rescaled = simplify_large_weights(&current, mcmc);
     if rescaled.changed() {
         let count = rescaled.rescaled_neurons;
         advance(
@@ -608,7 +802,7 @@ fn safe_pass(
         );
     }
 
-    cleanup_step_into(&mut current, steps, clock)?;
+    cleanup_step_into(&mut current, tags, steps, clock)?;
     Ok(current)
 }
 
@@ -646,6 +840,7 @@ fn aggressive_pass(
     safe: CreatureExport,
     weight_threshold: f64,
     frozen_synapses: &[SynapseKey],
+    tags: &mut CompactionTags,
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
@@ -679,18 +874,19 @@ fn aggressive_pass(
         pruned.creature,
         0,
     );
-    cleanup_step_into(&mut current, steps, clock)?;
+    cleanup_step_into(&mut current, tags, steps, clock)?;
     Ok(current)
 }
 
 /// The cleanup-only pass behind [`CompactMode::PostPrune`].
 fn cleanup_step(
     creature: CreatureExport,
+    tags: &mut CompactionTags,
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
     let mut current = creature;
-    cleanup_step_into(&mut current, steps, clock)?;
+    cleanup_step_into(&mut current, tags, steps, clock)?;
     Ok(current)
 }
 
@@ -701,15 +897,20 @@ fn cleanup_step(
 /// not recorded: the creature is taken, but no step and no change is reported.
 fn cleanup_step_into(
     current: &mut CreatureExport,
+    tags: &mut CompactionTags,
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<(), CompactError> {
     clock.check(steps)?;
-    let outcome = cleanup_creature(current).map_err(CompactError::Cleanup)?;
-    if outcome.changed && !same_content(current, &outcome.creature) {
-        advance(steps, CompactRule::Cleanup, current, outcome.creature, 0);
+    let outcome = cleanup_creature_with_tags(current, CleanupOptions::default(), tags)
+        .map_err(CompactError::Cleanup)?;
+    // The frozen step 10 comprises orphan cleanup followed by dead-subgraph
+    // removal. Keep one deadline boundary and one report for that whole rule.
+    let reachable = prune_dead_subgraphs_validated(&outcome.creature);
+    if !same_content(current, &reachable) {
+        advance(steps, CompactRule::Cleanup, current, reachable, 0);
     } else {
-        *current = outcome.creature;
+        *current = reachable;
     }
     Ok(())
 }

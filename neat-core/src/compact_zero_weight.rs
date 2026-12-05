@@ -5,8 +5,8 @@
 //! is exactly `0` (including `-0`) does not change a summed forward pass, so
 //! dropping it is an algebraic no-op there. It does change an aggregate that
 //! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term,
-//! `MEAN` divides by the inward edge count, and `HYPOTv2` adds the bias into
-//! every term. A zero synapse into one of those is kept (Issue #823). The other
+//! and `MEAN` divides by the inward edge count. A zero synapse into one of
+//! those is kept (Issue #823). The other
 //! guards below are the existing TypeScript ones; this pass does not invent a
 //! threshold or a new removal.
 //!
@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_constant_fold::{is_read_late, listing_positions};
+use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name};
 use crate::squash::SquashType;
 
@@ -64,12 +64,12 @@ impl ZeroWeightPrune {
 ///
 /// A synapse is removed only when its weight is finite and exactly zero, it
 /// has no role (`type`), and its target is not an `IF` neuron or an aggregate
-/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`,
-/// `HYPOTv2`; Issue #823). Further guards keep a row that would otherwise
+/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`;
+/// Issue #823). Further guards keep a row that would otherwise
 /// qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
-///   counts the term. `HYPOT` and every point-wise squash still drop it;
+///   counts the term. Every point-wise squash still drops it;
 /// - any role (`condition`, `positive`, `negative`, or any other non-empty
 ///   `type`) stays, because dropping it changes an `IF` or strips a role the
 ///   load-side repair would reinvent;
@@ -141,12 +141,18 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
     // Neurons that keep a structural inbound: outputs, and any neuron read through a
     // back edge (Issue #815), which cleanup would otherwise have to feed again.
     let position = listing_positions(creature);
+    // Index the same late-read predicate once instead of rescanning every edge
+    // for each neuron. Unknown destinations remain late reads, as before.
+    let read_late: HashSet<&str> = creature
+        .synapses
+        .iter()
+        .filter(|synapse| !is_forward_edge(&position, synapse))
+        .map(|synapse| synapse.from_uuid.as_str())
+        .collect();
     let keeps_inbound: HashSet<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| {
-            neuron.neuron_type == "output" || is_read_late(creature, &position, &neuron.uuid)
-        })
+        .filter(|neuron| neuron.neuron_type == "output" || read_late.contains(neuron.uuid.as_str()))
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
@@ -207,7 +213,8 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
+/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron (`HYPOTv2` is an unknown
+/// name since Issue #830).
 ///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).

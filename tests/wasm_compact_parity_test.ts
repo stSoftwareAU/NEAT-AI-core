@@ -55,7 +55,13 @@ function fakeApi(mutate: Mutate = () => {}) {
     compact_creature(request: string): string {
       const found = GOLDEN.find((c) => c.requestText === request);
       const answer = structuredClone(found!.response);
-      if (answer.ok === true) answer.provenance.crateVersion = "9.9.9";
+      for (
+        const report of answer.safe
+          ? [answer.safe, answer.aggressive]
+          : [answer]
+      ) {
+        if (report.ok === true) report.provenance.crateVersion = "9.9.9";
+      }
       mutate(answer);
       return JSON.stringify(answer);
     },
@@ -202,7 +208,13 @@ Deno.test("the gate hands the bundle each record's requestText verbatim", async 
       const found = real.find((c) => c.requestText === request);
       if (found === undefined) return "not the recorded wire string";
       const answer = structuredClone(found.response);
-      if (answer.ok === true) answer.provenance.crateVersion = "9.9.9";
+      for (
+        const report of answer.safe
+          ? [answer.safe, answer.aggressive]
+          : [answer]
+      ) {
+        if (report.ok === true) report.provenance.crateVersion = "9.9.9";
+      }
       return JSON.stringify(answer);
     },
   }, real);
@@ -251,10 +263,39 @@ Deno.test("the real records include an answer with a unityConstant", async () =>
 
 Deno.test("no real record pins provenance.crateVersion", async () => {
   const { okResponses } = await loadReal();
-  for (const r of okResponses) {
+  for (
+    const r of okResponses.flatMap((r) => r.safe ? [r.safe, r.aggressive] : [r])
+  ) {
     assert(
       r.provenance === undefined || !("crateVersion" in r.provenance),
       "a recorded response carries crateVersion",
     );
   }
+});
+
+Deno.test("variant answers check and remove both nested crate versions", () => {
+  const response = {
+    ok: true,
+    safe: { ok: true, provenance: { mode: "safe", crateVersion: "test" } },
+    aggressive: {
+      ok: true,
+      provenance: { mode: "aggressive", crateVersion: "test" },
+    },
+  };
+  const checked = normaliseAnswer(response);
+  assertEquals(checked.problems, []);
+  assertEquals(checked.answer.safe.provenance, { mode: "safe" });
+  assertEquals(checked.answer.aggressive.provenance, { mode: "aggressive" });
+  assertEquals(response.safe.provenance.crateVersion, "test");
+  assertEquals(normaliseAnswer({ ok: true, safe: response.safe }).problems, [
+    "aggressive: missing variant response",
+  ]);
+  assertEquals(
+    normaliseAnswer({
+      ok: true,
+      safe: { ok: true },
+      aggressive: response.aggressive,
+    }).problems,
+    ["safe.provenance.crateVersion: missing from wasm answer"],
+  );
 });

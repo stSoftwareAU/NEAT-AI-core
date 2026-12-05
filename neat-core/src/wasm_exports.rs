@@ -271,6 +271,40 @@ pub fn wasm_compact_creature(request: &str) -> String {
     compact_creature_json(request)
 }
 
+/// Check duplicate endpoint keys with the canonical ingestion grouping policy.
+/// The host may skip JSON coalescing only when this answers false.
+#[wasm_bindgen(js_name = has_duplicate_synapses_indexed)]
+pub fn wasm_has_duplicate_synapses_indexed(
+    from: &[u32],
+    to: &[u32],
+    roles: &[u8],
+    if_targets: &[u32],
+) -> Result<bool, JsValue> {
+    crate::compact_duplicate_synapses::has_duplicate_synapses_indexed(from, to, roles, if_targets)
+        .map_err(JsValue::from_str)
+}
+
+/// Fold observed constants through the canonical indexed batch implementation.
+/// Arrays retain f64 values and avoid serialising a creature graph to JSON.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = fold_traced_constants_indexed)]
+pub fn wasm_fold_traced_constants_indexed(
+    input: u32,
+    output: u32,
+    biases: &[f64],
+    squashes: &[u8],
+    from: &[u32],
+    to: &[u32],
+    weights: &[f64],
+    indices: &[u32],
+    values: &[f64],
+) -> Result<Vec<f64>, JsValue> {
+    crate::compact_traced_constants::fold_traced_constants_indexed(
+        input, output, biases, squashes, from, to, weights, indices, values,
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 // ---------------------------------------------------------------------------
 // Crate version shim.
 // ---------------------------------------------------------------------------
