@@ -31,6 +31,13 @@
 //! them in another mode is malformed rather than silently ignored. Every key is
 //! `deny_unknown_fields`.
 //!
+//! `mcmc: { "temperature": number, "draws": [number] }` optionally enables the
+//! existing probabilistic large-weight rescale in safe/aggressive modes. Draws
+//! must be in `[0, 1)` and are consumed only for non-improving proposals when
+//! temperature is positive. Non-positive temperature is greedy. An exhausted
+//! stream returns `MCMC_DRAWS_EXHAUSTED` with no candidate; surplus draws are
+//! permitted. Other modes reject this option. No random generator runs in core.
+//!
 //! # Responses
 //!
 //! ```json
@@ -65,8 +72,9 @@ use serde::{Deserialize, Serialize};
 use crate::compact_aggressive_prune::AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD;
 use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactStep,
-    TraceDependentPass, compact_creature,
+    TraceDependentPass, compact_creature_with_mcmc_until,
 };
+use crate::compact_simplify_large_weights::McmcAcceptance;
 use crate::compact_unity_constant::UnitySlot;
 use crate::compact_unused_choice::{NeuronTraceStats, UnusedNeuronCandidate};
 use crate::creature::{CreatureExport, declared_node_count};
@@ -109,6 +117,16 @@ struct CompactRequest {
     frozen_synapses: Option<Vec<SynapseKeyJson>>,
     #[serde(default)]
     trace_dependent: Option<TraceDependentJson>,
+    #[serde(default)]
+    mcmc: Option<McmcJson>,
+}
+
+/// Caller-owned random stream for the existing probabilistic rescale rule.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McmcJson {
+    temperature: f64,
+    draws: Vec<f64>,
 }
 
 /// The `traceDependent` block on the wire.
@@ -191,6 +209,14 @@ impl From<&TraceDependentJson> for TraceDependentPass {
 fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
     if request.trace_dependent.is_some() && request.mode.as_deref() != Some("traceDependent") {
         return Err("traceDependent is read only in traceDependent mode".to_string());
+    }
+    if let Some(mcmc) = &request.mcmc {
+        if !matches!(request.mode.as_deref(), None | Some("safe" | "aggressive")) {
+            return Err("mcmc is read only in safe and aggressive modes".to_string());
+        }
+        if mcmc.draws.iter().any(|draw| !(0.0..1.0).contains(draw)) {
+            return Err("mcmc draws must be in [0, 1)".to_string());
+        }
     }
     let mode = match request.mode.as_deref() {
         Some("aggressive") => CompactMode::Aggressive {
@@ -395,7 +421,29 @@ fn respond(request: &str) -> CompactResponse {
         Err(detail) => return CompactResponse::malformed(detail),
     };
 
-    match compact_creature(&request.creature, &options) {
+    let mut draws = request.mcmc.as_ref().map(|m| m.draws.iter());
+    let mut exhausted = false;
+    let mut uniform = || match draws.as_mut().and_then(Iterator::next) {
+        Some(draw) => *draw,
+        None => {
+            exhausted = true;
+            // No candidate produced from this sentinel is ever returned.
+            1.0
+        }
+    };
+    let mcmc = request.mcmc.as_ref().map(|m| McmcAcceptance {
+        temperature: m.temperature,
+        uniform: &mut uniform,
+    });
+    let result = compact_creature_with_mcmc_until(&request.creature, &options, mcmc, || false);
+    if exhausted {
+        return CompactResponse::failed(
+            "MCMC_DRAWS_EXHAUSTED",
+            "The rescale needed more MCMC draws than supplied".to_string(),
+            false,
+        );
+    }
+    match result {
         Ok(report) => CompactResponse::from(&report),
         Err(error) => CompactResponse::from_error(&error),
     }

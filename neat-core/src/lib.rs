@@ -184,7 +184,7 @@ pub use compact_constant_merge::{
 pub use compact_creature::{
     COMPACT_SOURCE_REVISION, CompactError, CompactMode, CompactOptions, CompactOutcome,
     CompactProvenance, CompactReport, CompactRule, CompactStep, TraceDependentPass,
-    compact_creature, compact_creature_until,
+    compact_creature, compact_creature_until, compact_creature_with_mcmc_until,
 };
 pub use compact_creature_json::compact_creature_json;
 // Issue #589 — the canonical fixed-point cleanup every prune operation reuses.

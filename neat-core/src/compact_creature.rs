@@ -27,7 +27,7 @@
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`] |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`] |
 //! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
-//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with no MCMC |
+//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with optional caller-supplied MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`] |
 //! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
@@ -85,7 +85,7 @@ use crate::compact_constant_merge::merge_redundant_constants;
 use crate::compact_identity_chain::fold_identity_chain;
 use crate::compact_if_collapse::collapse_constant_if;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges};
-use crate::compact_simplify_large_weights::simplify_large_weights;
+use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights};
 use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron};
 use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
@@ -406,6 +406,25 @@ pub fn compact_creature(
 pub fn compact_creature_until(
     creature: &CreatureExport,
     options: &CompactOptions,
+    expired: impl FnMut() -> bool,
+) -> Result<CompactReport, CompactError> {
+    compact_creature_with_mcmc_until(creature, options, None, expired)
+}
+
+/// Canonical compaction with the legacy probabilistic large-weight acceptance.
+///
+/// Only the safe pipeline (including the safe stage of aggressive mode) reads
+/// `mcmc`. Other modes do not rescale weights or consume draws. Random draws are
+/// supplied lazily by the caller, exactly as in [`simplify_large_weights`].
+/// The ordinary entry points remain greedy and retain their existing signatures.
+///
+/// # Errors
+///
+/// The same errors as [`compact_creature_until`].
+pub fn compact_creature_with_mcmc_until(
+    creature: &CreatureExport,
+    options: &CompactOptions,
+    mcmc: Option<McmcAcceptance<'_>>,
     mut expired: impl FnMut() -> bool,
 ) -> Result<CompactReport, CompactError> {
     let clock = &mut Deadline {
@@ -426,14 +445,26 @@ pub fn compact_creature_until(
     let pruned = match &options.mode {
         CompactMode::PostPrune => cleanup_step(creature.clone(), &mut steps, clock)?,
         CompactMode::Safe => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
+            let safe = safe_pass(
+                creature.clone(),
+                options.feedback_loop,
+                mcmc,
+                &mut steps,
+                clock,
+            )?;
             exactness_probe(creature, safe, &mut steps)
         }
         CompactMode::Aggressive {
             weight_threshold,
             frozen_synapses,
         } => {
-            let safe = safe_pass(creature.clone(), options.feedback_loop, &mut steps, clock)?;
+            let safe = safe_pass(
+                creature.clone(),
+                options.feedback_loop,
+                mcmc,
+                &mut steps,
+                clock,
+            )?;
             let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
@@ -492,6 +523,7 @@ pub fn compact_creature_until(
 fn safe_pass(
     creature: CreatureExport,
     feedback_loop: bool,
+    mcmc: Option<McmcAcceptance<'_>>,
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
@@ -584,7 +616,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    let rescaled = simplify_large_weights(&current, None);
+    let rescaled = simplify_large_weights(&current, mcmc);
     if rescaled.changed() {
         let count = rescaled.rescaled_neurons;
         advance(

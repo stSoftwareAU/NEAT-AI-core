@@ -26,7 +26,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
 | 6. `mergeParallelBridges` | `merge_parallel_bridges` |
 | 7. `removeBackwardSynapses`, when `feedbackLoop` is false | `remove_backward_synapses` |
-| 8. `simplifyLargeWeights` | `simplify_large_weights` with no MCMC |
+| 8. `simplifyLargeWeights` | `simplify_large_weights` with optional caller-supplied MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
 | role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
@@ -97,6 +97,21 @@ before the Release is created, on push to `Develop`; the native tests
 `compact_creature_json` and `compact_legacy_unused` fail when the native answer drifts from the
 record. Regenerate with
 `UPDATE_COMPACT_GOLDEN=1 cargo test -p neat-core --test compact_creature_json --test compact_legacy_unused`.
+
+## Probabilistic large-weight acceptance
+
+The additive native `compact_creature_with_mcmc_until` entry point accepts the
+existing `McmcAcceptance` callback and a deadline. Ordinary `compact_creature`
+and `compact_creature_until` calls remain greedy with unchanged signatures.
+Only the safe pass (including aggressive mode's safe stage) consumes draws.
+
+JSON safe/aggressive requests may supply `mcmc: { "temperature": 1.0,
+"draws": [0.5] }`. Each non-improving rescale proposal consumes one draw only
+when temperature is positive. Draws must be in `[0, 1)`; surplus draws are
+permitted, and exhausting them refuses the whole candidate with
+`MCMC_DRAWS_EXHAUSTED`. Non-positive temperatures remain greedy. The host owns
+randomness and can replay the same stream for safe and aggressive comparisons.
+This exposes the already-ported legacy rule; it introduces no new rewrite.
 
 ## Known divergences from the TypeScript captures
 

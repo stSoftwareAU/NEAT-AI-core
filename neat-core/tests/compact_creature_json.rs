@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod compact_wasm_golden;
 
 use compact_wasm_golden::{GoldenCase, check_or_update};
+#[path = "common/compact_mcmc_fixture.rs"]
+mod compact_mcmc_fixture;
 
 #[derive(Deserialize)]
 struct Capture {
@@ -618,6 +620,20 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
         }
     }
 
+    for mode in ["safe", "aggressive"] {
+        for (name, draws) in [
+            ("accept", vec![0.0]),
+            ("reject", vec![0.999999]),
+            ("exhausted", vec![]),
+        ] {
+            cases.push(GoldenCase {
+                name: format!("{mode}/mcmc_{name}"),
+                note: "existing MCMC rescale acceptance with an explicit random stream".to_string(),
+                request: json!({ "creature": compact_mcmc_fixture::fixture(), "mode": mode,
+                    "mcmc": {"temperature": 1.0, "draws": draws} }),
+            });
+        }
+    }
     let tiny = changed_with_tiny_edge();
     cases.push(GoldenCase {
         name: "aggressive/explicit_threshold_and_frozen_synapse".to_string(),
