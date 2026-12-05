@@ -1,0 +1,889 @@
+[
+  {
+    "name": "TAN-0",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -2.302585092994046,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-0"
+        },
+        {
+          "bias": 10,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-1"
+        },
+        {
+          "bias": -10,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-2"
+        },
+        {
+          "bias": 3.141592653589793,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-3"
+        },
+        {
+          "bias": -3.141592653589793,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-4"
+        },
+        {
+          "bias": 6.283185307179586,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-5"
+        },
+        {
+          "bias": -6.283185307179586,
+          "type": "output",
+          "squash": "TAN",
+          "uuid": "output-6"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-1"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-2"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-3"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-4"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-5"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-6"
+        }
+      ],
+      "input": 1,
+      "output": 7
+    }
+  },
+  {
+    "name": "ABSOLUTE-1",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -0.7071067811865476,
+          "type": "hidden",
+          "squash": "ReLU",
+          "uuid": "hidden-0"
+        },
+        {
+          "bias": -2.302585092994046,
+          "type": "hidden",
+          "squash": "STEP",
+          "uuid": "hidden-1"
+        },
+        {
+          "bias": -2.302585092994046,
+          "type": "hidden",
+          "squash": "ReLU6",
+          "uuid": "hidden-relu6"
+        },
+        {
+          "bias": 0.1,
+          "type": "hidden",
+          "squash": "ABSOLUTE",
+          "uuid": "hidden-absolute"
+        },
+        {
+          "bias": 0.1,
+          "type": "hidden",
+          "squash": "Exponential",
+          "uuid": "hidden-exponential"
+        },
+        {
+          "bias": 2.302585092994046,
+          "type": "hidden",
+          "squash": "ABSOLUTE",
+          "uuid": "hidden-2"
+        },
+        {
+          "bias": 1.4142135623730951,
+          "type": "output",
+          "squash": "IDENTITY",
+          "uuid": "output-0"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.4342944819032518,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": -1,
+          "fromUUID": "input-1",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-2",
+          "toUUID": "hidden-1"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-3",
+          "toUUID": "hidden-relu6"
+        },
+        {
+          "weight": 0.5,
+          "fromUUID": "hidden-0",
+          "toUUID": "hidden-2"
+        },
+        {
+          "weight": 0.4,
+          "fromUUID": "hidden-1",
+          "toUUID": "hidden-2"
+        },
+        {
+          "weight": 0.3,
+          "fromUUID": "hidden-relu6",
+          "toUUID": "hidden-2"
+        },
+        {
+          "weight": 0.2,
+          "fromUUID": "hidden-absolute",
+          "toUUID": "hidden-2"
+        },
+        {
+          "weight": 0.2,
+          "fromUUID": "hidden-exponential",
+          "toUUID": "hidden-2"
+        },
+        {
+          "weight": 2.718281828459045,
+          "fromUUID": "input-3",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": -0.7071067811865476,
+          "fromUUID": "input-4",
+          "toUUID": "hidden-1"
+        },
+        {
+          "weight": 0.7071067811865476,
+          "fromUUID": "input-4",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -1.4142135623730951,
+          "fromUUID": "input-5",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 1.4142135623730951,
+          "fromUUID": "input-5",
+          "toUUID": "hidden-relu6"
+        },
+        {
+          "weight": 2.718281828459045,
+          "fromUUID": "input-4",
+          "toUUID": "hidden-absolute"
+        },
+        {
+          "weight": 0.1,
+          "fromUUID": "input-3",
+          "toUUID": "hidden-exponential"
+        },
+        {
+          "weight": 3.141592653589793,
+          "fromUUID": "hidden-2",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 6,
+      "output": 1
+    }
+  },
+  {
+    "name": "SINE-2",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -2.302585092994046,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-0"
+        },
+        {
+          "bias": 10,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-1"
+        },
+        {
+          "bias": -10,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-2"
+        },
+        {
+          "bias": 3.141592653589793,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-3"
+        },
+        {
+          "bias": -3.141592653589793,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-4"
+        },
+        {
+          "bias": 6.283185307179586,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-5"
+        },
+        {
+          "bias": -6.283185307179586,
+          "type": "output",
+          "squash": "SINE",
+          "uuid": "output-6"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-1"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-2"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-3"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-4"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-5"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-6"
+        }
+      ],
+      "input": 1,
+      "output": 7
+    }
+  },
+  {
+    "name": "COMPLEMENT-3",
+    "creature": {
+      "neurons": [
+        {
+          "bias": 0.25,
+          "type": "output",
+          "squash": "COMPLEMENT",
+          "uuid": "output-0"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.5,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -2,
+          "fromUUID": "input-1",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 1.25,
+          "fromUUID": "input-2",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 3,
+      "output": 1
+    }
+  },
+  {
+    "name": "Cosine-4",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -2.302585092994046,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-0"
+        },
+        {
+          "bias": 10,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-1"
+        },
+        {
+          "bias": -10,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-2"
+        },
+        {
+          "bias": 3.141592653589793,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-3"
+        },
+        {
+          "bias": -3.141592653589793,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-4"
+        },
+        {
+          "bias": 6.283185307179586,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-5"
+        },
+        {
+          "bias": -6.283185307179586,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-6"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-1"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-2"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-3"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-4"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-5"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-6"
+        }
+      ],
+      "input": 1,
+      "output": 7
+    }
+  },
+  {
+    "name": "IDENTITY-5",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -2.302585092994046,
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "uuid": "hidden-0"
+        },
+        {
+          "bias": 1.4142135623730951,
+          "type": "output",
+          "squash": "TANH",
+          "uuid": "output-0"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.4342944819032518,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": -1,
+          "fromUUID": "input-1",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-2",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 2.718281828459045,
+          "fromUUID": "input-3",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": -0.7071067811865476,
+          "fromUUID": "input-4",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 0.7071067811865476,
+          "fromUUID": "input-4",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -1.4142135623730951,
+          "fromUUID": "input-5",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 3.141592653589793,
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 6,
+      "output": 1
+    }
+  },
+  {
+    "name": "IDENTITY-6",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -1,
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "uuid": "hidden-0"
+        },
+        {
+          "bias": 2,
+          "type": "output",
+          "squash": "IDENTITY",
+          "uuid": "output-0"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.5,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 2,
+          "fromUUID": "input-1",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 2,
+      "output": 1
+    }
+  },
+  {
+    "name": "IDENTITY-7",
+    "creature": {
+      "neurons": [
+        {
+          "bias": -1,
+          "type": "hidden",
+          "squash": "IDENTITY",
+          "uuid": "hidden-0"
+        },
+        {
+          "bias": 2,
+          "type": "output",
+          "squash": "MAXIMUM",
+          "uuid": "output-0"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.5,
+          "fromUUID": "input-0",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 2,
+          "fromUUID": "input-1",
+          "toUUID": "hidden-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "hidden-0",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 2,
+      "output": 1
+    }
+  },
+  {
+    "name": "Constant-8",
+    "creature": {
+      "neurons": [
+        {
+          "bias": 1,
+          "type": "constant",
+          "uuid": "constant-0"
+        },
+        {
+          "bias": 1,
+          "type": "constant",
+          "uuid": "constant-1"
+        },
+        {
+          "bias": 1,
+          "type": "constant",
+          "uuid": "constant-2"
+        },
+        {
+          "bias": -2.302585092994046,
+          "type": "output",
+          "squash": "Cosine",
+          "uuid": "output-0"
+        },
+        {
+          "bias": 10,
+          "type": "output",
+          "squash": "LogSigmoid",
+          "uuid": "output-1"
+        },
+        {
+          "bias": -10,
+          "type": "output",
+          "squash": "ReLU",
+          "uuid": "output-2"
+        },
+        {
+          "bias": 3.141592653589793,
+          "type": "output",
+          "squash": "Exponential",
+          "uuid": "output-3"
+        },
+        {
+          "bias": -3.141592653589793,
+          "type": "output",
+          "squash": "GAUSSIAN",
+          "uuid": "output-4"
+        },
+        {
+          "bias": 6.283185307179586,
+          "type": "output",
+          "squash": "GELU",
+          "uuid": "output-5"
+        },
+        {
+          "bias": -6.283185307179586,
+          "type": "output",
+          "squash": "MINIMUM",
+          "uuid": "output-6"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 0.02617,
+          "fromUUID": "constant-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -0.2922,
+          "fromUUID": "constant-2",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 0.0192,
+          "fromUUID": "constant-1",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-1"
+        },
+        {
+          "weight": 0.261,
+          "fromUUID": "constant-1",
+          "toUUID": "output-2"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-2"
+        },
+        {
+          "weight": -0.452,
+          "fromUUID": "constant-2",
+          "toUUID": "output-3"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-3"
+        },
+        {
+          "weight": -0.123,
+          "fromUUID": "constant-1",
+          "toUUID": "output-4"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-4"
+        },
+        {
+          "weight": 0.12,
+          "fromUUID": "constant-2",
+          "toUUID": "output-5"
+        },
+        {
+          "weight": 1,
+          "fromUUID": "input-0",
+          "toUUID": "output-5"
+        },
+        {
+          "weight": 3.141592653589793,
+          "fromUUID": "constant-0",
+          "toUUID": "output-6"
+        },
+        {
+          "weight": -0.7071067811865476,
+          "fromUUID": "constant-1",
+          "toUUID": "output-6"
+        }
+      ],
+      "input": 1,
+      "output": 7
+    }
+  },
+  {
+    "name": "Constant-9",
+    "creature": {
+      "neurons": [
+        {
+          "type": "constant",
+          "uuid": "1dc9e69f-2a4e-4d7f-91f9-f6cf9111c7ea",
+          "bias": 5.636708811559053
+        },
+        {
+          "type": "hidden",
+          "uuid": "28d0d7c9-95c4-4427-b5a4-f0cfc3b7dc10",
+          "bias": -0.04979543090182879,
+          "squash": "LOGISTIC"
+        },
+        {
+          "type": "hidden",
+          "uuid": "f07cfb93-8d6f-461f-836c-b77578e5bdca",
+          "bias": -0.010273017496200382,
+          "squash": "BIPOLAR_SIGMOID"
+        },
+        {
+          "type": "output",
+          "uuid": "output-0",
+          "bias": -0.3795492,
+          "squash": "LOGISTIC"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.6363137999999999,
+          "fromUUID": "input-0",
+          "toUUID": "f07cfb93-8d6f-461f-836c-b77578e5bdca"
+        },
+        {
+          "weight": -0.6923185,
+          "fromUUID": "1dc9e69f-2a4e-4d7f-91f9-f6cf9111c7ea",
+          "toUUID": "28d0d7c9-95c4-4427-b5a4-f0cfc3b7dc10"
+        },
+        {
+          "weight": -0.0782533,
+          "fromUUID": "1dc9e69f-2a4e-4d7f-91f9-f6cf9111c7ea",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -0.9097152,
+          "fromUUID": "28d0d7c9-95c4-4427-b5a4-f0cfc3b7dc10",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -28.1882172,
+          "fromUUID": "f07cfb93-8d6f-461f-836c-b77578e5bdca",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 1,
+      "output": 1
+    }
+  },
+  {
+    "name": "Constant-10",
+    "creature": {
+      "neurons": [
+        {
+          "type": "constant",
+          "uuid": "f2904dda-5c21-4eb2-9702-6925aeb78340",
+          "bias": 0.002633000663732854
+        },
+        {
+          "type": "hidden",
+          "uuid": "20e45657-8ec9-462d-ad8c-24a3f743d258",
+          "bias": 0.1422979,
+          "squash": "LOGISTIC"
+        },
+        {
+          "type": "hidden",
+          "uuid": "5b8efecf-5dd1-4a83-9af1-32425ece032b",
+          "bias": 0.1100298,
+          "squash": "LOGISTIC"
+        },
+        {
+          "type": "output",
+          "uuid": "output-0",
+          "bias": -0.5862190032291987,
+          "squash": "LOGISTIC"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.0422889,
+          "fromUUID": "input-0",
+          "toUUID": "5b8efecf-5dd1-4a83-9af1-32425ece032b"
+        },
+        {
+          "weight": -13.2091447,
+          "fromUUID": "input-0",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -0.0000014,
+          "fromUUID": "f2904dda-5c21-4eb2-9702-6925aeb78340",
+          "toUUID": "20e45657-8ec9-462d-ad8c-24a3f743d258"
+        },
+        {
+          "weight": -0.006841799126331986,
+          "fromUUID": "f2904dda-5c21-4eb2-9702-6925aeb78340",
+          "toUUID": "5b8efecf-5dd1-4a83-9af1-32425ece032b"
+        },
+        {
+          "weight": -0.7859982999999999,
+          "fromUUID": "f2904dda-5c21-4eb2-9702-6925aeb78340",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -0.13090859999999999,
+          "fromUUID": "20e45657-8ec9-462d-ad8c-24a3f743d258",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": -0.065889,
+          "fromUUID": "5b8efecf-5dd1-4a83-9af1-32425ece032b",
+          "toUUID": "output-0"
+        }
+      ],
+      "input": 1,
+      "output": 1
+    }
+  },
+  {
+    "name": "Constant-11",
+    "creature": {
+      "neurons": [
+        {
+          "type": "constant",
+          "uuid": "hidden-4",
+          "bias": 1
+        },
+        {
+          "type": "output",
+          "uuid": "output-0",
+          "bias": 1.4006201689394766,
+          "squash": "IDENTITY"
+        },
+        {
+          "type": "output",
+          "uuid": "output-1",
+          "bias": 0,
+          "squash": "IDENTITY"
+        }
+      ],
+      "synapses": [
+        {
+          "weight": 0.8,
+          "fromUUID": "input-2",
+          "toUUID": "output-1"
+        },
+        {
+          "weight": 0.6,
+          "fromUUID": "hidden-4",
+          "toUUID": "output-0"
+        },
+        {
+          "weight": 0.7,
+          "fromUUID": "hidden-4",
+          "toUUID": "output-1"
+        }
+      ],
+      "input": 3,
+      "output": 2
+    }
+  }
+]

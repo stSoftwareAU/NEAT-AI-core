@@ -39,8 +39,8 @@
 //!
 //! Stranded constants are not removed here. A constant whose only edge was a
 //! condition edge has no outbound edge any more, so the constant fold and
-//! cleanup absorb it. `frozen` is not a field of [`CreatureExport`], so this
-//! pass has nothing to skip on that account. The memetic record is dropped
+//! cleanup absorb it. [`collapse_constant_if_with_tags`] preserves frozen IFs
+//! and IFs with any frozen inbound edge through its sidecar. The memetic record is dropped
 //! only when something collapsed, as TypeScript's `delete memetic` does; an
 //! unchanged creature comes back as it went in, memetic record included.
 
@@ -52,7 +52,7 @@ use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
     parse_synapse_type,
 };
-use crate::prune_cleanup::{branch_of_selector, condition_selector, flatten_static_if};
+use crate::prune_cleanup::{branch_of_selector, condition_selector, flatten_static_if_with_tags};
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
 
@@ -80,6 +80,21 @@ impl IfCollapse {
 /// its own inbound edges, which no other `IF` shares, so the order the neurons
 /// are visited in does not change the result.
 pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
+    collapse_constant_if_impl(creature, None)
+}
+
+/// Collapse constant selectors while preserving tags on the selected branch.
+pub fn collapse_constant_if_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> IfCollapse {
+    collapse_constant_if_impl(creature, Some(tags))
+}
+
+fn collapse_constant_if_impl(
+    creature: &CreatureExport,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> IfCollapse {
     let values = constant_values(creature);
     let Some(forward) = forward_constants(creature) else {
         return IfCollapse {
@@ -109,13 +124,23 @@ pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
     let mut removed_synapses = 0;
 
     for neuron in &creature.neurons {
-        if !is_if(neuron) {
+        if !is_if(neuron)
+            || tags
+                .as_ref()
+                .is_some_and(|t| t.frozen_neurons.contains(&neuron.uuid))
+        {
             continue;
         }
         let ins: &[usize] = inbound
             .get(neuron.uuid.as_str())
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        if tags
+            .as_ref()
+            .is_some_and(|t| ins.iter().any(|&i| t.synapse_frozen(&creature.synapses[i])))
+        {
+            continue;
+        }
         let Some(branch) = constant_branch(creature, &neuron.uuid, ins, &values, &forward) else {
             continue;
         };
@@ -123,11 +148,15 @@ pub fn collapse_constant_if(creature: &CreatureExport) -> IfCollapse {
             continue;
         }
 
-        removed_synapses += flatten_static_if(&mut next, &neuron.uuid, branch).len();
+        removed_synapses +=
+            flatten_static_if_with_tags(&mut next, &neuron.uuid, branch, tags.as_deref_mut()).len();
         collapsed_ifs += 1;
     }
 
     if collapsed_ifs > 0 {
+        if let Some(tags) = tags {
+            tags.retain_for(&next);
+        }
         next.memetic = None;
     }
 

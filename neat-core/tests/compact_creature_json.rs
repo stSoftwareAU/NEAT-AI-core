@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod compact_wasm_golden;
 
 use compact_wasm_golden::{GoldenCase, check_or_update};
+#[path = "common/compact_mcmc_fixture.rs"]
+mod compact_mcmc_fixture;
 
 #[derive(Deserialize)]
 struct Capture {
@@ -618,6 +620,20 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
         }
     }
 
+    for mode in ["safe", "aggressive"] {
+        for (name, draws) in [
+            ("accept", vec![0.0]),
+            ("reject", vec![0.999999]),
+            ("exhausted", vec![]),
+        ] {
+            cases.push(GoldenCase {
+                name: format!("{mode}/mcmc_{name}"),
+                note: "existing MCMC rescale acceptance with an explicit random stream".to_string(),
+                request: json!({ "creature": compact_mcmc_fixture::fixture(), "mode": mode,
+                    "mcmc": {"temperature": 1.0, "draws": draws} }),
+            });
+        }
+    }
     let tiny = changed_with_tiny_edge();
     cases.push(GoldenCase {
         name: "aggressive/explicit_threshold_and_frozen_synapse".to_string(),
@@ -638,6 +654,54 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
 
     let complement = capture("complement_bypass").before;
     cases.push(GoldenCase {
+        name: "simplify/complement_bypass".to_string(),
+        note: "legacy standalone simplify is exposed through the canonical ABI".to_string(),
+        request: wire(request(
+            &complement,
+            json!({"mode": "simplify", "selectionDraw": 0.5}),
+        )),
+    });
+    let mut tagged = wire(request(&complement, json!({"feedbackLoop": true})));
+    tagged["creature"]["synapses"][0]["tags"] = json!([{"name": "source", "value": "first"}]);
+    tagged["creature"]["synapses"][1]["tags"] = json!([{"name": "source", "value": "second"}]);
+    cases.push(GoldenCase {
+        name: "safe/rewired_tags".to_string(),
+        note: "rewritten edges preserve metadata in native and WASM answers".to_string(),
+        request: tagged,
+    });
+    cases.push(GoldenCase {
+        name: "tracedConstants/supplied_observation".to_string(),
+        note: "a speculative observed constant is folded without being recomputed".to_string(),
+        request: json!({"mode":"tracedConstants", "constants":[{"uuid":"h", "constantOutput":0.5}],
+            "creature":{"input":1,"output":1,"neurons":[
+                {"uuid":"h","type":"hidden","squash":"TANH","bias":0.0},
+                {"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.0}],
+                "synapses":[{"fromUUID":"input-0","toUUID":"h","weight":1.0},
+                    {"fromUUID":"h","toUUID":"output-0","weight":2.0}]}}),
+    });
+    let narrow = json!({"input":1,"output":1,"neurons":[
+        {"uuid":"h","type":"hidden","squash":"IDENTITY","bias":-0.58,"frozen":true},
+        {"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.25}],
+        "synapses":[{"fromUUID":"h","toUUID":"output-0","weight":1.5}]});
+    for mode in ["cleanupOrphans", "removeHidden", "mergeDuplicates"] {
+        let mut request = json!({"mode":mode,"creature":narrow});
+        if mode == "removeHidden" {
+            request["neuronUUID"] = json!("h");
+        }
+        if mode == "mergeDuplicates" {
+            let edge = request["creature"]["synapses"][0].clone();
+            request["creature"]["synapses"]
+                .as_array_mut()
+                .unwrap()
+                .push(edge);
+        }
+        cases.push(GoldenCase {
+            name: format!("{mode}/narrow_operation"),
+            note: "the standalone legacy operation preserves its narrow scope".to_string(),
+            request,
+        });
+    }
+    cases.push(GoldenCase {
         name: "malformed/unknown_key".to_string(),
         note: "an unknown top-level key is a malformed request".to_string(),
         request: wire(request(&complement, json!({ "statz": 1 }))),
@@ -657,6 +721,26 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
                 },
             }),
         )),
+    });
+    cases.push(GoldenCase {
+        name: "variants/shared_safe_pass".to_string(),
+        note: "both reports reuse one safe pass, including one caller-owned random stream"
+            .to_string(),
+        request: json!({"creature": compact_mcmc_fixture::fixture(), "mode": "variants",
+            "mcmc": {"temperature": 1.0, "draws": [0.0]}}),
+    });
+    cases.push(GoldenCase {
+        name: "variants/exhausted_mcmc_stream".to_string(),
+        note: "exhaustion refuses both candidates atomically".to_string(),
+        request: json!({"creature": compact_mcmc_fixture::fixture(), "mode": "variants",
+            "mcmc": {"temperature": 1.0, "draws": []}}),
+    });
+    cases.push(GoldenCase {
+        name: "variants/noop_shared_safe".to_string(),
+        note: "an unchanged safe floor does not launch aggressive pruning".to_string(),
+        request: json!({"mode": "variants", "creature": {"input":1,"output":1,
+            "neurons":[{"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.0}],
+            "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}}),
     });
     let mut widthless = complement;
     widthless.input = 0;

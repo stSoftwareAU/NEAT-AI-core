@@ -145,6 +145,20 @@ export function normaliseAnswer(
   if (!isObject(answer) || answer.ok !== true) return { answer, problems };
 
   const copy = structuredClone(answer);
+  if ("safe" in copy || "aggressive" in copy) {
+    for (const key of ["safe", "aggressive"]) {
+      if (!isObject(copy[key]) || typeof copy[key].ok !== "boolean") {
+        problems.push(`${key}: missing variant response`);
+        continue;
+      }
+      const normalised = normaliseAnswer(copy[key]);
+      copy[key] = normalised.answer;
+      problems.push(
+        ...normalised.problems.map((problem) => `${key}.${problem}`),
+      );
+    }
+    return { answer: copy, problems };
+  }
   const version = copy.provenance?.crateVersion;
   if (typeof version !== "string" || version === "") {
     problems.push("provenance.crateVersion: missing from wasm answer");

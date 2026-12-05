@@ -7,8 +7,9 @@
 //! outputs are compared with the uncompacted creature's own forward pass, so no
 //! assertion re-runs the merge as its own expectation.
 //!
-//! `frozen` is not a field of `CreatureExport`, so the `frozen` capture has
-//! nothing to act on and is not graded here.
+//! Frozen eligibility is carried separately from `CreatureExport`; the original
+//! frozen constant/edge regression is graded by `tests/compact_tags.rs` through
+//! the metadata-aware canonical entry point.
 
 use std::collections::BTreeMap;
 

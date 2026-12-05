@@ -23,9 +23,10 @@ use neat_core::creature_validate_json::MAX_REQUEST_NEURONS;
 use neat_core::if_graft::{GraftError, validate_creature_topology};
 use neat_core::network::MAX_NODE_COUNT;
 use neat_core::{
-    CleanupError, CreatureError, CreatureExport, NeuronExport, SynapseExport, ValidateOptions,
-    ValidationStats, cleanup_creature, compile_creature, creature_to_json, creature_to_json_pretty,
-    creature_validate, parse_creature_json, validate_synapse_and_memetic_rules,
+    CleanupError, CorpusIfError, CreatureError, CreatureExport, NeuronExport, SynapseExport,
+    ValidateOptions, ValidationStats, cleanup_creature, compile_creature, creature_to_json,
+    creature_to_json_pretty, creature_validate, flatten_corpus_decided_ifs, parse_creature_json,
+    validate_synapse_and_memetic_rules,
 };
 
 /// Zero-input creature JSON exactly as written in the issue's acceptance
@@ -406,7 +407,34 @@ const CEILING_SITES: &[CeilingSite] = &[
         },
         walks_the_width: true,
     },
+    CeilingSite {
+        name: "flatten_corpus_decided_ifs_refuses_a_declared_input_past_the_node_ceiling",
+        refuse: |input| match flatten_corpus_decided_ifs(
+            &creature_with_widths(input, 1),
+            &[],
+            false,
+        ) {
+            Err(CorpusIfError::Cleanup(CleanupError::Creature(CreatureError::TooManyNodes {
+                count,
+            }))) => Some(count),
+            Err(other) => panic!("expected TooManyNodes, got {other:?}"),
+            Ok(_) => None,
+        },
+        walks_the_width: true,
+    },
 ];
+
+#[test]
+fn flatten_corpus_decided_ifs_refuses_a_zero_input_floor_with_invalid_input_count() {
+    // The floor half of the same rule, through the corpus entry point: it
+    // calls `validate_creature_width` itself, ahead of the reference scan.
+    match flatten_corpus_decided_ifs(&creature_with_widths(0, 1), &[], false) {
+        Err(CorpusIfError::Cleanup(CleanupError::Creature(CreatureError::InvalidInputCount {
+            found,
+        }))) => assert_eq!(found, 0),
+        other => panic!("expected InvalidInputCount, got {other:?}"),
+    }
+}
 
 #[test]
 fn every_entry_point_refuses_a_declared_input_past_the_node_ceiling() {

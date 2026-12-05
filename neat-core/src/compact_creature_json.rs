@@ -31,6 +31,28 @@
 //! them in another mode is malformed rather than silently ignored. Every key is
 //! `deny_unknown_fields`.
 //!
+//! `mcmc: { "temperature": number, "draws": [number] }` optionally enables the
+//! existing probabilistic large-weight rescale in safe/aggressive modes. Draws
+//! must be in `[0, 1)` and are consumed only for non-improving proposals when
+//! temperature is positive. Non-positive temperature is greedy. An exhausted
+//! stream returns `MCMC_DRAWS_EXHAUSTED` with no candidate; surplus draws are
+//! permitted. Other modes reject this option. No random generator runs in core.
+//!
+//! `"variants"` accepts the same options as aggressive mode and returns nested
+//! `safe` and `aggressive` ordinary responses after one shared safe pass.
+//! A safe refusal or RNG exhaustion fails the whole response; aggressive-only
+//! failure preserves the safe response. Each nested success has its own provenance.
+//!
+//! Standalone `"simplify"` accepts `selectionDraw` in `[0, 1)` (default 0),
+//! and `"tracedConstants"` requires `constants: [{ "uuid", "constantOutput" }]`.
+//! `"mergeDuplicates"` reports `merged`; `"cleanupOrphans"` reports `removed`
+//! and `converted`; `"removeHidden"` requires `neuronUUID`. These narrow
+//! operations accept intermediate topology without running the safe pass.
+//! The simplify and traced-constant native owners are [`crate::compact_simplify`] and
+//! [`crate::compact_traced_constants`]; no compaction rule lives in this layer.
+//! Standard neuron/synapse `tags` survive canonical rewrites via
+//! [`crate::compact_tags::CompactionTags`].
+//!
 //! # Responses
 //!
 //! ```json
@@ -65,7 +87,13 @@ use serde::{Deserialize, Serialize};
 use crate::compact_aggressive_prune::AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD;
 use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactStep,
-    TraceDependentPass, compact_creature,
+    TraceDependentPass, compact_creature_variants_until, compact_creature_with_tags_until,
+};
+use crate::compact_simplify::simplify_creature;
+use crate::compact_simplify_large_weights::McmcAcceptance;
+use crate::compact_tags::{CompactionTags, creature_value, parse_request_tags};
+use crate::compact_traced_constants::{
+    TracedConstant, TracedConstantRecord, fold_traced_constants,
 };
 use crate::compact_unity_constant::UnitySlot;
 use crate::compact_unused_choice::{NeuronTraceStats, UnusedNeuronCandidate};
@@ -109,6 +137,22 @@ struct CompactRequest {
     frozen_synapses: Option<Vec<SynapseKeyJson>>,
     #[serde(default)]
     trace_dependent: Option<TraceDependentJson>,
+    #[serde(default)]
+    mcmc: Option<McmcJson>,
+    #[serde(default)]
+    selection_draw: Option<f64>,
+    #[serde(default)]
+    constants: Option<Vec<TracedConstant>>,
+    #[serde(default, rename = "neuronUUID")]
+    neuron_uuid: Option<String>,
+}
+
+/// Caller-owned random stream for the existing probabilistic rescale rule.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McmcJson {
+    temperature: f64,
+    draws: Vec<f64>,
 }
 
 /// The `traceDependent` block on the wire.
@@ -189,11 +233,31 @@ impl From<&TraceDependentJson> for TraceDependentPass {
 /// Returns the malformed detail when the request names a mode this crate does
 /// not carry, a key outside its mode, or a role it does not recognise.
 fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
+    if request.selection_draw.is_some()
+        || request.constants.is_some()
+        || request.neuron_uuid.is_some()
+    {
+        return Err(
+            "selectionDraw and constants require their respective simplify or tracedConstants mode"
+                .to_string(),
+        );
+    }
     if request.trace_dependent.is_some() && request.mode.as_deref() != Some("traceDependent") {
         return Err("traceDependent is read only in traceDependent mode".to_string());
     }
+    if let Some(mcmc) = &request.mcmc {
+        if !matches!(
+            request.mode.as_deref(),
+            None | Some("safe" | "aggressive" | "variants")
+        ) {
+            return Err("mcmc is read only in safe, aggressive and variants modes".to_string());
+        }
+        if mcmc.draws.iter().any(|draw| !(0.0..1.0).contains(draw)) {
+            return Err("mcmc draws must be in [0, 1)".to_string());
+        }
+    }
     let mode = match request.mode.as_deref() {
-        Some("aggressive") => CompactMode::Aggressive {
+        Some("aggressive" | "variants") => CompactMode::Aggressive {
             weight_threshold: request
                 .weight_threshold
                 .unwrap_or(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD),
@@ -202,7 +266,7 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
         named => {
             if request.weight_threshold.is_some() || request.frozen_synapses.is_some() {
                 return Err(
-                    "weightThreshold and frozenSynapses are read only in aggressive mode"
+                    "weightThreshold and frozenSynapses are read only in aggressive or variants mode"
                         .to_string(),
                 );
             }
@@ -293,7 +357,7 @@ struct CompactResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    creature: Option<CreatureExport>,
+    creature: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<StepJson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,6 +368,18 @@ struct CompactResponse {
     unity_constant: Option<UnitySlotJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<FailureJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    records: Option<Vec<TracedConstantRecord>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merged: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    converted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safe: Option<Box<CompactResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aggressive: Option<Box<CompactResponse>>,
 }
 
 impl CompactResponse {
@@ -344,15 +420,19 @@ impl CompactResponse {
     }
 }
 
-impl From<&CompactReport> for CompactResponse {
-    fn from(report: &CompactReport) -> Self {
+impl CompactResponse {
+    fn from_report(report: &CompactReport, tags: &CompactionTags) -> Self {
+        let creature = match creature_value(&report.creature, tags) {
+            Ok(value) => value,
+            Err(error) => return Self::malformed(error),
+        };
         Self {
             ok: true,
             outcome: Some(match report.outcome {
                 CompactOutcome::Changed => "changed",
                 CompactOutcome::NoOp => "noOp",
             }),
-            creature: Some(report.creature.clone()),
+            creature: Some(creature),
             steps: Some(report.steps.iter().map(StepJson::from).collect()),
             old_neurons: Some(report.old_neurons),
             provenance: Some(ProvenanceJson {
@@ -365,6 +445,12 @@ impl From<&CompactReport> for CompactResponse {
                 slot: slot.slot,
             }),
             failure: None,
+            records: None,
+            merged: None,
+            removed: None,
+            converted: None,
+            safe: None,
+            aggressive: None,
         }
     }
 }
@@ -381,24 +467,274 @@ fn write(response: &CompactResponse) -> String {
     })
 }
 
+/// Translate legacy standalone operations without adding variants to
+/// the public, exhaustively matched `CompactMode` enum.
+fn standalone_response(
+    request: &CompactRequest,
+    tags: &mut CompactionTags,
+    request_text: &str,
+) -> Option<CompactResponse> {
+    let mode = match request.mode.as_deref()? {
+        "simplify" => "simplify",
+        "tracedConstants" => "tracedConstants",
+        "mergeDuplicates" => "mergeDuplicates",
+        "cleanupOrphans" => "cleanupOrphans",
+        "removeHidden" => "removeHidden",
+        _ => return None,
+    };
+    if request.feedback_loop
+        || request.mcmc.is_some()
+        || request.trace_dependent.is_some()
+        || request.weight_threshold.is_some()
+        || request.frozen_synapses.is_some()
+        || (mode != "tracedConstants" && request.constants.is_some())
+        || (mode != "simplify" && request.selection_draw.is_some())
+        || (mode != "removeHidden" && request.neuron_uuid.is_some())
+    {
+        return Some(CompactResponse::malformed(
+            "options do not apply to this standalone mode",
+        ));
+    }
+    let (mut merged, mut removed, mut converted) = (None, None, None);
+    let (creature, changed, records) = if mode == "simplify" {
+        match simplify_creature(&request.creature, request.selection_draw.unwrap_or(0.0)) {
+            Ok(candidate) => {
+                let changed = candidate.is_some();
+                (
+                    candidate.unwrap_or_else(|| request.creature.clone()),
+                    changed,
+                    None,
+                )
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    "SIMPLIFY_REFUSED",
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    } else if mode == "tracedConstants" {
+        let Some(constants) = &request.constants else {
+            return Some(CompactResponse::malformed(
+                "tracedConstants mode needs constants",
+            ));
+        };
+        match fold_traced_constants(&request.creature, constants) {
+            Ok(result) => {
+                let changed = !result.records.is_empty();
+                (result.creature, changed, Some(result.records))
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    "TRACED_CONSTANTS_REFUSED",
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    } else if mode == "mergeDuplicates" {
+        match crate::compact_duplicate_synapses::merge_duplicate_synapses(&request.creature) {
+            Ok(result) => {
+                if let Err(error) = crate::compact_duplicate_synapses::merge_duplicate_synapse_tags(
+                    request_text,
+                    &result,
+                    tags,
+                ) {
+                    return Some(CompactResponse::malformed(error));
+                }
+                merged = Some(result.merged);
+                let changed = result.merged > 0;
+                (result.creature, changed, None)
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    REASON_CLEANUP_REFUSED,
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    } else if mode == "cleanupOrphans" {
+        match crate::prune_cleanup::cleanup_orphaned_neurons(&request.creature) {
+            Ok(result) => {
+                removed = Some(result.removed);
+                converted = Some(result.converted);
+                if result.converted > 0 && !tags.frozen_neurons.is_empty() {
+                    let constants: std::collections::HashSet<&str> = result
+                        .creature
+                        .neurons
+                        .iter()
+                        .filter(|n| n.neuron_type == "constant")
+                        .map(|n| n.uuid.as_str())
+                        .collect();
+                    for original in &request.creature.neurons {
+                        if original.neuron_type == "hidden"
+                            && constants.contains(original.uuid.as_str())
+                        {
+                            tags.frozen_neurons.remove(&original.uuid);
+                        }
+                    }
+                }
+                let changed = result.creature != request.creature;
+                (result.creature, changed, None)
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    REASON_CLEANUP_REFUSED,
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    } else {
+        let Some(uuid) = request.neuron_uuid.as_deref() else {
+            return Some(CompactResponse::malformed(
+                "removeHidden mode needs neuronUUID",
+            ));
+        };
+        match crate::compact_remove_neuron::remove_hidden_neuron(&request.creature, uuid) {
+            Ok(creature) => {
+                let changed = creature != request.creature;
+                (creature, changed, None)
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    REASON_NEURON_REMOVAL_REFUSED,
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    };
+    tags.retain_for(&creature);
+    let creature = match creature_value(&creature, tags) {
+        Ok(value) => value,
+        Err(error) => return Some(CompactResponse::malformed(error)),
+    };
+    Some(CompactResponse {
+        ok: true,
+        outcome: Some(if changed { "changed" } else { "noOp" }),
+        creature: Some(creature),
+        steps: Some(Vec::new()),
+        old_neurons: Some(
+            request
+                .creature
+                .neurons
+                .iter()
+                .filter(|n| n.neuron_type != "output")
+                .count(),
+        ),
+        provenance: Some(ProvenanceJson {
+            crate_version: env!("CARGO_PKG_VERSION"),
+            source_revision: if mode == "tracedConstants" {
+                crate::compact_traced_constants::TRACED_CONSTANT_SOURCE_REVISION
+            } else {
+                crate::compact_creature::COMPACT_SOURCE_REVISION
+            },
+            mode,
+        }),
+        records,
+        merged,
+        removed,
+        converted,
+        ..CompactResponse::default()
+    })
+}
+
 /// The typed half of [`compact_creature_json`].
-fn respond(request: &str) -> CompactResponse {
-    let request: CompactRequest = match serde_json::from_str(request) {
+fn respond(request_text: &str) -> CompactResponse {
+    let request: CompactRequest = match serde_json::from_str(request_text) {
         Ok(request) => request,
         Err(error) => return CompactResponse::malformed(error),
     };
     if let Some(detail) = oversized_detail(declared_node_count(&request.creature)) {
         return CompactResponse::malformed(detail);
     }
+    // The numerical request has already been parsed successfully. Most native
+    // requests carry no tags, so avoid allocating another endpoint inventory.
+    // Any escape forces the typed metadata parse, including escaped key names.
+    let mut tags = if !request_text.contains("\"tags\"")
+        && !request_text.contains("\"frozen\"")
+        && !request_text.contains('\\')
+    {
+        CompactionTags::default()
+    } else {
+        match parse_request_tags(request_text) {
+            Ok(tags) => tags,
+            Err(error) => return CompactResponse::malformed(error),
+        }
+    };
+    if let Some(response) = standalone_response(&request, &mut tags, request_text) {
+        return response;
+    }
     let options = match options_from(&request) {
         Ok(options) => options,
         Err(detail) => return CompactResponse::malformed(detail),
     };
 
-    match compact_creature(&request.creature, &options) {
-        Ok(report) => CompactResponse::from(&report),
-        Err(error) => CompactResponse::from_error(&error),
+    let mut draws = request.mcmc.as_ref().map(|m| m.draws.iter());
+    let mut exhausted = false;
+    let mut uniform = || match draws.as_mut().and_then(Iterator::next) {
+        Some(draw) => *draw,
+        None => {
+            exhausted = true;
+            // No candidate produced from this sentinel is ever returned.
+            1.0
+        }
+    };
+    let mcmc = request.mcmc.as_ref().map(|m| McmcAcceptance {
+        temperature: m.temperature,
+        uniform: &mut uniform,
+    });
+    let response = if request.mode.as_deref() == Some("variants") {
+        let CompactMode::Aggressive {
+            weight_threshold,
+            frozen_synapses,
+        } = &options.mode
+        else {
+            return CompactResponse::malformed("variants requires aggressive options");
+        };
+        match compact_creature_variants_until(
+            &request.creature,
+            options.feedback_loop,
+            *weight_threshold,
+            frozen_synapses,
+            mcmc,
+            &tags,
+            || false,
+        ) {
+            Ok(result) => {
+                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags);
+                let aggressive = match result.aggressive {
+                    Ok(report) => CompactResponse::from_report(&report, &result.aggressive_tags),
+                    Err(error) => CompactResponse::from_error(&error),
+                };
+                CompactResponse {
+                    ok: true,
+                    safe: Some(Box::new(safe)),
+                    aggressive: Some(Box::new(aggressive)),
+                    ..CompactResponse::default()
+                }
+            }
+            Err(error) => CompactResponse::from_error(&error),
+        }
+    } else {
+        match compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || {
+            false
+        }) {
+            Ok(report) => CompactResponse::from_report(&report, &tags),
+            Err(error) => CompactResponse::from_error(&error),
+        }
+    };
+    if exhausted {
+        return CompactResponse::failed(
+            "MCMC_DRAWS_EXHAUSTED",
+            "The rescale needed more MCMC draws than supplied".to_string(),
+            false,
+        );
     }
+    response
 }
 
 /// Run the canonical compaction described by a JSON request, answering with JSON.

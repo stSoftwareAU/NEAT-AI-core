@@ -118,9 +118,10 @@
 //!
 //! # What this pass does not own
 //!
-//! - **Frozen state and tags.** [`CreatureExport`] has no `frozen` field and no
-//!   tags, so the frozen rules for constants, consumers and synapses have nothing
-//!   to act on, and `mergeTagsByNameValue` stays on the TypeScript wire adapter.
+//! - **Metadata.** [`merge_redundant_constants_with_tags`] carries frozen
+//!   eligibility separately from [`CreatureExport`], leaving frozen constants,
+//!   consumers and edges alone, and merges each replaced group's tags onto its
+//!   canonical edge.
 //! - **Neuron ids and order.** TypeScript renumbers and normalises the export
 //!   around the merge. This crate addresses neurons by UUID. A new canonical
 //!   constant is inserted at the head of `neurons`, as TypeScript's `unshift`
@@ -187,10 +188,30 @@ impl ConstantMerge {
 /// canonical. Each consumer is merged on its own. A creature with no rewrite is
 /// returned unchanged, memetic record included.
 pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
+    merge_redundant_constants_impl(creature, None)
+}
+
+/// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+pub fn merge_redundant_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantMerge {
+    merge_redundant_constants_impl(creature, Some(tags))
+}
+
+fn merge_redundant_constants_impl(
+    creature: &CreatureExport,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> ConstantMerge {
     let candidates: HashMap<&str, f64> = creature
         .neurons
         .iter()
         .filter(|neuron| is_candidate(neuron))
+        .filter(|neuron| {
+            !tags
+                .as_ref()
+                .is_some_and(|t| t.frozen_neurons.contains(&neuron.uuid))
+        })
         .map(|neuron| (neuron.uuid.as_str(), neuron.bias))
         .collect();
     if candidates.is_empty() {
@@ -241,6 +262,12 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         let Some(consumer) = creature.neurons.iter().find(|n| n.uuid == consumer_uuid) else {
             continue;
         };
+        if tags
+            .as_ref()
+            .is_some_and(|t| t.frozen_neurons.contains(&consumer.uuid))
+        {
+            continue;
+        }
         let slots = &inbound[consumer_uuid];
         let mut used: HashSet<usize> = slots
             .iter()
@@ -262,7 +289,22 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
         let mut gone: Vec<usize> = Vec::new();
         let mut taken: Vec<SynapseExport> = Vec::new();
 
-        for group in merge_groups(creature, slots, &candidates, consumer) {
+        let eligible_slots: Option<Vec<usize>> = tags
+            .as_ref()
+            .filter(|t| !t.frozen_synapses.is_empty())
+            .map(|t| {
+                slots
+                    .iter()
+                    .copied()
+                    .filter(|&i| !t.synapse_frozen(&creature.synapses[i]))
+                    .collect()
+            });
+        for group in merge_groups(
+            creature,
+            eligible_slots.as_deref().unwrap_or(slots),
+            &candidates,
+            consumer,
+        ) {
             let Some(slot) = (0..CANONICAL_CONSTANT_UUIDS.len()).find(|slot| !used.contains(slot))
             else {
                 break;
@@ -294,6 +336,14 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
             }
             retired.extend(group.members.iter().copied());
             gone = trial_gone;
+            if let Some(tags) = tags.as_deref_mut() {
+                let sources: Vec<_> = group
+                    .members
+                    .iter()
+                    .map(|&i| &creature.synapses[i])
+                    .collect();
+                tags.merge_synapses(&rewired, &sources);
+            }
             added.push(rewired);
         }
     }
@@ -336,6 +386,9 @@ pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
 
     next.synapses = synapses;
     next.memetic = None;
+    if let Some(tags) = tags {
+        tags.retain_for(&next);
+    }
     let removed_synapses = before_synapses.saturating_sub(next.synapses.len());
 
     ConstantMerge {

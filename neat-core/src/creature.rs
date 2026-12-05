@@ -914,8 +914,26 @@ pub fn creature_to_json_pretty(creature: &CreatureExport) -> Result<String, Crea
 /// the destination had no check at all, and an edge naming one the creature did
 /// not carry was silently dropped from the compiled network.
 pub fn compile_creature(creature: &CreatureExport) -> Result<CompiledNetwork, CreatureError> {
+    compile_creature_impl(creature, true)
+}
+
+/// Recompile a successfully compiled graph after only removing edges/neurons
+/// and changing biases. Those edits cannot introduce a duplicate edge. The
+/// caller must retain that proof; every other compiler check still runs.
+pub(crate) fn compile_creature_after_edge_removal(
+    creature: &CreatureExport,
+) -> Result<CompiledNetwork, CreatureError> {
+    compile_creature_impl(creature, false)
+}
+
+fn compile_creature_impl(
+    creature: &CreatureExport,
+    check_duplicates: bool,
+) -> Result<CompiledNetwork, CreatureError> {
     validate_creature_width(creature)?;
-    validate_no_duplicate_synapses(creature)?;
+    if check_duplicates {
+        validate_no_duplicate_synapses(creature)?;
+    }
 
     let num_inputs = creature.input;
     let num_outputs = creature.output;
@@ -1031,4 +1049,107 @@ pub fn compile_creature(creature: &CreatureExport) -> Result<CompiledNetwork, Cr
     // path rather than of two out of three.
     CompiledNetwork::from_parts(num_inputs, neurons, synapses)
         .map_err(CreatureError::InvalidNetwork)
+}
+
+#[cfg(test)]
+mod edge_removal_compile_tests {
+    use super::*;
+
+    fn fixture() -> CreatureExport {
+        parse_creature_json(
+            r#"{"input":2,"output":1,"neurons":[
+          {"uuid":"a","type":"constant","bias":0.125},
+          {"uuid":"h","type":"hidden","bias":-0.58,"squash":"TANH"},
+          {"uuid":"o","type":"output","bias":0.25,"squash":"IDENTITY"}],
+          "synapses":[{"fromUUID":"a","toUUID":"h","weight":0.5},
+          {"fromUUID":"input-0","toUUID":"h","weight":1.5},
+          {"fromUUID":"h","toUUID":"o","weight":-0.75},
+          {"fromUUID":"input-1","toUUID":"o","weight":0.25}]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn edge_removal_compilation_matches_public_compilation_bit_for_bit() {
+        let original = fixture();
+        compile_creature(&original).unwrap();
+        for removed in 0..16 {
+            let mut next = original.clone();
+            next.synapses = next
+                .synapses
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| removed & (1 << i) == 0)
+                .map(|(_, s)| s)
+                .collect();
+            next.neurons[1].bias += 0.125;
+            let mut checked = compile_creature(&next).unwrap();
+            let mut reused = compile_creature_after_edge_removal(&next).unwrap();
+            for input in [[0., -0.], [0.1, -0.8], [2., -3.]] {
+                assert_eq!(
+                    checked
+                        .activate(&input, 1)
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>(),
+                    reused
+                        .activate(&input, 1)
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    checked
+                        .activations()
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>(),
+                    reused
+                        .activations()
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn edge_removal_compilation_keeps_other_checks_and_public_duplicate_refusal() {
+        let original = fixture();
+        compile_creature(&original).unwrap();
+        let mut invalid = original.clone();
+        invalid.input = 0;
+        assert_eq!(
+            compile_creature(&invalid).err().unwrap().to_string(),
+            compile_creature_after_edge_removal(&invalid)
+                .err()
+                .unwrap()
+                .to_string()
+        );
+        invalid = original.clone();
+        invalid.synapses[0].to_uuid = "absent".into();
+        assert_eq!(
+            compile_creature(&invalid).err().unwrap().to_string(),
+            compile_creature_after_edge_removal(&invalid)
+                .err()
+                .unwrap()
+                .to_string()
+        );
+        invalid = original.clone();
+        invalid.synapses[0].from_uuid = "absent".into();
+        assert_eq!(
+            compile_creature(&invalid).err().unwrap().to_string(),
+            compile_creature_after_edge_removal(&invalid)
+                .err()
+                .unwrap()
+                .to_string()
+        );
+        invalid = original;
+        invalid.synapses.push(invalid.synapses[0].clone());
+        assert!(matches!(
+            compile_creature(&invalid),
+            Err(CreatureError::DuplicateSynapse { .. })
+        ));
+    }
 }
