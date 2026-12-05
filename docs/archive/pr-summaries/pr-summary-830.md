@@ -206,9 +206,8 @@ and `RELEASING.md`, the repository's standards.
   both directions; the orphan-capture check. Red against base: 8 of the 13 fail
   with the base `creature.rs` (the five rejection tests, the zero-weight and
   remove-neuron differentials, the orphan-capture check), the simplify test
-  fails with the base
-  `compact_simplify_large_weights.rs`, and the zero-weight test fails with the
-  `HYPOTv2` arm restored.
+  fails with the base `compact_simplify_large_weights.rs`, and the zero-weight
+  test fails with the `HYPOTv2` arm restored.
 - Edited, replays through the one list: `src/compact_orphan_activation.rs`
   (asserts each skipped row is rejected and that at least one was skipped),
   `compact_simplify_large_weights.rs` and `compact_remove_neuron.rs` (expected
