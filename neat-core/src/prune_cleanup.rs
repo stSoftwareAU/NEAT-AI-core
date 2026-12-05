@@ -582,10 +582,29 @@ pub fn cleanup_creature_with(
     creature: &CreatureExport,
     options: CleanupOptions,
 ) -> Result<CleanupOutcome, CleanupError> {
+    cleanup_creature_impl(creature, options, None)
+}
+
+/// Canonical cleanup with transactional tag preservation through its rewrites.
+/// A refused cleanup leaves the caller's tags unchanged.
+pub fn cleanup_creature_with_tags(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> Result<CleanupOutcome, CleanupError> {
+    cleanup_creature_impl(creature, options, Some(tags))
+}
+
+fn cleanup_creature_impl(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+    tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> Result<CleanupOutcome, CleanupError> {
     validate_creature_width(creature)?;
 
     check_references(creature)?;
     let mut engine = Engine::new(creature.clone(), options);
+    engine.tags = tags.as_deref().cloned();
 
     let cap = 8 + 4 * (creature.neurons.len() + creature.synapses.len());
     let mut passes = 0usize;
@@ -641,6 +660,11 @@ pub fn cleanup_creature_with(
         .map(|n| n.uuid.clone())
         .collect();
 
+    if let (Some(destination), Some(mut metadata)) = (tags, engine.tags.take()) {
+        metadata.retain_for(&result);
+        *destination = metadata;
+    }
+
     Ok(CleanupOutcome {
         creature: result,
         changed,
@@ -656,6 +680,120 @@ pub fn cleanup_creature_with(
         restored_if_roles: engine.restored_if_roles,
         spliced_neurons: engine.spliced_neurons,
     })
+}
+
+/// Result of the narrow legacy orphan-cleanup operation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrphanCleanup {
+    /// Updated creature; no unrelated compaction is performed.
+    pub creature: CreatureExport,
+    /// Hidden or constant neurons removed for having no outward connections.
+    pub removed: usize,
+    /// Hidden neurons converted in place to constants.
+    pub converted: usize,
+}
+
+/// Remove legacy orphans and convert zero-inward live hidden neurons only.
+///
+/// Intermediate repair shapes are accepted; no full validation, constant
+/// rescaling, IF repair or identity splicing takes place.
+///
+/// # Errors
+/// Returns errors for invalid width or surviving dangling references.
+pub fn cleanup_orphaned_neurons(creature: &CreatureExport) -> Result<OrphanCleanup, CleanupError> {
+    validate_creature_width(creature)?;
+    let mut engine = Engine::new(creature.clone(), CleanupOptions::default());
+    let inward: HashSet<&str> = creature
+        .synapses
+        .iter()
+        .map(|s| s.to_uuid.as_str())
+        .collect();
+    let outward: HashSet<&str> = creature
+        .synapses
+        .iter()
+        .map(|s| s.from_uuid.as_str())
+        .collect();
+    let mut converted = 0;
+    for neuron in &mut engine.creature.neurons {
+        if kind_of(neuron)? == Kind::Hidden
+            && !inward.contains(neuron.uuid.as_str())
+            && outward.contains(neuron.uuid.as_str())
+        {
+            if !neuron.bias.is_finite() {
+                return Err(CleanupError::NonFiniteBias {
+                    uuid: neuron.uuid.clone(),
+                });
+            }
+            if neuron.squash.is_some() {
+                neuron.bias = crate::compact_orphan_activation::orphan_bias_activation(
+                    squash_of(neuron)?,
+                    neuron.bias,
+                );
+            }
+            neuron.neuron_type = "constant".to_string();
+            neuron.squash = None;
+            converted += 1;
+        }
+    }
+    engine.remove_dead_structure()?;
+    let removed = engine.removed_neurons.len();
+    if removed > 0 {
+        engine.creature.memetic = None;
+    }
+    engine.order_neurons()?;
+    check_references_with(&engine.creature, false)?;
+    Ok(OrphanCleanup {
+        creature: engine.creature,
+        removed,
+        converted,
+    })
+}
+
+/// Apply only the selected IDENTITY splice, sharing cleanup's rewrite planner.
+///
+/// Unlike a full cleanup this does not select other neurons or repair topology.
+/// The legacy selected splice has no net-new-edge score-policy cap; ordinary
+/// cleanup continues to use `MAX_NET_NEW_SYNAPSES_PER_SPLICE`.
+/// The selected edges must all read in the same tick, even when the creature's
+/// `forwardOnly` flag is absent. Simplification can therefore handle an acyclic
+/// legacy export without changing the meaning of recurrent edges.
+pub(crate) fn splice_selected_identity(
+    creature: &CreatureExport,
+    uuid: &str,
+) -> Result<Option<CreatureExport>, CleanupError> {
+    validate_creature_width(creature)?;
+    check_references(creature)?;
+    let Some(index) = creature.neurons.iter().position(|n| n.uuid == uuid) else {
+        return Ok(None);
+    };
+    let neuron = &creature.neurons[index];
+    if kind_of(neuron)? != Kind::Hidden || squash_of(neuron)? != SquashType::Identity {
+        return Ok(None);
+    }
+    let index_of = |id: &str| {
+        creature
+            .neurons
+            .iter()
+            .position(|n| n.uuid == id)
+            .map(|i| creature.input + i)
+            .or_else(|| crate::creature::canonical_input_index(id).filter(|i| *i < creature.input))
+    };
+    let selected_index = creature.input + index;
+    if creature.synapses.iter().any(|edge| {
+        (edge.to_uuid == uuid && index_of(&edge.from_uuid).is_none_or(|i| i >= selected_index))
+            || (edge.from_uuid == uuid
+                && index_of(&edge.to_uuid).is_none_or(|i| i <= selected_index))
+    }) {
+        return Ok(None);
+    }
+    let mut engine = Engine::new(creature.clone(), CleanupOptions::default());
+    let Some(plan) = engine.plan_splice(uuid, None)? else {
+        return Ok(None);
+    };
+    engine.apply_splice(plan);
+    engine.creature.memetic = None;
+    engine.sort_synapses()?;
+    Ok(Some(engine.creature))
 }
 
 /// What a neuron is, once its declared type has been checked.
@@ -770,6 +908,7 @@ fn role_of(synapse: &SynapseExport) -> SynapseType {
 /// The working state of one cleanup run.
 struct Engine {
     creature: CreatureExport,
+    tags: Option<crate::compact_tags::CompactionTags>,
     options: CleanupOptions,
     removed_neurons: Vec<String>,
     removed_synapses: Vec<SynapseKey>,
@@ -789,6 +928,8 @@ struct Engine {
 /// synapses — is found while the plan is being built, so the creature is never
 /// left half-rewired by a splice that turns out not to qualify.
 struct SplicePlan {
+    /// Metadata transformed by the same accepted edge plan.
+    tags: Option<crate::compact_tags::CompactionTags>,
     /// The neuron that goes.
     uuid: String,
     /// The whole synapse list as it will be: the edges that never named the
@@ -802,6 +943,7 @@ impl Engine {
     fn new(creature: CreatureExport, options: CleanupOptions) -> Self {
         Self {
             creature,
+            tags: None,
             options,
             removed_neurons: Vec::new(),
             removed_synapses: Vec::new(),
@@ -920,7 +1062,11 @@ impl Engine {
             }
             for synapse in &mut self.creature.synapses {
                 if synapse.to_uuid == uuid {
+                    let original = self.tags.as_ref().map(|_| synapse.clone());
                     synapse.synapse_type = None;
+                    if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
+                        tags.normalise_synapse_role(original, synapse);
+                    }
                 }
             }
             self.downgraded_if_neurons.push(uuid);
@@ -986,7 +1132,8 @@ impl Engine {
     /// Turn a statically-decided `IF` into the `IDENTITY` sum of the branch it
     /// always takes, dropping the condition edges and the branch it never does.
     fn flatten_static_if(&mut self, uuid: &str, branch: SynapseType) {
-        let removed = flatten_static_if(&mut self.creature, uuid, branch);
+        let removed =
+            flatten_static_if_with_tags(&mut self.creature, uuid, branch, self.tags.as_mut());
         self.removed_synapses.extend(removed);
     }
 
@@ -1286,6 +1433,21 @@ impl Engine {
         Ok(None)
     }
 
+    /// Rescaling/repointing a constant must not undo the frozen exclusions
+    /// used by the legacy constant-fold and constant-merge stages.
+    fn constant_rewrite_allowed(&self, uuid: &str) -> bool {
+        let Some(tags) = &self.tags else {
+            return true;
+        };
+        !tags.frozen_neurons.contains(uuid)
+            && self
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.from_uuid == uuid)
+                .all(|s| !tags.synapse_frozen(s) && !tags.frozen_neurons.contains(&s.to_uuid))
+    }
+
     /// Would moving every outward edge of `from` onto `onto` stay exact?
     ///
     /// A second edge landing on a `HYPOT` / `HYPOTv2` is always refused. One
@@ -1309,6 +1471,29 @@ impl Engine {
         mean: MeanCollision,
         scale: f64,
     ) -> bool {
+        if !self.constant_rewrite_allowed(from) {
+            return false;
+        }
+        if let Some(tags) = &self.tags {
+            for moved in self
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.from_uuid == from)
+            {
+                // A merge must not change the protected edge already at its
+                // destination. A MEAN merge rescales all of that target's edges.
+                let target_is_mean = squashes.get(&moved.to_uuid) == Some(&SquashType::Mean);
+                if self.creature.synapses.iter().any(|existing| {
+                    existing.to_uuid == moved.to_uuid
+                        && tags.synapse_frozen(existing)
+                        && (target_is_mean
+                            || (existing.from_uuid == onto && role_of(existing) == role_of(moved)))
+                }) {
+                    return false;
+                }
+            }
+        }
         let reaching = reaches_decision(&self.creature);
         let mut landing: HashMap<(String, SynapseType), f64> = self
             .creature
@@ -1451,7 +1636,14 @@ impl Engine {
                 .iter()
                 .position(|s| s.from_uuid == onto && s.to_uuid == target);
             let Some(host) = host else {
+                let original = self
+                    .tags
+                    .as_ref()
+                    .map(|_| self.creature.synapses[index].clone());
                 self.creature.synapses[index].from_uuid = onto.to_string();
+                if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
+                    tags.merge_synapses(&self.creature.synapses[index], &[original]);
+                }
                 continue;
             };
 
@@ -1469,6 +1661,12 @@ impl Engine {
                     to_uuid: target,
                     weight: summed,
                 });
+            }
+            if let Some(tags) = self.tags.as_mut() {
+                tags.merge_synapses(
+                    &self.creature.synapses[host],
+                    &[&self.creature.synapses[index]],
+                );
             }
             self.creature.synapses[host].weight = summed;
             let removed = self.creature.synapses.remove(index);
@@ -1526,7 +1724,11 @@ impl Engine {
         self.creature.synapses = kept;
 
         for mut synapse in moving {
+            let original = self.tags.as_ref().map(|_| synapse.clone());
             synapse.from_uuid = onto.to_string();
+            if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
+                tags.merge_synapses(&synapse, &[original]);
+            }
             synapse.weight *= scale;
             if !synapse.weight.is_finite() {
                 return Err(CleanupError::NonFiniteWeight {
@@ -1608,7 +1810,7 @@ impl Engine {
 
         let mut changed = false;
         for uuid in candidates {
-            let Some(plan) = self.plan_splice(&uuid)? else {
+            let Some(plan) = self.plan_splice(&uuid, Some(MAX_NET_NEW_SYNAPSES_PER_SPLICE))? else {
                 continue;
             };
             self.apply_splice(plan);
@@ -1637,7 +1839,11 @@ impl Engine {
     /// Returns [`CleanupError::UnknownEndpoint`] when an edge names a target
     /// the creature does not carry, and [`CleanupError::Creature`] when a
     /// neuron declares a squash name this crate does not know.
-    fn plan_splice(&self, uuid: &str) -> Result<Option<SplicePlan>, CleanupError> {
+    fn plan_splice(
+        &self,
+        uuid: &str,
+        max_net_new_synapses: Option<usize>,
+    ) -> Result<Option<SplicePlan>, CleanupError> {
         let Some(neuron) = self.creature.neurons.iter().find(|n| n.uuid == uuid) else {
             return Ok(None);
         };
@@ -1708,6 +1914,7 @@ impl Engine {
             .filter(|s| s.from_uuid != uuid && s.to_uuid != uuid)
             .cloned()
             .collect();
+        let mut planned_tags = self.tags.clone();
         let removed = self.creature.synapses.len() - synapses.len();
         let before = synapses.len();
 
@@ -1732,6 +1939,9 @@ impl Engine {
                     weight,
                     synapse_type: role.clone(),
                 };
+                if let Some(tags) = planned_tags.as_mut() {
+                    tags.merge_synapses(&rewired, &[feed, out]);
+                }
                 let constant_source = self.constant_bias(&rewired.from_uuid);
                 if plan_edge(&mut synapses, rewired, target_squash, constant_source).is_none() {
                     return Ok(None);
@@ -1772,7 +1982,9 @@ impl Engine {
 
         // `saturating_sub` because a splice that removes more edges than it
         // adds is free: the rule is a ceiling, not a floor.
-        if (synapses.len() - before).saturating_sub(removed) > MAX_NET_NEW_SYNAPSES_PER_SPLICE {
+        if max_net_new_synapses
+            .is_some_and(|limit| (synapses.len() - before).saturating_sub(removed) > limit)
+        {
             return Ok(None);
         }
 
@@ -1806,6 +2018,7 @@ impl Engine {
         }
 
         Ok(Some(SplicePlan {
+            tags: planned_tags,
             uuid: uuid.to_string(),
             synapses,
             bias_deltas,
@@ -1814,6 +2027,7 @@ impl Engine {
 
     /// Commit a plan [`Engine::plan_splice`] already proved exact.
     fn apply_splice(&mut self, plan: SplicePlan) {
+        self.tags = plan.tags;
         self.creature.synapses = plan.synapses;
         for (target, delta) in plan.bias_deltas {
             for neuron in &mut self.creature.neurons {
@@ -1845,7 +2059,13 @@ impl Engine {
         let mut changed = false;
 
         for neuron in &mut self.creature.neurons {
-            if neuron.neuron_type == "constant" && neuron.squash.is_some() {
+            if neuron.neuron_type == "constant"
+                && neuron.squash.is_some()
+                && !self
+                    .tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.frozen_neurons.contains(&neuron.uuid))
+            {
                 neuron.squash = None;
                 changed = true;
             }
@@ -1861,6 +2081,7 @@ impl Engine {
             .neurons
             .iter()
             .filter(|n| n.neuron_type == "constant" && n.bias != SUPPORT_CONSTANT_BIAS)
+            .filter(|n| self.constant_rewrite_allowed(&n.uuid))
             .filter(|n| {
                 !reaching.contains(&n.uuid)
                     || self
@@ -1977,7 +2198,11 @@ impl Engine {
                 });
             };
             if *target_squash != SquashType::If && synapse.synapse_type.is_some() {
+                let original = self.tags.as_ref().map(|_| synapse.clone());
                 synapse.synapse_type = None;
+                if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
+                    tags.normalise_synapse_role(original, synapse);
+                }
                 changed = true;
             }
         }
@@ -1999,46 +2224,38 @@ impl Engine {
         &mut self,
         squashes: &HashMap<String, SquashType>,
     ) -> Result<bool, CleanupError> {
-        let mut seen: HashMap<(String, String, SynapseType), usize> = HashMap::new();
-        let mut kept: Vec<SynapseExport> = Vec::with_capacity(self.creature.synapses.len());
-        let mut changed = false;
-
-        for synapse in std::mem::take(&mut self.creature.synapses) {
-            let Some(target_squash) = squashes.get(&synapse.to_uuid).copied() else {
-                return Err(CleanupError::UnknownEndpoint {
-                    uuid: synapse.to_uuid.clone(),
-                });
-            };
-            let key = (
-                synapse.from_uuid.clone(),
-                synapse.to_uuid.clone(),
-                canonical_role(target_squash, role_of(&synapse)),
-            );
-            match seen.get(&key) {
-                None => {
-                    seen.insert(key, kept.len());
-                    kept.push(synapse);
-                }
-                Some(&index) => {
-                    let source_bias = self.constant_bias(&synapse.from_uuid);
-                    kept[index].weight = merge_weights(
-                        merge_rule(target_squash),
-                        kept[index].weight,
-                        synapse.weight,
-                        source_bias,
-                        &synapse,
-                        target_squash,
-                    )?;
-                    self.removed_synapses.push(SynapseKey {
-                        from_uuid: key.0,
-                        to_uuid: key.1,
-                        role: key.2,
-                    });
-                    changed = true;
-                }
-            }
-        }
-        self.creature.synapses = kept;
+        let rows = std::mem::take(&mut self.creature.synapses);
+        let result = coalesce_synapse_rows(
+            rows,
+            false,
+            |synapse| {
+                let squash = squashes.get(&synapse.to_uuid).copied().ok_or_else(|| {
+                    CleanupError::UnknownEndpoint {
+                        uuid: synapse.to_uuid.clone(),
+                    }
+                })?;
+                Ok((
+                    synapse.from_uuid.clone(),
+                    synapse.to_uuid.clone(),
+                    canonical_role(squash, role_of(synapse)),
+                ))
+            },
+            |existing, synapse| {
+                let target_squash = squashes[&synapse.to_uuid];
+                existing.weight = merge_weights(
+                    merge_rule(target_squash),
+                    existing.weight,
+                    synapse.weight,
+                    self.constant_bias(&synapse.from_uuid),
+                    synapse,
+                    target_squash,
+                )?;
+                Ok(())
+            },
+        )?;
+        let changed = !result.removed.is_empty();
+        self.removed_synapses.extend(result.removed);
+        self.creature.synapses = result.kept;
         Ok(changed)
     }
 
@@ -2072,6 +2289,52 @@ impl Engine {
         sort_synapses_canonically(&mut self.creature);
         Ok(self.creature.synapses != before)
     }
+}
+
+/// Shared duplicate-row traversal. The owning operation supplies its frozen
+/// identity/weight policy: canonical cleanup and legacy ingestion intentionally
+/// differ on untyped IF edges and aggregate duplicate weights.
+pub(crate) struct CoalescedSynapses {
+    pub kept: Vec<SynapseExport>,
+    pub removed: Vec<SynapseKey>,
+    pub source_rows: Vec<Vec<usize>>,
+}
+
+pub(crate) fn coalesce_synapse_rows(
+    rows: Vec<SynapseExport>,
+    track_lineage: bool,
+    mut key_for: impl FnMut(&SynapseExport) -> Result<(String, String, SynapseType), CleanupError>,
+    mut merge: impl FnMut(&mut SynapseExport, &SynapseExport) -> Result<(), CleanupError>,
+) -> Result<CoalescedSynapses, CleanupError> {
+    let mut seen: HashMap<(String, String, SynapseType), usize> = HashMap::new();
+    let mut kept: Vec<SynapseExport> = Vec::with_capacity(rows.len());
+    let mut removed = Vec::new();
+    let mut source_rows: Vec<Vec<usize>> = Vec::new();
+    for (row, synapse) in rows.into_iter().enumerate() {
+        let key = key_for(&synapse)?;
+        if let Some(&index) = seen.get(&key) {
+            merge(&mut kept[index], &synapse)?;
+            if track_lineage {
+                source_rows[index].push(row);
+            }
+            removed.push(SynapseKey {
+                from_uuid: key.0,
+                to_uuid: key.1,
+                role: key.2,
+            });
+        } else {
+            seen.insert(key, kept.len());
+            kept.push(synapse);
+            if track_lineage {
+                source_rows.push(vec![row]);
+            }
+        }
+    }
+    Ok(CoalescedSynapses {
+        kept,
+        removed,
+        source_rows,
+    })
 }
 
 /// Whether moving a constant's value into an outward edge of weight `weight`
@@ -2223,14 +2486,22 @@ pub(crate) fn fixed_read(
 /// flatten, so a defect on an edge the flatten would drop is refused rather
 /// than silently repaired (Issue #898).
 pub(crate) fn check_references(creature: &CreatureExport) -> Result<(), CleanupError> {
+    check_references_with(creature, true)
+}
+
+// Repair helpers permit intermediate activation/target shapes, but never leave
+// references to absent neurons. Keep endpoint policy shared with strict cleanup.
+fn check_references_with(creature: &CreatureExport, strict: bool) -> Result<(), CleanupError> {
     let mut known: HashSet<String> = (0..creature.input).map(input_wire_uuid).collect();
     let inputs = known.clone();
     let mut constants: HashSet<String> = HashSet::new();
 
     for neuron in &creature.neurons {
         let kind = kind_of(neuron)?;
-        squash_of(neuron)?;
-        if !neuron.bias.is_finite() {
+        if strict {
+            squash_of(neuron)?;
+        }
+        if strict && !neuron.bias.is_finite() {
             return Err(CleanupError::NonFiniteBias {
                 uuid: neuron.uuid.clone(),
             });
@@ -2251,17 +2522,17 @@ pub(crate) fn check_references(creature: &CreatureExport) -> Result<(), CleanupE
                 return Err(CleanupError::UnknownEndpoint { uuid: uuid.clone() });
             }
         }
-        if inputs.contains(&synapse.to_uuid) {
+        if strict && inputs.contains(&synapse.to_uuid) {
             return Err(CleanupError::SynapseTargetsInput {
                 uuid: synapse.to_uuid.clone(),
             });
         }
-        if constants.contains(&synapse.to_uuid) {
+        if strict && constants.contains(&synapse.to_uuid) {
             return Err(CleanupError::ConstantHasInward {
                 uuid: synapse.to_uuid.clone(),
             });
         }
-        if !synapse.weight.is_finite() {
+        if strict && !synapse.weight.is_finite() {
             return Err(CleanupError::NonFiniteWeight {
                 from_uuid: synapse.from_uuid.clone(),
                 to_uuid: synapse.to_uuid.clone(),
@@ -2285,6 +2556,15 @@ pub(crate) fn flatten_static_if(
     uuid: &str,
     branch: SynapseType,
 ) -> Vec<SynapseKey> {
+    flatten_static_if_with_tags(creature, uuid, branch, None)
+}
+
+pub(crate) fn flatten_static_if_with_tags(
+    creature: &mut CreatureExport,
+    uuid: &str,
+    branch: SynapseType,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> Vec<SynapseKey> {
     for neuron in &mut creature.neurons {
         if neuron.uuid == uuid {
             neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
@@ -2304,7 +2584,11 @@ pub(crate) fn flatten_static_if(
             _ => matches!(role, SynapseType::Positive | SynapseType::Standard),
         };
         if survives {
+            let original = tags.as_ref().map(|_| synapse.clone());
             synapse.synapse_type = None;
+            if let (Some(tags), Some(original)) = (tags.as_deref_mut(), original.as_ref()) {
+                tags.normalise_synapse_role(original, &synapse);
+            }
             kept.push(synapse);
         } else {
             removed.push(SynapseKey {

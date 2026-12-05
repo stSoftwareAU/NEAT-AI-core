@@ -28,7 +28,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 7. `removeBackwardSynapses`, when `feedbackLoop` is false | `remove_backward_synapses` |
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with optional caller-supplied MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
-| 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` |
+| 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` and `prune_dead_subgraphs` |
 | role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
@@ -112,6 +112,65 @@ permitted, and exhausting them refuses the whole candidate with
 `MCMC_DRAWS_EXHAUSTED`. Non-positive temperatures remain greedy. The host owns
 randomness and can replay the same stream for safe and aggressive comparisons.
 This exposes the already-ported legacy rule; it introduces no new rewrite.
+
+## Standalone legacy operations and metadata
+
+The JSON ABI also exposes these standalone legacy operations
+without adding variants to the existing native `CompactMode` enum:
+
+- `mode: "simplify"`, with optional `selectionDraw` in `[0, 1)` (default `0`),
+  calls `compact_simplify::simplify_creature`. It performs the ported standalone
+  optimisation pipeline, returning `noOp` when no candidate survives. The
+  selected identity splice retains the legacy lack of an expansion limit;
+  ordinary cleanup retains its existing limit. The canonical behaviour probe
+  refuses unsafe known-sign and IF/discontinuous rewrites. Invalid inputs
+  return `SIMPLIFY_REFUSED` without a candidate.
+- `mode: "tracedConstants"` requires `constants: [{ "uuid", "constantOutput" }]`
+  and calls `compact_traced_constants::fold_traced_constants`. The caller's
+  observations are folded as an atomic batch, in original synapse order;
+  values are not recomputed. `records` reports removed UUIDs, observations and
+  original target UUIDs. This is speculative: authoritative scoring remains
+  with the caller. Unsupported graph semantics or invalid nominations return
+  `TRACED_CONSTANTS_REFUSED` without a partial candidate.
+
+- `mode: "mergeDuplicates"` calls `merge_duplicate_synapses`, sums duplicate
+  weights in encounter order and reports `merged`. It preserves the first
+  surviving row and merged tag order, without pruning other structure.
+- `mode: "cleanupOrphans"` calls `cleanup_orphaned_neurons`, reporting `removed`
+  and `converted`. Bias-only activations retain the frozen TypeScript f64
+  semantics, including conversion to constant neurons.
+- `mode: "removeHidden"` requires `neuronUUID` and calls `remove_hidden_neuron`
+  for deletion and the original orphan cascade, without bias compensation.
+
+These last three operations accept intermediate topology used by ingestion and
+pruning; they do not run the complete safe pass or enforce its final topology.
+
+Analytical callers with indexed arrays can use the additive WASM export
+`fold_traced_constants_indexed(input, output, biases, squashes, from, to,
+weights, indices, values)`. This uses the same native batch implementation as
+`tracedConstants`, with f64 parameter arrays and transient indices. Its returned
+f64 packet contains counts, kept original neuron rows with biases, kept original
+edge rows with remapped endpoints, and original-index fold records. The native
+function documents the exact packet layout. This avoids JSON graph transport;
+caller UUIDs and tags remain host-owned metadata.
+
+Mode-specific keys are rejected outside their operation. Existing response
+fields and provenance remain present. Native APIs and the original
+`CompactOptions` layout remain source-compatible.
+
+Neuron and synapse `tags` use their standard `{ "name", "value" }` wire shape.
+The canonical rewrite owners transfer merged/redirected tags alongside the
+numerical operation; adapters no longer need to reconstruct graph changes.
+`compact_creature_with_tags_until` accepts a `CompactionTags` sidecar and commits
+it only with a changed result. Refusal, deadline and exactness rejection keep
+caller metadata unchanged. Standalone simplify preserves the legacy omission
+of tags on newly constructed bypass edges.
+
+The safe cleanup rule now includes the frozen dead-subgraph pass after orphan
+cleanup. It reuses canonical output reachability, so a disconnected recurrent
+island is removed while live recurrent paths, bias-driven outputs and declared
+interfaces remain. This remains one atomic cleanup report/deadline boundary;
+the standalone `cleanup_creature` API retains its previous contract.
 
 ## Known divergences from the TypeScript captures
 
@@ -302,7 +361,7 @@ no deadline.
 
 ## Left to the caller
 
-Scoring and choosing between safe and aggressive results; tags; collecting
+Scoring and choosing between safe and aggressive results; collecting
 the traces and drawing the shuffle; the clock behind a deadline.
 
 ```mermaid
@@ -314,3 +373,35 @@ flowchart LR
     S -->|"safe changed"| C["Changed: memetic dropped"]
     A --> C
 ```
+
+## Constant-fold cache validation
+
+The constant-fold pass indexes incident rows and retains surviving synapses in
+place without changing encounter order. Its activation map is reused only after
+a successful compiled forward pass and when a fold cannot affect another
+structurally constant consumer. Changes to constant consumers, potential
+constant consumers excluded by numerical qualification, or non-finite biases
+force full recomputation. Normal tests compare the complete JSON result and
+removal counts against full recomputation on frozen captures, eighty generated
+cases, malformed duplicate-edge cases and an overflow counterexample.
+
+A separate, explicitly invoked production differential uses the original
+TypeScript benchmark export. Recreate it with
+`productionScaleCreature(1910).exportJSON()` from
+[`bench/_productionScaleCreature.ts` at NEAT-AI `7c9b2bca21a5`](https://github.com/stSoftwareAU/NEAT-AI/blob/7c9b2bca21a5cbf3100bfecf424a7d8dab668af8/bench/_productionScaleCreature.ts)
+using Deno 2.9.8. The captured JSON file's SHA-256 is
+`97bf48c0f288468d8099f158414dc418206a69ec48cedcfbf031cfdb2b286eb8`.
+Run the expensive differential explicitly in release mode:
+
+```sh
+COMPACT_PROFILE_FIXTURE=/path/to/original.json cargo test --release -p neat-core \
+  --lib unaffected_constant_cache_matches_production_full_recomputation \
+  -- --ignored --nocapture
+```
+
+This compares cached and fully recomputed candidates exactly; its run time is
+not a controlled migration benchmark or a speed claim.
+
+On 2026-12-05 the final-source production differential passed with no ignored
+tests: cached and recomputed graph JSON and removal counts matched exactly.
+The 75.61-second combined run validates equivalence only.

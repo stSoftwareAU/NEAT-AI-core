@@ -121,8 +121,8 @@
 //! synapse and never increases growth).
 //!
 //! For a listed source the new synapse is appended at the **end** of `synapses`, as TypeScript
-//! pushes it. Synapse **tags** are not carried by
-//! [`CreatureExport`], so tag merging stays on the TypeScript adapter. The
+//! pushes it. [`fold_identity_chain_with_tags`] merges the original edges' tags
+//! onto the replacement through a metadata sidecar. The
 //! memetic record is trimmed with [`CreatureExport::prune_memetic`].
 
 use std::collections::HashMap;
@@ -274,6 +274,21 @@ fn keeps_canonical_term_order(
 /// ```
 #[must_use]
 pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
+    fold_identity_chain_impl(creature, None)
+}
+
+/// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+pub fn fold_identity_chain_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> IdentityChainFold {
+    fold_identity_chain_impl(creature, Some(tags))
+}
+
+fn fold_identity_chain_impl(
+    creature: &CreatureExport,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> IdentityChainFold {
     let position = listing_positions(creature);
     let by_uuid: HashMap<&str, &NeuronExport> = creature
         .neurons
@@ -392,9 +407,15 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
                 weight: combined,
                 synapse_type: None,
             };
+            if let Some(tags) = tags.as_deref_mut() {
+                tags.merge_synapses(&folded.synapses[out_index], &[incoming, outgoing]);
+            }
             folded.synapses.remove(in_index);
             folded.neurons.retain(|n| n.uuid != neuron.uuid);
             folded.prune_memetic();
+            if let Some(tags) = tags {
+                tags.retain_for(&folded);
+            }
             return IdentityChainFold {
                 creature: folded,
                 removed_neuron: Some(neuron.uuid.clone()),
@@ -421,8 +442,17 @@ pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
             weight: combined,
             synapse_type: None,
         });
+        if let Some(tags) = tags.as_deref_mut() {
+            tags.merge_synapses(
+                folded.synapses.last().expect("just pushed"),
+                &[incoming, outgoing],
+            );
+        }
         folded.neurons.retain(|n| n.uuid != neuron.uuid);
         folded.prune_memetic();
+        if let Some(tags) = tags {
+            tags.retain_for(&folded);
+        }
         return IdentityChainFold {
             creature: folded,
             removed_neuron: Some(neuron.uuid.clone()),

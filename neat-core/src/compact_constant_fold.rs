@@ -13,9 +13,9 @@
 //! edge is left in place, and an output is never left with no inbound edge.
 //! A producer with no outbound edge is left for [`cleanup_creature`](crate::cleanup_creature).
 //!
-//! `frozen` is not a field of [`CreatureExport`], so
-//! this pass has nothing to skip on that account. The memetic record is
-//! pruned of dangling rows; it is not deleted.
+//! [`fold_constants_with_tags`] carries frozen eligibility separately from
+//! [`CreatureExport`], preserving frozen producers, consumers and edges. The
+//! memetic record is pruned of dangling rows; it is not deleted.
 //!
 //! The decision guard (Issue #814, extended by Issue #820): the fold adds
 //! `weight · value` to the consumer's bias in `f64`, which rounds once to `f32`,
@@ -76,6 +76,33 @@ impl ConstantFold {
 
 /// Fold constant producers into their plain consumers until nothing else can.
 pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
+    fold_constants_impl(creature, None)
+}
+
+/// Fold constants using the existing frozen producer, consumer and edge contract.
+pub fn fold_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantFold {
+    let result = fold_constants_impl(creature, Some(tags));
+    if result.changed() {
+        tags.retain_for(&result.creature);
+    }
+    result
+}
+
+fn fold_constants_impl(
+    creature: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+) -> ConstantFold {
+    fold_constants_cached(creature, tags, true)
+}
+
+fn fold_constants_cached(
+    creature: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+    reuse_unaffected: bool,
+) -> ConstantFold {
     let mut next = creature.clone();
     let mut removed_neurons = 0;
     let mut removed_synapses = 0;
@@ -83,14 +110,18 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
     // of the folded creature's: the guard is conservative.
     let reaching = reaches_decision(creature);
 
-    loop {
-        let values = constant_values(&next);
-        let Some(step) = fold_one(&mut next, &values, &reaching) else {
-            break;
-        };
-        removed_neurons += step.0;
-        removed_synapses += step.1;
+    let (mut values, mut compiled) = constant_values_checked(&next);
+    while let Some(step) = fold_one(&mut next, &values, &reaching, tags) {
+        removed_neurons += step.removed_neurons;
+        removed_synapses += step.removed_synapses;
         next.prune_memetic();
+        if reuse_unaffected && compiled && !step.invalidates_values {
+            if let Some(uuid) = step.removed_uuid {
+                values.remove(&uuid);
+            }
+        } else {
+            (values, compiled) = constant_values_checked(&next);
+        }
     }
 
     ConstantFold {
@@ -124,7 +155,20 @@ pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
 /// Callers: [`fold_constants`] (every fixpoint step) and
 /// [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if).
 pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64> {
+    constant_values_checked(creature).0
+}
+
+fn constant_values_checked(creature: &CreatureExport) -> (HashMap<String, f64>, bool) {
     let position = listing_positions(creature);
+    // Keep each target's original edge order while avoiding a full graph scan
+    // for every hidden neuron on every constant-fold fixpoint iteration.
+    let mut inward: HashMap<&str, Vec<&SynapseExport>> = HashMap::new();
+    for synapse in &creature.synapses {
+        inward
+            .entry(synapse.to_uuid.as_str())
+            .or_default()
+            .push(synapse);
+    }
     let mut values: HashMap<String, f64> = HashMap::new();
     for neuron in &creature.neurons {
         if neuron.neuron_type == "constant" {
@@ -143,11 +187,7 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
             };
             let mut pre = neuron.bias;
             let mut all_constant = true;
-            for synapse in creature
-                .synapses
-                .iter()
-                .filter(|synapse| synapse.to_uuid == neuron.uuid)
-            {
+            for synapse in inward.get(neuron.uuid.as_str()).into_iter().flatten() {
                 let Some(&source) = values.get(&synapse.from_uuid) else {
                     all_constant = false;
                     break;
@@ -172,16 +212,16 @@ pub(crate) fn constant_values(creature: &CreatureExport) -> HashMap<String, f64>
             break;
         }
     }
-    read_forward_pass_values(creature, &mut values);
-    values
+    let compiled = read_forward_pass_values(creature, &mut values);
+    (values, compiled)
 }
 
 /// Replace each constant hidden neuron's emulated value with its activation in
 /// the forward pass (Issue #820). Leaves `values` untouched when the creature
 /// does not compile or a forward value is not finite.
-fn read_forward_pass_values(creature: &CreatureExport, values: &mut HashMap<String, f64>) {
+fn read_forward_pass_values(creature: &CreatureExport, values: &mut HashMap<String, f64>) -> bool {
     let Ok(mut network) = compile_creature(creature) else {
-        return;
+        return false;
     };
     network.activate(&vec![0.0_f32; creature.input], creature.output);
     let activations = network.activations();
@@ -191,15 +231,16 @@ fn read_forward_pass_values(creature: &CreatureExport, values: &mut HashMap<Stri
             continue;
         }
         let Some(&activation) = activations.get(creature.input + index) else {
-            return;
+            return false;
         };
         let value = f64::from(activation);
         if !value.is_finite() {
-            return;
+            return false;
         }
         replaced.push((neuron.uuid.clone(), value));
     }
     values.extend(replaced);
+    true
 }
 
 /// Listing index of every neuron. Observation inputs are not listed.
@@ -399,15 +440,24 @@ fn fold_preserves_activation(
 }
 
 /// Fold the first producer that has a plain consumer. `(neurons, synapses)` removed.
+struct FoldStep {
+    removed_neurons: usize,
+    removed_synapses: usize,
+    removed_uuid: Option<String>,
+    invalidates_values: bool,
+}
+
 fn fold_one(
     creature: &mut CreatureExport,
     values: &HashMap<String, f64>,
     reaching: &HashSet<String>,
-) -> Option<(usize, usize)> {
+    tags: Option<&crate::compact_tags::CompactionTags>,
+) -> Option<FoldStep> {
     let producers: Vec<(String, f64)> = creature
         .neurons
         .iter()
         .filter(|neuron| neuron.neuron_type != "output")
+        .filter(|neuron| !tags.is_some_and(|t| t.frozen_neurons.contains(&neuron.uuid)))
         .filter_map(|neuron| {
             values
                 .get(&neuron.uuid)
@@ -417,21 +467,42 @@ fn fold_one(
         .collect();
 
     let position = listing_positions(creature);
+    // This invocation changes topology only when it returns. Index the current
+    // graph once, retaining the original order within each producer's edges.
+    let mut outbound_by_source: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut inbound_indexes: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut read_late: HashSet<&str> = HashSet::new();
+    for (index, synapse) in creature.synapses.iter().enumerate() {
+        outbound_by_source
+            .entry(synapse.from_uuid.as_str())
+            .or_default()
+            .push(index);
+        inbound_indexes
+            .entry(synapse.to_uuid.as_str())
+            .or_default()
+            .push(index);
+        if !is_forward_edge(&position, synapse) {
+            read_late.insert(synapse.from_uuid.as_str());
+        }
+    }
 
+    let mut invalidates_values = false;
     for (producer_uuid, value) in producers {
         let mut fold_indexes: Vec<usize> = Vec::new();
-        let outbound: Vec<usize> = creature
-            .synapses
-            .iter()
-            .enumerate()
-            .filter(|(_, synapse)| synapse.from_uuid == producer_uuid)
-            .map(|(index, _)| index)
-            .collect();
+        let outbound = outbound_by_source
+            .get(producer_uuid.as_str())
+            .cloned()
+            .unwrap_or_default();
 
         let mut consumers: Vec<String> = Vec::new();
         for &index in &outbound {
             let synapse = &creature.synapses[index];
-            if !untyped(synapse) || !is_forward_edge(&position, synapse) {
+            if !untyped(synapse)
+                || !is_forward_edge(&position, synapse)
+                || tags.is_some_and(|t| {
+                    t.synapse_frozen(synapse) || t.frozen_neurons.contains(&synapse.to_uuid)
+                })
+            {
                 continue;
             }
             let Some(target) = creature
@@ -458,15 +529,14 @@ fn fold_one(
                 .filter(|&index| {
                     let synapse = &creature.synapses[index];
                     synapse.to_uuid == *consumer_uuid
+                        && !tags.is_some_and(|t| t.synapse_frozen(synapse))
                         && untyped(synapse)
                         && is_forward_edge(&position, synapse)
                 })
                 .collect();
-            let total_inbound = creature
-                .synapses
-                .iter()
-                .filter(|synapse| synapse.to_uuid == *consumer_uuid)
-                .count();
+            let total_inbound = inbound_indexes
+                .get(consumer_uuid.as_str())
+                .map_or(0, Vec::len);
             let consumer_is_output = creature
                 .neurons
                 .iter()
@@ -475,7 +545,7 @@ fn fold_one(
             // none, cleanup would have to feed it a zero-weight edge, which the next
             // safe pass folds away again (Issue #815).
             let keeps_last_inbound =
-                consumer_is_output || is_read_late(creature, &position, consumer_uuid);
+                consumer_is_output || read_late.contains(consumer_uuid.as_str());
             let mut to_fold = foldable;
             if keeps_last_inbound && total_inbound - to_fold.len() < 1 {
                 to_fold = to_fold.into_iter().skip(1).collect();
@@ -522,6 +592,21 @@ fn fold_one(
                 .find(|neuron| neuron.uuid == consumer_uuid)
             {
                 consumer.bias += delta;
+                // A varying consumer cannot feed a structurally constant hidden
+                // neuron. Re-read real forward activations whenever a constant
+                // consumer changes, or compilation may cease to be valid.
+                let could_be_constant = consumer.neuron_type == "hidden"
+                    && inbound_indexes
+                        .get(consumer_uuid.as_str())
+                        .into_iter()
+                        .flatten()
+                        .all(|&index| {
+                            let edge = &creature.synapses[index];
+                            values.contains_key(&edge.from_uuid) && is_forward_edge(&position, edge)
+                        });
+                invalidates_values |= values.contains_key(&consumer_uuid)
+                    || could_be_constant
+                    || !consumer.bias.is_finite();
             }
         }
 
@@ -531,13 +616,20 @@ fn fold_one(
 
         let before = creature.synapses.len();
         let mut removed = 0;
-        creature.synapses = creature
-            .synapses
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !fold_indexes.contains(index))
-            .map(|(_, synapse)| synapse.clone())
-            .collect();
+        // Retain the original rows in place: cloning every surviving UUID on
+        // each producer fold makes large WASM workloads allocator-bound.
+        fold_indexes.sort_unstable();
+        fold_indexes.dedup();
+        let mut removals = fold_indexes.into_iter().peekable();
+        let mut index = 0;
+        creature.synapses.retain(|_| {
+            let remove = removals.peek() == Some(&index);
+            if remove {
+                removals.next();
+            }
+            index += 1;
+            !remove
+        });
         removed += before - creature.synapses.len();
 
         let still_out = creature
@@ -557,7 +649,97 @@ fn fold_one(
             removed_neurons = 1;
         }
 
-        return Some((removed_neurons, removed));
+        return Some(FoldStep {
+            removed_neurons,
+            removed_synapses: removed,
+            removed_uuid: (removed_neurons > 0).then_some(producer_uuid),
+            invalidates_values,
+        });
     }
     None
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn compare(creature: &CreatureExport) {
+        let expected = fold_constants_cached(creature, None, false);
+        let actual = fold_constants_cached(creature, None, true);
+        assert_eq!(actual.removed_neurons, expected.removed_neurons);
+        assert_eq!(actual.removed_synapses, expected.removed_synapses);
+        // JSON preserves signed zero, unlike float PartialEq.
+        assert_eq!(
+            serde_json::to_string(&actual.creature).unwrap(),
+            serde_json::to_string(&expected.creature).unwrap()
+        );
+    }
+
+    #[test]
+    fn unaffected_constant_cache_matches_full_recomputation_on_frozen_captures() {
+        let captures: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/golden/compact_legacy.json")).unwrap();
+        for case in captures.as_array().unwrap() {
+            compare(&serde_json::from_value(case["before"].clone()).unwrap());
+        }
+    }
+
+    #[test]
+    fn unaffected_constant_cache_matches_random_chains_and_invalid_input() {
+        let mut state = 314159u64;
+        for trial in 0..80 {
+            let mut neurons = Vec::new();
+            let mut synapses = Vec::new();
+            for index in 0..12 {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let uuid = format!("h{index}");
+                neurons.push(serde_json::json!({"uuid":uuid,"type":"hidden",
+                    "bias": if index % 4 == 0 { -0.0 } else { (state % 17) as f64 / 7.0 - 1.0 },
+                    "squash":(["IDENTITY","TANH","LOGISTIC","STEP"][(state % 4) as usize])}));
+                if index > 0 && state % 3 != 0 {
+                    synapses.push(serde_json::json!({"fromUUID":format!("h{}",index-1),
+                        "toUUID":uuid,"weight":0.75}));
+                }
+                if state % 5 == 0 {
+                    synapses
+                        .push(serde_json::json!({"fromUUID":"input-0","toUUID":uuid,"weight":1.0}));
+                }
+                synapses
+                    .push(serde_json::json!({"fromUUID":uuid,"toUUID":"output-0","weight":0.25}));
+            }
+            neurons.push(serde_json::json!({"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}));
+            if trial % 2 == 0 {
+                synapses.push(synapses[0].clone());
+            }
+            compare(
+                &serde_json::from_value(serde_json::json!({"input":1,"output":1,
+                "neurons":neurons,"synapses":synapses}))
+                .unwrap(),
+            );
+        }
+    }
+
+    #[test]
+    fn cache_recomputes_a_previously_overflowing_constant_consumer() {
+        compare(
+            &serde_json::from_value(serde_json::json!({"input":1,"output":1,
+          "neurons":[{"uuid":"a","type":"constant","bias":1.0},
+           {"uuid":"b","type":"constant","bias":1.0},
+           {"uuid":"c","type":"hidden","bias":1e308,"squash":"LOGISTIC"},
+           {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+          "synapses":[{"fromUUID":"b","toUUID":"c","weight":1e308},
+           {"fromUUID":"a","toUUID":"c","weight":-1e308},
+           {"fromUUID":"c","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}))
+            .unwrap(),
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit production fixture differential; set COMPACT_PROFILE_FIXTURE"]
+    fn unaffected_constant_cache_matches_production_full_recomputation() {
+        let text =
+            std::fs::read_to_string(std::env::var("COMPACT_PROFILE_FIXTURE").unwrap()).unwrap();
+        compare(&serde_json::from_str(&text).unwrap());
+    }
 }

@@ -79,3 +79,6 @@ available. Archive its output alongside the inspected source revisions,
 consumer audit results, actual dependency resolutions, artifact checks,
 original regression suites, scorer results and measured benchmarks. A green
 bounded path check cannot replace any of those remaining #780 gates.
+
+The [2026-12-05 family snapshot](compaction-family-evidence-2026-12-05.md) records
+inspected commits, existing audit evidence and remaining release gates.
