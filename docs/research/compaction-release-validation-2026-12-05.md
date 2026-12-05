@@ -164,7 +164,7 @@ that guard's scope.
 
 The core candidate adds documentation only; its runtime tree is the published
 `ca0a73d` tree. The scorer row is its validated local pin-update candidate,
-with remote checks still pending at this checkpoint. Neither row implies the
+with all remote checks passed at this checkpoint. Neither row implies the
 associated acceptance work is finished. The untouched audit checkouts retain their earlier verification;
 this report does not claim a fresh complete test run for every historical row.
 
@@ -178,9 +178,12 @@ this report does not claim a fresh complete test run for every historical row.
 | [Predict #64](https://github.com/stSoftwareAU/NEAT-AI-Predict/pull/64) | core v0.30.2 | Full quality; 19 remote checks passed |
 | [Lamarck #302](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/pull/302) | core v0.30.2 | Full quality; 1,032 Rust tests, one existing ignored case; 21 remote checks passed |
 | [Backpropagation #221](https://github.com/stSoftwareAU/NEAT-AI-Backpropagation/pull/221) | core v0.30.2 | Full quality; 382 Rust tests; 13 remote checks passed |
-| [scorer #693](https://github.com/stSoftwareAU/NEAT-AI-scorer/pull/693) | core v0.30.2 | Full quality; 717 shell tests, 682 Rust tests, four Python tests; debug and release score parity; remote checks pending |
+| [scorer #693](https://github.com/stSoftwareAU/NEAT-AI-scorer/pull/693) | core v0.30.2 | Full quality; 717 shell tests, 682 Rust tests, four Python tests; debug and release score parity; all remote checks passed |
 
-These PRs still require their normal reviews and release sequence. Forests
+All ready consumer PRs listed above have green remote checks, including the
+scorer quality and required-check aggregate at `379ac7d`. NEAT-AI #4211 also
+has all 26 remote checks passed as recorded above. These PRs still require
+their normal reviews and release sequence. Forests
 preserves a compatible published core/Rebase pair; once the Rebase update is
 released, family sync and Forests verification must run again to consume core
 v0.30.2 through the same pair. Do not replace just one side with an unmerged
