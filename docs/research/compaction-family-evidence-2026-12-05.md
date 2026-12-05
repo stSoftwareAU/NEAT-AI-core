@@ -71,3 +71,7 @@ Review other source paths, thin adapters, releases, parity, scoring and performa
 This recheck establishes committed removal of the known paths in that snapshot.
 It does not establish that the new core APIs have been released or that consumer
 production pins resolve to the new release.
+
+The [local migration validation record](compaction-migration-validation-2026-12-05.md)
+adds controlled performance, canonical parity and scorer evidence, with remaining
+release and review gates stated separately.

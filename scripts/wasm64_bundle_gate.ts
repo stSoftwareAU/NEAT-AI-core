@@ -36,7 +36,7 @@ export const MEMORY64_INDEX_FLAG = 0x04;
  * Exports the `_bg.wasm` must declare for NEAT-AI to drive the bundle: the
  * allocator pair the glue marshals slices through, the `CompiledNetwork`
  * lifecycle and activation surface, the backprop entry points, and the squash
- * helpers. A bundle missing any of these is unusable regardless of how large
+ * helpers and typed compaction transports. A bundle missing any of these is unusable regardless of how large
  * the `.wasm` blob is, which is what the byte-size threshold alone cannot see.
  */
 export const REQUIRED_WASM_EXPORTS: string[] = [
@@ -53,6 +53,8 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "squash",
   "unsquash",
   "derivative",
+  "fold_traced_constants_indexed",
+  "has_duplicate_synapses_indexed",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -63,6 +65,8 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "squash",
   "unsquash",
   "derivative",
+  "fold_traced_constants_indexed",
+  "has_duplicate_synapses_indexed",
 ];
 
 /** Parsed limits of the first memory declared in a module. */
