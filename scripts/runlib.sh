@@ -20,14 +20,21 @@
 #   * writes the stamp `.<crate>.version` — the crate semver — beside every
 #     artefact it installs, and writes it *last*;
 #   * runs **no** `cargo` command at all when artefact and stamp already match,
-#     printing exactly one stderr line `[<crate>] already installed v<x>`.
-#     There is no force flag: delete the stamp to force a rebuild;
+#     printing the stderr line `[<crate>] already installed v<x>`. There is no
+#     force flag: delete the stamp to force a rebuild. That skip also reclaims a
+#     checkout `target/` left behind by an interrupted or failed run
+#     (Issue #914), printing one `removed` or `kept` stderr line after the
+#     already-installed line. A `target/` is removed only when nothing in it has
+#     been written for 60 minutes, so a build that may still be using it is left
+#     alone; a symlinked `target/`, or one named by `CARGO_TARGET_DIR`, is kept;
 #   * removes the checkout's `target/` after a successful install and names the
 #     path removed and the bytes freed on stderr; a build directory outside the
 #     checkout (a shared `CARGO_TARGET_DIR`) is kept, and that is reported. Any
-#     failure keeps `target/` and leaves the installed artefacts and their
-#     stamps untouched — every artefact is staged and moved into place only
-#     once all of them are ready;
+#     failure keeps `target/` (the retry reuses its compiled dependencies) and
+#     leaves the installed artefacts and their stamps untouched — every artefact
+#     is staged and moved into place only once all of them are ready. The kept
+#     `target/` is reclaimed by the next successful build or the next idle
+#     already-installed run;
 #   * honours the caller's RUSTFLAGS unchanged and sets no flags of its own;
 #   * prints the installed bin path — or the lib path when there is no bin —
 #     on stdout, and nothing else on stdout.
@@ -437,6 +444,7 @@ _runlib_try_skip() {
   _runlib_expected_shape "$manifest" "${crate//-/_}" || return 1
   _runlib_report_current "$crate" "$version" \
     "$_RUNLIB_EXPECTS_BIN" "$_RUNLIB_EXPECTS_LIB" || return 1
+  _runlib_reclaim_idle_target "$crate" "$repo_root"
   return 0
 }
 
@@ -955,6 +963,50 @@ _runlib_remove_target() {
   return 0
 }
 
+# A checkout target/ nothing has written to for this many minutes is idle.
+_RUNLIB_TARGET_IDLE_MINUTES=60
+
+# Reclaim the checkout's target/ on an already-installed run, when it is idle.
+#
+# Keeps it when it is a symlink, when CARGO_TARGET_DIR names it, or when
+# anything in it was written within the idle window, since a build may still be
+# using it. Otherwise hands it to `_runlib_remove_target`. Prints on stderr only.
+_runlib_reclaim_idle_target() {
+  local crate="$1" repo_root="$2"
+  local target="$repo_root/target" named="" resolved="" recent=""
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
+    return 0
+  fi
+  if [[ -L "$target" ]]; then
+    printf '[%s] kept %s (a symlink — a shared build directory is never reclaimed here)\n' \
+      "$crate" "$target" >&2
+    return 0
+  fi
+  if [[ ! -d "$target" ]]; then
+    return 0
+  fi
+  if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    named="$(cd "$CARGO_TARGET_DIR" 2>/dev/null && pwd -P)" || named=""
+    resolved="$(cd "$target" 2>/dev/null && pwd -P)" || resolved=""
+    if [[ -n "$named" && "$named" == "$resolved" ]]; then
+      printf '[%s] kept %s (named by CARGO_TARGET_DIR)\n' "$crate" "$target" >&2
+      return 0
+    fi
+  fi
+  # Idle means nothing under it was written inside the window. `find` is used
+  # without a pipe to `head`, so its own failure is seen under pipefail.
+  if ! recent="$(find "$target" -mmin -"$_RUNLIB_TARGET_IDLE_MINUTES" -print -quit)"; then
+    printf '[%s] kept %s (could not inspect it for recent writes)\n' "$crate" "$target" >&2
+    return 0
+  fi
+  if [[ -n "$recent" ]]; then
+    printf '[%s] kept %s (written within the last %s minutes — a build may still be using it)\n' \
+      "$crate" "$target" "$_RUNLIB_TARGET_IDLE_MINUTES" >&2
+    return 0
+  fi
+  _runlib_remove_target "$crate" "$target" "$repo_root"
+}
+
 # macOS refuses to dlopen an unsigned dylib, and a cdylib copied out of
 # target/ still carries its build-tree install_name. Both are no-ops elsewhere.
 _runlib_macos_fixups() {
@@ -1127,6 +1179,7 @@ runlib_install() {
   if [[ -n "$bin_name" ]]; then expects_bin=1; fi
   if [[ -n "$lib_name" ]]; then expects_lib=1; fi
   if _runlib_report_current "$crate" "$version" "$expects_bin" "$expects_lib"; then
+    _runlib_reclaim_idle_target "$crate" "$repo_root"
     return 0
   fi
 

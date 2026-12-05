@@ -32,6 +32,9 @@ setup() {
   # cases written before it keep testing what they were written for; the floor
   # has its own cases, which set it (or unset it) explicitly.
   export RUNLIB_FAMILY_MIN_RUST="1.0"
+  # A caller's CARGO_TARGET_DIR changes whether the checkout's target/ is kept,
+  # so every case starts without one; the cases that need it set it themselves.
+  unset CARGO_TARGET_DIR
   OUT="${WORK}/stdout.txt"
   ERR="${WORK}/stderr.txt"
   TARGET_DIR="${REPO}/target"
@@ -489,6 +492,104 @@ invoke_args() {
   [ "$(cargo_invocations)" -eq 0 ]
   [ "$(cat "$ERR")" = "[demo_lib] already installed v0.4.0" ]
   [ "$(cat "$OUT")" = "${CARGO_HOME}/lib/libdemo_lib.$(lib_ext)" ]
+}
+
+# Ages every entry under a tree past the idle window, as a build left behind
+# days ago would look. `touch -t` and `find -exec … {} +` are POSIX.
+age_tree() {
+  find "$1" -exec touch -t 202001010000 {} +
+}
+
+# A checkout target/ holding a 64 KiB ballast file, as an interrupted build
+# leaves behind.
+make_checkout_target() {
+  mkdir -p "${REPO}/target/debug"
+  dd if=/dev/zero of="${REPO}/target/debug/ballast" bs=1024 count=64 2>/dev/null
+}
+
+@test "an idle checkout target/ is reclaimed on the already-installed path, with no cargo run" {
+  make_crate "demo_app" "1.2.3" bin
+  run invoke
+  [ "$status" -eq 0 ]
+  make_checkout_target
+  age_tree "${REPO}/target"
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cat "$OUT")" = "${CARGO_HOME}/bin/demo_app" ]
+  [ ! -d "${REPO}/target" ]
+  [ "$(cargo_invocations)" -eq 0 ]
+  run grep -F "removed ${REPO}/target (freed " "$ERR"
+  [ "$status" -eq 0 ]
+  run grep -F "[demo_app] already installed v1.2.3" "$ERR"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$ERR" | tr -d ' ')" -eq 2 ]
+}
+
+@test "a checkout target/ written within the last hour is kept on the already-installed path" {
+  make_crate "demo_app" "1.2.3" bin
+  run invoke
+  [ "$status" -eq 0 ]
+  make_checkout_target
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cat "$OUT")" = "${CARGO_HOME}/bin/demo_app" ]
+  [ -d "${REPO}/target" ]
+  [ -f "${REPO}/target/debug/ballast" ]
+  [ "$(cargo_invocations)" -eq 0 ]
+  run grep -F "kept ${REPO}/target (written within the last 60 minutes" "$ERR"
+  [ "$status" -eq 0 ]
+  run grep -F "removed" "$ERR"
+  [ "$status" -ne 0 ]
+}
+
+@test "a checkout target/ that is a symlink is kept, and the shared directory behind it is untouched" {
+  make_crate "demo_app" "1.2.3" bin
+  run invoke
+  [ "$status" -eq 0 ]
+  mkdir -p "${WORK}/shared-cache/other-crate"
+  echo "not ours" > "${WORK}/shared-cache/other-crate/keepme"
+  age_tree "${WORK}/shared-cache"
+  ln -s "${WORK}/shared-cache" "${REPO}/target"
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cat "$OUT")" = "${CARGO_HOME}/bin/demo_app" ]
+  [ -L "${REPO}/target" ]
+  [ -f "${WORK}/shared-cache/other-crate/keepme" ]
+  [ "$(cargo_invocations)" -eq 0 ]
+  run grep -F "kept ${REPO}/target (a symlink" "$ERR"
+  [ "$status" -eq 0 ]
+  run grep -F "removed" "$ERR"
+  [ "$status" -ne 0 ]
+}
+
+@test "a checkout target/ named by CARGO_TARGET_DIR is kept, and an aged one is reclaimed once it names elsewhere" {
+  make_crate "demo_app" "1.2.3" bin
+  run invoke
+  [ "$status" -eq 0 ]
+  make_checkout_target
+  age_tree "${REPO}/target"
+  export CARGO_TARGET_DIR="${REPO}/target"
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ -f "${REPO}/target/debug/ballast" ]
+  run grep -F "kept ${REPO}/target (named by CARGO_TARGET_DIR)" "$ERR"
+  [ "$status" -eq 0 ]
+  run grep -F "removed" "$ERR"
+  [ "$status" -ne 0 ]
+
+  # Control: the same aged target/ is reclaimed once CARGO_TARGET_DIR points at
+  # some other directory.
+  mkdir -p "${WORK}/elsewhere"
+  export CARGO_TARGET_DIR="${WORK}/elsewhere"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ ! -d "${REPO}/target" ]
+  run grep -F "removed ${REPO}/target (freed " "$ERR"
+  [ "$status" -eq 0 ]
 }
 
 @test "the version in the manifest is what the skip compares, not the file mtime" {
@@ -1114,6 +1215,41 @@ TOML
   run grep -F "build" "$RUNLIB_SHIM_LOG"
   [ "$status" -ne 0 ]
   run grep -F "[demo_globbed] already installed v1.0.0" "$ERR"
+  [ "$status" -eq 0 ]
+}
+
+@test "an idle checkout target/ is reclaimed on the second already-installed check, after cargo metadata" {
+  mkdir -p "${REPO}/crates/member/src"
+  echo 'fn main() {}' > "${REPO}/crates/member/src/main.rs"
+  cat > "${REPO}/Cargo.toml" <<'TOML'
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+TOML
+  cat > "${REPO}/crates/member/Cargo.toml" <<'TOML'
+[package]
+name = "demo_globbed"
+version = "1.0.0"
+edition = "2024"
+TOML
+  write_metadata "demo_globbed" "1.0.0" bin
+  sed -i.bak "s|${REPO}/Cargo.toml|${REPO}/crates/member/Cargo.toml|" "$RUNLIB_SHIM_METADATA"
+  run invoke
+  [ "$status" -eq 0 ]
+  make_checkout_target
+  age_tree "${REPO}/target"
+
+  # The glob sends the run past the fast path, so cargo metadata runs; the
+  # second check then skips the build and reclaims the idle target/.
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cat "$OUT")" = "${CARGO_HOME}/bin/demo_globbed" ]
+  [ "$(cargo_build_invocations)" -eq 0 ]
+  [ ! -d "${REPO}/target" ]
+  run grep -F "[demo_globbed] already installed v1.0.0" "$ERR"
+  [ "$status" -eq 0 ]
+  run grep -F "removed ${REPO}/target (freed " "$ERR"
   [ "$status" -eq 0 ]
 }
 
