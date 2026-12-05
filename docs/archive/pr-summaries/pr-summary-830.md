@@ -107,9 +107,11 @@ Backend-only change (no UI files).
   evidence:
   `neat-core/tests/retired_squash_names.rs::retired_names_no_longer_parse`,
   `neat-core/tests/creature/roundtrip.rs::retired_squash_variants_names_are_rejected`
-  — reviewer: met — reason: run against the base `neat-core/src/creature.rs`
-  (restored temporarily), 7 of the 12 tests in `retired_squash_names.rs` failed,
-  `retired_names_no_longer_parse` among them; all pass at head.
+  — reviewer: met — reason: with the base `HYPOT`/`HYPOTv2` arms restored in
+  `neat-core/src/creature.rs` (temporarily), 8 of the 13 tests in
+  `retired_squash_names.rs` failed — the five rejection tests, the zero-weight
+  and remove-neuron differentials, and the orphan-capture check; all pass at
+  head.
 - **met** — `compile_creature` on a creature naming either squash returns that
   same error. — evidence:
   `neat-core/tests/retired_squash_names.rs::compile_creature_refuses_a_retired_squash`
@@ -141,8 +143,11 @@ Backend-only change (no UI files).
   milestone — reviewer: met
 - **met** — The PR's Test Plan lists every `parse_squash_name` caller and what
   it now returns for the two names. — evidence: Test Plan, "`parse_squash_name`
-  callers" — reviewer: met — reason: the reviewer noted this cannot be seen in a
-  code diff and found the table at head.
+  callers" — reviewer: met — reason: not visible in a code diff; a re-review
+  grepped every call site in `neat-core/src` and found each enclosing function
+  in the table (now including the `compact_constant_merge.rs` callers,
+  `compact_signature_merge.rs` `is_if_target` and `creature.rs` `is_if_squash`),
+  with each stated result matching the code.
 - **met** — The PR summary records a `gh` code search of each repository in
   `scripts/downstream-consumers.txt` for Rust sources that still feed either
   name to core. — evidence: Evidence, "Downstream code search" — reviewer: met —
@@ -198,8 +203,10 @@ and `RELEASING.md`, the repository's standards.
   `cleanup_creature` refusals; differential `simplify_large_weights`,
   `remove_neuron` and `prune_zero_weight_synapses` against `NOT_A_SQUASH`, each
   with a live control that takes the other outcome; the retired-record sweep in
-  both directions; the orphan-capture check. Red against base: 7 tests fail with
-  the base `creature.rs`, the simplify test fails with the base
+  both directions; the orphan-capture check. Red against base: 8 of the 13 fail
+  with the base `creature.rs` (the five rejection tests, the zero-weight and
+  remove-neuron differentials, the orphan-capture check), the simplify test
+  fails with the base
   `compact_simplify_large_weights.rs`, and the zero-weight test fails with the
   `HYPOTv2` arm restored.
 - Edited, replays through the one list: `src/compact_orphan_activation.rs`
@@ -244,8 +251,13 @@ and `RELEASING.md`, the repository's standards.
 | `compact_constant_fold.rs` `scalar_squash` / `is_aggregate_target` / `is_if` | not folded; not an aggregate; not `IF`                                     |
 | `compact_if_collapse.rs` `is_if`                                             | not `IF`                                                                   |
 | `compact_signature_merge.rs` `find_group`                                    | merge declined (unparsable squash)                                         |
+| `compact_signature_merge.rs` `is_if_target`                                  | not `IF`                                                                   |
+| `compact_constant_merge.rs` `merge_groups`                                   | judged per synapse like an aggregate, not `IF`; merges unchanged           |
+| `compact_constant_merge.rs` `ConsumerView::is_if`                            | `false` (not `IF`)                                                         |
+| `compact_constant_merge.rs` `ConsumerView::is_per_synapse`                   | `true`, as for the aggregate it parsed to before, so merges are unchanged  |
+| `creature.rs` `is_if_squash` (duplicate-synapse rule, `creature_validate`)   | `false` (not `IF`)                                                         |
 | `compact_simplify.rs` `squash`                                               | `None`                                                                     |
-| `compact_zero_weight.rs` `prune_zero_weight_synapses`                        | not a zero-term-counting target: zero edge dropped                         |
+| `compact_zero_weight.rs` `prune_zero_weight_synapses`                        | not a zero-term-counting target: untyped zero edge dropped                 |
 | `compact_orphan_activation.rs` (unit test only)                              | retired rows skipped and asserted rejected                                 |
 
 `compact_simplify_large_weights.rs` does not call it: it matches names against
