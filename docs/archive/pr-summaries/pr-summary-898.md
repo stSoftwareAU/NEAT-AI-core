@@ -174,7 +174,8 @@ flowchart LR
     `an_if_the_cleanup_flattens_itself_follows_the_callers_entries` red;
   - deleting the `validate_creature_width(creature)?;` call turns
     `flatten_corpus_decided_ifs_refuses_a_zero_input_floor_with_invalid_input_count`
-    and `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
+    and
+    `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
     red. The `CEILING_SITES` row stays green under this one, because
     `cleanup_creature_with` refuses the same width later with the same error;
     the allocation test is what catches it;
@@ -182,9 +183,8 @@ flowchart LR
     `check_references(creature)?;` turns
     `corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it`
     red, with the returned error unchanged.
-- No existing test was edited or removed: the two width suites gained one
-  table row and one test each (the row, the floor test and the allocation test
-  above).
+- No existing test was edited or removed: the two width suites gained one table
+  row and one test each (the row, the floor test and the allocation test above).
 - `cargo test -p neat-core --test prune_corpus_if`: 17 passed.
 - `cargo test --workspace`: no failures, after `check_references` moved.
   `cargo clippy --workspace --all-targets -- -D warnings` and
@@ -196,8 +196,8 @@ flowchart LR
 - `cargo test -p neat-core --doc flatten_corpus_decided_ifs`: 1 passed.
 - Regression runs passed for `prune_cleanup`, `prune_synapse`, `prune_neuron`
   and `compact_if_collapse`.
-- `./quality.sh < /dev/null` was run on the working tree that became this
-  commit and passed: "✅ All quality checks passed!".
+- `./quality.sh < /dev/null` was run on the working tree that became this commit
+  and passed: "✅ All quality checks passed!".
 
 Not checked: the wasm32 build
 (`cargo check -p neat-core --target wasm32-unknown-unknown`). The change adds no

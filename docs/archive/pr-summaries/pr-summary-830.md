@@ -39,7 +39,7 @@ names `HYPOT` and an API NEAT-AI-Ockham needs to compile. Closes #830.
 - `squash_name_from` keeps its `Hypotenuse`/`HypotenuseV2` arms until #832
   removes the variants; its doc and the round-trip test exclude the two and say
   why.
-- The rules that read the *variants* stay, and so do their variant-level tests
+- The rules that read the _variants_ stay, and so do their variant-level tests
   (`prune_rewrite.rs` `HypotenuseV2 → Absolute`, the clamp/range assertions in
   `neat-core/tests/prune_synapse.rs`): JSON can no longer reach them, but they
   exist until #832. `.bin` squash codes 35/36 still load until #831.
@@ -77,23 +77,26 @@ Backend-only change (no UI files).
   against this core through their `../../NEAT-AI-core/neat-core` path
   dependency: NEAT-AI-Backpropagation `814ec8c` `cargo test --workspace` 382
   passed, 0 failed; NEAT-AI-Ockham `dba1057` 949 passed, 0 failed.
-- **Downstream code search.** `gh search code --repo stSoftwareAU/<consumer>
-  --extension rs HYPOT` for each repository in `scripts/downstream-consumers.txt`.
-  Hits: scorer, doc comments in `rust_scorer/src/gpu/forward_mse_batched.rs`;
-  Backpropagation, a doc comment in `backpropagation/src/gene_facets.rs`;
-  Rebase, a comment in `rebase/src/forest.rs`; Forests, comments in
-  `forests/src/graft.rs` (other hits are "hypothetical"); Ockham, a doc comment
-  in `ockham/src/prune.rs` (others "hypothesis"); Lamarck, "hypothesis" only.
-  Confirmed by grepping shallow clones at `Develop` (scorer `7de59c5`,
-  Backpropagation `814ec8c`, Rebase `f009c45`, Forests `1bae087`, Ockham
-  `dba1057`, Lamarck `8daaaad`): every `HYPOT` in a `.rs` file is a comment, and
-  no non-Rust fixture names `"HYPOT"`/`"HYPOTv2"` apart from one audit Markdown
-  file. No consumer feeds either name to core, so nothing blocks this.
+- **Downstream code search.**
+  `gh search code --repo stSoftwareAU/<consumer>
+  --extension rs HYPOT` for
+  each repository in `scripts/downstream-consumers.txt`. Hits: scorer, doc
+  comments in `rust_scorer/src/gpu/forward_mse_batched.rs`; Backpropagation, a
+  doc comment in `backpropagation/src/gene_facets.rs`; Rebase, a comment in
+  `rebase/src/forest.rs`; Forests, comments in `forests/src/graft.rs` (other
+  hits are "hypothetical"); Ockham, a doc comment in `ockham/src/prune.rs`
+  (others "hypothesis"); Lamarck, "hypothesis" only. Confirmed by grepping
+  shallow clones at `Develop` (scorer `7de59c5`, Backpropagation `814ec8c`,
+  Rebase `f009c45`, Forests `1bae087`, Ockham `dba1057`, Lamarck `8daaaad`):
+  every `HYPOT` in a `.rs` file is a comment, and no non-Rust fixture names
+  `"HYPOT"`/`"HYPOTv2"` apart from one audit Markdown file. No consumer feeds
+  either name to core, so nothing blocks this.
 - **Minor bump.** `Cargo.toml` `0.30.2` (`Develop`) → `0.31.0`, with both
   lockfiles re-locked. The `feat(creature)!:` commit carries a
   `BREAKING CHANGE:` footer, and `RELEASING.md` has the `0.31.0` entry.
 - `git diff origin/Develop -- neat-core/tests/golden/compact_legacy_*.json
-  scripts/legacy_compaction_*.ts` is empty.
+  scripts/legacy_compaction_*.ts`
+  is empty.
 
 ## Acceptance Criteria
 
@@ -138,12 +141,12 @@ Backend-only change (no UI files).
   milestone — reviewer: met
 - **met** — The PR's Test Plan lists every `parse_squash_name` caller and what
   it now returns for the two names. — evidence: Test Plan, "`parse_squash_name`
-  callers" — reviewer: met — reason: the reviewer noted this cannot be seen in
-  a code diff and found the table at head.
+  callers" — reviewer: met — reason: the reviewer noted this cannot be seen in a
+  code diff and found the table at head.
 - **met** — The PR summary records a `gh` code search of each repository in
   `scripts/downstream-consumers.txt` for Rust sources that still feed either
-  name to core. — evidence: Evidence, "Downstream code search" — reviewer: met
-  — reason: not visible in a code diff; the reviewer found it in this file.
+  name to core. — evidence: Evidence, "Downstream code search" — reviewer: met —
+  reason: not visible in a code diff; the reviewer found it in this file.
 - **met** — `./quality.sh` exits 0, `scripts/check-downstream-consumers.sh`
   passes, and the version takes a minor bump. — evidence: `./quality.sh` exit 0
   on `4a30bf9`; downstream gate 6 of 6; `Cargo.toml` `0.30.2` → `0.31.0` —
@@ -178,8 +181,8 @@ and `RELEASING.md`, the repository's standards.
   fixed in this diff
 - **clean** — three-phase flow (phase 1 #829, consumers migrated, breaking
   signal and log entry); version and lockfiles consistent;
-  `#[allow(deprecated)]` naming #832 (review-enforced); one parse home;
-  oracle rules 1, 3 and 5 (review-enforced); "what" not "how" test naming
+  `#[allow(deprecated)]` naming #832 (review-enforced); one parse home; oracle
+  rules 1, 3 and 5 (review-enforced); "what" not "how" test naming
   (review-enforced); named tests exist; no wasm, `unsafe` or workflow change.
   Optional items fixed too: the bare `checked == 10` count now derives from the
   list, the stale `AGG_WEIGHT` reason and the `compact_unity_constant.rs` arm
@@ -205,9 +208,9 @@ and `RELEASING.md`, the repository's standards.
   counts derived from the list).
 - Edited:
   `neat-core/tests/compact_unity_constant.rs::a_constant_weight_that_overflows_is_refused_before_any_change`.
-  The frozen `unity_overflow` record names `HYPOT`, so the same shape is built on
-  `MINIMUM`; the test still asserts `NonFiniteConstantWeight` before any mint,
-  plus the finite control.
+  The frozen `unity_overflow` record names `HYPOT`, so the same shape is built
+  on `MINIMUM`; the test still asserts `NonFiniteConstantWeight` before any
+  mint, plus the finite control.
 - Edited, HYPOT JSON cases removed because the names no longer load:
   `prune_synapse.rs`, `prune_neuron.rs`, `prune_cleanup.rs`, `prune_json.rs`,
   `prune_splice.rs`, `creature_compile.rs`, `compact_aggressive_prune.rs`,
@@ -224,26 +227,26 @@ and `RELEASING.md`, the repository's standards.
 
 ### `parse_squash_name` callers and what they now do for `HYPOT` / `HYPOTv2`
 
-| Caller                                                          | Result for either name                                                         |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `creature.rs` `compile_creature_impl`                           | `Err(CreatureError::UnknownSquash(name))`                                      |
-| `if_graft.rs` `validate_creature_topology`                      | `Err` (`GraftError` wrapping `UnknownSquash`)                                  |
-| `prune_neuron.rs` `squash_of`                                   | `Err` wrapping `UnknownSquash`, so `prune_neuron` / `prune_synapse` refuse     |
-| `prune_cleanup.rs` `squash_of`                                  | `Err(CleanupError)` from `UnknownSquash`, so `cleanup_creature` refuses        |
-| `creature_validate.rs` `forward_only_rules`                     | read as "not `IF`" (answers unchanged)                                         |
-| `creature_validate_packed.rs` `squash_code_for`                 | `SQUASH_UNKNOWN` (255), read as "not `IF`"                                     |
-| `compact_remove_neuron.rs` `needs_constant_branch`              | not an aggregate: bias fold, as for any unknown name                           |
-| `compact_parallel_bridge.rs` `target_is_not_a_plain_sum`        | `true` (conservative)                                                          |
-| `compact_backward_synapse.rs` `remove_backward_synapses`        | target not proven to sum: edge kept                                            |
-| `compact_identity_chain.rs` `fold_identity_chain_impl`          | declines, as for any unknown name                                              |
-| `compact_behaviour_guard.rs` `is_discontinuous_neuron`          | `false`                                                                        |
-| `compact_complement_bypass.rs` `is_aggregate_squash`            | not an aggregate                                                               |
-| `compact_constant_fold.rs` `scalar_squash` / `is_aggregate_target` / `is_if` | not folded; not an aggregate; not `IF`                            |
-| `compact_if_collapse.rs` `is_if`                                | not `IF`                                                                       |
-| `compact_signature_merge.rs` `find_group`                       | merge declined (unparsable squash)                                             |
-| `compact_simplify.rs` `squash`                                  | `None`                                                                         |
-| `compact_zero_weight.rs` `prune_zero_weight_synapses`           | not a zero-term-counting target: zero edge dropped                             |
-| `compact_orphan_activation.rs` (unit test only)                 | retired rows skipped and asserted rejected                                     |
+| Caller                                                                       | Result for either name                                                     |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `creature.rs` `compile_creature_impl`                                        | `Err(CreatureError::UnknownSquash(name))`                                  |
+| `if_graft.rs` `validate_creature_topology`                                   | `Err` (`GraftError` wrapping `UnknownSquash`)                              |
+| `prune_neuron.rs` `squash_of`                                                | `Err` wrapping `UnknownSquash`, so `prune_neuron` / `prune_synapse` refuse |
+| `prune_cleanup.rs` `squash_of`                                               | `Err(CleanupError)` from `UnknownSquash`, so `cleanup_creature` refuses    |
+| `creature_validate.rs` `forward_only_rules`                                  | read as "not `IF`" (answers unchanged)                                     |
+| `creature_validate_packed.rs` `squash_code_for`                              | `SQUASH_UNKNOWN` (255), read as "not `IF`"                                 |
+| `compact_remove_neuron.rs` `needs_constant_branch`                           | not an aggregate: bias fold, as for any unknown name                       |
+| `compact_parallel_bridge.rs` `target_is_not_a_plain_sum`                     | `true` (conservative)                                                      |
+| `compact_backward_synapse.rs` `remove_backward_synapses`                     | target not proven to sum: edge kept                                        |
+| `compact_identity_chain.rs` `fold_identity_chain_impl`                       | declines, as for any unknown name                                          |
+| `compact_behaviour_guard.rs` `is_discontinuous_neuron`                       | `false`                                                                    |
+| `compact_complement_bypass.rs` `is_aggregate_squash`                         | not an aggregate                                                           |
+| `compact_constant_fold.rs` `scalar_squash` / `is_aggregate_target` / `is_if` | not folded; not an aggregate; not `IF`                                     |
+| `compact_if_collapse.rs` `is_if`                                             | not `IF`                                                                   |
+| `compact_signature_merge.rs` `find_group`                                    | merge declined (unparsable squash)                                         |
+| `compact_simplify.rs` `squash`                                               | `None`                                                                     |
+| `compact_zero_weight.rs` `prune_zero_weight_synapses`                        | not a zero-term-counting target: zero edge dropped                         |
+| `compact_orphan_activation.rs` (unit test only)                              | retired rows skipped and asserted rejected                                 |
 
 `compact_simplify_large_weights.rs` does not call it: it matches names against
 `CANDIDATE_SQUASHES`, which no longer lists either, so both are non-candidates
