@@ -1285,15 +1285,16 @@ than a bias-1 support constant, and is still listed on
 The cap also merges a surplus constant onto a `MEAN` target that both constants
 already feed (Issue #810): the two edges' weights are summed, then every inward
 weight of that `MEAN` is multiplied by `(n - 1) / n`, `n` being its inward edge
-count before the merge, which keeps the output unchanged in real arithmetic. Only
-a constant kept under Issue #819 still leaves a surplus, named on `CleanupOutcome::surplus_constants`. The absorbed edge
-is reported on `CleanupOutcome::removed_synapses` under the host's key, as every
-other cap merge is. The rescale multiplies **every** inward weight of that
-`MEAN`, including the edge of a constant kept at its own bias under Issue #819,
-so that edge is no longer bit-identical to what it was; the owner accepted that
-float-level drift. Where the input carries a role-typed `IF` or a discontinuous
-squash, `Safe` compaction's probe still discards a result that moves an output
-past `max(1e-5, 1e-4 * scale)`.
+count before the merge, which keeps the output unchanged in real arithmetic. A
+constant kept under Issue #819, or kept apart by the Issue #826 sum-merge rule,
+still leaves a surplus, named on `CleanupOutcome::surplus_constants`. The
+absorbed edge is reported on `CleanupOutcome::removed_synapses` under the host's
+key, as every other cap merge is. The rescale multiplies **every** inward weight
+of that `MEAN`, including the edge of a constant kept at its own bias under
+Issue #819, so that edge is no longer bit-identical to what it was; the owner
+accepted that float-level drift. Where the input carries a role-typed `IF` or a
+discontinuous squash, `Safe` compaction's probe still discards a result that
+moves an output past `max(1e-5, 1e-4 * scale)`.
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*

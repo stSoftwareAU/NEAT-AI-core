@@ -17,6 +17,9 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
+#[path = "common/retired_squash.rs"]
+mod retired_squash;
+
 /// Points per input axis for the behaviour grids, spanning `[-1, 1]`.
 const GRID_POINTS: usize = 9;
 
@@ -331,12 +334,19 @@ fn frozen_unity_captures_replay_exactly() {
 
 #[test]
 fn a_constant_weight_that_overflows_is_refused_before_any_change() {
-    // The frozen `unity_overflow` capture named a retired squash (Issue #830),
-    // so the same shape is built on a live aggregate. Both factors are finite
-    // but 10 * 1e308 overflows to +inf. TypeScript minted the constant and then
-    // threw while connecting it; the port refuses before it mints.
+    // The frozen `unity_overflow` capture names a retired squash (Issue #830),
+    // so it is not replayed; the same shape is built on a live aggregate with
+    // the captured activation. Both factors are finite but 10 * 1e308 overflows
+    // to +inf. TypeScript minted the constant and then threw while connecting
+    // it; the port refuses before it mints.
+    let record = golden_record("unity_overflow");
+    assert_eq!(record["result"]["threw"], "weight must be a number");
+    let activation = record["activation"].as_f64().unwrap();
+    assert!(retired_squash::is_retired(
+        "compact_legacy_unity.json",
+        "unity_overflow"
+    ));
     let creature = aggregate_target_fixture("MINIMUM", 10.0);
-    let activation = 1e308;
 
     let mints = Cell::new(0_u64);
     let refused = remove_neuron(

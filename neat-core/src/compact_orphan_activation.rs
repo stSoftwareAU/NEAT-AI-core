@@ -132,6 +132,10 @@ pub(crate) fn orphan_bias_activation(squash: SquashType, bias: f64) -> f64 {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/retired_squash.rs"]
+mod retired_squash;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[derive(serde::Deserialize)]
@@ -147,7 +151,17 @@ mod tests {
             "../tests/golden/orphan_activation_legacy.json"
         ))
         .unwrap();
+        let mut rejected = 0;
         for row in rows {
+            // Core rejects these names since Issue #830; the capture stays byte-identical.
+            if super::retired_squash::RETIRED_SQUASH_NAMES.contains(&row.name.as_str()) {
+                assert!(matches!(
+                    crate::creature::parse_squash_name(&row.name),
+                    Err(crate::creature::CreatureError::UnknownSquash(n)) if n == row.name
+                ));
+                rejected += 1;
+                continue;
+            }
             let squash = crate::creature::parse_squash_name(&row.name).unwrap();
             let actual = orphan_bias_activation(squash, row.bias);
             // Transcendentals may differ by a few f64 ulps across V8/libm;
@@ -161,6 +175,7 @@ mod tests {
                 row.value
             );
         }
+        assert!(rejected > 0, "no retired-name rows were skipped");
     }
 
     #[test]

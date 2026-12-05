@@ -2,7 +2,8 @@
 //! that name them (Issue #830).
 //!
 //! Included by path (`#[path = "common/retired_squash.rs"] mod retired_squash;`),
-//! like `golden_fixture.rs`, so no target compiles a helper it does not use.
+//! like `golden_fixture.rs`, so no target compiles a helper it does not use. The
+//! unit tests of `src/compact_orphan_activation.rs` include it too.
 
 use serde_json::Value;
 

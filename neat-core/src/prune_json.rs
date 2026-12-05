@@ -103,8 +103,8 @@
 //!
 //! The record carries a named case for **every corner case the pruning
 //! guarantee is stated in** (Ockham #201) — the zero-edge folds under every
-//! aggregate squash, the one-edge conversion to `IDENTITY`, an aggregate still reducing two terms with
-//! its `droppedMean`, an output carrying `IF` repaired in place, a three-deep
+//! aggregate squash, the one-edge conversion to `IDENTITY`, an aggregate still reducing two
+//! terms with its `droppedMean`, an output carrying `IF` repaired in place, a three-deep
 //! chain collapsing on one cut, and a removal with no statistics at all — so a
 //! shape that stopped crossing the wire correctly fails a gate rather than
 //! reaching a host. Each is driven through the JSON entry point *and* the

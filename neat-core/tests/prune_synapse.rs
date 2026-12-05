@@ -1962,8 +1962,9 @@ const HIDDEN_AGGREGATE_LAST_EDGE_JSON: &str = r#"{
 
 /// The removed term's weight and the mean the caller measured for its source,
 /// shared by the aggregate cases below. The weight stays negative so the
-/// expected values remain as originally derived; each case reduces a single
-/// term, where `MINIMUM`, `MAXIMUM` and `MEAN` all read `w·a + bias`.
+/// expected values remain as originally derived; the removed
+/// term is each aggregate's only term, and `MINIMUM`, `MAXIMUM` and `MEAN` all
+/// read one term as `w·a + bias`, so each case folds `w·μ` into the bias.
 const AGG_WEIGHT: f64 = -2.0;
 const AGG_MEAN: f64 = 0.6;
 const AGG_BIAS: f64 = 0.25;

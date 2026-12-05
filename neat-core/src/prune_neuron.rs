@@ -123,8 +123,10 @@
 //! |---|---|---|---|
 //! | `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
 //!
-//! A zero-edge fold never rewrites the squash: the folded bias is read by the
-//! same squash as before, so nothing the creature computes moves. Only the
+//! For every squash creature JSON can name, a zero-edge fold never rewrites the
+//! squash: the folded bias is read by the same squash as before, so nothing the
+//! creature computes moves (the `HypotenuseV2 → Absolute` arm is unreachable
+//! from JSON since Issue #830 and goes with #832). Only the
 //! single-edge conversion table above rewrites a squash, and it reports what it
 //! did on [`PruneResult::converted_neurons`], so a caller never has to discover
 //! a squash it did not send in.

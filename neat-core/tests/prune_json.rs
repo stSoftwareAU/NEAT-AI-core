@@ -536,8 +536,8 @@ fn the_golden_record_covers_the_shapes_the_wasm_bundle_is_graded_on() {
 
     // The IF/typed edge cases and the cascade this milestone is about, then
     // the corner cases the pruning guarantee is stated in (Ockham #201) that
-    // a JSON entry point can still reach. A record that stopped carrying one of these would leave that
-    // shape ungraded on the built bundle.
+    // a JSON entry point can still reach. A record that stopped carrying one
+    // of these would leave that shape ungraded on the built bundle.
     for required in [
         "if_repair_coalesces_roles",
         "edge_role_identity",
@@ -699,8 +699,8 @@ fn a_report_with_no_conversion_and_no_magnitude_omits_both_keys() {
 // Two oracles, deliberately: the wire/native comparison **shares** the rewrite
 // — that is the claim, since this module is a translation layer and nothing
 // else — so each test also asserts the numbers the documented forward-pass
-// forms require (`W · μ` into a bias, the squash a conversion lands on), derived in the test rather than read back out of the
-// answer. A fault in the rewrite moves both sides of the first assertion and
+// forms require (`W · μ` into a bias, the squash a conversion lands on),
+// derived in the test rather than read back out of the answer. A fault in the rewrite moves both sides of the first assertion and
 // exactly one side of the second.
 
 /// The golden case carrying `name`, or a loud failure naming what is there.

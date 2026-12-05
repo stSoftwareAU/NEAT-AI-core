@@ -319,22 +319,44 @@ fn only_the_named_capture_records_name_a_retired_squash() {
             continue;
         }
         seen += 1;
-        let found: BTreeSet<String> = capture(&path)
+        // Sorted lists, not sets: a new record reusing a listed name must fail.
+        let mut found: Vec<String> = capture(&path)
             .iter()
             .filter(|r| names_retired_squash(r))
             .map(|r| r["name"].as_str().unwrap_or("<unnamed>").to_string())
             .collect();
-        let listed: BTreeSet<String> = RETIRED_RECORDS
+        found.sort();
+        let mut listed: Vec<String> = RETIRED_RECORDS
             .iter()
             .filter(|(f, _)| *f == file)
             .flat_map(|(_, names)| names.iter().map(|n| n.to_string()))
             .collect();
+        listed.sort();
         assert_eq!(found, listed, "{file}");
         for name in &listed {
             assert!(is_retired(&file, name), "{file}: {name}");
         }
     }
     assert!(seen > 0, "no compact_legacy_*.json captures found");
+}
+
+#[test]
+fn orphan_capture_rows_naming_a_retired_squash_are_the_only_rejected_rows() {
+    let rows = capture(&golden_dir().join("orphan_activation_legacy.json"));
+    for row in &rows {
+        let name = row["name"].as_str().unwrap();
+        assert_eq!(
+            parse_squash_name(name).is_err(),
+            RETIRED_SQUASH_NAMES.contains(&name),
+            "{name}"
+        );
+    }
+    for retired in RETIRED_SQUASH_NAMES {
+        assert!(
+            rows.iter().any(|r| r["name"].as_str() == Some(retired)),
+            "no row names {retired}"
+        );
+    }
 }
 
 #[test]

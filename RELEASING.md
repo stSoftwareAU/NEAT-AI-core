@@ -242,7 +242,10 @@ break, the kind [What counts as breaking](#what-counts-as-breaking) lists last.
   `prune_synapse` and `cleanup_creature` return the error;
 - every compaction pass (`simplify_large_weights`, `remove_neuron`, zero-weight
   pruning and the rest) treats either name exactly like an unknown squash;
-- `creature_validate` reads either as "not `IF`", as it does any unknown name.
+- `creature_validate` reads either as "not `IF`", as it does any unknown name;
+- `squash_code_for` (and so `encode_packed_request`) now packs either name as
+  `SQUASH_UNKNOWN` (255) instead of 35 / 36; validation reads that, like the old
+  codes, as "not `IF`", so its answers do not change.
 
 **Decision** — core rejects on load and does **not** migrate. The migration for a
 stored creature is NEAT-AI's `upgradeTwo` (`src/upgrade/UpgradeTwo.ts`), which

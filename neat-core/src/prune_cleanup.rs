@@ -219,12 +219,12 @@ pub struct CleanupOutcome {
     /// Constants still over [`MAX_SUPPORT_CONSTANTS`] because no merge of them
     /// would have been exact, named rather than left for a caller to discover.
     ///
-    /// Empty in the canonical case. It fills only where a surplus constant
-    /// lands on a target where one edge cannot carry what two did — cleanup keeps
-    /// the constants apart rather than change what the creature computes, and says so here. A
-    /// `MEAN` no longer fills it: the cap merges there and rescales the `MEAN`'s
-    /// inward weights (Issue #810). It also fills when a constant kept at its
-    /// own bias (Issue #819) cannot be merged at scale one.
+    /// Empty in the canonical case. It fills where a surplus constant lands on a
+    /// target where one edge cannot carry what two did — cleanup keeps the
+    /// constants apart rather than change what the creature computes, and says
+    /// so here. A `MEAN` no longer fills it: the cap merges there and rescales
+    /// the `MEAN`'s inward weights (Issue #810). It also fills when a constant
+    /// kept at its own bias (Issue #819) cannot be merged at scale one.
     pub surplus_constants: Vec<String>,
     /// `IF` neurons downgraded to `IDENTITY` because a required role was gone.
     ///
