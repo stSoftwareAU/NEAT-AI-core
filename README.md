@@ -216,7 +216,8 @@ under `.cargo/`, `scripts/` or `.github/workflows/` pins `target-cpu=native`.
 
 `scripts/runlib.sh` is the one build → install → clean helper the NEAT-AI Rust
 siblings run, and it lives **here**. Every sibling copies this file
-byte-for-byte into its own `scripts/runlib.sh`; behaviour changes are made on
+byte-for-byte into its own `scripts/runlib.sh`, together with the adjacent
+`scripts/cargo-build-cleanup.sh`; behaviour changes are made on
 `Develop` in this repository and re-copied outward, never edited downstream. A
 downstream edit forks the contract silently — the next copy overwrites it, and
 the divergence surfaces only when a fleet host installs the wrong artefact.
@@ -263,12 +264,26 @@ a caller that asked only for the gate. Sourced, the same mode is
 | Step | Behaviour |
 |------|-----------|
 | Resolve | The single workspace member — the root crate, or the one `[workspace] members` entry — via `cargo metadata --no-deps`. Zero members, or more than one, fails loud. The skip below must decide without running cargo at all, so it reads the crate name, version and declared target shape straight from the manifests. Anything it cannot read unambiguously — a globbed `members` entry, a `crate-type` array split over several lines, `[[bin]]` tables that name only other binaries (cargo may still autodiscover one named after the package beside them), or `autobins` — makes it decline outright and fall through to `cargo metadata`, which is always the authority. A `[[bin]]` table that names the crate *is* unambiguous and is read, whether it stands alone or beside other tables, so both common sibling shapes — a CLI plus a cdylib, and a CLI plus bench binaries — skip with no cargo call at all. Declining is the safe direction: a target the reader failed to notice would otherwise let a half-installed crate report itself complete. |
-| Skip | With every artefact the crate's shape calls for present, and `.<crate>.version` matching the crate semver beside each, it runs **no** `cargo` command and prints one stderr line, `[<crate>] already installed v<x>`. The whole shape is checked, so a crate shipping both a bin and a cdylib does not report "already installed" once one half has been removed. There is no force flag: delete the stamp to force a rebuild. |
+| Skip | With every artefact the crate's shape calls for present, and `.<crate>.version` matching the crate semver beside each, it runs **no** `cargo` command and prints `[<crate>] already installed v<x>` on stderr, plus any abandoned-output cleanup log. The whole shape is checked, so a crate shipping both a bin and a cdylib does not report "already installed" once one half has been removed. There is no force flag: delete the stamp to force a rebuild. |
 | Gate | Once a rebuild is due, the toolchain is checked against the **highest `rust-version` in the resolved dependency graph** — the crate's own included. At or above it the build proceeds with no `rustup` call; below it the toolchain is updated, or an exact-version toolchain installed and overridden for this run, and only then does it fail loud. See the gate table below. |
 | Install | The bin target named after the crate to `$CARGO_HOME/bin/<crate>`; a `cdylib` target to `$CARGO_HOME/lib/lib<crate>.{so,dylib}` — both with `-` → `_` in the crate name. A crate carrying both installs both. The installed names come from the **crate**, never from the cargo target name, so a crate whose `[lib] name` differs from its package name is not installed under one name and looked up under another. `CARGO_HOME` defaults to `~/.cargo`. |
 | Stamp | `.<crate>.version` is written beside every installed artefact, and written **last** — until it exists, a half-finished install still reads as "needs building". |
-| Clean | `target/` is removed after a successful install, with one stderr line naming the path removed and the bytes freed. The measurement is `du -sk` taken before the removal — the portable reading, macOS bash 3.2 included. A build directory **outside** the checkout (a shared `CARGO_TARGET_DIR`) holds other checkouts' builds, so it is kept and the fact reported rather than passed over. |
-| Fail | Any failure keeps `target/`, leaves the installed artefacts and their stamps untouched, and exits non-zero. Every artefact is staged beside its destination and moved into place only once all of them are ready; the binary it replaces is held aside until the library is in place too, and restored if that step fails, so a cdylib that fails to build — or to sign on macOS — cannot leave the new binary installed beside the old library. An install is confirmed rather than assumed: a directory sitting at an install path is refused instead of being moved into, and every commit is checked to have produced a regular file. |
+| Clean | The canonical `scripts/cargo-build-cleanup.sh` routes default builds into unique `.rust-build-targets/run-*/target` directories and reclaims them after success, failure or interruption. It logs reclaimed bytes (`du -sk`) or the reason for preserving output. An inherited kernel lock protects active descendants even after the parent is killed. A later invocation, including the already-installed fast path, reclaims at most 32 abandoned runs. Caller targets (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`), Cargo-configured shared targets and unmarked legacy `target/` directories are preserved, even inside the checkout. Installed artefacts, toolchains, data and checkpoints are outside the cleanup scope. |
+| Fail | Any failure reclaims owned scratch output, leaves the installed artefacts and their stamps untouched, and exits non-zero. Every artefact is staged beside its destination and moved into place only once all of them are ready; the binary it replaces is held aside until the library is in place too, and restored if that step fails, so a cdylib that fails to build — or to sign on macOS — cannot leave the new binary installed beside the old library. An install is confirmed rather than assumed: a directory sitting at an install path is refused instead of being moved into, and every commit is checked to have produced a regular file. |
+
+Direct build and run scripts use the same lifecycle without replacing their own
+traps:
+
+```bash
+bash scripts/cargo-build-cleanup.sh "$PWD" -- cargo test --workspace
+```
+
+An enclosing script can source the helper and call
+`cargo_build_cleanup_init "$PWD"` once, then retain `CARGO_TARGET_DIR` through
+all build and run commands. Callers with existing traps should use the command
+wrapper. The helper uses `flock`, or Perl's kernel locking on macOS. If neither
+is available, it logs a skip and preserves the configured target. Copy both
+canonical files together when updating downstream repositories.
 
 It needs `cargo`, `rustc` and `jq` on the host; `jq` is what reads
 `cargo metadata` and `rustc` is what the toolchain gate reads. `rustup` is not
@@ -382,16 +397,16 @@ flowchart TD
     P --> S
     S -- "--toolchain-only" --> X["print the override name or an<br/>empty line; build and install nothing"]
     S -- "install" --> E["cargo build --release"]
-    E -- "fails or an artefact is missing" --> F["keep target/, keep the old<br/>artefact and stamp, exit non-zero"]
+    E -- "fails or an artefact is missing" --> F["reclaim owned scratch, keep the old<br/>artefact and stamp, exit non-zero"]
     E -- "succeeds" --> G["stage every artefact,<br/>then move them all into CARGO_HOME"]
     G --> H["write the version stamps last"]
-    H --> I["remove the checkout's target/,<br/>report the bytes freed"]
+    H --> I["reclaim owned scratch,<br/>report the bytes freed"]
     I --> J["print the installed path"]
 ```
 
 `tests/scripts/runlib.bats` is the gate. It runs the real script against fixture
 crates with a `cargo` shim on `PATH`, so the skip, the rebuild triggers, the bin
-/ cdylib / both shapes, the failure path and the `target/` removal are asserted
+/ cdylib / both shapes, the failure path and owned-output reclamation are asserted
 as observable outcomes — the shim records every invocation, which is what makes
 "runs no `cargo` command" an assertion rather than an inference. The `rustup`
 and `rustc` shims record theirs the same way, so "no `rustup` call on a pass",

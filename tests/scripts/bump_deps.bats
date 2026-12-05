@@ -1032,3 +1032,31 @@ TXT
   [ "$status" -eq 2 ]
   [[ "$output" == *"--repo must be an existing directory"* ]]
 }
+
+@test "dependency build verification reclaims owned native and wasm intermediates" {
+  mkdir -p "$TMP_REPO/bin"
+  cat > "$TMP_REPO/bin/cargo" <<'STUB'
+#!/bin/bash
+if [[ "$1" == metadata ]]; then
+  printf '{"target_directory":"%s/target"}\n' "$PWD"
+  exit 0
+fi
+target="${CARGO_TARGET_DIR:-$PWD/target}"
+mkdir -p "$target"
+printf compiled > "$target/object"
+printf '%s\n' "$target" > "$TMP_REPO/used-target"
+exit "${BUILD_FAILURE:-0}"
+STUB
+  cat > "$TMP_REPO/bin/rustup" <<'STUB'
+#!/bin/bash
+printf 'wasm32-unknown-unknown\n'
+STUB
+  chmod +x "$TMP_REPO/bin/cargo" "$TMP_REPO/bin/rustup"
+  for failure in 0 31; do
+    run env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u NEAT_CARGO_CLEANUP_ROOT \
+      PATH="$TMP_REPO/bin:$PATH" BUILD_FAILURE="$failure" "$SCRIPT_UNDER_TEST" \
+      --skip-external --skip-audit --repo "$TMP_REPO"
+    if [[ "$failure" == 0 ]]; then [ "$status" -eq 0 ]; else [ "$status" -eq 1 ]; fi
+    [ ! -e "$(cat "$TMP_REPO/used-target")" ]
+  done
+}

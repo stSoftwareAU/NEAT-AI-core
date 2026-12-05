@@ -31,6 +31,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD_ARGS=("$@")
 
 DEFAULT_MIN_WASM_BYTES=102400
 DEFAULT_ARCH="wasm32"
@@ -141,6 +142,11 @@ require_cmd() {
 }
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  build_root="$(pwd -P)"
+  if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$build_root" ]]; then
+    exec bash "$SCRIPT_DIR/cargo-build-cleanup.sh" "$build_root" -- \
+      bash "$SCRIPT_DIR/build-wasm-bundle.sh" "${BUILD_ARGS[@]}"
+  fi
   PKG_DIR="neat-core/wasm_activation/pkg"
   rm -rf "neat-core/wasm_activation"
 

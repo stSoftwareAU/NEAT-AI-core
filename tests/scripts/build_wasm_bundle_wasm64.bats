@@ -173,7 +173,7 @@ run_build() {
   # No deno stub, and a PATH that cannot reach a real one: the gate genuinely
   # cannot run. Absence of a failure marker must not be reconciled as a pass.
   cd "$WORK_DIR" || return 1
-  PATH="$STUB_BIN:/usr/bin:/bin" run "$SCRIPT_UNDER_TEST" \
+  CARGO_TARGET_DIR="$WORK_DIR/target" PATH="$STUB_BIN:/usr/bin:/bin" run "$SCRIPT_UNDER_TEST" \
     --rev cafe1234 --arch wasm64 --out "$TMP_DIR/out64.tar.gz"
   [ "$status" -ne 0 ]
   [[ "$output" == *"deno"* ]]
@@ -204,4 +204,30 @@ run_build() {
   [ -f "$TMP_DIR/pre.tar.gz" ]
   [ ! -f "$TMP_DIR/cargo.log" ]
   [ ! -f "$TMP_DIR/wasm-bindgen.log" ]
+}
+
+@test "owned wasm64 intermediates are reclaimed while the packaged bundle survives" {
+  stub_toolchain
+  stub cargo 'if [[ "$1" == metadata ]]; then printf "{\"target_directory\":\"%s/target\"}\\n" "$PWD"; exit 0; fi' \
+    'printf "%s\\n" "${CARGO_TARGET_DIR:-$PWD/target}" > "$TMP_DIR/used-target"' "$(emit_cargo_body)"
+  cd "$WORK_DIR"
+  run env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u NEAT_CARGO_CLEANUP_ROOT \
+    PATH="$STUB_BIN:$PATH" "$SCRIPT_UNDER_TEST" --arch wasm64 --rev test --out "$TMP_DIR/bundle.tar.gz"
+  [ "$status" -eq 0 ]
+  [ -f "$TMP_DIR/bundle.tar.gz" ]
+  [ -f "$WORK_DIR/neat-core/wasm_activation/pkg/wasm_activation_bg.wasm" ]
+  [ ! -e "$(cat "$TMP_DIR/used-target")" ]
+}
+
+@test "failed wasm64 builds reclaim owned intermediates and retain failure status" {
+  stub_toolchain
+  stub cargo 'if [[ "$1" == metadata ]]; then printf "{\"target_directory\":\"%s/target\"}\\n" "$PWD"; exit 0; fi' \
+    'printf "%s\\n" "${CARGO_TARGET_DIR:-$PWD/target}" > "$TMP_DIR/used-target"' \
+    "$(emit_cargo_body)" 'exit 27'
+  cd "$WORK_DIR"
+  run env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u NEAT_CARGO_CLEANUP_ROOT \
+    PATH="$STUB_BIN:$PATH" "$SCRIPT_UNDER_TEST" --arch wasm64 --rev test --out "$TMP_DIR/bundle.tar.gz"
+  [ "$status" -eq 27 ]
+  [ ! -e "$(cat "$TMP_DIR/used-target")" ]
+  [ ! -e "$TMP_DIR/bundle.tar.gz" ]
 }

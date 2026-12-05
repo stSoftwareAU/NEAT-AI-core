@@ -12,6 +12,7 @@
 # assertion over an empty log rather than an inference.
 
 setup() {
+  unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR NEAT_CARGO_CLEANUP_ROOT
   REPO_ROOT="${BATS_TEST_DIRNAME}/../.."
   SCRIPT="${REPO_ROOT}/scripts/runlib.sh"
 
@@ -74,6 +75,9 @@ case "${1:-}" in
     echo "${RUSTFLAGS-<unset>}" > "$RUNLIB_SHIM_RUSTFLAGS"
     echo "${RUSTUP_TOOLCHAIN-<unset>}" > "$RUNLIB_SHIM_CARGO_TOOLCHAIN"
     if [ "${RUNLIB_SHIM_BUILD_FAILS:-0}" = "1" ]; then
+      mkdir -p "${CARGO_TARGET_DIR:-$PWD/target}"
+      printf partial > "${CARGO_TARGET_DIR:-$PWD/target}/partial.o"
+      printf '%s\n' "${CARGO_TARGET_DIR:-$PWD/target}" > "$RUNLIB_SHIM_LOG.target"
       echo "shim: compilation failed" >&2
       exit 1
     fi
@@ -91,6 +95,9 @@ case "${1:-}" in
     esac
     while IFS= read -r artefact; do
       [ -n "$artefact" ] || continue
+      original_target=$(jq -r .target_directory "$RUNLIB_SHIM_METADATA")
+      artefact="${CARGO_TARGET_DIR:-$original_target}${artefact#"$original_target"}"
+      printf '%s\n' "${CARGO_TARGET_DIR:-$original_target}" > "$RUNLIB_SHIM_LOG.target"
       mkdir -p "$(dirname "$artefact")"
       printf 'artefact %s\n' "$artefact" > "$artefact"
       chmod +x "$artefact"
@@ -263,7 +270,7 @@ minimal_path() {
   local dir="${WORK}/minimal-bin" tool resolved
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir"
-    for tool in bash env awk grep sed cat cp mv rm mkdir chmod dirname uname du ls tee mktemp; do
+    for tool in bash env awk grep sed cat cp mv rm mkdir chmod dirname uname du ls tee mktemp flock perl; do
       resolved="$(command -v "$tool" 2>/dev/null || true)"
       [ -n "$resolved" ] || continue
       ln -sf "$resolved" "${dir}/${tool}"
@@ -432,16 +439,17 @@ invoke_args() {
 
 # --- the checkout's target/ -------------------------------------------------
 
-@test "a successful install removes target/ and names the path and bytes freed" {
+@test "a successful install reclaims owned output and preserves the existing target" {
   make_crate "demo_app" "1.2.3" bin
   mkdir -p "${REPO}/target/debug"
   dd if=/dev/zero of="${REPO}/target/debug/ballast" bs=1024 count=64 2>/dev/null
   run invoke
   [ "$status" -eq 0 ]
-  [ ! -d "${REPO}/target" ]
-  run grep -F "removed ${REPO}/target (freed " "$ERR"
+  [ -f "${REPO}/target/debug/ballast" ]
+  [ ! -d "$(cat "$RUNLIB_SHIM_LOG.target")" ]
+  run grep -F "reclaimed " "$ERR"
   [ "$status" -eq 0 ]
-  run grep -E "freed [0-9]+ bytes" "$ERR"
+  run grep -E "reclaimed [0-9]+ bytes" "$ERR"
   [ "$status" -eq 0 ]
 }
 
@@ -451,9 +459,10 @@ invoke_args() {
   dd if=/dev/zero of="${REPO}/target/debug/ballast" bs=1024 count=256 2>/dev/null
   run invoke
   [ "$status" -eq 0 ]
-  freed="$(sed -n 's/.*freed \([0-9]*\) bytes.*/\1/p' "$ERR")"
+  freed="$(sed -n 's/.*reclaimed \([0-9]*\) bytes.*/\1/p' "$ERR")"
   [ -n "$freed" ]
-  [ "$freed" -ge 262144 ]
+  [ "$freed" -gt 0 ]
+  [ -f "${REPO}/target/debug/ballast" ]
 }
 
 # --- the already-installed fast path ----------------------------------------
@@ -1045,7 +1054,7 @@ JSON
   [ "$status" -eq 0 ]
   [ -d "${TARGET_DIR}" ]
   [ -f "${TARGET_DIR}/other-crate/keepme" ]
-  run grep -F "kept ${TARGET_DIR} (outside the checkout ${REPO})" "$ERR"
+  run grep -F "preserving operator/shared target ${TARGET_DIR}" "$ERR"
   [ "$status" -eq 0 ]
   run grep -F "removed" "$ERR"
   [ "$status" -ne 0 ]
@@ -1428,15 +1437,16 @@ TOML
 # `$PWD` is the logical path; cargo reports `target_directory` canonicalised.
 # Comparing them literally made the checkout's own target/ classify as
 # "outside" and survive — on macOS (/tmp -> /private/tmp) that is every run.
-@test "a symlinked checkout still has its own target/ removed" {
+@test "a symlinked checkout still reclaims its owned output" {
   make_crate "demo_app" "1.2.3" bin
   local link="${WORK}/link"
   ln -s "$REPO" "$link"
   run bash -c 'cd "$0" && "$1" > "$2" 2> "$3"' "$link" "$SCRIPT" "$OUT" "$ERR"
   [ "$status" -eq 0 ]
-  run grep -F "removed" "$ERR"
+  run grep -F "reclaimed " "$ERR"
   [ "$status" -eq 0 ]
-  [ ! -d "${TARGET_DIR}" ]
+  [ -d "${TARGET_DIR}" ]
+  [ ! -d "$(cat "$RUNLIB_SHIM_LOG.target")" ]
 }
 
 # --- a toolchain that cannot be read fails loud, never silently -------------
@@ -2223,4 +2233,47 @@ SHIM
   [ "$status" -eq 1 ]
   [ "$(cargo_build_invocations)" -eq 1 ]
   [ "$(rustup_invocations)" -eq 0 ]
+}
+
+@test "owned lifecycle preserves pre-existing operator output in the default target" {
+  make_crate "demo_app" "1.2.3" bin
+  printf 'operator checkpoint\n' > "${TARGET_DIR}/keep"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ -f "${TARGET_DIR}/keep" ]
+  [ "$(cat "${TARGET_DIR}/keep")" = 'operator checkpoint' ]
+}
+
+@test "owned lifecycle reclaims partial output on build failure" {
+  make_crate "demo_app" "1.2.3" bin
+  export RUNLIB_SHIM_BUILD_FAILS=1
+  run invoke
+  [ "$status" -ne 0 ]
+  [ ! -e "$(cat "$RUNLIB_SHIM_LOG.target")" ]
+  [ -d "$TARGET_DIR" ]
+  [ ! -e "$CARGO_HOME/bin/demo_app" ]
+  grep -E 'reclaimed [0-9]+ bytes' "$ERR"
+}
+
+@test "an explicit checkout-local target remains caller-owned" {
+  make_crate "demo_app" "1.2.3" bin
+  export CARGO_TARGET_DIR="$TARGET_DIR"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ -f "$TARGET_DIR/release/demo_app" ]
+  grep -F 'preserving operator/shared target' "$ERR"
+}
+
+@test "an already-installed run reclaims abandoned output without invoking cargo" {
+  make_crate "demo_app" "1.2.3" bin
+  run invoke
+  [ "$status" -eq 0 ]
+  run bash -c 'source "$1"; cargo_build_cleanup_init "$2" "$2/target"; mkdir -p "$CARGO_TARGET_DIR"; echo "$CARGO_TARGET_DIR" > "$3"; echo partial > "$CARGO_TARGET_DIR/partial"; kill -KILL $$' _ "${REPO_ROOT}/scripts/cargo-build-cleanup.sh" "$REPO" "$WORK/abandoned"
+  [ "$status" -eq 137 ]
+  [ -f "$(cat "$WORK/abandoned")/partial" ]
+  rm -f "$RUNLIB_SHIM_LOG"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ ! -e "$(cat "$WORK/abandoned")" ]
+  [ "$(cargo_invocations)" -eq 0 ]
 }
