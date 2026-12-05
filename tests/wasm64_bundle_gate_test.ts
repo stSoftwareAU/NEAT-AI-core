@@ -215,3 +215,21 @@ Deno.test("the required surface covers the activation and backprop entry points"
   }
   assert(REQUIRED_GLUE_EXPORTS.includes("CompiledNetwork"));
 });
+
+Deno.test("required surface includes both typed compaction transports", () => {
+  for (
+    const name of [
+      "fold_traced_constants_indexed",
+      "has_duplicate_synapses_indexed",
+    ]
+  ) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+    assert(
+      REQUIRED_GLUE_EXPORTS.includes(name),
+      `${name} must be gated in glue`,
+    );
+  }
+});

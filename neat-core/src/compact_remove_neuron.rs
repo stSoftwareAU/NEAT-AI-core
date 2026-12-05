@@ -204,22 +204,7 @@ pub fn remove_neuron_by_bias_fold(
     activation: f64,
     mut draw: impl FnMut() -> f64,
 ) -> Result<Option<CreatureExport>, RemoveNeuronError> {
-    validate_creature_width(creature).map_err(|error| RemoveNeuronError::InvalidWidth {
-        reason: error.to_string(),
-    })?;
-    let neuron = creature
-        .neurons
-        .iter()
-        .find(|neuron| neuron.uuid == uuid)
-        .ok_or_else(|| RemoveNeuronError::UnknownNeuron {
-            uuid: uuid.to_string(),
-        })?;
-    if neuron.neuron_type != "hidden" && neuron.neuron_type != "constant" {
-        return Err(RemoveNeuronError::NotRemovable {
-            uuid: uuid.to_string(),
-            neuron_type: neuron.neuron_type.clone(),
-        });
-    }
+    validate_removal_request(creature, uuid)?;
 
     let position: HashMap<&str, usize> = creature
         .neurons
@@ -347,4 +332,43 @@ pub(crate) fn remove_with_orphan_cascade(creature: &mut CreatureExport, uuid: &s
             remove_with_orphan_cascade(creature, &feeder);
         }
     }
+}
+
+/// Remove one nominated hidden/constant neuron and only its newly dead feeders.
+/// No activation or bias compensation is applied, and unrelated orphans remain.
+///
+/// # Errors
+/// Returns an error if the width is invalid or UUID is absent/not removable.
+pub fn remove_hidden_neuron(
+    creature: &CreatureExport,
+    uuid: &str,
+) -> Result<CreatureExport, RemoveNeuronError> {
+    validate_removal_request(creature, uuid)?;
+    let mut result = creature.clone();
+    remove_with_orphan_cascade(&mut result, uuid);
+    result.memetic = None;
+    Ok(result)
+}
+
+fn validate_removal_request(
+    creature: &CreatureExport,
+    uuid: &str,
+) -> Result<(), RemoveNeuronError> {
+    validate_creature_width(creature).map_err(|error| RemoveNeuronError::InvalidWidth {
+        reason: error.to_string(),
+    })?;
+    let neuron = creature
+        .neurons
+        .iter()
+        .find(|neuron| neuron.uuid == uuid)
+        .ok_or_else(|| RemoveNeuronError::UnknownNeuron {
+            uuid: uuid.to_string(),
+        })?;
+    if neuron.neuron_type != "hidden" && neuron.neuron_type != "constant" {
+        return Err(RemoveNeuronError::NotRemovable {
+            uuid: uuid.to_string(),
+            neuron_type: neuron.neuron_type.clone(),
+        });
+    }
+    Ok(())
 }

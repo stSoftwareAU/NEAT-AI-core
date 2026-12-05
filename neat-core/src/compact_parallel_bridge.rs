@@ -52,8 +52,9 @@
 //!
 //! # What this pass does not own
 //!
-//! - **Tags.** [`crate::creature::CreatureExport`] does not carry them, so
-//!   `mergeTagsByNameValue` stays on the TypeScript wire adapter.
+//! - **Tags.** [`merge_parallel_bridges_with_tags`] carries tags alongside the
+//!   numerical creature, merging neuron tags and redirecting edge tags at the
+//!   canonical rewrite sites.
 //! - **One group per call.** Like the TypeScript, the first mergeable group is
 //!   merged and the pass stops; callers loop to a fixed point.
 //! - There is no `frozen` guard in the TypeScript rule, so none is added.
@@ -172,6 +173,21 @@ impl std::error::Error for ParallelBridgeMergeError {}
 pub fn merge_parallel_bridges(
     creature: &CreatureExport,
 ) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
+    merge_parallel_bridges_impl(creature, None)
+}
+
+/// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+pub fn merge_parallel_bridges_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
+    merge_parallel_bridges_impl(creature, Some(tags))
+}
+
+fn merge_parallel_bridges_impl(
+    creature: &CreatureExport,
+    tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
     let unchanged = || ParallelBridgeMerge {
         creature: creature.clone(),
         removed_neurons: 0,
@@ -284,7 +300,7 @@ pub fn merge_parallel_bridges(
         if duplicate {
             continue;
         }
-        return merge_group(creature, members, &inward, &outward, &neuron_index);
+        return merge_group(creature, members, &inward, &outward, &neuron_index, tags);
     }
 
     Ok(unchanged())
@@ -341,6 +357,7 @@ fn merge_group(
     inward: &HashMap<&str, Vec<usize>>,
     outward: &HashMap<&str, Vec<usize>>,
     neuron_index: &HashMap<&str, usize>,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
 ) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
     let mut merged = creature.clone();
     let in_of = |k: usize| inward[creature.neurons[k].uuid.as_str()][0];
@@ -411,6 +428,13 @@ fn merge_group(
         syn.weight = weight;
     }
 
+    if let Some(tags) = tags.as_deref_mut() {
+        for &k in &removed {
+            tags.redirect_synapse(&creature.synapses[in_of(k)], &merged.synapses[in_of(k)]);
+            tags.merge_neurons(&kept_uuid, &creature.neurons[k].uuid);
+        }
+    }
+
     let removed_uuids: Vec<&str> = removed
         .iter()
         .map(|&k| creature.neurons[k].uuid.as_str())
@@ -422,6 +446,9 @@ fn merge_group(
         .neurons
         .retain(|n| !removed_uuids.contains(&n.uuid.as_str()));
     merged.prune_memetic();
+    if let Some(tags) = tags {
+        tags.retain_for(&merged);
+    }
 
     Ok(ParallelBridgeMerge {
         creature: merged,

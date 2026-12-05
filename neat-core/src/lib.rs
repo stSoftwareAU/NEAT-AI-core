@@ -29,12 +29,19 @@ pub mod compact_constant_fold;
 pub mod compact_constant_merge;
 pub mod compact_creature;
 pub mod compact_creature_json;
+pub mod compact_dead_subgraphs;
+pub mod compact_duplicate_synapses;
+mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_if_collapse;
+mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
 pub mod compact_remove_neuron;
 pub mod compact_signature_merge;
+pub mod compact_simplify;
 pub mod compact_simplify_large_weights;
+pub mod compact_tags;
+pub mod compact_traced_constants;
 pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
@@ -183,8 +190,9 @@ pub use compact_constant_merge::{
 // Issue #779 — the one canonical compaction entry point over the ported primitives.
 pub use compact_creature::{
     COMPACT_SOURCE_REVISION, CompactError, CompactMode, CompactOptions, CompactOutcome,
-    CompactProvenance, CompactReport, CompactRule, CompactStep, TraceDependentPass,
-    compact_creature, compact_creature_until,
+    CompactProvenance, CompactReport, CompactRule, CompactStep, CompactVariants,
+    TraceDependentPass, compact_creature, compact_creature_until, compact_creature_variants_until,
+    compact_creature_with_mcmc_until, compact_creature_with_tags_until,
 };
 pub use compact_creature_json::compact_creature_json;
 // Issue #589 — the canonical fixed-point cleanup every prune operation reuses.

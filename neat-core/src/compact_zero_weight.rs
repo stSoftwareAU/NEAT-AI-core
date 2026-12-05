@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::compact_constant_fold::{is_read_late, listing_positions};
+use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name};
 use crate::squash::SquashType;
 
@@ -141,12 +141,18 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
     // Neurons that keep a structural inbound: outputs, and any neuron read through a
     // back edge (Issue #815), which cleanup would otherwise have to feed again.
     let position = listing_positions(creature);
+    // Index the same late-read predicate once instead of rescanning every edge
+    // for each neuron. Unknown destinations remain late reads, as before.
+    let read_late: HashSet<&str> = creature
+        .synapses
+        .iter()
+        .filter(|synapse| !is_forward_edge(&position, synapse))
+        .map(|synapse| synapse.from_uuid.as_str())
+        .collect();
     let keeps_inbound: HashSet<&str> = creature
         .neurons
         .iter()
-        .filter(|neuron| {
-            neuron.neuron_type == "output" || is_read_late(creature, &position, &neuron.uuid)
-        })
+        .filter(|neuron| neuron.neuron_type == "output" || read_late.contains(neuron.uuid.as_str()))
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
