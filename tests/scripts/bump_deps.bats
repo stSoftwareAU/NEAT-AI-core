@@ -1054,6 +1054,7 @@ STUB
   chmod +x "$TMP_REPO/bin/cargo" "$TMP_REPO/bin/rustup"
   for failure in 0 31; do
     run env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u NEAT_CARGO_CLEANUP_ROOT \
+      HOME="$TMP_REPO/home" CARGO_HOME="$TMP_REPO/cargo-home" \
       PATH="$TMP_REPO/bin:$PATH" BUILD_FAILURE="$failure" "$SCRIPT_UNDER_TEST" \
       --skip-external --skip-audit --repo "$TMP_REPO"
     if [[ "$failure" == 0 ]]; then [ "$status" -eq 0 ]; else [ "$status" -eq 1 ]; fi
