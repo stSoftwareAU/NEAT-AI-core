@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::compact_tags::{CompactTag, CompactionTags, merge};
 use crate::creature::{CreatureExport, parse_synapse_type};
-use crate::prune_cleanup::{CleanupError, coalesce_synapse_rows};
+use crate::prune_cleanup::{CleanupError, FirstOccurrence, coalesce_synapse_rows};
 use crate::synapse_type::SynapseType;
 
 /// Result of the duplicate-only pre-pass; no other graph edit is performed.
@@ -51,11 +51,10 @@ pub fn merge_duplicate_synapses(
             Ok((
                 edge.from_uuid.clone(),
                 edge.to_uuid.clone(),
-                if if_targets.contains(edge.to_uuid.as_str()) {
-                    parse_synapse_type(edge.synapse_type.as_deref())
-                } else {
-                    SynapseType::Standard
-                },
+                ingestion_role(
+                    if_targets.contains(edge.to_uuid.as_str()),
+                    parse_synapse_type(edge.synapse_type.as_deref()),
+                ),
             ))
         },
         |existing, incoming| {
@@ -140,4 +139,42 @@ pub fn merge_duplicate_synapse_tags(
     }
     tags.retain_for(&result.creature);
     Ok(())
+}
+
+/// Frozen legacy key policy: only IF distinguishes the raw role rank.
+fn ingestion_role(is_if: bool, role: SynapseType) -> SynapseType {
+    if is_if { role } else { SynapseType::Standard }
+}
+
+/// Cheap transport for asking whether the canonical ingestion pass can change rows.
+///
+/// Endpoints are transient uint32 identities, not persisted creature UUIDs. They
+/// may be dangling or out of order, as allowed by the ingestion pre-pass. Unknown
+/// role codes use the shared Standard default. No weights or metadata are needed:
+/// true delegates the actual merge to [`merge_duplicate_synapses`].
+///
+/// # Errors
+/// Refuses unequal parallel buffer lengths before inspecting any row.
+pub fn has_duplicate_synapses_indexed(
+    from: &[u32],
+    to: &[u32],
+    roles: &[u8],
+    if_targets: &[u32],
+) -> Result<bool, &'static str> {
+    if from.len() != to.len() || from.len() != roles.len() {
+        return Err("duplicate preflight buffer lengths differ");
+    }
+    let if_targets: HashSet<u32> = if_targets.iter().copied().collect();
+    let mut seen = FirstOccurrence::with_capacity(from.len());
+    for ((&source, &target), &role) in from.iter().zip(to).zip(roles) {
+        let key = (
+            source,
+            target,
+            ingestion_role(if_targets.contains(&target), role.into()),
+        );
+        if seen.track(key).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

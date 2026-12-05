@@ -48,6 +48,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::compact_behaviour_guard::is_discontinuous_neuron;
+use crate::compact_fold_index::{EdgeRows, FoldIndex, retain_rows};
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, compile_creature, parse_squash_name,
     parse_synapse_type,
@@ -111,7 +112,13 @@ fn fold_constants_cached(
     let reaching = reaches_decision(creature);
 
     let (mut values, mut compiled) = constant_values_checked(&next, false);
-    while let Some(step) = fold_one(&mut next, &values, &reaching, tags) {
+    let mut lookup_attempted = reuse_unaffected && compiled;
+    let mut lookup = if lookup_attempted {
+        FoldIndex::new(&next)
+    } else {
+        None
+    };
+    while let Some(step) = fold_one(&mut next, &values, &reaching, tags, lookup.as_mut()) {
         removed_neurons += step.removed_neurons;
         removed_synapses += step.removed_synapses;
         next.prune_memetic();
@@ -123,7 +130,12 @@ fn fold_constants_cached(
             // A successful compilation certified edge uniqueness. This loop
             // only deletes edges/neurons and changes biases, so that certificate
             // remains valid. The reference path always repeats full validation.
-            (values, compiled) = constant_values_checked(&next, reuse_unaffected && compiled);
+            (values, compiled) =
+                constant_values_indexed(&next, reuse_unaffected && compiled, lookup.as_ref());
+        }
+        if reuse_unaffected && compiled && !lookup_attempted {
+            lookup_attempted = true;
+            lookup = FoldIndex::new(&next);
         }
     }
 
@@ -165,15 +177,31 @@ fn constant_values_checked(
     creature: &CreatureExport,
     unique_edges_certified: bool,
 ) -> (HashMap<String, f64>, bool) {
-    let position = listing_positions(creature);
+    constant_values_indexed(creature, unique_edges_certified, None)
+}
+
+fn constant_values_indexed(
+    creature: &CreatureExport,
+    unique_edges_certified: bool,
+    lookup: Option<&FoldIndex>,
+) -> (HashMap<String, f64>, bool) {
+    let fallback_positions;
+    let position = if let Some(index) = lookup {
+        &index.positions
+    } else {
+        fallback_positions = listing_positions(creature);
+        &fallback_positions
+    };
     // Keep each target's original edge order while avoiding a full graph scan
     // for every hidden neuron on every constant-fold fixpoint iteration.
-    let mut inward: HashMap<&str, Vec<&SynapseExport>> = HashMap::new();
-    for synapse in &creature.synapses {
-        inward
-            .entry(synapse.to_uuid.as_str())
-            .or_default()
-            .push(synapse);
+    let mut inward: HashMap<&str, Vec<usize>> = HashMap::new();
+    if lookup.is_none() {
+        for (row, synapse) in creature.synapses.iter().enumerate() {
+            inward
+                .entry(synapse.to_uuid.as_str())
+                .or_default()
+                .push(row);
+        }
     }
     let mut values: HashMap<String, f64> = HashMap::new();
     for neuron in &creature.neurons {
@@ -193,12 +221,22 @@ fn constant_values_checked(
             };
             let mut pre = neuron.bias;
             let mut all_constant = true;
-            for synapse in inward.get(neuron.uuid.as_str()).into_iter().flatten() {
+            let rows = match lookup {
+                Some(index) => index.inward(&neuron.uuid),
+                None => EdgeRows::Current(
+                    inward
+                        .get(neuron.uuid.as_str())
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter(),
+                ),
+            };
+            for row in rows {
+                let synapse = &creature.synapses[row];
                 let Some(&source) = values.get(&synapse.from_uuid) else {
                     all_constant = false;
                     break;
                 };
-                if !is_forward_edge(&position, synapse) {
+                if !is_forward_edge(position, synapse) {
                     all_constant = false;
                     break;
                 }
@@ -218,8 +256,13 @@ fn constant_values_checked(
             break;
         }
     }
-    let compiled =
-        read_forward_pass_values(creature, &mut values, unique_edges_certified, &position);
+    let compiled = read_forward_pass_values(
+        creature,
+        &mut values,
+        unique_edges_certified,
+        position,
+        lookup,
+    );
     (values, compiled)
 }
 
@@ -231,9 +274,10 @@ fn read_forward_pass_values(
     values: &mut HashMap<String, f64>,
     unique_edges_certified: bool,
     position: &HashMap<String, usize>,
+    lookup: Option<&FoldIndex>,
 ) -> bool {
     if unique_edges_certified
-        && let Some(replaced) = read_constant_compilation_view(creature, values, position)
+        && let Some(replaced) = read_constant_compilation_view(creature, values, position, lookup)
     {
         values.extend(replaced);
         return true;
@@ -274,43 +318,48 @@ fn read_forward_pass_values(
 fn constant_compilation_view(
     creature: &CreatureExport,
     values: &HashMap<String, f64>,
-    position: &HashMap<String, usize>,
+    _position: &HashMap<String, usize>,
 ) -> Option<CreatureExport> {
-    let mut listed = HashMap::new();
-    let mut hidden = HashSet::new();
-    let mut constants = HashSet::new();
-    for neuron in &creature.neurons {
-        if !neuron.bias.is_finite()
-            || !(neuron.bias as f32).is_finite()
-            || neuron.uuid.starts_with("input-")
-            || listed.insert(neuron.uuid.as_str(), neuron).is_some()
-        {
+    // Non-fixpoint callers have no retained lookup. The same certified view
+    // builder applies; ambiguous UUIDs still refuse the optimisation.
+    let lookup = FoldIndex::new(creature)?;
+    constant_compilation_view_indexed(creature, values, &lookup)
+}
+
+fn constant_compilation_view_indexed(
+    creature: &CreatureExport,
+    values: &HashMap<String, f64>,
+    lookup: &FoldIndex,
+) -> Option<CreatureExport> {
+    debug_assert_eq!(creature.neurons.len(), lookup.nodes().len());
+    let mut hidden = vec![false; lookup.node_count()];
+    let mut constants = vec![false; lookup.node_count()];
+    for (neuron, &id) in creature.neurons.iter().zip(lookup.nodes()) {
+        if !neuron.bias.is_finite() || !(neuron.bias as f32).is_finite() {
             return None;
         }
         if neuron.neuron_type == "constant" {
-            constants.insert(neuron.uuid.as_str());
+            constants[id] = true;
         } else if neuron.neuron_type == "hidden" && values.contains_key(&neuron.uuid) {
-            hidden.insert(neuron.uuid.as_str());
+            hidden[id] = true;
         }
     }
-    let mut needed_constants = HashSet::new();
+    let mut needed_constants = vec![false; lookup.node_count()];
     let mut synapses = Vec::new();
-    for edge in &creature.synapses {
-        // Do not mask numeric or unusual constant-input behaviour elsewhere in
-        // the graph, even though the selected closure does not read it.
-        if !edge.weight.is_finite()
-            || !(edge.weight as f32).is_finite()
-            || constants.contains(edge.to_uuid.as_str())
-        {
+    for (row, edge) in creature.synapses.iter().enumerate() {
+        let (source, target) = lookup.endpoints(row);
+        if !edge.weight.is_finite() || !(edge.weight as f32).is_finite() || constants[target] {
             return None;
         }
-        if hidden.contains(edge.to_uuid.as_str()) {
-            if !is_forward_edge(position, edge) {
+        if hidden[target] {
+            // Implicit inputs use an out-of-range sentinel: like the original
+            // listing_positions map, they are never a forward listed source.
+            if source >= target {
                 return None;
             }
-            if constants.contains(edge.from_uuid.as_str()) {
-                needed_constants.insert(edge.from_uuid.as_str());
-            } else if !hidden.contains(edge.from_uuid.as_str()) {
+            if constants[source] {
+                needed_constants[source] = true;
+            } else if !hidden[source] {
                 return None;
             }
             synapses.push(edge.clone());
@@ -319,15 +368,14 @@ fn constant_compilation_view(
     let neurons = creature
         .neurons
         .iter()
-        .filter_map(|neuron| {
+        .zip(lookup.nodes())
+        .filter_map(|(neuron, &id)| {
             if neuron.neuron_type == "output" {
                 let mut placeholder = neuron.clone();
                 placeholder.bias = 0.0;
                 placeholder.squash = Some("IDENTITY".into());
                 Some(placeholder)
-            } else if hidden.contains(neuron.uuid.as_str())
-                || needed_constants.contains(neuron.uuid.as_str())
-            {
+            } else if hidden[id] || needed_constants[id] {
                 Some(neuron.clone())
             } else {
                 None
@@ -349,8 +397,12 @@ fn read_constant_compilation_view(
     creature: &CreatureExport,
     values: &HashMap<String, f64>,
     position: &HashMap<String, usize>,
+    lookup: Option<&FoldIndex>,
 ) -> Option<Vec<(String, f64)>> {
-    let view = constant_compilation_view(creature, values, position)?;
+    let view = match lookup {
+        Some(index) => constant_compilation_view_indexed(creature, values, index),
+        None => constant_compilation_view(creature, values, position),
+    }?;
     let mut network = compile_creature(&view).ok()?;
     network.activate(&vec![0.0; view.input], view.output);
     let mut replaced = Vec::new();
@@ -575,6 +627,7 @@ fn fold_one(
     values: &HashMap<String, f64>,
     reaching: &HashSet<String>,
     tags: Option<&crate::compact_tags::CompactionTags>,
+    mut lookup: Option<&mut FoldIndex>,
 ) -> Option<FoldStep> {
     let producers: Vec<(String, f64)> = creature
         .neurons
@@ -589,39 +642,49 @@ fn fold_one(
         })
         .collect();
 
-    let position = listing_positions(creature);
+    let fallback_positions;
+    let position = if let Some(index) = lookup.as_deref() {
+        &index.positions
+    } else {
+        fallback_positions = listing_positions(creature);
+        &fallback_positions
+    };
     // This invocation changes topology only when it returns. Index the current
     // graph once, retaining the original order within each producer's edges.
     let mut outbound_by_source: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut inbound_indexes: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut read_late: HashSet<&str> = HashSet::new();
-    for (index, synapse) in creature.synapses.iter().enumerate() {
-        outbound_by_source
-            .entry(synapse.from_uuid.as_str())
-            .or_default()
-            .push(index);
-        inbound_indexes
-            .entry(synapse.to_uuid.as_str())
-            .or_default()
-            .push(index);
-        if !is_forward_edge(&position, synapse) {
-            read_late.insert(synapse.from_uuid.as_str());
+    if lookup.is_none() {
+        for (index, synapse) in creature.synapses.iter().enumerate() {
+            outbound_by_source
+                .entry(synapse.from_uuid.as_str())
+                .or_default()
+                .push(index);
+            inbound_indexes
+                .entry(synapse.to_uuid.as_str())
+                .or_default()
+                .push(index);
+            if !is_forward_edge(position, synapse) {
+                read_late.insert(synapse.from_uuid.as_str());
+            }
         }
     }
-
     let mut invalidates_values = false;
     for (producer_uuid, value) in producers {
         let mut fold_indexes: Vec<usize> = Vec::new();
-        let outbound = outbound_by_source
-            .get(producer_uuid.as_str())
-            .cloned()
-            .unwrap_or_default();
+        let outbound: Vec<usize> = match lookup.as_deref() {
+            Some(index) => index.outward(&producer_uuid).collect(),
+            None => outbound_by_source
+                .get(producer_uuid.as_str())
+                .cloned()
+                .unwrap_or_default(),
+        };
 
         let mut consumers: Vec<String> = Vec::new();
         for &index in &outbound {
             let synapse = &creature.synapses[index];
             if !untyped(synapse)
-                || !is_forward_edge(&position, synapse)
+                || !is_forward_edge(position, synapse)
                 || tags.is_some_and(|t| {
                     t.synapse_frozen(synapse) || t.frozen_neurons.contains(&synapse.to_uuid)
                 })
@@ -654,12 +717,15 @@ fn fold_one(
                     synapse.to_uuid == *consumer_uuid
                         && !tags.is_some_and(|t| t.synapse_frozen(synapse))
                         && untyped(synapse)
-                        && is_forward_edge(&position, synapse)
+                        && is_forward_edge(position, synapse)
                 })
                 .collect();
-            let total_inbound = inbound_indexes
-                .get(consumer_uuid.as_str())
-                .map_or(0, Vec::len);
+            let total_inbound = match lookup.as_deref() {
+                Some(index) => index.inward_count(consumer_uuid),
+                None => inbound_indexes
+                    .get(consumer_uuid.as_str())
+                    .map_or(0, Vec::len),
+            };
             let consumer_is_output = creature
                 .neurons
                 .iter()
@@ -667,8 +733,11 @@ fn fold_one(
             // A neuron read through a back edge keeps its last inbound edge too: with
             // none, cleanup would have to feed it a zero-weight edge, which the next
             // safe pass folds away again (Issue #815).
-            let keeps_last_inbound =
-                consumer_is_output || read_late.contains(consumer_uuid.as_str());
+            let keeps_last_inbound = consumer_is_output
+                || match lookup.as_deref() {
+                    Some(index) => index.read_late(consumer_uuid),
+                    None => read_late.contains(consumer_uuid.as_str()),
+                };
             let mut to_fold = foldable;
             if keeps_last_inbound && total_inbound - to_fold.len() < 1 {
                 to_fold = to_fold.into_iter().skip(1).collect();
@@ -718,15 +787,20 @@ fn fold_one(
                 // A varying consumer cannot feed a structurally constant hidden
                 // neuron. Re-read real forward activations whenever a constant
                 // consumer changes, or compilation may cease to be valid.
+                let mut rows = match lookup.as_deref() {
+                    Some(index) => index.inward(&consumer_uuid),
+                    None => EdgeRows::Current(
+                        inbound_indexes
+                            .get(consumer_uuid.as_str())
+                            .map_or(&[][..], Vec::as_slice)
+                            .iter(),
+                    ),
+                };
                 let could_be_constant = consumer.neuron_type == "hidden"
-                    && inbound_indexes
-                        .get(consumer_uuid.as_str())
-                        .into_iter()
-                        .flatten()
-                        .all(|&index| {
-                            let edge = &creature.synapses[index];
-                            values.contains_key(&edge.from_uuid) && is_forward_edge(&position, edge)
-                        });
+                    && rows.all(|row| {
+                        let edge = &creature.synapses[row];
+                        values.contains_key(&edge.from_uuid) && is_forward_edge(position, edge)
+                    });
                 invalidates_values |= values.contains_key(&consumer_uuid)
                     || could_be_constant
                     || !consumer.bias.is_finite();
@@ -743,28 +817,32 @@ fn fold_one(
         // each producer fold makes large WASM workloads allocator-bound.
         fold_indexes.sort_unstable();
         fold_indexes.dedup();
-        let mut removals = fold_indexes.into_iter().peekable();
-        let mut index = 0;
-        creature.synapses.retain(|_| {
-            let remove = removals.peek() == Some(&index);
-            if remove {
-                removals.next();
-            }
-            index += 1;
-            !remove
-        });
+        if let Some(index) = lookup.as_deref_mut() {
+            index.remove_rows(&fold_indexes);
+        }
+        retain_rows(&mut creature.synapses, &fold_indexes);
         removed += before - creature.synapses.len();
 
-        let still_out = creature
-            .synapses
-            .iter()
-            .any(|synapse| synapse.from_uuid == producer_uuid);
+        let still_out = match lookup.as_deref() {
+            Some(index) => index.outward(&producer_uuid).next().is_some(),
+            None => creature
+                .synapses
+                .iter()
+                .any(|synapse| synapse.from_uuid == producer_uuid),
+        };
         let mut removed_neurons = 0;
         if !still_out {
             let before_incident = creature.synapses.len();
-            creature.synapses.retain(|synapse| {
-                synapse.from_uuid != producer_uuid && synapse.to_uuid != producer_uuid
-            });
+            if let Some(index) = lookup.as_deref_mut() {
+                let incident = index.incident_rows(&producer_uuid);
+                index.remove_rows(&incident);
+                retain_rows(&mut creature.synapses, &incident);
+                index.remove_neuron(&producer_uuid);
+            } else {
+                creature.synapses.retain(|synapse| {
+                    synapse.from_uuid != producer_uuid && synapse.to_uuid != producer_uuid
+                });
+            }
             removed += before_incident - creature.synapses.len();
             creature
                 .neurons
@@ -833,6 +911,9 @@ mod cache_tests {
             neurons.push(serde_json::json!({"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}));
             if trial % 2 == 0 {
                 synapses.push(synapses[0].clone());
+            }
+            if trial % 3 == 0 {
+                synapses.reverse();
             }
             compare(
                 &serde_json::from_value(serde_json::json!({"input":1,"output":1,
@@ -979,6 +1060,46 @@ mod cache_tests {
         let mut nonfinite = creature.clone();
         nonfinite.neurons[0].bias = f64::INFINITY;
         assert!(constant_compilation_view(&nonfinite, &expected, &position).is_none());
+    }
+
+    #[test]
+    fn numeric_index_preserves_malformed_id_and_width_fallbacks() {
+        let base: CreatureExport = serde_json::from_value(serde_json::json!({"input":1,"output":1,
+          "neurons":[{"uuid":"a","type":"constant","bias":0.25},
+           {"uuid":"b","type":"constant","bias":0.5},
+           {"uuid":"h","type":"hidden","bias":0.0,"squash":"TANH"},
+           {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+          "synapses":[{"fromUUID":"b","toUUID":"h","weight":0.25},
+           {"fromUUID":"input-0","toUUID":"output-0","weight":1.0},
+           {"fromUUID":"a","toUUID":"h","weight":0.5},
+           {"fromUUID":"h","toUUID":"output-0","weight":1.0}]}))
+        .unwrap();
+        compare(&base);
+        for alias in ["a", "input-0"] {
+            let mut creature = base.clone();
+            creature.neurons[1].uuid = alias.into();
+            for edge in &mut creature.synapses {
+                if edge.from_uuid == "b" {
+                    edge.from_uuid = alias.into();
+                }
+            }
+            compare(&creature);
+        }
+        for missing_source in [false, true] {
+            let mut creature = base.clone();
+            creature.synapses.push(SynapseExport {
+                from_uuid: if missing_source { "missing" } else { "a" }.into(),
+                to_uuid: if missing_source { "h" } else { "missing" }.into(),
+                weight: 0.125,
+                synapse_type: None,
+            });
+            compare(&creature);
+        }
+        for width in [0, usize::MAX] {
+            let mut creature = base.clone();
+            creature.input = width;
+            compare(&creature);
+        }
     }
 
     #[test]

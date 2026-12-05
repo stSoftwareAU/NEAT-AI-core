@@ -165,6 +165,14 @@ without adding variants to the existing native `CompactMode` enum:
 - `mode: "removeHidden"` requires `neuronUUID` and calls `remove_hidden_neuron`
   for deletion and the original orphan cascade, without bias compensation.
 
+Ingestion callers may first call the additive WASM function
+`has_duplicate_synapses_indexed(from, to, roles, if_targets)`. It uses the same
+first-occurrence tracker and IF role grouping as the canonical duplicate merge.
+A false result lets the host avoid JSON transport; a true result delegates the
+actual merge to `mergeDuplicates`. The check accepts dangling numeric identities,
+preserves raw IF role distinctions and refuses mismatched buffer lengths. It
+returns no graph edits and introduces no consumer-side grouping algorithm.
+
 These last three operations accept intermediate topology used by ingestion and
 pruning; they do not run the complete safe pass or enforce its final topology.
 
@@ -452,3 +460,22 @@ The production differential passed again with the closure view enabled: one
 passed, zero failed or ignored, with exact graph JSON and removal counts
 (98.64 seconds for reference and optimized evaluation combined). Consumer
 performance remains a separate measured gate.
+
+The removal-only fold loop also reuses the existing `ConnectionIndex` CSR
+structure with stable original edge identifiers and a current-row mapping.
+Deleting rows updates the mapping, inbound counts and late-read counts without
+rebuilding string-keyed adjacency maps. Remaining rows retain their original
+order. Inputs that cannot establish the index invariants keep the original
+native lookup path and the same rewrite planner. Differential tests compare both
+paths, including reversed edge order, malformed identities, extreme widths and
+an invalid graph that becomes valid after deletion.
+
+Zero-weight pruning collects late-read sources in one edge pass using the
+existing `is_forward_edge` predicate. This preserves its output, missing-target,
+backward-edge and signed-zero behavior while avoiding one complete edge scan
+for every neuron.
+
+The indexed fold path matched the original string-index/full-compilation path
+on the production differential: one passed, zero failed or ignored, with exact
+graph JSON and removal counts (68.58 seconds combined). Empty row removals are
+covered separately by the index lifecycle regression and bypass needless scans.

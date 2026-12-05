@@ -31,6 +31,7 @@ pub mod compact_creature;
 pub mod compact_creature_json;
 pub mod compact_dead_subgraphs;
 pub mod compact_duplicate_synapses;
+mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_if_collapse;
 mod compact_orphan_activation;

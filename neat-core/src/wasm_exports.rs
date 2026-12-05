@@ -271,6 +271,19 @@ pub fn wasm_compact_creature(request: &str) -> String {
     compact_creature_json(request)
 }
 
+/// Check duplicate endpoint keys with the canonical ingestion grouping policy.
+/// The host may skip JSON coalescing only when this answers false.
+#[wasm_bindgen(js_name = has_duplicate_synapses_indexed)]
+pub fn wasm_has_duplicate_synapses_indexed(
+    from: &[u32],
+    to: &[u32],
+    roles: &[u8],
+    if_targets: &[u32],
+) -> Result<bool, JsValue> {
+    crate::compact_duplicate_synapses::has_duplicate_synapses_indexed(from, to, roles, if_targets)
+        .map_err(JsValue::from_str)
+}
+
 /// Fold observed constants through the canonical indexed batch implementation.
 /// Arrays retain f64 values and avoid serialising a creature graph to JSON.
 #[allow(clippy::too_many_arguments)]

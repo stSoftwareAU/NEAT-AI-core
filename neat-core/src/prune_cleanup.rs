@@ -2300,30 +2300,53 @@ pub(crate) struct CoalescedSynapses {
     pub source_rows: Vec<Vec<usize>>,
 }
 
+/// Shared first-occurrence grouping for cleanup, ingestion and indexed preflight.
+pub(crate) struct FirstOccurrence<K> {
+    seen: HashMap<K, usize>,
+}
+impl<K: Eq + std::hash::Hash> FirstOccurrence<K> {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            seen: HashMap::with_capacity(capacity),
+        }
+    }
+    /// Existing survivor position, or insert the next survivor on first sight.
+    pub(crate) fn track(&mut self, key: K) -> Option<usize> {
+        let next = self.seen.len();
+        match self.seen.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => Some(*entry.get()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(next);
+                None
+            }
+        }
+    }
+}
+
 pub(crate) fn coalesce_synapse_rows(
     rows: Vec<SynapseExport>,
     track_lineage: bool,
     mut key_for: impl FnMut(&SynapseExport) -> Result<(String, String, SynapseType), CleanupError>,
     mut merge: impl FnMut(&mut SynapseExport, &SynapseExport) -> Result<(), CleanupError>,
 ) -> Result<CoalescedSynapses, CleanupError> {
-    let mut seen: HashMap<(String, String, SynapseType), usize> = HashMap::new();
+    let mut seen = FirstOccurrence::with_capacity(rows.len());
     let mut kept: Vec<SynapseExport> = Vec::with_capacity(rows.len());
     let mut removed = Vec::new();
     let mut source_rows: Vec<Vec<usize>> = Vec::new();
     for (row, synapse) in rows.into_iter().enumerate() {
         let key = key_for(&synapse)?;
-        if let Some(&index) = seen.get(&key) {
+        let role = key.2;
+        if let Some(index) = seen.track(key) {
             merge(&mut kept[index], &synapse)?;
             if track_lineage {
                 source_rows[index].push(row);
             }
             removed.push(SynapseKey {
-                from_uuid: key.0,
-                to_uuid: key.1,
-                role: key.2,
+                from_uuid: synapse.from_uuid,
+                to_uuid: synapse.to_uuid,
+                role,
             });
         } else {
-            seen.insert(key, kept.len());
             kept.push(synapse);
             if track_lineage {
                 source_rows.push(vec![row]);

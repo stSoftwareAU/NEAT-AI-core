@@ -63,6 +63,40 @@ fn output_with(synapses: Vec<SynapseExport>) -> CreatureExport {
 }
 
 #[test]
+fn late_read_guards_keep_the_last_zero_for_backward_and_missing_targets() {
+    let original = creature(
+        vec![
+            neuron("hidden", "early", 0.1, "IDENTITY"),
+            neuron("hidden", "backward", 0.2, "IDENTITY"),
+            neuron("hidden", "dangling", 0.3, "IDENTITY"),
+            neuron("hidden", "forward", 0.4, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "backward", 0.0),
+            edge("backward", "early", 1.0),
+            edge("input-0", "dangling", -0.0),
+            edge("dangling", "missing", 1.0),
+            edge("input-0", "forward", 0.0),
+            edge("forward", "output-0", 1.0),
+        ],
+    );
+    let pruned = prune_zero_weight_synapses(&original);
+    assert_eq!(pruned.removed_zero_synapses, 1);
+    let mut expected = original.clone();
+    expected.synapses.remove(4);
+    assert_eq!(pruned.creature, expected);
+    assert_eq!(
+        pruned.creature.synapses[2].weight.to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(
+        prune_zero_weight_synapses(&pruned.creature).creature,
+        expected
+    );
+}
+
+#[test]
 fn exact_zero_beside_a_real_edge_is_removed_and_the_rest_stays() {
     let original = output_with(vec![
         edge("input-0", "output-0", 1.25),
