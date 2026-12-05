@@ -84,8 +84,8 @@
 //! A point-wise squash computes `squash(bias + Σ w·a)`, so moving `W · μ` into
 //! the bias puts the mean term back where the removed one was. An **aggregate**
 //! that still has something to aggregate does not: a `MINIMUM` takes the
-//! smallest inward term, a `MEAN` divides by its inward **count**, a `HYPOT`
-//! squares each term, and an `IF` reads its condition sum to choose a branch.
+//! smallest inward term, a `MEAN` divides by its inward **count**, and an
+//! `IF` reads its condition sum to choose a branch.
 //! Folding into their bias would be a number the caller could not justify, so
 //! no fold is attempted there and the target is named on
 //! [`PruneResult::uncompensated`] instead — reported, never silent. The same
@@ -99,7 +99,7 @@
 //!
 //! | What the cut left the aggregate | What comes back |
 //! |---|---|
-//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY`, `HYPOTv2` (and `HYPOT` at bias `0`) to `ABSOLUTE` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
+//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
 //! | **two or more** inward edges | the squash stands: it is still reducing a range, and no point-wise form says the same thing |
 //! | either way | the target is named on [`PruneResult::uncompensated`] carrying [`UncompensatedTarget::dropped_mean`] — the magnitude `W · μ` of the term that went, where a statistic or the creature's own structure proves one |
 //!
@@ -122,19 +122,12 @@
 //! | Squash | one inward term | no inward term | the fold |
 //! |---|---|---|---|
 //! | `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
-//! | `HYPOT` | `\|W·a\| + bias` | `bias` | `bias += \|W·μ\|` — the term is a magnitude |
-//! | `HYPOTv2` | `\|bias + W·a\|` | `0`, the bias never read | `bias += W·μ` **and the squash becomes `ABSOLUTE`** |
 //!
-//! `HYPOTv2` is the one squash a **zero-edge fold** rewrites — the single-edge
-//! conversion table above rewrites four more, and both report what they did on
-//! [`PruneResult::converted_neurons`], so a caller never has to discover a
-//! squash it did not send in. With no inward edge its bias lives inside a
-//! per-synapse square
-//! that no longer exists, so the forward pass answers `0` and a bias fold alone
-//! would change nothing; `ABSOLUTE` over the folded bias computes
-//! `\|bias + W·μ\|`, which is what `HYPOTv2` computed with the term still
-//! there. The two forms share an activation range — both `[0, f32::MAX]` — so
-//! the replacement cannot answer a value the original would have clamped away.
+//! A zero-edge fold never rewrites the squash: the folded bias is read by the
+//! same squash as before, so nothing the creature computes moves. Only the
+//! single-edge conversion table above rewrites a squash, and it reports what it
+//! did on [`PruneResult::converted_neurons`], so a caller never has to discover
+//! a squash it did not send in.
 //!
 //! An `IF` is excluded whatever it is left with: rule 12 means an `IF` short an
 //! edge is short a **role**, and repairing that is

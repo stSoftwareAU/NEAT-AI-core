@@ -93,6 +93,8 @@ fn classify(network: &CompiledNetwork, index: usize, num_outputs: usize) -> Node
 ///
 /// Names match those accepted by [`crate::creature::parse_squash_name`], so a
 /// JSON export round-trips through the TypeScript contract where possible.
+/// The exceptions are `HYPOT` / `HYPOTv2`, which `parse_squash_name` rejects
+/// since Issue #830.
 pub fn squash_name(ty: SquashType) -> &'static str {
     match ty {
         SquashType::Identity => "IDENTITY",
