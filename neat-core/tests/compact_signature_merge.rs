@@ -365,7 +365,7 @@ fn a_zero_weight_against_a_non_zero_weight_is_not_proportional() {
 fn removed_neuron_feeding_an_aggregate_target_is_declined() {
     let control = dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden");
     assert_merges_one(&control, "control: IDENTITY target");
-    for aggregate in ["MAXIMUM", "MINIMUM", "MEAN", "HYPOT", "HYPOTv2"] {
+    for aggregate in ["MAXIMUM", "MINIMUM", "MEAN"] {
         assert_declined(&dead_end(BASE, scaled(2.0, 2.0), aggregate, "hidden"));
     }
 }

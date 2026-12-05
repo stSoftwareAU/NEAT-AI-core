@@ -8,6 +8,9 @@
 
 use std::collections::BTreeMap;
 
+#[path = "common/retired_squash.rs"]
+mod retired_squash;
+
 use neat_core::{
     CreatureExport, MemeticExport, MemeticWeights, NeuronExport, RemoveNeuronError, SquashType,
     SynapseExport, ValidateOptions, compile_creature, creature_to_json, creature_validate,
@@ -365,8 +368,13 @@ fn removal_clears_the_memetic_record_and_a_refusal_keeps_it() {
     assert_eq!(base.memetic, Some(memetic()), "the input is never modified");
 }
 
-/// Every squash TypeScript sends down the constant branch is refused, taken
-/// from the frozen captures rather than listed here: each capture records
+fn name_of(case: &Value) -> &str {
+    case["name"].as_str().unwrap()
+}
+
+/// Every squash TypeScript sends down the constant branch and core still
+/// recognises is refused, taken from the frozen captures rather than listed
+/// here (the HYPOT / HYPOTv2 records are retired, Issue #830): each capture records
 /// `definesPropagate`, a successful removal and a unity constant neuron wired in
 /// with the target's bias untouched.
 #[test]
@@ -382,15 +390,14 @@ fn every_propagate_squash_target_is_refused_as_the_unported_constant_branch() {
     let cases: Vec<&Value> = all
         .iter()
         .filter(|c| c["operation"] == "removeNeuronConstantBranch")
+        // Core rejects HYPOT / HYPOTv2 on load (Issue #830).
+        .filter(|c| !retired_squash::is_retired("compact_legacy_metadata.json", name_of(c)))
         .collect();
     let squashes: Vec<&str> = cases
         .iter()
         .map(|c| c["squash"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        squashes,
-        ["IF", "MINIMUM", "MAXIMUM", "MEAN", "HYPOT", "HYPOTv2"]
-    );
+    assert_eq!(squashes, ["IF", "MINIMUM", "MAXIMUM", "MEAN"]);
     for case in cases {
         let squash = case["squash"].as_str().unwrap();
         assert_eq!(case["definesPropagate"], true, "{squash}");
@@ -442,6 +449,11 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
         if ty as u8 != code {
             continue;
         }
+        // Core no longer recognises these names (Issue #830), so they would
+        // load as unknown rather than as the aggregates they once were.
+        if retired_squash::RETIRED_SQUASH_NAMES.contains(&squash_name_from(ty)) {
+            continue;
+        }
         let base = creature(
             2,
             vec![
@@ -477,9 +489,9 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
             folded += 1;
         }
     }
-    // The six aggregates SquashType::is_aggregate names, and a guard against a
-    // vacuous sweep that reached none of the others.
-    assert_eq!(refused, 6, "the sweep did not reach six aggregates");
+    // The six aggregates SquashType::is_aggregate names less the two retired,
+    // and a guard against a vacuous sweep that reached none of the others.
+    assert_eq!(refused, 6 - 2, "the sweep did not reach four aggregates");
     assert!(
         folded > 20,
         "the sweep reached only {folded} point-wise squashes"

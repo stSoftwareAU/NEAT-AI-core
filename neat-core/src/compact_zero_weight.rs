@@ -5,8 +5,8 @@
 //! is exactly `0` (including `-0`) does not change a summed forward pass, so
 //! dropping it is an algebraic no-op there. It does change an aggregate that
 //! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term,
-//! `MEAN` divides by the inward edge count, and `HYPOTv2` adds the bias into
-//! every term. A zero synapse into one of those is kept (Issue #823). The other
+//! and `MEAN` divides by the inward edge count. A zero synapse into one of
+//! those is kept (Issue #823). The other
 //! guards below are the existing TypeScript ones; this pass does not invent a
 //! threshold or a new removal.
 //!
@@ -64,12 +64,12 @@ impl ZeroWeightPrune {
 ///
 /// A synapse is removed only when its weight is finite and exactly zero, it
 /// has no role (`type`), and its target is not an `IF` neuron or an aggregate
-/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`,
-/// `HYPOTv2`; Issue #823). Further guards keep a row that would otherwise
+/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`;
+/// Issue #823). Further guards keep a row that would otherwise
 /// qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
-///   counts the term. `HYPOT` and every point-wise squash still drop it;
+///   counts the term. Every point-wise squash still drops it;
 /// - any role (`condition`, `positive`, `negative`, or any other non-empty
 ///   `type`) stays, because dropping it changes an `IF` or strips a role the
 ///   load-side repair would reinvent;
@@ -213,7 +213,8 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
+/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron (`HYPOTv2` is an unknown
+/// name since Issue #830).
 ///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).

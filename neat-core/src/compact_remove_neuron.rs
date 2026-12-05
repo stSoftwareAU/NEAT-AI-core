@@ -33,8 +33,9 @@
 //!   [`crate::compact_unused_choice::choose_unused_neuron`]; this function only
 //!   rewrites;
 //! - the **constant branch**: when any outward target is an `IF`, `MINIMUM`,
-//!   `MAXIMUM`, `MEAN`, `HYPOT` or `HYPOTv2` neuron (the six squashes that
-//!   define `propagate` at the frozen revision), TypeScript rewires through a
+//!   `MAXIMUM` or `MEAN` neuron (the aggregates whose names core still parses;
+//!   `HYPOT` and `HYPOTv2` are unknown names since Issue #830 and take the bias
+//!   fold like any other unknown squash), TypeScript rewires through a
 //!   reusable constant neuron keyed on the
 //!   `compact-unity-slot` neuron tag.
 //!   [`crate::creature::NeuronExport`] carries no tags, so this function still
@@ -126,8 +127,10 @@ impl std::error::Error for RemoveNeuronError {}
 /// rather than restated here: a seventh aggregate is refused without an edit.
 /// `neat-core/tests/golden/compact_legacy_metadata.json` records TypeScript
 /// taking that branch for each of the six at the frozen revision, and
-/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate. A name
-/// core cannot parse is not an aggregate.
+/// `neat-core/tests/compact_remove_neuron.rs` sweeps every aggregate core can
+/// still parse. `Hypotenuse` and `HypotenuseV2` are skipped there: since
+/// Issue #830 their names do not parse. A name core cannot parse is not an
+/// aggregate.
 fn needs_constant_branch(squash: Option<&str>) -> bool {
     squash
         .and_then(|name| parse_squash_name(name).ok())
@@ -156,7 +159,8 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// for an input or output, [`RemoveNeuronError::DanglingTarget`] for an
 /// outward synapse into no listed neuron,
 /// [`RemoveNeuronError::ConstantBranchNotPorted`] for an
-/// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN`/`HYPOT`/`HYPOTv2` target, and
+/// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN` target (a `HYPOT`/`HYPOTv2` name is unknown
+/// since Issue #830, so it takes the bias fold instead), and
 /// [`RemoveNeuronError::DrawOutOfRange`] for a draw outside `[0, 1)`.
 ///
 /// # Examples

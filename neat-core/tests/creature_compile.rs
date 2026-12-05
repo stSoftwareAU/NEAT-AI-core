@@ -7,7 +7,6 @@ use neat_core::{
 };
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn test_parse_squash_names() {
     // Standard activations
     assert_eq!(parse_squash_name("IDENTITY").unwrap(), SquashType::Identity);
@@ -73,12 +72,6 @@ fn test_parse_squash_names() {
     assert_eq!(parse_squash_name("MAXIMUM").unwrap(), SquashType::Maximum);
     assert_eq!(parse_squash_name("IF").unwrap(), SquashType::If);
 
-    // Deprecated
-    assert_eq!(parse_squash_name("HYPOT").unwrap(), SquashType::Hypotenuse);
-    assert_eq!(
-        parse_squash_name("HYPOTv2").unwrap(),
-        SquashType::HypotenuseV2
-    );
     assert_eq!(parse_squash_name("MEAN").unwrap(), SquashType::Mean);
 
     // Aliases
@@ -672,38 +665,29 @@ fn test_parse_creature_json_ignores_extra_fields() {
 }
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
-fn test_compile_creature_deprecated_squash() {
-    // Test deprecated aggregate functions
-    for (name, expected_squash) in [
-        ("HYPOT", SquashType::Hypotenuse),
-        ("HYPOTv2", SquashType::HypotenuseV2),
-        ("MEAN", SquashType::Mean),
-    ] {
-        let json = format!(
-            r#"{{
-                    "input": 2,
-                    "output": 1,
-                    "neurons": [
-                        {{"type": "hidden", "uuid": "agg", "bias": 0.0, "squash": "{name}"}},
-                        {{"type": "output", "uuid": "output-0", "bias": 0.0, "squash": "IDENTITY"}}
-                    ],
-                    "synapses": [
-                        {{"fromUUID": "input-0", "toUUID": "agg", "weight": 1.0}},
-                        {{"fromUUID": "input-1", "toUUID": "agg", "weight": 1.0}},
-                        {{"fromUUID": "agg", "toUUID": "output-0", "weight": 1.0}}
-                    ]
-                }}"#
-        );
+fn compile_creature_accepts_the_mean_aggregate_by_name() {
+    // `MEAN` is an aggregate squash that core still parses by name.
+    let json = r#"{
+        "input": 2,
+        "output": 1,
+        "neurons": [
+            {"type": "hidden", "uuid": "agg", "bias": 0.0, "squash": "MEAN"},
+            {"type": "output", "uuid": "output-0", "bias": 0.0, "squash": "IDENTITY"}
+        ],
+        "synapses": [
+            {"fromUUID": "input-0", "toUUID": "agg", "weight": 1.0},
+            {"fromUUID": "input-1", "toUUID": "agg", "weight": 1.0},
+            {"fromUUID": "agg", "toUUID": "output-0", "weight": 1.0}
+        ]
+    }"#;
 
-        let creature = parse_creature_json(&json).unwrap();
-        let network = compile_creature(&creature).unwrap();
-        assert_eq!(
-            SquashType::from(network.neurons()[0].squash_type),
-            expected_squash,
-            "Failed for deprecated squash: {name}"
-        );
-    }
+    let creature = parse_creature_json(json).unwrap();
+    let network = compile_creature(&creature).unwrap();
+    assert_eq!(
+        SquashType::from(network.neurons()[0].squash_type),
+        SquashType::Mean,
+        "MEAN must compile to the Mean squash"
+    );
 }
 
 /// Issue #177 - `SynapseData::from_index` is a u16, so a creature whose node count
