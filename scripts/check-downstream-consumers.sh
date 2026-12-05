@@ -276,7 +276,8 @@ for entry in "${entries[@]}"; do
   log="$LOG_DIR/$name.log"
   started=$SECONDS
   echo "🔧 $entry: cargo check --workspace --all-targets"
-  if (cd "$dir" && cargo check --workspace --all-targets) >"$log" 2>&1; then
+  if (cd "$dir" && bash "$SCRIPT_DIR/cargo-build-cleanup.sh" "$dir" -- \
+    cargo check --workspace --all-targets) >"$log" 2>&1; then
     # A [patch] cargo did not use is the silent failure this gate cannot
     # afford: the consumer compiled, but against the release it pins rather
     # than against the candidate core, and reporting that green would be a

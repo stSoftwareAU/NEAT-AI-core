@@ -30,6 +30,7 @@
 # kept: cargo missing, an advisory, a build failure, or a Cargo.lock that
 # could not be restored; the worker reverts per the contract.
 set -euo pipefail
+ORIGINAL_ARGS=("$@")
 
 # Source cargo environment if available (needed for non-login shells).
 # quality.sh does the same; the worker runs this script *before* quality.sh,
@@ -165,6 +166,12 @@ if [[ ! -d "$REPO_DIR" ]]; then
   exit 2
 fi
 REPO_DIR="$(cd -- "$REPO_DIR" && pwd)"
+
+if [[ "$SKIP_BUILD" -eq 0 && "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$(cd "$REPO_DIR" && pwd -P)" ]]; then
+  script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  exec bash "$script_root/scripts/cargo-build-cleanup.sh" "$REPO_DIR" -- \
+    bash "$script_root/bump-deps.sh" "${ORIGINAL_ARGS[@]}"
+fi
 
 # Look up the published-at timestamp for a specific crates.io version.
 # Honours $BUMP_DEPS_PUBLISH_FIXTURE (a directory of <crate>-<version>.iso

@@ -26,6 +26,16 @@ setup() {
 #!/bin/bash
 # consumer|arguments|RUSTFLAGS — and a compile error for consumers named in
 # FAKE_CARGO_FAIL (space-separated).
+if [[ "$1" == metadata ]]; then
+  printf '{"target_directory":"%s/target"}\n' "$PWD"
+  exit 0
+fi
+if [[ "$1" == check ]]; then
+  target="${CARGO_TARGET_DIR:-$PWD/target}"
+  mkdir -p "$target"
+  printf 'compiled output' > "$target/object"
+  printf '%s\n' "$target" > "$PWD/used-target"
+fi
 printf '%s|%s|%s\n' "$(basename "$PWD")" "$*" "${RUSTFLAGS-<unset>}" >>"$CARGO_LOG"
 case " ${FAKE_CARGO_FAIL:-} " in
   *" $(basename "$PWD") "*)
@@ -422,4 +432,15 @@ TOML
   [ "$status" -eq 2 ]
   [[ "$output" == *"contains a quote or a backslash"* ]]
   [ ! -f "$CARGO_LOG" ]
+}
+
+@test "consumer checks reclaim owned targets after success and failure" {
+  run env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u NEAT_CARGO_CLEANUP_ROOT \
+    PATH="$BIN:$PATH" CARGO_LOG="$CARGO_LOG" FAKE_CARGO_FAIL=Beta \
+    "$SCRIPT" --registry "$REGISTRY" --core "$CORE" --workspace "$WORK"
+  [ "$status" -eq 1 ]
+  [ ! -e "$(cat "$WORK/Alpha/used-target")" ]
+  [ ! -e "$(cat "$WORK/Beta/used-target")" ]
+  [ -f "$WORK/.downstream-logs/Alpha.log" ]
+  [ -f "$WORK/.downstream-logs/Beta.log" ]
 }

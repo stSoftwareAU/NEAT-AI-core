@@ -18,8 +18,19 @@ LEGACY_REVISION = "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
 CORE_REVISION = "3759355634b1cabc8034cd76df5dbd44a867d18c"
 
 
+def cleanup_fds():
+    """Keep the supervising build lock alive in compiler/scorer descendants."""
+    if os.environ.get("NEAT_CARGO_CLEANUP_ROOT"):
+        try:
+            os.fstat(9)
+            return (9,)
+        except OSError:
+            pass
+    return ()
+
+
 def command(args, cwd, **kwargs):
-    return subprocess.check_output(args, cwd=cwd, text=True, **kwargs)
+    return subprocess.check_output(args, cwd=cwd, text=True, pass_fds=cleanup_fds(), **kwargs)
 
 
 def sha(data):
@@ -31,6 +42,10 @@ def main():
         raise SystemExit("Usage: benchmark_compaction_scorer.py <frozen scorer checkout> <artifacts> <report.json> [repetitions >= 3]")
     checkout, artifacts, destination = map(Path, sys.argv[1:4])
     checkout, artifacts = checkout.resolve(), artifacts.resolve()
+    if os.environ.get("NEAT_CARGO_CLEANUP_ROOT") != str(checkout):
+        script = Path(__file__).resolve()
+        os.execvp("bash", ["bash", str(script.parent / "cargo-build-cleanup.sh"),
+                          str(checkout), "--", sys.executable, str(script), *sys.argv[1:]])
     repetitions = int(sys.argv[4]) if len(sys.argv) == 5 else 3
     if repetitions < 3:
         raise ValueError("At least three measured repetitions are required")
@@ -68,7 +83,7 @@ def main():
             raise ValueError("Graph hash or growth cost mismatch")
     # Build the actual CLI with its lockfile; never accept an unrelated binary.
     build = ["cargo", "build", "--release", "--locked", "--bin", "rust_scorer"]
-    subprocess.run(build, cwd=checkout, check=True, stdout=sys.stderr)
+    subprocess.run(build, cwd=checkout, check=True, stdout=sys.stderr, pass_fds=cleanup_fds())
     if (checkout / "Cargo.lock").read_bytes() != lock_bytes:
         raise ValueError("Build changed the lockfile")
     metadata = json.loads(command(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], checkout))
