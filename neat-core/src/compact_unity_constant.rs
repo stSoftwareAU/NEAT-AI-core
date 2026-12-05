@@ -4,7 +4,8 @@
 //! (`src/compact/CompactUnused.ts`), with the `createConstantOne` and
 //! `removeHiddenNeuron` surgery it calls (`src/compact/OrphanedNeuronCleanup.ts`).
 //! That arm runs when an outward target is an `IF`, `MINIMUM`, `MAXIMUM`
-//! or `MEAN` neuron. Every other case is the bias fold of
+//! or `MEAN` neuron (TypeScript also sends `HYPOT` and `HYPOTv2` there; core
+//! rejects those names since Issue #830). Every other case is the bias fold of
 //! [`remove_neuron_by_bias_fold`], which this function calls first and keeps.
 //!
 //! The constant arm re-sources every outward synapse `s` from one new constant

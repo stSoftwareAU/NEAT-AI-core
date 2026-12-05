@@ -12,7 +12,8 @@ mod retired_squash;
 use neat_core::{
     CleanupError, CreatureError, CreatureExport, NeuronExport, PruneError, SquashType,
     SynapseExport, SynapseKey, SynapseType, UnitySlot, cleanup_creature, compile_creature,
-    parse_squash_name, prune_neuron, prune_synapse, remove_neuron, simplify_large_weights,
+    parse_squash_name, prune_neuron, prune_synapse, prune_zero_weight_synapses, remove_neuron,
+    simplify_large_weights,
 };
 use retired_squash::{RETIRED_RECORDS, RETIRED_SQUASH_NAMES, is_retired, names_retired_squash};
 use serde_json::{Value, json};
@@ -224,6 +225,45 @@ fn simplify_large_weights_treats_a_retired_squash_as_unknown() {
         );
         assert_eq!(
             renamed(got.creature, "hidden-0"),
+            expected.creature,
+            "{name}: creature"
+        );
+    }
+}
+
+/// `output-0` is fed by an exact-zero untyped edge and by a non-zero one, so the
+/// zero edge is removable unless the target's squash counts a zero term.
+fn zero_fed(squash: &str) -> CreatureExport {
+    creature(
+        vec![neuron("output", "output-0", squash, 0.5)],
+        vec![
+            edge("input-0", "output-0", 0.0),
+            edge("input-1", "output-0", 1.0),
+        ],
+    )
+}
+
+#[test]
+fn prune_zero_weight_synapses_treats_a_retired_squash_as_unknown() {
+    let expected = prune_zero_weight_synapses(&zero_fed(NOT_A_SQUASH));
+    let known = prune_zero_weight_synapses(&zero_fed("MEAN"));
+    assert_eq!(
+        expected.removed_zero_synapses, 1,
+        "an unknown squash does not count a zero term"
+    );
+    assert_eq!(
+        known.removed_zero_synapses, 0,
+        "control: MEAN keeps the zero edge"
+    );
+
+    for name in RETIRED_SQUASH_NAMES {
+        let got = prune_zero_weight_synapses(&zero_fed(name));
+        assert_eq!(
+            got.removed_zero_synapses, expected.removed_zero_synapses,
+            "{name}: removed count"
+        );
+        assert_eq!(
+            renamed(got.creature, "output-0"),
             expected.creature,
             "{name}: creature"
         );

@@ -213,7 +213,8 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM`, `MEAN` or `HYPOTv2` neuron.
+/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron (`HYPOTv2` is an unknown
+/// name since Issue #830).
 ///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).

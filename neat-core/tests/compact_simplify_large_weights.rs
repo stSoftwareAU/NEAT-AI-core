@@ -236,7 +236,7 @@ fn outputs(creature: &CreatureExport, inputs: &[f32]) -> Vec<f32> {
 fn rescaling_preserves_behaviour() {
     let mut checked = 0;
     // Every squash `CANDIDATE_SQUASHES` lists is rescaled by at least one case.
-    for name in [
+    let names = [
         "absolute",
         "relu_negative",
         "tiny_inbound",
@@ -247,7 +247,8 @@ fn rescaling_preserves_behaviour() {
         "supported_MINIMUM",
         "supported_IF",
         "supported_MEAN",
-    ] {
+    ];
+    for name in names {
         let r = record(name);
         let input = creature_from(&r["input"], false);
         let result = simplify_large_weights(&input, None);
@@ -288,7 +289,7 @@ fn rescaling_preserves_behaviour() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 10);
+    assert_eq!(checked, names.len());
 }
 
 #[test]
