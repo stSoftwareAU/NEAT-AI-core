@@ -305,6 +305,28 @@ pub fn wasm_fold_traced_constants_indexed(
     .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// Apply discovery removal compensation to row views without graph cleanup.
+/// Numeric buffers preserve NaN, infinities and signed zero; JSON holds labels.
+#[wasm_bindgen(js_name = apply_remove_neuron_compensation_rows)]
+pub fn wasm_apply_remove_neuron_compensation_rows(
+    descriptor_json: &str,
+    biases: &[f64],
+    weights: &[f64],
+    constant_deltas: &[f64],
+    mean_activation: f64,
+    delta_weight: f64,
+) -> Result<Vec<f64>, JsValue> {
+    crate::discovery_compensation_wire::apply_remove_neuron_compensation_rows_wire(
+        descriptor_json,
+        biases,
+        weights,
+        constant_deltas,
+        mean_activation,
+        delta_weight,
+    )
+    .map_err(|error| JsValue::from_str(&error))
+}
+
 // ---------------------------------------------------------------------------
 // Crate version shim.
 // ---------------------------------------------------------------------------
