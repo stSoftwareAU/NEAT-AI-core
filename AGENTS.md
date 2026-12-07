@@ -267,6 +267,23 @@ flowchart LR
     T --> O
 ```
 
+## Discovery removal remedies are row operations
+
+`discovery_compensation` owns the arithmetic for applying measured constant
+bias deltas and correlated-survivor removal compensation. Its row-only API is
+deliberately separate from `prune_neuron`: coordinated replay can hold a partial
+graph, so this operation does not compile, repair, canonicalise or delete it.
+First matching rows, ordered finite-only clamp diagnostics, and sum-before-
+multiply mean folds are observable behaviour. The host keeps candidate
+selection, metadata, row assignment, telemetry and warning delivery.
+
+`discovery_compensation_wire` validates only its parallel transport arrays.
+Labels travel in JSON; values travel in f64 slices so NaN, infinities and signed
+zero cannot be normalised by JSON. Native consumers and the WASM shim call the
+same implementation. Its source-adjacent behaviour tests and wire tests pin
+these contracts; the migrated NEAT-AI characterisation tests must also pass
+through a real candidate bundle before cut-over.
+
 ## Unsafe & SIMD invariants
 
 The native SIMD hot path (`neat-core/src/simd_native.rs`) carries durable
