@@ -10,6 +10,11 @@ if [ -f "$HOME/.cargo/env" ]; then
     source "$HOME/.cargo/env"
 fi
 
+QUALITY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$QUALITY_ROOT" ]]; then
+    exec bash "$QUALITY_ROOT/scripts/cargo-build-cleanup.sh" "$QUALITY_ROOT" -- bash "$QUALITY_ROOT/quality.sh" "$@"
+fi
+
 export RUSTFLAGS="-D warnings"
 echo "🔍 Pre-deployment Quality Check"
 echo "================================"

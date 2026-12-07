@@ -65,17 +65,16 @@
 //! terms (every point-wise squash, and an `IF` within one role). A
 //! `MINIMUM` / `MAXIMUM` target instead takes the smaller / larger of the two
 //! constant terms, which is exact because a constant contributes the same term
-//! on every record; a `MEAN` divides by its edge **count** and a `HYPOT`
-//! squares each term, so a plain merge there would change the value and cleanup
-//! refuses to do it — it keeps the constants apart instead, and never trades
+//! on every record; a `MEAN` divides by its edge **count**, so a plain
+//! merge there would change the value and cleanup refuses to do it — it keeps
+//! the constants apart instead, and never trades
 //! correctness for the constant budget. The one exception is the constant cap
 //! (Issue #810): it merges onto a `MEAN` by summing the two edges and scaling
 //! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
-//! arithmetic. A `HYPOT` collision still keeps the constants apart. A sum merge
-//! into a target whose value reaches a decision, or into an `IF` condition, is
-//! made only when the two edges are that sum's only terms and the target's
-//! bias-seeded `f32` sum is bit-identical either way (Issue #826); otherwise the
-//! constants stay apart too.
+//! arithmetic. A sum merge into a target whose value reaches a decision, or into
+//! an `IF` condition, is made only when the two edges are that sum's only terms
+//! and the target's bias-seeded `f32` sum is bit-identical either way (Issue
+//! #826); otherwise the constants stay apart too.
 //!
 //! # Constants are support nodes
 //!
@@ -220,13 +219,12 @@ pub struct CleanupOutcome {
     /// Constants still over [`MAX_SUPPORT_CONSTANTS`] because no merge of them
     /// would have been exact, named rather than left for a caller to discover.
     ///
-    /// Empty in the canonical case. It fills only where a surplus constant
-    /// lands on a target that squares each term (`HYPOT` / `HYPOTv2`), where
-    /// one edge cannot carry what two did — cleanup keeps the constants apart
-    /// rather than change what the creature computes, and says so here. A
-    /// `MEAN` no longer fills it: the cap merges there and rescales the `MEAN`'s
-    /// inward weights (Issue #810). It also fills when a constant kept at its
-    /// own bias (Issue #819) cannot be merged at scale one.
+    /// Empty in the canonical case. It fills where a surplus constant lands on a
+    /// target where one edge cannot carry what two did — cleanup keeps the
+    /// constants apart rather than change what the creature computes, and says
+    /// so here. A `MEAN` no longer fills it: the cap merges there and rescales
+    /// the `MEAN`'s inward weights (Issue #810). It also fills when a constant
+    /// kept at its own bias (Issue #819) cannot be merged at scale one.
     pub surplus_constants: Vec<String>,
     /// `IF` neurons downgraded to `IDENTITY` because a required role was gone.
     ///
