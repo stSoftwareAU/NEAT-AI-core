@@ -492,3 +492,29 @@ The indexed fold path matched the original string-index/full-compilation path
 on the production differential: one passed, zero failed or ignored, with exact
 graph JSON and removal counts (68.58 seconds combined). Empty row removals are
 covered separately by the index lifecycle regression and bypass needless scans.
+
+## Native target proposal rewrites
+
+`merge_affine_target`, `substitute_constant_target`, and `ablate_mean_target`
+share the existing Ockham proposal and Rebase replay graph edits. These native
+operations edit only the selected target, preserve encounter order and metadata,
+and clear memetic state. They do not run cleanup, sorting, validation of unrelated
+structure, statistics, scoring, or candidate acceptance. Declared input/output
+widths remain unchanged; the caller retains its existing validation policy.
+
+- `merge_affine_target` applies a caller-supplied affine relation. It adds each
+  outward bias contribution sequentially, skips bias arithmetic for either signed
+  zero offset, and adds scaled weight to the first ordinary survivor edge. Its
+  result includes ordered bias and edge reports for the producer.
+- `substitute_constant_target` preserves the selected hidden neuron's identity
+  with a supplied constant value, removes inward rows, and places it
+  after the leading constants. Existing outward roles remain intact.
+- `ablate_mean_target` adds each original outward `mean * weight` term to its
+  destination bias in encounter order, then removes the selected neuron and its
+  incident rows. Replay cleanup and identity bookkeeping remain with the caller.
+
+The supplied relation or mean is an approximation selected by the caller; these
+APIs do not infer activation equivalence. Their admission rules preserve the
+original producer/replay contracts. Frozen arithmetic, parallel-row selection,
+metadata, partial-graph, and refusal cases live in
+`neat-core/tests/compact_target_transforms.rs`.
