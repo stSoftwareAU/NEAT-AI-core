@@ -443,6 +443,9 @@ jobs:
       - name: Run doctests
         run: cargo test --workspace --doc --all-features -q
 
+      - name: Check f32 consumer parser isolation
+        run: ./scripts/check-f32-rewrite-isolation.sh
+
       - name: Build documentation
         env:
           RUSTDOCFLAGS: "-D warnings"

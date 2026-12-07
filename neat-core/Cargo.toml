@@ -17,6 +17,7 @@ crate-type = ["cdylib", "rlib"]
 
 # Native builds omit wasm-bindgen; WASM targets link it for `accumulate` exports.
 [dependencies]
+neat-compact-f32 = { path = "../neat-compact-f32" }
 serde = { version = "1", features = ["derive"] }
 # Exact float parsing - `float_roundtrip` is not optional. serde_json's
 # default number parser is a fast approximation that can land 1 ULP away from

@@ -142,7 +142,7 @@ bump_dep() {
   mkdir -p "$copy"
   # Tracked files only: a `cp -a` of the directories would drag in whatever
   # build output a local `wasm-bench` run left behind.
-  (cd "$REPO_ROOT" && git ls-files -z -- Cargo.toml Cargo.lock neat-core wasm-bench |
+  (cd "$REPO_ROOT" && git ls-files -z -- Cargo.toml Cargo.lock neat-core neat-compact-f32 wasm-bench |
     tar -cf - --null -T -) | (cd "$copy" && tar -xf -)
 
   run "$SCRIPT" --update --root "$copy"

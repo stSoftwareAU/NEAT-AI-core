@@ -198,6 +198,9 @@ cargo test --workspace --lib --tests --all-features -- --test-threads=2 -q
 echo "🧪 Running doctests..."
 cargo test --workspace --doc --all-features -q
 
+# Preserve consumers' JSON parser behaviour across the dependency boundary.
+./scripts/check-f32-rewrite-isolation.sh
+
 echo "📖 Building documentation..."
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 

@@ -27,9 +27,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "neat-compact-f32"
+version = "0.31.8"
+
+[[package]]
 name = "neat-core"
 version = "0.31.8"
 dependencies = [
+ "neat-compact-f32",
  "serde",
  "serde_json",
  "wasm-bindgen",

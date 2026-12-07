@@ -2412,3 +2412,18 @@ flowchart TD
 ## License
 
 Apache-2.0 — see `LICENSE`.
+
+### Parser-independent f32 structural rewrites
+
+`neat-compact-f32` is a dependency-free workspace crate for Discovery's already
+accepted constant-fold and dominated-branch proposals. Its record traits expose
+only UUIDs, f32 biases/weights and plain-edge construction. The caller retains
+proposal evaluation and every other record field. `neat-core` keeps its existing
+`compact_recorded_f32` public API as thin wrappers over this implementation.
+
+Discovery consumes this package from the same published core git tag. Depending
+on all of `neat-core` would enable its mandatory `serde_json/float_roundtrip`
+feature in Discovery too, changing existing f32 JSON input rounding. The separate
+crate shares the rewrite without changing either parser contract. The normal
+quality gate builds an isolated consumer and checks midpoint parsing, and checks
+that the rewrite package's resolved dependency graph remains empty.

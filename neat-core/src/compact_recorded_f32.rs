@@ -18,123 +18,69 @@
 //! originating in `f32`; changed values are widened exactly back to its `f64`
 //! fields. The recorded constant itself remains `f64` until each bias write.
 
-use crate::creature::{CreatureExport, SynapseExport};
+use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
+use neat_compact_f32::{Neuron, Synapse};
 
-/// Narrow at the historical storage/arithmetic boundary, including its original
-/// overflow and signed-zero behaviour.
-#[allow(clippy::cast_possible_truncation)]
-fn as_f32(value: f64) -> f32 {
-    value as f32
+impl Neuron for NeuronExport {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    fn bias(&self) -> f32 {
+        self.bias as f32
+    }
+    fn set_bias(&mut self, value: f32) {
+        self.bias = f64::from(value);
+    }
 }
-
-/// Apply an accepted recorded constant, then remove its neuron and incident edges.
-///
-/// Outgoing rows are processed in their original order. Each row computes
-/// `f64(weight_f32) * constant`, updates every neuron with the target UUID, and
-/// rounds each updated bias to `f32` immediately. Duplicate rows/UUIDs retain
-/// their historical behaviour; missing target UUIDs receive no update.
-/// Selection and acceptance of the constant are caller policy.
-pub fn fold_recorded_constant_f32(creature: &mut CreatureExport, neuron_uuid: &str, constant: f64) {
-    for synapse in creature
-        .synapses
-        .iter()
-        .filter(|s| s.from_uuid == neuron_uuid)
-    {
-        let delta = f64::from(as_f32(synapse.weight)) * constant;
-        for neuron in creature
-            .neurons
-            .iter_mut()
-            .filter(|n| n.uuid == synapse.to_uuid)
-        {
-            neuron.bias = f64::from(as_f32(f64::from(as_f32(neuron.bias)) + delta));
+impl Synapse for SynapseExport {
+    fn source_uuid(&self) -> &str {
+        &self.from_uuid
+    }
+    fn target_uuid(&self) -> &str {
+        &self.to_uuid
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    fn weight(&self) -> f32 {
+        self.weight as f32
+    }
+    fn set_weight(&mut self, value: f32) {
+        self.weight = f64::from(value);
+    }
+    fn plain(from_uuid: String, to_uuid: String, weight: f32) -> Self {
+        Self {
+            from_uuid,
+            to_uuid,
+            weight: f64::from(weight),
+            synapse_type: None,
         }
     }
-    remove_incident(creature, neuron_uuid);
 }
 
-/// Apply an accepted dominated-branch proposal, optionally bypassing its aggregate.
-///
-/// Branch UUIDs are processed in the supplied order. A branch loses all edges to
-/// the aggregate and is deleted only if no other outgoing edge remains; its
-/// feeders are never recursively removed. If `fold_to_passthrough` is true, the
-/// first surviving incoming edge supplies the bypass, as in Discovery's original
-/// rewrite. The caller owns aggregate classification and acceptance checks.
+/// Apply an accepted recorded constant with the legacy ordered f32 bias writes.
+/// See [`neat_compact_f32::fold_recorded_constant_f32`] for the exact contract.
+pub fn fold_recorded_constant_f32(creature: &mut CreatureExport, neuron_uuid: &str, constant: f64) {
+    neat_compact_f32::fold_recorded_constant_f32(
+        &mut creature.neurons,
+        &mut creature.synapses,
+        neuron_uuid,
+        constant,
+    );
+}
+
+/// Apply an accepted branch collapse with the legacy one-level f32 rewrite.
+/// See [`neat_compact_f32::collapse_recorded_branches_f32`] for the exact contract.
 pub fn collapse_recorded_branches_f32(
     creature: &mut CreatureExport,
     aggregate_uuid: &str,
     branch_uuids: &[String],
     fold_to_passthrough: bool,
 ) {
-    for branch_uuid in branch_uuids {
-        creature
-            .synapses
-            .retain(|s| !(s.from_uuid == *branch_uuid && s.to_uuid == aggregate_uuid));
-        let still_consumed = creature
-            .synapses
-            .iter()
-            .any(|s| s.from_uuid == *branch_uuid);
-        if !still_consumed {
-            creature.neurons.retain(|n| n.uuid != *branch_uuid);
-            creature.synapses.retain(|s| s.to_uuid != *branch_uuid);
-        }
-    }
-    if fold_to_passthrough {
-        fold_passthrough(creature, aggregate_uuid);
-    }
-}
-
-fn fold_passthrough(creature: &mut CreatureExport, aggregate_uuid: &str) {
-    let Some((survivor_uuid, weight_in)) = creature
-        .synapses
-        .iter()
-        .find(|s| s.to_uuid == aggregate_uuid)
-        .map(|s| (s.from_uuid.clone(), as_f32(s.weight)))
-    else {
-        return;
-    };
-    let bias_agg = creature
-        .neurons
-        .iter()
-        .find(|n| n.uuid == aggregate_uuid)
-        .map_or(0.0_f32, |n| as_f32(n.bias));
-    let outgoing: Vec<(String, f32)> = creature
-        .synapses
-        .iter()
-        .filter(|s| s.from_uuid == aggregate_uuid)
-        .map(|s| (s.to_uuid.clone(), as_f32(s.weight)))
-        .collect();
-    for (target_uuid, weight_out) in outgoing {
-        if bias_agg != 0.0 {
-            for neuron in creature
-                .neurons
-                .iter_mut()
-                .filter(|n| n.uuid == target_uuid)
-            {
-                neuron.bias = f64::from(as_f32(neuron.bias) + bias_agg * weight_out);
-            }
-        }
-        let folded_weight = weight_in * weight_out;
-        if let Some(existing) = creature
-            .synapses
-            .iter_mut()
-            .find(|s| s.from_uuid == survivor_uuid && s.to_uuid == target_uuid)
-        {
-            existing.weight = f64::from(as_f32(existing.weight) + folded_weight);
-        } else {
-            creature.synapses.push(SynapseExport {
-                from_uuid: survivor_uuid.clone(),
-                to_uuid: target_uuid,
-                weight: f64::from(folded_weight),
-                synapse_type: None,
-            });
-        }
-    }
-    remove_incident(creature, aggregate_uuid);
-}
-
-fn remove_incident(creature: &mut CreatureExport, neuron_uuid: &str) {
-    creature.neurons.retain(|n| n.uuid != neuron_uuid);
-    creature
-        .synapses
-        .retain(|s| s.from_uuid != neuron_uuid && s.to_uuid != neuron_uuid);
+    neat_compact_f32::collapse_recorded_branches_f32(
+        &mut creature.neurons,
+        &mut creature.synapses,
+        aggregate_uuid,
+        branch_uuids,
+        fold_to_passthrough,
+    );
 }

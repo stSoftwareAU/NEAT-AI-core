@@ -1,0 +1,11 @@
+[package]
+name = "neat-compact-f32"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Dependency-free legacy f32 structural rewrites for NEAT-AI recorded proposals."
+
+[lints]
+workspace = true

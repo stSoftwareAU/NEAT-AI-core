@@ -444,3 +444,28 @@ TOML
   [ -f "$WORK/.downstream-logs/Alpha.log" ]
   [ -f "$WORK/.downstream-logs/Beta.log" ]
 }
+
+@test "a lightweight f32 consumer compiles the candidate package instead of its release" {
+  command -v cargo >/dev/null || skip "cargo is required to compile the fixture consumer"
+  use_local_family_remotes
+  write_candidate_core 0.15.10
+  cp -R "$WORK/candidate/neat-core" "$WORK/candidate/neat-compact-f32"
+  sed -i 's/name = "neat-core"/name = "neat-compact-f32"/' "$WORK/candidate/neat-compact-f32/Cargo.toml"
+  sed -i 's/\["neat-core"\]/["neat-core", "neat-compact-f32"]/' "$WORK/candidate/Cargo.toml"
+  mkdir -p "$WORK/released/neat-compact-f32/src"
+  cat >"$WORK/released/neat-compact-f32/Cargo.toml" <<'TOML'
+[package]
+name = "neat-compact-f32"
+version = "0.15.9"
+edition = "2021"
+TOML
+  printf 'pub fn released_only() -> u32 { 0 }\n' >"$WORK/released/neat-compact-f32/src/lib.rs"
+  printf '[workspace]\nmembers = ["neat-compact-f32"]\nresolver = "2"\n' >"$WORK/released/Cargo.toml"
+  make_bare_repo "$WORK/remotes/NEAT-AI-core" main "$WORK/released" v0.15.9
+  PIN_DEP_LINE='neat-compact-f32 = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.9" }'
+  APP_BODY='pub fn go() -> u32 { neat_compact_f32::candidate_only() }'
+  PIN_COMMIT_LOCK=1 publish_pinned_consumer
+  run "$SCRIPT" --registry "$REGISTRY" --core "$WORK/candidate"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"✅ stSoftwareAU/Pinned compiles against this core"* ]]
+}

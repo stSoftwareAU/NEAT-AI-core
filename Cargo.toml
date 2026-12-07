@@ -1,6 +1,6 @@
 # Virtual workspace: shared native Rust (`neat-core`). WASM stays in NEAT-AI.
 [workspace]
-members = ["neat-core"]
+members = ["neat-core", "neat-compact-f32"]
 # Issue #509 - research-only WASM benchmark harness; excluded so the shipped
 # crate set (and therefore `quality.sh`, the version bump and `cargo deny`)
 # is unchanged.
