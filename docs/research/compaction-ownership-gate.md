@@ -82,3 +82,7 @@ bounded path check cannot replace any of those remaining #780 gates.
 
 The [2026-12-05 family snapshot](compaction-family-evidence-2026-12-05.md) records
 inspected commits, existing audit evidence and remaining release gates.
+
+The [2026-12-07 merged-checkout snapshot](compaction-family-evidence-2026-12-07.md)
+refreshes the retired-path scan and consumer delivery status after the cutovers,
+while keeping remaining release and acceptance checks explicit.
