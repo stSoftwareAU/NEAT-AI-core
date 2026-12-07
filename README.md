@@ -2197,10 +2197,10 @@ consumer is migrated — see
 
 ### NEAT-AI-scorer (Rust + path dependency)
 
-- NEAT-AI-scorer is one of the registered path-dependency consumers in
+- NEAT-AI-scorer is one of the registered consumers in
   [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) —
   with NEAT-AI-Backpropagation, NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham
-  and NEAT-AI-Lamarck — that the `downstream-consumers` gate compiles against
+  NEAT-AI-Lamarck and NEAT-AI-Discovery — that the `downstream-consumers` gate compiles against
   every pull request here before it can merge (Issue #644).
 - NEAT-AI-scorer's CI uses `actions/checkout` to clone
   `stSoftwareAU/NEAT-AI-core@Develop` into the workspace on every PR.
