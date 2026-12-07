@@ -33,6 +33,7 @@ pub mod compact_dead_subgraphs;
 pub mod compact_duplicate_synapses;
 mod compact_fold_index;
 pub mod compact_identity_chain;
+pub mod compact_identity_target;
 pub mod compact_if_collapse;
 mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
@@ -142,6 +143,9 @@ pub use network::{CompiledNetwork, NetworkError, NeuronData, SynapseData, hot_sy
 // Issue #779 — IDENTITY relay fold and backward-synapse removal from the safe compact pass.
 pub use compact_backward_synapse::{BackwardSynapseRemoval, remove_backward_synapses};
 pub use compact_identity_chain::{IdentityChainFold, fold_identity_chain};
+pub use compact_identity_target::{
+    IdentityBypass, IdentityTargetCollapse, IdentityTargetError, collapse_identity_target,
+};
 // Issue #777 — exact parallel-bridge merging from the safe compact pass.
 pub use compact_parallel_bridge::{
     ParallelBridgeMerge, ParallelBridgeMergeError, merge_parallel_bridges,
