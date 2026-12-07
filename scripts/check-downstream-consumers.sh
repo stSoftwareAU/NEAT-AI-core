@@ -121,29 +121,45 @@ inject_core_patch() {
     echo "❌ $entry: its root manifest already declares a [patch] for neat-core — this gate cannot prove which core it compiled"
     return 1
   fi
-  {
-    printf '\n# Appended by scripts/check-downstream-consumers.sh (Issue #681):\n'
-    printf '# compile against the candidate core, not the release this consumer pins.\n'
-    while IFS= read -r url; do
-      [[ -n "$url" ]] || continue
-      printf '[patch."%s"]\nneat-core = { path = "%s/neat-core" }\n' "$url" "$CORE"
-      count=$((count + 1))
-    done <<EOF
-$urls
-EOF
-  } >>"$manifest" || {
-    echo "❌ $entry: could not append the [patch] override to $manifest"
+  local metadata packages package
+  local -a package_args=()
+  # Cargo's own manifest reader handles aliases and dependency tables. --no-deps
+  # does not resolve/build the release, which may lack the API being introduced.
+  if ! metadata="$(cd "$dir" && cargo metadata --no-deps --format-version 1)"; then
+    echo "❌ $entry: could not read its dependency declarations"
     return 1
-  }
-  echo "🩹 $entry: [patch] $count git pin(s) of neat-core → $CORE/neat-core"
-  # The consumer's committed lockfile still names the released version its tag
-  # pins, and cargo keeps a locked version whose number differs from the
-  # override's rather than taking the override — so the manifest edit alone
-  # leaves the gate compiling the release. Re-lock that one package onto the
-  # candidate; every other dependency keeps the version the consumer committed.
+  fi
+  printf '\n# Appended by scripts/check-downstream-consumers.sh: compile candidate packages.\n' >>"$manifest"
+  while IFS= read -r url; do
+    [[ -n "$url" ]] || continue
+    if ! packages="$(printf '%s' "$metadata" | python3 -c '
+import json, sys
+url = "git+" + sys.argv[1]
+names = {d["name"] for p in json.load(sys.stdin)["packages"] for d in p["dependencies"]
+         if (d.get("source") or "").split("?")[0] == url}
+print("\n".join(sorted(names)))
+' "$url")" || [[ -z "$packages" ]]; then
+      echo "❌ $entry: could not identify packages from $url"
+      return 1
+    fi
+    printf '[patch."%s"]\n' "$url" >>"$manifest"
+    while IFS= read -r package; do
+      # Only packages with a corresponding candidate manifest can be checked.
+      if [[ ! "$package" =~ ^[A-Za-z0-9_-]+$ || ! -f "$CORE/$package/Cargo.toml" ]]; then
+        echo "❌ $entry: no candidate package for $package"
+        return 1
+      fi
+      printf '%s = { path = "%s/%s" }\n' "$package" "$CORE" "$package" >>"$manifest"
+      package_args+=(--package "$package")
+    done <<<"$packages"
+    count=$((count + 1))
+  done <<<"$urls"
+  echo "🩹 $entry: [patch] $count git pin(s) of neat-core repository packages → $CORE"
+  # Re-lock each declared package: otherwise Cargo can retain the released
+  # version and leave the candidate override unused. Other packages stay locked.
   if [[ -f "$dir/Cargo.lock" ]] &&
-    ! (cd "$dir" && cargo update --package neat-core) >"$LOG_DIR/${dir##*/}.relock.log" 2>&1; then
-    echo "❌ $entry: could not re-lock neat-core onto the [patch] override"
+    ! (cd "$dir" && cargo update "${package_args[@]}") >"$LOG_DIR/${dir##*/}.relock.log" 2>&1; then
+    echo "❌ $entry: could not re-lock core packages onto the [patch] override"
     sed 's/^/    /' "$LOG_DIR/${dir##*/}.relock.log" | tail -n 5
     return 1
   fi
@@ -282,7 +298,7 @@ for entry in "${entries[@]}"; do
     # afford: the consumer compiled, but against the release it pins rather
     # than against the candidate core, and reporting that green would be a
     # pass for a core nothing looked at.
-    if was_patched "$entry" && grep -q "neat-core.*was not used in the crate graph" "$log"; then
+    if was_patched "$entry" && grep -Eq "neat-(core|compact-f32).*was not used in the crate graph" "$log"; then
       echo "❌ $entry: cargo ignored the [patch] override and compiled the release it pins ($((SECONDS - started))s) — log: $log"
       grep "was not used in the crate graph" "$log" | head -n 3 | sed 's/^/    /'
       failed+=("$entry ([patch] not used)")

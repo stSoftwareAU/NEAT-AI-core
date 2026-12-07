@@ -654,7 +654,7 @@ jobs:
         # actions/checkout@v6.0.2
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.head_ref }}
+          # Keep checkout bound to this event: PR merge ref or selected dispatch ref.
           fetch-depth: 0
           persist-credentials: false
 
@@ -698,6 +698,17 @@ jobs:
 
       - name: Run bats (tests/scripts)
         run: bats tests/scripts
+
+      # Run the separate consumer without a cache-save action or persisted
+      # credentials. Fetch only the reviewed lockfile before its offline build.
+      - name: Install Rust for isolated consumer
+        # dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+
+      - name: Check f32 consumer parser isolation
+        run: |
+          cargo fetch --locked
+          ./scripts/check-f32-rewrite-isolation.sh
 
       - name: Run codespell
         # codespell-project/actions-codespell@v2.2
