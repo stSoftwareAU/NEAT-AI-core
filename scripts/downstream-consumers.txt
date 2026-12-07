@@ -26,3 +26,4 @@ stSoftwareAU/NEAT-AI-Rebase
 stSoftwareAU/NEAT-AI-Forests
 stSoftwareAU/NEAT-AI-Ockham
 stSoftwareAU/NEAT-AI-Lamarck
+stSoftwareAU/NEAT-AI-Discovery

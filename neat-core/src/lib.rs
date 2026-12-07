@@ -37,6 +37,7 @@ pub mod compact_identity_target;
 pub mod compact_if_collapse;
 mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
+pub mod compact_recorded_f32;
 pub mod compact_remove_neuron;
 pub mod compact_signature_merge;
 pub mod compact_simplify;
