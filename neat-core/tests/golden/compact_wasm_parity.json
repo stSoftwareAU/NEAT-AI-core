@@ -12974,6 +12974,228 @@
     }
   },
   {
+    "name": "repairInward/clear_roles_false",
+    "note": "partial producer repair preserves role distinctions unless explicitly cleared",
+    "request": {
+      "clearRoles": false,
+      "creature": {
+        "input": 1,
+        "neurons": [
+          {
+            "bias": 0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "h"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "first"
+              }
+            ],
+            "toUUID": "h",
+            "type": "positive",
+            "weight": 0.25
+          },
+          {
+            "fromUUID": "missing",
+            "frozen": true,
+            "toUUID": "h",
+            "type": "negative",
+            "weight": 0.5
+          },
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "second"
+              }
+            ],
+            "toUUID": "h",
+            "type": "positive",
+            "weight": 0.25
+          }
+        ]
+      },
+      "mode": "repairInward",
+      "neuronUUID": "h"
+    },
+    "requestText": "{\"clearRoles\":false,\"creature\":{\"input\":1,\"neurons\":[{\"bias\":0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"h\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"missing\",\"tags\":[{\"name\":\"x\",\"value\":\"first\"}],\"toUUID\":\"h\",\"type\":\"positive\",\"weight\":0.25},{\"fromUUID\":\"missing\",\"frozen\":true,\"toUUID\":\"h\",\"type\":\"negative\",\"weight\":0.5},{\"fromUUID\":\"missing\",\"tags\":[{\"name\":\"x\",\"value\":\"second\"}],\"toUUID\":\"h\",\"type\":\"positive\",\"weight\":0.25}]},\"mode\":\"repairInward\",\"neuronUUID\":\"h\"}",
+    "response": {
+      "cleared": 0,
+      "clearedRows": [],
+      "creature": {
+        "input": 1,
+        "neurons": [
+          {
+            "bias": 0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "h"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "first"
+              },
+              {
+                "name": "x",
+                "value": "second"
+              }
+            ],
+            "toUUID": "h",
+            "type": "positive",
+            "weight": 0.5
+          },
+          {
+            "fromUUID": "missing",
+            "frozen": true,
+            "toUUID": "h",
+            "type": "negative",
+            "weight": 0.5
+          }
+        ]
+      },
+      "merged": 1,
+      "ok": true,
+      "oldNeurons": 1,
+      "outcome": "changed",
+      "provenance": {
+        "mode": "repairInward",
+        "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
+      },
+      "sourceRows": [
+        [
+          0,
+          2
+        ],
+        [
+          1
+        ]
+      ],
+      "steps": []
+    }
+  },
+  {
+    "name": "repairInward/clear_roles_true",
+    "note": "partial producer repair preserves role distinctions unless explicitly cleared",
+    "request": {
+      "clearRoles": true,
+      "creature": {
+        "input": 1,
+        "neurons": [
+          {
+            "bias": 0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "h"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "first"
+              }
+            ],
+            "toUUID": "h",
+            "type": "positive",
+            "weight": 0.25
+          },
+          {
+            "fromUUID": "missing",
+            "frozen": true,
+            "toUUID": "h",
+            "type": "negative",
+            "weight": 0.5
+          },
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "second"
+              }
+            ],
+            "toUUID": "h",
+            "type": "positive",
+            "weight": 0.25
+          }
+        ]
+      },
+      "mode": "repairInward",
+      "neuronUUID": "h"
+    },
+    "requestText": "{\"clearRoles\":true,\"creature\":{\"input\":1,\"neurons\":[{\"bias\":0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"h\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"missing\",\"tags\":[{\"name\":\"x\",\"value\":\"first\"}],\"toUUID\":\"h\",\"type\":\"positive\",\"weight\":0.25},{\"fromUUID\":\"missing\",\"frozen\":true,\"toUUID\":\"h\",\"type\":\"negative\",\"weight\":0.5},{\"fromUUID\":\"missing\",\"tags\":[{\"name\":\"x\",\"value\":\"second\"}],\"toUUID\":\"h\",\"type\":\"positive\",\"weight\":0.25}]},\"mode\":\"repairInward\",\"neuronUUID\":\"h\"}",
+    "response": {
+      "cleared": 3,
+      "clearedRows": [
+        0,
+        1,
+        2
+      ],
+      "creature": {
+        "input": 1,
+        "neurons": [
+          {
+            "bias": 0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "h"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "missing",
+            "tags": [
+              {
+                "name": "x",
+                "value": "first"
+              },
+              {
+                "name": "x",
+                "value": "second"
+              }
+            ],
+            "toUUID": "h",
+            "weight": 1.0
+          }
+        ]
+      },
+      "merged": 2,
+      "ok": true,
+      "oldNeurons": 1,
+      "outcome": "changed",
+      "provenance": {
+        "mode": "repairInward",
+        "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
+      },
+      "sourceRows": [
+        [
+          0,
+          1,
+          2
+        ]
+      ],
+      "steps": []
+    }
+  },
+  {
     "name": "malformed/unknown_key",
     "note": "an unknown top-level key is a malformed request",
     "request": {
@@ -13025,7 +13247,7 @@
     "response": {
       "failure": {
         "malformed": true,
-        "message": "MALFORMED_REQUEST: unknown field `statz`, expected one of `creature`, `mode`, `feedbackLoop`, `weightThreshold`, `frozenSynapses`, `traceDependent`, `mcmc`, `selectionDraw`, `constants`, `neuronUUID` at line 1 column 477",
+        "message": "MALFORMED_REQUEST: unknown field `statz`, expected one of `creature`, `mode`, `feedbackLoop`, `weightThreshold`, `frozenSynapses`, `traceDependent`, `mcmc`, `selectionDraw`, `constants`, `neuronUUID`, `clearRoles` at line 1 column 477",
         "reason": "MALFORMED_REQUEST"
       },
       "ok": false

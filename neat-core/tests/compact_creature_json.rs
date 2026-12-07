@@ -701,6 +701,19 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
             request,
         });
     }
+    for clear in [false, true] {
+        cases.push(GoldenCase {
+            name: format!("repairInward/clear_roles_{clear}"),
+            note: "partial producer repair preserves role distinctions unless explicitly cleared".to_string(),
+            request: json!({"mode":"repairInward","neuronUUID":"h","clearRoles":clear,
+                "creature":{"input":1,"output":1,"neurons":[
+                    {"uuid":"h","type":"hidden","squash":"IF","bias":0}],
+                    "synapses":[
+                        {"fromUUID":"missing","toUUID":"h","weight":0.25,"type":"positive","tags":[{"name":"x","value":"first"}]},
+                        {"fromUUID":"missing","toUUID":"h","weight":0.5,"type":"negative","frozen":true},
+                        {"fromUUID":"missing","toUUID":"h","weight":0.25,"type":"positive","tags":[{"name":"x","value":"second"}]}]}}),
+        });
+    }
     cases.push(GoldenCase {
         name: "malformed/unknown_key".to_string(),
         note: "an unknown top-level key is a malformed request".to_string(),

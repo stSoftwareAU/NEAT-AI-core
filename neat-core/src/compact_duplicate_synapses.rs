@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 
 use crate::compact_tags::{CompactTag, CompactionTags, merge};
-use crate::creature::{CreatureExport, parse_synapse_type};
+use crate::creature::{CreatureExport, SynapseExport, parse_synapse_type};
 use crate::prune_cleanup::{CleanupError, FirstOccurrence, coalesce_synapse_rows};
 use crate::synapse_type::SynapseType;
 
@@ -57,13 +57,7 @@ pub fn merge_duplicate_synapses(
                 ),
             ))
         },
-        |existing, incoming| {
-            existing.weight += incoming.weight;
-            if existing.synapse_type.is_none() {
-                existing.synapse_type.clone_from(&incoming.synapse_type);
-            }
-            Ok(())
-        },
+        merge_ingestion_row,
     )?;
     let merged = result.removed.len();
     candidate.synapses = result.kept;
@@ -75,6 +69,141 @@ pub fn merge_duplicate_synapses(
         merged,
         source_rows: result.source_rows,
     })
+}
+
+/// Selected-target producer repair, retaining partial topology and memetic data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InwardSynapseRepair {
+    /// Coalesced rows and their original-row lineage.
+    pub rows: DuplicateSynapseMerge,
+    /// Number of original selected rows whose role was cleared.
+    pub cleared: usize,
+    /// Original row indices whose role was cleared, including removed rows.
+    pub cleared_rows: Vec<usize>,
+}
+
+/// Coalesce only the selected neuron's inward rows, optionally clearing roles.
+///
+/// This is the narrow repair used while a producer is editing an incomplete
+/// graph. It never validates unrelated topology, sorts rows, or clears memetic.
+/// Without role clearing, IF targets keep untyped and each named role distinct.
+/// Other targets add weights and keep the first defined role, like ingestion.
+///
+/// # Errors
+/// Refuses invalid declared widths, an absent target, or a failure from the shared coalescer.
+pub fn repair_inward_synapses(
+    creature: &CreatureExport,
+    target: &str,
+    clear_roles: bool,
+) -> Result<InwardSynapseRepair, CleanupError> {
+    crate::creature::validate_creature_width(creature).map_err(CleanupError::Creature)?;
+    let neuron = creature
+        .neurons
+        .iter()
+        .find(|neuron| neuron.uuid == target)
+        .ok_or_else(|| CleanupError::UnknownEndpoint {
+            uuid: target.to_string(),
+        })?;
+    let is_if = neuron.squash.as_deref() == Some("IF");
+    let mut candidate = creature.clone();
+    let mut cleared_rows = Vec::new();
+    if clear_roles {
+        for (index, edge) in candidate.synapses.iter_mut().enumerate() {
+            if edge.to_uuid == target && edge.synapse_type.take().is_some() {
+                cleared_rows.push(index);
+            }
+        }
+    }
+    let mut row = 0;
+    let result = coalesce_synapse_rows(
+        std::mem::take(&mut candidate.synapses),
+        true,
+        |edge| {
+            // Non-target rows get a disjoint, unique key: even pre-existing
+            // duplicates elsewhere survive this deliberately local repair.
+            let key = if edge.to_uuid == target {
+                (
+                    edge.from_uuid.clone(),
+                    "selected".to_string(),
+                    ingestion_role(is_if, parse_synapse_type(edge.synapse_type.as_deref())),
+                )
+            } else {
+                (
+                    row.to_string(),
+                    "untouched".to_string(),
+                    SynapseType::Standard,
+                )
+            };
+            row += 1;
+            Ok(key)
+        },
+        merge_ingestion_row,
+    )?;
+    let merged = result.removed.len();
+    candidate.synapses = result.kept;
+    Ok(InwardSynapseRepair {
+        rows: DuplicateSynapseMerge {
+            creature: candidate,
+            merged,
+            source_rows: result.source_rows,
+        },
+        cleared: cleared_rows.len(),
+        cleared_rows,
+    })
+}
+
+fn merge_ingestion_row(
+    existing: &mut SynapseExport,
+    incoming: &SynapseExport,
+) -> Result<(), CleanupError> {
+    existing.weight += incoming.weight;
+    if existing.synapse_type.is_none() {
+        existing.synapse_type.clone_from(&incoming.synapse_type);
+    }
+    Ok(())
+}
+
+/// Reattach exact first-row metadata using lineage, including fields unknown to
+/// the numerical schema. Unrelated duplicate rows must retain their own tags.
+pub(crate) fn inward_repair_value(
+    request: &str,
+    result: &DuplicateSynapseMerge,
+    target: &str,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut raw: serde_json::Value = serde_json::from_str(request)?;
+    let mut rows = Vec::with_capacity(result.source_rows.len());
+    let original = &raw["creature"]["synapses"];
+    for (edge, sources) in result.creature.synapses.iter().zip(&result.source_rows) {
+        let mut row = original[sources[0]].clone();
+        if edge.to_uuid != target {
+            rows.push(row);
+            continue;
+        }
+        row["weight"] = serde_json::json!(edge.weight);
+        if let Some(role) = &edge.synapse_type {
+            row["type"] = serde_json::json!(role);
+        } else if let Some(object) = row.as_object_mut() {
+            object.remove("type");
+        }
+        for source in sources.iter().skip(1) {
+            if let Some(tags) = original[*source].get("tags").filter(|tags| tags.is_array()) {
+                let incoming: Vec<CompactTag> = serde_json::from_value(tags.clone())?;
+                if !incoming.is_empty() {
+                    let mut combined: Vec<CompactTag> = row
+                        .get("tags")
+                        .filter(|tags| tags.is_array())
+                        .map(|tags| serde_json::from_value(tags.clone()))
+                        .transpose()?
+                        .unwrap_or_default();
+                    merge(&mut combined, &incoming);
+                    row["tags"] = serde_json::to_value(combined)?;
+                }
+            }
+        }
+        rows.push(row);
+    }
+    raw["creature"]["synapses"] = serde_json::Value::Array(rows);
+    Ok(raw["creature"].take())
 }
 
 /// Transfer tags by exact source-row lineage rather than guessing from endpoints.

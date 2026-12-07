@@ -159,6 +159,19 @@ without adding variants to the existing native `CompactMode` enum:
 - `mode: "mergeDuplicates"` calls `merge_duplicate_synapses`, sums duplicate
   weights in encounter order and reports `merged`. It preserves the first
   surviving row and merged tag order, without pruning other structure.
+- `mode: "repairInward"` requires `neuronUUID` and accepts `clearRoles`
+  (default `false`). It calls `repair_inward_synapses` to coalesce only that
+  target's inward rows using the same ingestion coalescer. IF roles remain
+  distinct unless explicitly cleared. It reports `merged`, `cleared`,
+  `clearedRows` (original indices whose roles were stripped, including removed
+  rows), and `sourceRows` (original indices contributing to each retained row).
+  These indices let a live host preserve first-row object identity and apply
+  cleared roles to references to removed objects without repeating the rule.
+  First-row metadata and frozen flags survive, nonempty later tags union by
+  name/value, and unrelated rows, memetic and encounter order remain unchanged.
+  The host may send a partial graph with positive declared widths, one target
+  neuron and dangling inward sources; canonical array ordering and cache
+  invalidation remain host responsibilities.
 - `mode: "cleanupOrphans"` calls `cleanup_orphaned_neurons`, reporting `removed`
   and `converted`. Bias-only activations retain the frozen TypeScript f64
   semantics, including conversion to constant neurons.
@@ -173,7 +186,7 @@ actual merge to `mergeDuplicates`. The check accepts dangling numeric identities
 preserves raw IF role distinctions and refuses mismatched buffer lengths. It
 returns no graph edits and introduces no consumer-side grouping algorithm.
 
-These last three operations accept intermediate topology used by ingestion and
+These narrow operations accept intermediate topology used by ingestion and
 pruning; they do not run the complete safe pass or enforce its final topology.
 
 Analytical callers with indexed arrays can use the additive WASM export
