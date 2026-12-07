@@ -48,6 +48,11 @@
 //! `"mergeDuplicates"` reports `merged`; `"cleanupOrphans"` reports `removed`
 //! and `converted`; `"removeHidden"` requires `neuronUUID`. These narrow
 //! operations accept intermediate topology without running the safe pass.
+//! `"repairInward"` requires `neuronUUID`, accepts `clearRoles` (default false),
+//! and returns `merged`, `cleared`, `clearedRows` (indices of stripped rows),
+//! and `sourceRows` (original row indices for
+//! each retained row). It changes only that target, preserves first-row metadata
+//! and memetic, and keeps encounter order; callers own their array/cache ordering.
 //! The simplify and traced-constant native owners are [`crate::compact_simplify`] and
 //! [`crate::compact_traced_constants`]; no compaction rule lives in this layer.
 //! Standard neuron/synapse `tags` survive canonical rewrites via
@@ -145,6 +150,8 @@ struct CompactRequest {
     constants: Option<Vec<TracedConstant>>,
     #[serde(default, rename = "neuronUUID")]
     neuron_uuid: Option<String>,
+    #[serde(default)]
+    clear_roles: Option<bool>,
 }
 
 /// Caller-owned random stream for the existing probabilistic rescale rule.
@@ -236,6 +243,7 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
     if request.selection_draw.is_some()
         || request.constants.is_some()
         || request.neuron_uuid.is_some()
+        || request.clear_roles.is_some()
     {
         return Err(
             "selectionDraw and constants require their respective simplify or tracedConstants mode"
@@ -373,6 +381,12 @@ struct CompactResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     merged: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    cleared: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cleared_rows: Option<Vec<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_rows: Option<Vec<Vec<usize>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     removed: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     converted: Option<usize>,
@@ -447,6 +461,9 @@ impl CompactResponse {
             failure: None,
             records: None,
             merged: None,
+            cleared: None,
+            cleared_rows: None,
+            source_rows: None,
             removed: None,
             converted: None,
             safe: None,
@@ -478,6 +495,7 @@ fn standalone_response(
         "simplify" => "simplify",
         "tracedConstants" => "tracedConstants",
         "mergeDuplicates" => "mergeDuplicates",
+        "repairInward" => "repairInward",
         "cleanupOrphans" => "cleanupOrphans",
         "removeHidden" => "removeHidden",
         _ => return None,
@@ -489,13 +507,16 @@ fn standalone_response(
         || request.frozen_synapses.is_some()
         || (mode != "tracedConstants" && request.constants.is_some())
         || (mode != "simplify" && request.selection_draw.is_some())
-        || (mode != "removeHidden" && request.neuron_uuid.is_some())
+        || (!matches!(mode, "removeHidden" | "repairInward") && request.neuron_uuid.is_some())
+        || (mode != "repairInward" && request.clear_roles.is_some())
     {
         return Some(CompactResponse::malformed(
             "options do not apply to this standalone mode",
         ));
     }
     let (mut merged, mut removed, mut converted) = (None, None, None);
+    let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
+    let mut cleared_rows = None;
     let (creature, changed, records) = if mode == "simplify" {
         match simplify_creature(&request.creature, request.selection_draw.unwrap_or(0.0)) {
             Ok(candidate) => {
@@ -528,6 +549,41 @@ fn standalone_response(
             Err(error) => {
                 return Some(CompactResponse::failed(
                     "TRACED_CONSTANTS_REFUSED",
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
+    } else if mode == "repairInward" {
+        let Some(target) = request.neuron_uuid.as_deref() else {
+            return Some(CompactResponse::malformed(
+                "repairInward mode needs neuronUUID",
+            ));
+        };
+        match crate::compact_duplicate_synapses::repair_inward_synapses(
+            &request.creature,
+            target,
+            request.clear_roles.unwrap_or(false),
+        ) {
+            Ok(result) => {
+                exact_creature = match crate::compact_duplicate_synapses::inward_repair_value(
+                    request_text,
+                    &result.rows,
+                    target,
+                ) {
+                    Ok(value) => Some(value),
+                    Err(error) => return Some(CompactResponse::malformed(error)),
+                };
+                merged = Some(result.rows.merged);
+                cleared = Some(result.cleared);
+                cleared_rows = Some(result.cleared_rows);
+                source_rows = Some(result.rows.source_rows);
+                let changed = result.rows.merged > 0 || result.cleared > 0;
+                (result.rows.creature, changed, None)
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    REASON_CLEANUP_REFUSED,
                     error.to_string(),
                     false,
                 ));
@@ -609,7 +665,7 @@ fn standalone_response(
     };
     tags.retain_for(&creature);
     let creature = match creature_value(&creature, tags) {
-        Ok(value) => value,
+        Ok(value) => exact_creature.unwrap_or(value),
         Err(error) => return Some(CompactResponse::malformed(error)),
     };
     Some(CompactResponse {
@@ -636,6 +692,9 @@ fn standalone_response(
         }),
         records,
         merged,
+        cleared,
+        cleared_rows,
+        source_rows,
         removed,
         converted,
         ..CompactResponse::default()
