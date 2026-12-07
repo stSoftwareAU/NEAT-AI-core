@@ -443,9 +443,6 @@ jobs:
       - name: Run doctests
         run: cargo test --workspace --doc --all-features -q
 
-      - name: Check f32 consumer parser isolation
-        run: ./scripts/check-f32-rewrite-isolation.sh
-
       - name: Build documentation
         env:
           RUSTDOCFLAGS: "-D warnings"
@@ -701,6 +698,13 @@ jobs:
 
       - name: Run bats (tests/scripts)
         run: bats tests/scripts
+
+      # Run the separate consumer without a cache-save action or persisted
+      # credentials. Fetch only the reviewed lockfile before its offline build.
+      - name: Check f32 consumer parser isolation
+        run: |
+          cargo fetch --locked
+          ./scripts/check-f32-rewrite-isolation.sh
 
       - name: Run codespell
         # codespell-project/actions-codespell@v2.2
