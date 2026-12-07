@@ -701,6 +701,10 @@ jobs:
 
       # Run the separate consumer without a cache-save action or persisted
       # credentials. Fetch only the reviewed lockfile before its offline build.
+      - name: Install Rust for isolated consumer
+        # dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+
       - name: Check f32 consumer parser isolation
         run: |
           cargo fetch --locked
