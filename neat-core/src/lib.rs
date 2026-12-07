@@ -42,6 +42,7 @@ pub mod compact_signature_merge;
 pub mod compact_simplify;
 pub mod compact_simplify_large_weights;
 pub mod compact_tags;
+pub mod compact_target_transforms;
 pub mod compact_traced_constants;
 pub mod compact_unity_constant;
 pub mod compact_unused_choice;
@@ -145,6 +146,10 @@ pub use compact_backward_synapse::{BackwardSynapseRemoval, remove_backward_synap
 pub use compact_identity_chain::{IdentityChainFold, fold_identity_chain};
 pub use compact_identity_target::{
     IdentityBypass, IdentityTargetCollapse, IdentityTargetError, collapse_identity_target,
+};
+pub use compact_target_transforms::{
+    AffineAbsorption, AffineTargetMerge, TargetTransformError, ablate_mean_target,
+    merge_affine_target, substitute_constant_target,
 };
 // Issue #777 — exact parallel-bridge merging from the safe compact pass.
 pub use compact_parallel_bridge::{
