@@ -314,7 +314,7 @@ version = "0.31.8"
 
 [[package]]
 name = "neat-core"
-version = "0.31.8"
+version = "0.31.9"
 dependencies = [
  "criterion",
  "neat-compact-f32",

@@ -56,6 +56,8 @@ pub mod creature_validate_packed;
 pub mod creature_validate_runtime;
 pub mod decision_tree;
 pub mod derivative;
+pub mod discovery_compensation;
+pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
 pub mod fused_error;
