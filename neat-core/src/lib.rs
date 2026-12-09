@@ -84,6 +84,7 @@ pub mod squash;
 // `range` and `safe_zone`. Not part of the published surface.
 mod squash_profile;
 pub mod squash_simd;
+pub mod squash_trial;
 pub mod synapse_type;
 pub mod topological_backprop;
 pub mod topology_export;
@@ -221,6 +222,11 @@ pub use prune_fixtures::{PRUNE_PARITY_CASES, PruneCase, PruneRequest};
 pub use prune_neuron::{
     BiasFold, ProtectedKind, ProxyStats, PruneError, PruneResult, PruneStats, TransformClass,
     UncompensatedReason, UncompensatedTarget, WeightShare, prune_neuron,
+};
+// Issue #918 — Intelligent Design squash trial and paired-error verdict.
+pub use squash_trial::{
+    NotComparable, ScoreContext, ScoredError, SquashTrial, SquashTrialError, TrialEvidence,
+    TrialVerdict, classify_trial, squash_trial,
 };
 // Ockham #197 — the point-wise rewrite of an aggregate a cut left with one edge.
 pub use prune_rewrite::SquashConversion;
