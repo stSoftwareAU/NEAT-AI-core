@@ -48,6 +48,12 @@ only what those rules mean **here**, in the shared native core:
   [principle 10](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#10-shared-logic-belongs-in-the-lowest-sensible-reusable-component)
   in local form** — shared per-sample logic belongs here; host orchestration
   stays with the product that runs it.
+- **A significant failure gets a blameless review**
+  ([principle 13](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#13-learn-from-significant-failures-without-blame)).
+  This repository keeps its records in
+  [`docs/incidents/`](docs/incidents/README.md). An ordinary isolated defect
+  needs only its smallest reproducing test (principle 2), and a review is never
+  a merge gate.
 
 ## A change that breaks a registered downstream does not merge (Issue #644)
 
