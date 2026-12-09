@@ -31,6 +31,10 @@ fn main() {
     assert_eq!(value.to_bits(), 1.0_f32.to_bits(), "shared rewrites changed consumer JSON rounding");
 }
 RS
+# Seed the probe with the workspace lockfile so it resolves the exact versions
+# the checkout already fetched. A fresh resolution refuses a version yanked
+# since the lock was written (serde 1.0.229), which a locked build still allows.
+cp "$ROOT/Cargo.lock" "$WORK/Cargo.lock"
 # Reuse normal build artifacts; the temporary package itself is outside the core
 # workspace, so Cargo cannot unify features with neat-core's serde_json.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"

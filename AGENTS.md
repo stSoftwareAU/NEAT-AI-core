@@ -284,6 +284,24 @@ same implementation. Its source-adjacent behaviour tests and wire tests pin
 these contracts; the migrated NEAT-AI characterisation tests must also pass
 through a real candidate bundle before cut-over.
 
+## One Intelligent Design squash trial (Issue #918)
+
+`squash_trial` (`neat-core/src/squash_trial.rs`) is the single native owner of
+the UUID-targeted squash substitution. It reuses `if_neuron_fault` /
+`IfRoles::tally` for the IF precondition, `repair_inward_synapses(…, true)` for
+stale-role clearing and same-source coalescing when the neuron is not IF
+afterwards, and `CompactionTags::frozen_neurons` for the frozen contract; frozen
+neurons, and frozen inward synapses the role clearing or merging would rewrite,
+are refused. It never scores, scans or picks candidates. `classify_trial`
+compares already-scored paired raw errors under the caller's tolerance (no
+default), requires identical sample/cost/scorer/parent context, and never calls
+unscored, refused or no-op trials neutral. Opportunistic removal of a nominated
+suspect is `prune_neuron` with `PruneStats::mean(measured_mean)` — no second
+pruning path. NEAT-AI's `makeModifiedCreatureWithPrevious` /
+`squashSubstitutionBlockedReason` / `clearStaleSynapseRoles` remain
+compatibility adapters until the NEAT-AI cutover.
+`neat-core/tests/squash_trial.rs` is the gate.
+
 ## Unsafe & SIMD invariants
 
 The native SIMD hot path (`neat-core/src/simd_native.rs`) carries durable
