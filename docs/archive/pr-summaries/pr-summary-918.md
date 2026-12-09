@@ -155,3 +155,12 @@ flowchart LR
 - `./quality.sh < /dev/null` passed on the final code commit.
 - Not run locally: `scripts/check-downstream-consumers.sh` (additive API only;
   CI runs it) and the wasm32 check (the module has no wasm-only code).
+
+## CI repair (PR #928)
+
+- `scripts/check-f32-rewrite-isolation.sh` built its out-of-workspace probe
+  without a lockfile, so Cargo re-resolved `serde_json = "=1.0.157"` and refused
+  `serde 1.0.229`, which crates.io has since yanked (exit 101). The probe is now
+  seeded with the workspace `Cargo.lock`, so it resolves the same versions the
+  checkout already fetched. Reproduced red on the base script and green with the
+  change; the isolation assertion itself is unchanged.
