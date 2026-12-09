@@ -44,14 +44,14 @@ Closes #918.
   output squash change is legal, as the issue requires.
 - A no-op is refused rather than returned, because it is not a trial. It is
   decided on the parsed `SquashType`, not the name. An alias rename such as
-  `RELU` → `ReLU`, `CLIPPED` → `HARD_TANH`, `SINUSOID` → `SINE`,
-  `INVERSE` → `COMPLEMENT` or `SOFTMAX` ↔ `LOGISTIC` compiles to the same
-  network, so it is refused with `NoOp` and never scored as a `Neutral` trial.
-  A previous name that does not parse falls back to the name comparison.
-  `SOFTMAX` ↔ `LOGISTIC` is deliberately not an exception: the forward pass is
-  identical, and the `SOFTMAX` loss intent is the caller's output metadata, not
-  a squash trial. `classify_trial` reports `Refused` / `Unscored` evidence as
-  `NotComparable`, never `Neutral`.
+  `RELU` → `ReLU`, `CLIPPED` → `HARD_TANH`, `SINUSOID` → `SINE`, `INVERSE` →
+  `COMPLEMENT` or `SOFTMAX` ↔ `LOGISTIC` compiles to the same network, so it is
+  refused with `NoOp` and never scored as a `Neutral` trial. A previous name
+  that does not parse falls back to the name comparison. `SOFTMAX` ↔ `LOGISTIC`
+  is deliberately not an exception: the forward pass is identical, and the
+  `SOFTMAX` loss intent is the caller's output metadata, not a squash trial.
+  `classify_trial` reports `Refused` / `Unscored` evidence as `NotComparable`,
+  never `Neutral`.
 - `classify_trial` has no tolerance default. The caller passes its established
   epsilon; a tolerance that is not finite or is negative gives
   `InvalidTolerance`. Lower raw error is better. The `sample`, `cost`, `scorer`
@@ -126,15 +126,15 @@ flowchart LR
     target clearing a stale role; an output squash change; a frozen neuron and a
     frozen rewritten synapse, each with accepted controls; no-op refusals,
     including alias renames (`RELU` ↔ `ReLU`, `CLIPPED` → `HARD_TANH`,
-    `SINUSOID` → `SINE`, `INVERSE` → `COMPLEMENT`, `SOFTMAX` ↔ `LOGISTIC`),
-    with a `RELU` → `TANH` control that is accepted and changes the output; and
+    `SINUSOID` → `SINE`, `INVERSE` → `COMPLEMENT`, `SOFTMAX` ↔ `LOGISTIC`), with
+    a `RELU` → `TANH` control that is accepted and changes the output; and
     constant, unknown-neuron and unknown-squash refusals with a valid control.
-    Every accepted control asserts the trial's squash, lineage or synapses,
-    not only that it succeeded.
+    Every accepted control asserts the trial's squash, lineage or synapses, not
+    only that it succeeded.
   - Frozen synapses: each half of the `FrozenSynapse` refusal has its own
     fixture. An IF-free hidden neuron is fed by `condition` from `input-0`, an
-    untyped row from `input-1` and a `negative` row from `input-1`. Freezing
-    the untyped row is refused only by the merge half. Freezing the unmerged
+    untyped row from `input-1` and a `negative` row from `input-1`. Freezing the
+    untyped row is refused only by the merge half. Freezing the unmerged
     `condition` row is refused only by the role-clearing half. Freezing the
     typed `negative` row while its untyped sibling stays unfrozen is also
     refused. Each is refused with the expected `from_uuid` / `to_uuid`.
@@ -150,7 +150,8 @@ flowchart LR
   - disabling the merge half (`rows.len() > 1` made unsatisfiable) turns
     `a_frozen_untyped_row_merged_with_a_same_source_typed_row_is_refused` red;
   - disabling the role-clearing half turns
-    `a_frozen_typed_row_with_no_same_source_sibling_is_refused_for_its_role` red.
+    `a_frozen_typed_row_with_no_same_source_sibling_is_refused_for_its_role`
+    red.
 - `./quality.sh < /dev/null` passed on the final code commit.
 - Not run locally: `scripts/check-downstream-consumers.sh` (additive API only;
   CI runs it) and the wasm32 check (the module has no wasm-only code).
