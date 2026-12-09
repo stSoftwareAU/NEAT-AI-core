@@ -13,6 +13,7 @@ use crate::creature::{
     CreatureError, CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
 };
 use crate::prune_cleanup::CleanupError;
+use crate::squash::SquashType;
 use crate::topology_invariants::{IfFault, IfRoles, if_neuron_fault};
 
 /// A legal squash substitution and its lineage.
@@ -59,7 +60,8 @@ pub enum SquashTrialError {
         /// The requested name.
         name: String,
     },
-    /// The neuron already uses this squash, so there is nothing to trial.
+    /// The neuron already uses this `SquashType` (aliases included), so there
+    /// is nothing to trial.
     NoOp {
         /// The requested UUID.
         uuid: String,
@@ -119,7 +121,10 @@ impl std::error::Error for SquashTrialError {}
 /// Refusals, in order: invalid declared width; unknown neuron; a neuron that
 /// is not `hidden` or `output` (constants never change squash); a frozen
 /// neuron; an unknown squash name; a no-op (the neuron already uses that
-/// squash, so it is not a trial); entering `IF` without condition,
+/// [`SquashType`], so it is not a trial — an alias rename such as `RELU` to
+/// `ReLU`, `CLIPPED` to `HARD_TANH` or `SOFTMAX` to `LOGISTIC` compiles to the
+/// same network and is refused too; a `SOFTMAX` loss-intent change is the
+/// caller's output metadata, not a squash trial); entering `IF` without condition,
 /// positive and negative inward roles; and, last before success, a frozen
 /// inward synapse that the role clearing or same-source merge would rewrite.
 /// Changing an output neuron's squash is
@@ -157,20 +162,30 @@ pub fn squash_trial(
             uuid: uuid.to_string(),
         });
     }
-    parse_squash_name(next_squash).map_err(|_| SquashTrialError::UnknownSquash {
-        name: next_squash.to_string(),
-    })?;
+    let next_type =
+        parse_squash_name(next_squash).map_err(|_| SquashTrialError::UnknownSquash {
+            name: next_squash.to_string(),
+        })?;
     let previous_squash = neuron
         .squash
         .clone()
         .unwrap_or_else(|| "IDENTITY".to_string());
-    if previous_squash == next_squash {
+    // The no-op is decided on the parsed `SquashType`, so an alias rename
+    // (`RELU` -> `ReLU`, `SOFTMAX` -> `LOGISTIC`, ...) compiles to the same
+    // network and is refused. A previous name that does not parse falls back
+    // to the name comparison.
+    let same_squash = match parse_squash_name(&previous_squash) {
+        Ok(previous_type) => previous_type == next_type,
+        Err(_) => previous_squash == next_squash,
+    };
+    if same_squash {
         return Err(SquashTrialError::NoOp {
             uuid: uuid.to_string(),
             squash: next_squash.to_string(),
         });
     }
-    if next_squash == "IF" {
+    let entering_if = next_type == SquashType::If;
+    if entering_if {
         let types: Vec<_> = creature
             .synapses
             .iter()
@@ -186,7 +201,7 @@ pub fn squash_trial(
     }
     let mut candidate = creature.clone();
     candidate.neurons[index].squash = Some(next_squash.to_string());
-    let (candidate, cleared_rows, source_rows) = if next_squash == "IF" {
+    let (candidate, cleared_rows, source_rows) = if entering_if {
         let rows = (0..candidate.synapses.len()).map(|i| vec![i]).collect();
         (candidate, Vec::new(), rows)
     } else {

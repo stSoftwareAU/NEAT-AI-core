@@ -212,7 +212,10 @@ fn entering_if_without_a_negative_role_is_refused_and_control_is_accepted() {
         ("input-1", Some("positive")),
         ("input-2", Some("negative")),
     ]);
-    assert!(squash_trial(&complete, "h-1", "IF", &no_tags()).is_ok());
+    let trial = squash_trial(&complete, "h-1", "IF", &no_tags()).expect("complete IF is legal");
+    assert_eq!(trial.previous_squash, "IDENTITY");
+    assert_eq!(trial.creature.neurons[0].squash.as_deref(), Some("IF"));
+    assert_eq!(trial.creature.synapses, complete.synapses);
 }
 
 #[test]
@@ -249,7 +252,9 @@ fn frozen_neuron_is_refused_and_unfrozen_control_is_accepted() {
         matches!(err, SquashTrialError::Frozen { ref uuid } if uuid == "h-1"),
         "{err:?}"
     );
-    assert!(squash_trial(&parent, "h-1", "TANH", &no_tags()).is_ok());
+    let trial = squash_trial(&parent, "h-1", "TANH", &no_tags()).expect("unfrozen is legal");
+    assert_eq!(trial.creature.neurons[0].squash.as_deref(), Some("TANH"));
+    assert_eq!(trial.creature.synapses, parent.synapses);
 }
 
 #[test]
@@ -304,7 +309,11 @@ fn constant_unknown_neuron_and_unknown_squash_are_refused() {
         matches!(err, SquashTrialError::UnknownSquash { ref name } if name == "NOT_A_SQUASH"),
         "{err:?}"
     );
-    assert!(squash_trial(&parent, "h-1", "TANH", &no_tags()).is_ok());
+    let trial = squash_trial(&parent, "h-1", "TANH", &no_tags()).expect("valid control");
+    assert_eq!(trial.uuid, "h-1");
+    assert_eq!(trial.previous_squash, "IDENTITY");
+    assert_eq!(trial.next_squash, "TANH");
+    assert_eq!(trial.creature.neurons[1].squash.as_deref(), Some("TANH"));
 }
 
 // --- classify_trial ---------------------------------------------------------
@@ -428,7 +437,35 @@ fn leaving_if_is_refused_when_a_typed_inward_synapse_is_frozen() {
 fn a_frozen_synapse_elsewhere_does_not_block_the_trial() {
     let parent = creature(IF_PAIR_JSON);
     // Row 4 is the positive row into the other IF neuron, `h-2`.
-    assert!(squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 4)).is_ok());
+    let trial = squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 4))
+        .expect("a frozen edge into h-2 does not block a trial on h-1");
+    assert_eq!(trial.creature.neurons[0].squash.as_deref(), Some("TANH"));
+    // Same lineage as the untagged trial: rows 0..=2 into h-1 cleared, rows 1
+    // and 2 (both from input-1) summed, and the frozen row 4 left untouched.
+    assert_eq!(trial.cleared_rows, vec![0, 1, 2]);
+    assert_eq!(
+        trial.source_rows,
+        vec![
+            vec![0],
+            vec![1, 2],
+            vec![3],
+            vec![4],
+            vec![5],
+            vec![6],
+            vec![7]
+        ]
+    );
+    // Merging rows 1 and 2 shifts original row 4 to retained index 3.
+    let row4 = &trial.creature.synapses[3];
+    assert_eq!(
+        (
+            row4.from_uuid.as_str(),
+            row4.to_uuid.as_str(),
+            row4.synapse_type.as_deref(),
+            row4.weight
+        ),
+        ("input-1", "h-2", Some("positive"), 0.5)
+    );
 }
 
 #[test]
@@ -437,4 +474,110 @@ fn a_frozen_untyped_unduplicated_inward_synapse_is_not_rewritten() {
     let trial = squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 0))
         .expect("nothing to clear or merge");
     assert_eq!(trial.creature.synapses, parent.synapses);
+}
+
+fn frozen_synapse_refusal(err: SquashTrialError) -> (String, String) {
+    match err {
+        SquashTrialError::FrozenSynapse { from_uuid, to_uuid } => (from_uuid, to_uuid),
+        other => panic!("expected FrozenSynapse, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_frozen_untyped_row_merged_with_a_same_source_typed_row_is_refused() {
+    // Row 1 carries no role, so clearing does not touch it; it is rewritten
+    // only because row 2 (same source, role cleared) is summed into it.
+    let parent = hidden_fed_by(&[
+        ("input-0", Some("condition")),
+        ("input-1", None),
+        ("input-1", Some("negative")),
+    ]);
+    let err = squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 1)).unwrap_err();
+    assert_eq!(
+        frozen_synapse_refusal(err),
+        ("input-1".to_string(), "h-1".to_string())
+    );
+}
+
+#[test]
+fn a_frozen_typed_row_is_refused_while_its_untyped_sibling_is_not_frozen() {
+    let parent = hidden_fed_by(&[
+        ("input-0", Some("condition")),
+        ("input-1", None),
+        ("input-1", Some("negative")),
+    ]);
+    let err = squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 2)).unwrap_err();
+    assert_eq!(
+        frozen_synapse_refusal(err),
+        ("input-1".to_string(), "h-1".to_string())
+    );
+}
+
+#[test]
+fn a_frozen_typed_row_with_no_same_source_sibling_is_refused_for_its_role() {
+    // Row 0 is never merged (only source input-0); it is rewritten only
+    // because its `condition` role is cleared.
+    let parent = hidden_fed_by(&[
+        ("input-0", Some("condition")),
+        ("input-1", None),
+        ("input-1", Some("negative")),
+    ]);
+    let err = squash_trial(&parent, "h-1", "TANH", &frozen_edge(&parent, 0)).unwrap_err();
+    assert_eq!(
+        frozen_synapse_refusal(err),
+        ("input-0".to_string(), "h-1".to_string())
+    );
+
+    // Control: unfrozen, the same trial clears rows 0 and 2 and sums 1 + 2.
+    let trial = squash_trial(&parent, "h-1", "TANH", &no_tags()).expect("unfrozen is legal");
+    assert_eq!(trial.cleared_rows, vec![0, 2]);
+    assert_eq!(trial.source_rows, vec![vec![0], vec![1, 2], vec![3]]);
+}
+
+// --- alias no-ops -----------------------------------------------------------
+
+/// `CHAIN_JSON` with `h-1` carrying the given squash name.
+fn chain_with_hidden_squash(squash: &str) -> CreatureExport {
+    creature(&CHAIN_JSON.replacen(
+        r#""uuid":"h-1","bias":0.0,"squash":"IDENTITY""#,
+        &format!(r#""uuid":"h-1","bias":0.0,"squash":"{squash}""#),
+        1,
+    ))
+}
+
+#[test]
+fn an_alias_rename_of_the_current_squash_is_not_a_trial() {
+    for (current, alias) in [
+        ("RELU", "ReLU"),
+        ("ReLU", "RELU"),
+        ("CLIPPED", "HARD_TANH"),
+        ("SINUSOID", "SINE"),
+        ("INVERSE", "COMPLEMENT"),
+        ("SOFTMAX", "LOGISTIC"),
+        ("LOGISTIC", "SOFTMAX"),
+    ] {
+        let parent = chain_with_hidden_squash(current);
+        assert_eq!(parent.neurons[0].squash.as_deref(), Some(current));
+        let err = squash_trial(&parent, "h-1", alias, &no_tags()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SquashTrialError::NoOp { ref uuid, ref squash } if uuid == "h-1" && squash == alias
+            ),
+            "{current} -> {alias}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn a_legacy_alias_may_still_change_to_a_different_squash() {
+    let parent = chain_with_hidden_squash("RELU");
+    let trial = squash_trial(&parent, "h-1", "TANH", &no_tags()).expect("RELU -> TANH is legal");
+    assert_eq!(trial.previous_squash, "RELU");
+    assert_eq!(trial.next_squash, "TANH");
+    assert_eq!(trial.creature.neurons[0].squash.as_deref(), Some("TANH"));
+    // ReLU(-2) = 0, tanh(-2) = -0.9640276; the output neuron is IDENTITY.
+    assert_eq!(outputs(&parent, &[-2.0]), vec![0.0]);
+    let tanh = outputs(&trial.creature, &[-2.0]);
+    assert!((tanh[0] - (-2.0f32).tanh()).abs() < 1e-6, "{tanh:?}");
 }

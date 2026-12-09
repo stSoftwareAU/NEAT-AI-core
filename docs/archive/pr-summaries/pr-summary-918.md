@@ -42,9 +42,16 @@ Closes #918.
   or `output`, a frozen neuron, an unknown squash, a no-op, an incomplete `IF`,
   and a frozen inward synapse that role clearing or merging would rewrite. An
   output squash change is legal, as the issue requires.
-- A no-op (same squash name) is refused rather than returned, because it is not
-  a trial. Such a trial is therefore never scored, and `classify_trial` reports
-  `Refused` / `Unscored` evidence as `NotComparable`, never `Neutral`.
+- A no-op is refused rather than returned, because it is not a trial. It is
+  decided on the parsed `SquashType`, not the name. An alias rename such as
+  `RELU` → `ReLU`, `CLIPPED` → `HARD_TANH`, `SINUSOID` → `SINE`,
+  `INVERSE` → `COMPLEMENT` or `SOFTMAX` ↔ `LOGISTIC` compiles to the same
+  network, so it is refused with `NoOp` and never scored as a `Neutral` trial.
+  A previous name that does not parse falls back to the name comparison.
+  `SOFTMAX` ↔ `LOGISTIC` is deliberately not an exception: the forward pass is
+  identical, and the `SOFTMAX` loss intent is the caller's output metadata, not
+  a squash trial. `classify_trial` reports `Refused` / `Unscored` evidence as
+  `NotComparable`, never `Neutral`.
 - `classify_trial` has no tolerance default. The caller passes its established
   epsilon; a tolerance that is not finite or is negative gives
   `InvalidTolerance`. Lower raw error is better. The `sample`, `cost`, `scorer`
@@ -93,7 +100,8 @@ flowchart LR
   `CompactionTags::synapse_frozen`.
 - **met** — UUID-targeted immutable trial construction; no-op and
   unscored/refused not neutral; output squash changes remain legal — evidence:
-  `neat-core/tests/squash_trial.rs` (19 tests).
+  `neat-core/tests/squash_trial.rs` (24 tests), including
+  `::an_alias_rename_of_the_current_squash_is_not_a_trial`.
 - **met** — finite paired raw-error neutrality classification using caller's
   tolerance; exact same sample/cost/scorer/parent required — evidence:
   `neat-core/tests/squash_trial.rs::each_context_mismatch_is_named_and_identical_context_is_comparable`
@@ -109,21 +117,40 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/squash_trial.rs` (19 tests, no existing test edited).
+- Added `neat-core/tests/squash_trial.rs` (24 tests, no existing test edited).
   - Trial construction: identity to ReLU, where only that squash and the
     negative response change; leaving `IF`, which clears roles and sums
     same-source rows while another `IF` keeps its roles; entering `IF` with
     every role (accepted), with 2 inward rows (`TooFewInward`) and with no
     negative role (`MissingNegative`), plus an accepted control; an aggregate
     target clearing a stale role; an output squash change; a frozen neuron and a
-    frozen rewritten synapse, each with accepted controls; no-op refusals; and
+    frozen rewritten synapse, each with accepted controls; no-op refusals,
+    including alias renames (`RELU` ↔ `ReLU`, `CLIPPED` → `HARD_TANH`,
+    `SINUSOID` → `SINE`, `INVERSE` → `COMPLEMENT`, `SOFTMAX` ↔ `LOGISTIC`),
+    with a `RELU` → `TANH` control that is accepted and changes the output; and
     constant, unknown-neuron and unknown-squash refusals with a valid control.
+    Every accepted control asserts the trial's squash, lineage or synapses,
+    not only that it succeeded.
+  - Frozen synapses: each half of the `FrozenSynapse` refusal has its own
+    fixture. An IF-free hidden neuron is fed by `condition` from `input-0`, an
+    untyped row from `input-1` and a `negative` row from `input-1`. Freezing
+    the untyped row is refused only by the merge half. Freezing the unmerged
+    `condition` row is refused only by the role-clearing half. Freezing the
+    typed `negative` row while its untyped sibling stays unfrozen is also
+    refused. Each is refused with the expected `from_uuid` / `to_uuid`.
   - `classify_trial`: neutral within and at the tolerance, improved, worse, zero
     tolerance, `Unscored` / `Refused`, each context field mismatched alone, a
     non-finite parent or trial error, and NaN, negative and infinite tolerances.
 - TDD: before the module existed, the test file failed to compile (`E0432`). The
   frozen-synapse test failed with an `Ok` trial before its check was
-  implemented. All 19 pass at the head.
+  implemented. All 24 pass at the head.
+- Mutation evidence (each reverted, and the source diffed clean afterwards):
+  - deciding the no-op on names again turns
+    `an_alias_rename_of_the_current_squash_is_not_a_trial` red;
+  - disabling the merge half (`rows.len() > 1` made unsatisfiable) turns
+    `a_frozen_untyped_row_merged_with_a_same_source_typed_row_is_refused` red;
+  - disabling the role-clearing half turns
+    `a_frozen_typed_row_with_no_same_source_sibling_is_refused_for_its_role` red.
 - `./quality.sh < /dev/null` passed on the final code commit.
 - Not run locally: `scripts/check-downstream-consumers.sh` (additive API only;
   CI runs it) and the wasm32 check (the module has no wasm-only code).
