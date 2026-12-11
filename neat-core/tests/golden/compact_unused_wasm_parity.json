@@ -908,11 +908,6 @@
         "synapses": [
           {
             "fromUUID": "input-2",
-            "toUUID": "output-0",
-            "weight": 0.0
-          },
-          {
-            "fromUUID": "input-2",
             "toUUID": "output-1",
             "weight": 0.8
           }
@@ -932,7 +927,7 @@
           ],
           "rescaledNeurons": 0,
           "rule": "unusedNeuronRemoval",
-          "synapsesAfter": 2,
+          "synapsesAfter": 1,
           "synapsesBefore": 5
         }
       ]
@@ -1081,11 +1076,6 @@
         "output": 2,
         "synapses": [
           {
-            "fromUUID": "input-1",
-            "toUUID": "output-0",
-            "weight": 0.0
-          },
-          {
             "fromUUID": "input-2",
             "toUUID": "output-1",
             "weight": 0.8
@@ -1107,7 +1097,7 @@
           ],
           "rescaledNeurons": 0,
           "rule": "unusedNeuronRemoval",
-          "synapsesAfter": 2,
+          "synapsesAfter": 1,
           "synapsesBefore": 6
         }
       ]
@@ -1216,8 +1206,7 @@
         "neurons": [
           {
             "bias": 2.4962213039398193,
-            "squash": "IDENTITY",
-            "type": "hidden",
+            "type": "constant",
             "uuid": "hidden-B"
           },
           {
@@ -1229,11 +1218,6 @@
         ],
         "output": 1,
         "synapses": [
-          {
-            "fromUUID": "input-0",
-            "toUUID": "hidden-B",
-            "weight": 0.0
-          },
           {
             "fromUUID": "input-0",
             "toUUID": "output-0",
@@ -1260,7 +1244,7 @@
           ],
           "rescaledNeurons": 0,
           "rule": "unusedNeuronRemoval",
-          "synapsesAfter": 3,
+          "synapsesAfter": 2,
           "synapsesBefore": 4
         }
       ]
@@ -1390,8 +1374,7 @@
         "neurons": [
           {
             "bias": 1.472184181213379,
-            "squash": "IDENTITY",
-            "type": "hidden",
+            "type": "constant",
             "uuid": "hidden-C"
           },
           {
@@ -1403,11 +1386,6 @@
         ],
         "output": 1,
         "synapses": [
-          {
-            "fromUUID": "input-0",
-            "toUUID": "hidden-C",
-            "weight": 0.0
-          },
           {
             "fromUUID": "input-0",
             "toUUID": "output-0",
@@ -1435,7 +1413,7 @@
           ],
           "rescaledNeurons": 0,
           "rule": "unusedNeuronRemoval",
-          "synapsesAfter": 3,
+          "synapsesAfter": 2,
           "synapsesBefore": 5
         }
       ]
@@ -2686,8 +2664,8 @@
     }
   },
   {
-    "name": "refused/reconnect_draws_exhausted",
-    "note": "a removal that must reconnect a target, given one draw too few, is refused",
+    "name": "accepted/empty_reconnect_draws",
+    "note": "an empty reconnect-draw list is accepted; no zero-weight edge is manufactured",
     "request": {
       "creature": {
         "forwardOnly": true,
@@ -2784,12 +2762,50 @@
     },
     "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":2.0,\"squash\":\"HARD_TANH\",\"type\":\"hidden\",\"uuid\":\"hidden-3\"},{\"bias\":1.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-1\"}],\"output\":2,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"hidden-3\",\"weight\":-0.3},{\"fromUUID\":\"input-1\",\"toUUID\":\"hidden-3\",\"weight\":0.3},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-1\",\"weight\":0.8},{\"fromUUID\":\"hidden-3\",\"toUUID\":\"output-0\",\"weight\":0.6},{\"fromUUID\":\"hidden-3\",\"toUUID\":\"output-1\",\"weight\":0.7}]},\"mode\":\"traceDependent\",\"traceDependent\":{\"candidates\":[{\"newbornGraceRemaining\":0,\"trace\":{\"count\":1,\"maximumActivation\":1.0,\"minimumActivation\":1.0,\"totalActivation\":1.0}},{\"newbornGraceRemaining\":0,\"trace\":{\"count\":1000,\"maximumActivation\":1.600000023841858,\"minimumActivation\":1.600000023841858,\"totalActivation\":1600.000023841858}},{\"newbornGraceRemaining\":0,\"trace\":{\"count\":1000,\"maximumActivation\":1.4994086027145386,\"minimumActivation\":0.7018265724182129,\"totalActivation\":1116.4829051494598}}],\"plankConstant\":1e-7,\"reconnectDraws\":[],\"shuffled\":[2,1,0],\"unityUuid\":\"u\"}}",
     "response": {
-      "failure": {
-        "malformed": false,
-        "message": "The removal needed more than the 0 reconnect draws supplied",
-        "reason": "RECONNECT_DRAWS_EXHAUSTED"
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 1.6,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          },
+          {
+            "bias": 0.7,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-1"
+          }
+        ],
+        "output": 2,
+        "synapses": [
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-1",
+            "weight": 0.8
+          }
+        ]
       },
-      "ok": false
+      "ok": true,
+      "oldNeurons": 1,
+      "outcome": "changed",
+      "provenance": {
+        "mode": "traceDependent",
+        "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
+      },
+      "steps": [
+        {
+          "removedNeurons": [
+            "hidden-3"
+          ],
+          "rescaledNeurons": 0,
+          "rule": "unusedNeuronRemoval",
+          "synapsesAfter": 1,
+          "synapsesBefore": 5
+        }
+      ]
     }
   }
 ]

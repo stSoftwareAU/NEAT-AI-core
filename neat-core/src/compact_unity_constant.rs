@@ -284,7 +284,6 @@ pub fn remove_neuron(
     activation: f64,
     unity_slots: &[UnitySlot],
     mint_uuid: impl FnOnce() -> String,
-    draw: impl FnMut() -> f64,
 ) -> Result<Option<NeuronRemoval>, NeuronRemovalError> {
     for slot in unity_slots {
         if !creature
@@ -304,7 +303,7 @@ pub fn remove_neuron(
         }
     }
 
-    match remove_neuron_by_bias_fold(creature, uuid, activation, draw) {
+    match remove_neuron_by_bias_fold(creature, uuid, activation) {
         Ok(Some(folded)) => Ok(Some(NeuronRemoval {
             creature: folded,
             unity_constant: None,

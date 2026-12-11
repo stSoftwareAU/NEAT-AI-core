@@ -151,7 +151,11 @@ pub struct TraceDependentPass {
     pub unity_slots: Vec<UnitySlot>,
     /// The UUID a unity constant takes if the removal has to add one.
     pub unity_uuid: String,
-    /// The uniform reconnect draws in `[0, 1)`, consumed in order.
+    /// The uniform reconnect draws in `[0, 1)`.
+    ///
+    /// Issue #908: accepted for ABI parity with the frozen TypeScript
+    /// callers, but never consumed — the zero-weight reconnect is gone, and
+    /// stranded hidden targets become constants instead.
     pub reconnect_draws: Vec<f64>,
 }
 
@@ -304,11 +308,6 @@ pub enum CompactError {
     UnusedChoice(UnusedChoiceError),
     /// The trace-dependent removal refused the chosen neuron or its slots.
     NeuronRemoval(NeuronRemovalError),
-    /// The removal needed more reconnect draws than the caller supplied.
-    ReconnectDrawsExhausted {
-        /// How many draws were supplied.
-        supplied: usize,
-    },
     /// The caller's deadline expired before the pass finished. No creature is
     /// returned.
     DeadlineExceeded {
@@ -326,10 +325,6 @@ impl fmt::Display for CompactError {
             Self::Cleanup(e) => e.fmt(f),
             Self::UnusedChoice(e) => e.fmt(f),
             Self::NeuronRemoval(e) => e.fmt(f),
-            Self::ReconnectDrawsExhausted { supplied } => write!(
-                f,
-                "The removal needed more than the {supplied} reconnect draws supplied"
-            ),
             Self::DeadlineExceeded { steps_completed } => write!(
                 f,
                 "The compaction deadline expired after {steps_completed} steps"
@@ -347,7 +342,7 @@ impl std::error::Error for CompactError {
             Self::Cleanup(e) => Some(e),
             Self::UnusedChoice(e) => Some(e),
             Self::NeuronRemoval(e) => Some(e),
-            Self::ReconnectDrawsExhausted { .. } | Self::DeadlineExceeded { .. } => None,
+            Self::DeadlineExceeded { .. } => None,
         }
     }
 }
@@ -1167,26 +1162,15 @@ fn trace_dependent_pass(
         return Ok((creature, None));
     };
 
-    let mut draws = pass.reconnect_draws.iter().copied();
-    let mut exhausted = false;
+    // Issue #908: the zero-weight reconnect is gone, so the caller's
+    // `reconnect_draws` (kept on the pass for ABI parity) are never consumed.
     let removal = remove_neuron(
         &creature,
         &choice.uuid,
         choice.activation,
         &pass.unity_slots,
         || pass.unity_uuid.clone(),
-        || {
-            draws.next().unwrap_or_else(|| {
-                exhausted = true;
-                f64::NAN
-            })
-        },
     );
-    if exhausted {
-        return Err(CompactError::ReconnectDrawsExhausted {
-            supplied: pass.reconnect_draws.len(),
-        });
-    }
     let Some(removal) = removal.map_err(CompactError::NeuronRemoval)? else {
         return Ok((creature, None));
     };

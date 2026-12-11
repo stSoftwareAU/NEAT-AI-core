@@ -394,6 +394,11 @@ fn fold_identity_chain_impl(
             continue;
         }
         let combined = incoming.weight * outgoing.weight;
+        // Issue #908: a product that cancels to exactly zero must not be
+        // manufactured as a zero-weight edge; the fold declines.
+        if combined == 0.0 {
+            continue;
+        }
         if source.is_none() {
             if !combined.is_finite() {
                 continue;

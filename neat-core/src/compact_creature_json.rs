@@ -122,7 +122,6 @@ const REASON_UNUSED_CHOICE_REFUSED: &str = "UNUSED_CHOICE_REFUSED";
 /// Reason: the trace-dependent removal refused the chosen neuron or its slots.
 const REASON_NEURON_REMOVAL_REFUSED: &str = "NEURON_REMOVAL_REFUSED";
 /// Reason: the removal needed more reconnect draws than were supplied.
-const REASON_RECONNECT_DRAWS_EXHAUSTED: &str = "RECONNECT_DRAWS_EXHAUSTED";
 /// Reason: a deadline expired. The JSON ABI carries no deadline, so this is
 /// unreachable over the wire.
 const REASON_DEADLINE_EXCEEDED: &str = "DEADLINE_EXCEEDED";
@@ -427,7 +426,7 @@ impl CompactResponse {
             CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
             CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
             CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
-            CompactError::ReconnectDrawsExhausted { .. } => REASON_RECONNECT_DRAWS_EXHAUSTED,
+
             CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,
         };
         Self::failed(reason, error.to_string(), false)

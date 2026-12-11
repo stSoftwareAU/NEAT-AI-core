@@ -98,11 +98,20 @@ fn bypass_complement_impl(
         }
         for in_conn in &inbound {
             let folded = -out_conn.weight * in_conn.weight;
+            // Issue #908: never manufacture an exact-zero weight. A folded
+            // term that cancels to zero, or a merge that would zero an
+            // existing edge, is skipped — the original edges stay.
+            if folded == 0.0 {
+                continue;
+            }
             if let Some(existing) = next.synapses.iter_mut().find(|synapse| {
                 synapse.from_uuid == in_conn.from_uuid
                     && synapse.to_uuid == out_conn.to_uuid
                     && role(synapse) == role(in_conn)
             }) {
+                if existing.weight + folded == 0.0 {
+                    continue;
+                }
                 existing.weight += folded;
                 if let Some(tags) = tags.as_deref_mut() {
                     tags.merge_synapses(existing, &[in_conn, out_conn]);

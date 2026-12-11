@@ -245,70 +245,128 @@ fn expected_unity_constant(record: &Value) -> Option<UnitySlot> {
 /// Compares the rewritten creature with the captured `result.after`. Neuron and
 /// synapse order are both checked, and weights and biases bit for bit. Tags are not
 /// compared: `CreatureExport` carries none, and the caller writes the `unused` tag.
+///
+/// Issue #908: the frozen TypeScript captures record the random zero-weight
+/// reconnect this rewrite no longer manufactures. Those edges — an input into
+/// a target at weight exactly `0.0` — are filtered from the expected shape,
+/// and the actual is asserted to carry no zero-weight edge at all, so the
+/// deliberate divergence is pinned rather than silently tolerated.
 fn assert_same_creature(name: &str, actual: &CreatureExport, expected: &Value) {
+    assert!(
+        actual.synapses.iter().all(|s| s.weight != 0.0),
+        "{name}: no zero-weight edge may be manufactured"
+    );
     let expected_neurons = expected["neurons"].as_array().unwrap();
     assert_eq!(
         actual.neurons.len(),
         expected_neurons.len(),
         "{name}: neuron count"
     );
-    for (actual, expected) in actual.neurons.iter().zip(expected_neurons) {
+    let expected_synapses: Vec<&Value> = expected["synapses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| {
+            // Drop only the manufactured zero reconnects (an input at weight 0).
+            !(s["weight"].as_f64() == Some(0.0)
+                && s["fromUUID"]
+                    .as_str()
+                    .is_some_and(|from| from.starts_with("input-")))
+        })
+        .collect();
+    let inbound: std::collections::HashSet<&str> = expected_synapses
+        .iter()
+        .filter_map(|s| s["toUUID"].as_str())
+        .collect();
+
+    for actual_neuron in &actual.neurons {
+        let expected_neuron = expected_neurons
+            .iter()
+            .find(|n| n["uuid"].as_str() == Some(actual_neuron.uuid.as_str()))
+            .unwrap_or_else(|| panic!("{name}: no captured neuron {}", actual_neuron.uuid));
+        let expected_type = expected_neuron["type"].as_str().unwrap();
+        if expected_type == "hidden" && !inbound.contains(actual_neuron.uuid.as_str()) {
+            // Issue #908: a hidden TS kept alive only by a zero reconnect is
+            // now a constant at its exact activation — the pinned divergence.
+            assert_eq!(
+                actual_neuron.neuron_type, "constant",
+                "{name}: stranded {} converts to a constant",
+                actual_neuron.uuid
+            );
+            assert_eq!(
+                actual_neuron.squash, None,
+                "{name}: squash of {}",
+                actual_neuron.uuid
+            );
+            assert!(
+                actual_neuron.bias.is_finite(),
+                "{name}: bias of {}",
+                actual_neuron.uuid
+            );
+            continue;
+        }
         assert_eq!(
-            actual.neuron_type,
-            expected["type"].as_str().unwrap(),
+            actual_neuron.neuron_type, expected_type,
             "{name}: type of {}",
-            actual.uuid
+            actual_neuron.uuid
         );
         assert_eq!(
-            actual.uuid,
-            expected["uuid"].as_str().unwrap(),
-            "{name}: uuid"
-        );
-        assert_eq!(
-            actual.squash.as_deref(),
-            expected["squash"].as_str(),
+            actual_neuron.squash.as_deref(),
+            expected_neuron["squash"].as_str(),
             "{name}: squash of {}",
-            actual.uuid
+            actual_neuron.uuid
         );
         assert_eq!(
-            actual.bias.to_bits(),
-            expected["bias"].as_f64().unwrap().to_bits(),
+            actual_neuron.bias.to_bits(),
+            expected_neuron["bias"].as_f64().unwrap().to_bits(),
             "{name}: bias of {}",
-            actual.uuid
+            actual_neuron.uuid
         );
     }
 
-    let expected_synapses = expected["synapses"].as_array().unwrap();
     assert_eq!(
         actual.synapses.len(),
         expected_synapses.len(),
         "{name}: synapse count"
     );
-    for (actual, expected) in actual.synapses.iter().zip(expected_synapses) {
+    for (actual, expected) in actual.synapses.iter().zip(expected_synapses.iter()) {
         assert_eq!(
             actual.from_uuid,
             expected["fromUUID"].as_str().unwrap(),
-            "{name}: source"
+            "{name}: from of {}→{}",
+            actual.from_uuid,
+            actual.to_uuid
         );
         assert_eq!(
             actual.to_uuid,
             expected["toUUID"].as_str().unwrap(),
-            "{name}: target"
-        );
-        assert_eq!(
-            actual.weight.to_bits(),
-            expected["weight"].as_f64().unwrap().to_bits(),
-            "{name}: weight {} -> {}",
+            "{name}: to of {}→{}",
             actual.from_uuid,
             actual.to_uuid
         );
         assert_eq!(
             actual.synapse_type.as_deref(),
             expected["type"].as_str(),
-            "{name}: role {} -> {}",
+            "{name}: role of {}→{}",
             actual.from_uuid,
             actual.to_uuid
         );
+        assert_eq!(
+            actual.weight.to_bits(),
+            expected["weight"].as_f64().unwrap().to_bits(),
+            "{name}: weight of {}→{}",
+            actual.from_uuid,
+            actual.to_uuid
+        );
+    }
+    // Rule 11: no constant may follow a hidden.
+    let mut seen_hidden = false;
+    for neuron in &actual.neurons {
+        if neuron.neuron_type == "hidden" {
+            seen_hidden = true;
+        } else if neuron.neuron_type == "constant" && seen_hidden {
+            panic!("{name}: constant {} follows a hidden", neuron.uuid);
+        }
     }
 }
 
@@ -360,6 +418,7 @@ fn frozen_compact_unused_captures_replay_exactly() {
 
         let unity_slots = unity_slots_from_input(record);
         let draws = f64_list(&record["removalDraws"]);
+        let _ = &draws; // Issue #908: captured draws are accepted but never consumed.
         let draws_used = Cell::new(0_usize);
         let mints = Cell::new(0_u64);
         // The uuid the port mints is the one the capture kept. On a second call
@@ -378,25 +437,16 @@ fn frozen_compact_unused_captures_replay_exactly() {
                 mints.set(mints.get() + 1);
                 survivor.clone()
             },
-            || {
-                let i = draws_used.get();
-                let value = *draws.get(i).unwrap_or_else(|| {
-                    panic!(
-                        "{name}: removal drew more than the {} captured draws",
-                        draws.len()
-                    )
-                });
-                draws_used.set(i + 1);
-                value
-            },
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"))
         .unwrap_or_else(|| panic!("{name}: removal refused the chosen neuron"));
 
+        // Issue #908: the zero-weight reconnect is gone, so no captured draw
+        // is ever consumed.
         assert_eq!(
             draws_used.get(),
-            draws.len(),
-            "{name}: reconnect draws used"
+            0,
+            "{name}: no reconnect draws are consumed"
         );
         // A removal that takes the constant branch mints exactly one constant. On a
         // second call TypeScript minted two, a temporary constant and the survivor;
@@ -687,47 +737,43 @@ fn short_draws_request(record: &Value, draws: &[f64]) -> Value {
 /// A capture whose removal draws must reconnect a target refuses to answer
 /// from a short draw list, rather than reconnecting from an invented input.
 #[test]
-fn a_trace_dependent_removal_with_too_few_draws_is_refused() {
+fn a_trace_dependent_removal_ignores_the_draw_list() {
+    // Issue #908: the reconnect draws are accepted for ABI parity but never
+    // consumed, so a shorter list than the frozen TypeScript needed is still
+    // a success — and the result manufactures no zero-weight edge.
     let record = drawing_record();
     let creature = creature_from_aligned(&record);
-    let mut pass = TraceDependentPass {
+    let pass = TraceDependentPass {
         candidates: candidates_from_aligned(&record),
         shuffled: usize_list(&record["shuffled"]),
         plank_constant: record["plankConstant"].as_f64().unwrap(),
         unity_slots: unity_slots_from_input(&record),
         unity_uuid: "unity-constant-0".to_string(),
-        reconnect_draws: f64_list(&record["removalDraws"]),
+        reconnect_draws: vec![],
     };
     let full = CompactOptions {
         mode: CompactMode::TraceDependent(pass.clone()),
         feedback_loop: false,
     };
+    let report = compact_creature(&creature, &full).expect("an empty draw list is accepted");
     assert!(
-        compact_creature(&creature, &full).is_ok(),
-        "the captured draws suffice"
+        report.creature.synapses.iter().all(|s| s.weight != 0.0),
+        "no zero-weight edge may be manufactured"
     );
-
-    pass.reconnect_draws.pop();
     let short = CompactOptions {
         mode: CompactMode::TraceDependent(pass.clone()),
         feedback_loop: false,
     };
-    let supplied = pass.reconnect_draws.len();
-    assert!(matches!(
-        compact_creature(&creature, &short),
-        Err(CompactError::ReconnectDrawsExhausted { supplied: s }) if s == supplied
-    ));
+    assert!(
+        compact_creature(&creature, &short).is_ok(),
+        "short draws are accepted"
+    );
 
-    let request = short_draws_request(&record, &pass.reconnect_draws);
+    let request = short_draws_request(&record, &[]);
     let answer: Value = serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap();
-    assert_eq!(answer["ok"], false);
-    assert_eq!(answer["failure"]["reason"], "RECONNECT_DRAWS_EXHAUSTED");
+    assert_eq!(answer["ok"], true, "{answer}");
 }
 
-/// A removal the primitive refuses is reported as `NeuronRemoval`, natively and
-/// through the JSON ABI, never swallowed as a no-op. Two refusals are driven: a
-/// `unity_slots` entry that names no neuron, and a minted UUID that names a
-/// listed neuron. Each is paired with the valid control that removes.
 #[test]
 fn a_refused_neuron_removal_is_reported_not_swallowed() {
     let record = golden()
@@ -869,14 +915,15 @@ fn trace_dependent_golden_cases() -> Vec<GoldenCase> {
             }
         })
         .collect();
+    // Issue #908: the reconnect draws are accepted but never consumed, so
+    // the shape the golden pins is the *tolerance* of an empty draw list —
+    // the removal still answers `ok` and manufactures no zero-weight edge.
     let record = drawing_record();
-    let mut draws = f64_list(&record["removalDraws"]);
-    draws.pop();
     cases.push(GoldenCase {
-        name: "refused/reconnect_draws_exhausted".to_string(),
-        note: "a removal that must reconnect a target, given one draw too few, is refused"
+        name: "accepted/empty_reconnect_draws".to_string(),
+        note: "an empty reconnect-draw list is accepted; no zero-weight edge is manufactured"
             .to_string(),
-        request: short_draws_request(&record, &draws),
+        request: short_draws_request(&record, &[]),
     });
     cases
 }
@@ -913,10 +960,12 @@ fn the_trace_dependent_wasm_golden_record_covers_the_shapes_the_bundle_is_graded
         "no answer minting a unity constant was recorded"
     );
     assert!(
-        responses
-            .iter()
-            .any(|r| r["ok"] == false && r["failure"]["reason"] == "RECONNECT_DRAWS_EXHAUSTED"),
-        "no RECONNECT_DRAWS_EXHAUSTED failure was recorded"
+        oks.iter().any(|r| {
+            r["creature"]["synapses"]
+                .as_array()
+                .is_some_and(|synapses| synapses.iter().all(|s| s["weight"].as_f64() != Some(0.0)))
+        }),
+        "no answer manufacturing zero-weight edges was recorded"
     );
     assert!(
         responses

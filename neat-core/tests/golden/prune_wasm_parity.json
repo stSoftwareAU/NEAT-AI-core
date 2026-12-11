@@ -1451,7 +1451,7 @@
         "input": 2,
         "neurons": [
           {
-            "bias": 1.0,
+            "bias": 0.0,
             "type": "constant",
             "uuid": "prune-support-0"
           },
@@ -1497,7 +1497,7 @@
             "fromUUID": "prune-support-0",
             "toUUID": "if-1",
             "type": "positive",
-            "weight": 0.0
+            "weight": 1.0
           },
           {
             "fromUUID": "h-c",

@@ -14,16 +14,19 @@
 //! That holds for every target the function accepts, because every squash
 //! whose result is not `squash(sum + bias)` is refused (see below).
 //!
-//! The TypeScript guards are kept:
+//! The TypeScript guards are kept, except one deliberate post-migration
+//! change (Issue #908):
 //!
 //! - every new bias is computed first and, if any is non-finite, nothing is
 //!   applied and the creature is left unchanged (`Ok(None)`, TypeScript's
 //!   `false`);
-//! - a target left with fewer than two inbound synapses gets a zero-weight
-//!   synapse from the input `floor(u * input)`, where `u` is the caller's
-//!   uniform draw (TypeScript's `Math.random`), taken once per such target in
-//!   target order, and inserted where TypeScript's `(from, to)` index order
-//!   puts it;
+//! - TypeScript reconnected a target left with fewer than two inbound
+//!   synapses from a random input at **weight 0.0**. That manufactured
+//!   zero-weight synapses, so it is gone: a *hidden* target left with no
+//!   inbound edge reads `squash(bias)` on every record — a constant wearing a
+//!   hidden's clothes — and is converted to one at its exact `f32` value,
+//!   moved into the constants section; an output target needs no inbound edge
+//!   and is left alone. No draw is taken, and no zero edge is made;
 //! - the memetic record is cleared on removal, as `removeHiddenNeuron` does.
 //!
 //! What stays with the caller, or is refused here:
@@ -47,9 +50,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::creature::{
-    CreatureExport, SynapseExport, canonical_input_index, input_wire_uuid, parse_squash_name,
-    validate_creature_width,
+    CreatureExport, NeuronExport, SynapseExport, parse_squash_name, validate_creature_width,
 };
+use crate::if_graft::sort_synapses_canonically;
+use crate::prune_cleanup::zero_inward_activation;
 use crate::squash::SquashType;
 
 /// Why [`remove_neuron_by_bias_fold`] refused its arguments.
@@ -86,11 +90,6 @@ pub enum RemoveNeuronError {
         /// The missing target UUID.
         target: String,
     },
-    /// A reconnect draw was outside `[0, 1)`, so it names no input.
-    DrawOutOfRange {
-        /// The draw supplied.
-        draw: f64,
-    },
 }
 
 impl std::fmt::Display for RemoveNeuronError {
@@ -110,9 +109,6 @@ impl std::fmt::Display for RemoveNeuronError {
             ),
             RemoveNeuronError::DanglingTarget { target } => {
                 write!(f, "Outward synapse targets unknown neuron {target}")
-            }
-            RemoveNeuronError::DrawOutOfRange { draw } => {
-                write!(f, "Reconnect draw {draw} is outside [0, 1)")
             }
         }
     }
@@ -139,16 +135,18 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 
 /// Remove `uuid`, folding `activation` into the biases of its targets.
 ///
-/// `draw` supplies one uniform value in `[0, 1)` for each target that would be
-/// left with fewer than two inbound synapses; it is not called otherwise.
-///
-/// The synapses are expected in TypeScript's `(from, to)` runtime index order,
-/// as every TypeScript export lists them: the reconnect edge is inserted at the
-/// slot that order gives it, and the rest keep their order. TypeScript
-/// re-sorts the whole list; for an already sorted list the two agree.
+/// Issue #908: the TypeScript zero-weight reconnect is gone. A *hidden*
+/// target left with no inbound edge is converted to a constant carrying the
+/// exact `f32` activation the runtime already read for it
+/// ([`zero_inward_activation`], which mirrors `CompiledNetwork::activate`
+/// for a neuron with no synapses), so the rewrite stays bit-exact for every
+/// squash; an output target needs no inbound edge and is left alone. When a
+/// target's squash does not parse or its folded value is non-finite, nothing
+/// is applied and `Ok(None)` keeps the valid original.
 ///
 /// Returns `Ok(Some(creature))` after a removal and `Ok(None)` when a folded
-/// bias would be non-finite, in which case nothing changed. The input is never
+/// bias would be non-finite or a stranded target has no exact constant
+/// representation, in which case nothing changed. The input is never
 /// modified.
 ///
 /// # Errors
@@ -157,11 +155,10 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// refuses the creature, [`RemoveNeuronError::UnknownNeuron`],
 /// [`RemoveNeuronError::NotRemovable`]
 /// for an input or output, [`RemoveNeuronError::DanglingTarget`] for an
-/// outward synapse into no listed neuron,
+/// outward synapse into no listed neuron, and
 /// [`RemoveNeuronError::ConstantBranchNotPorted`] for an
 /// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN` target (a `HYPOT`/`HYPOTv2` name is unknown
-/// since Issue #830, so it takes the bias fold instead), and
-/// [`RemoveNeuronError::DrawOutOfRange`] for a draw outside `[0, 1)`.
+/// since Issue #830, so it takes the bias fold instead).
 ///
 /// # Examples
 ///
@@ -194,19 +191,19 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 ///     memetic: None,
 /// };
 ///
-/// let removed = remove_neuron_by_bias_fold(&creature, "hidden-0", 0.5, || 0.75)
+/// let removed = remove_neuron_by_bias_fold(&creature, "hidden-0", 0.5)
 ///     .unwrap()
 ///     .unwrap();
-/// // 0.5 + 0.3 * 0.5, and output-0 is reconnected from input floor(0.75 * 2) = 1.
+/// // 0.5 + 0.3 * 0.5; output-0 needs no inbound edge, and no zero-weight
+/// // edge is manufactured (Issue #908).
 /// assert_eq!(removed.neurons.len(), 1);
 /// assert_eq!(removed.neurons[0].bias, 0.5 + 0.3 * 0.5);
-/// assert_eq!(removed.synapses, vec![synapse("input-1", "output-0", 0.0)]);
+/// assert!(removed.synapses.is_empty());
 /// ```
 pub fn remove_neuron_by_bias_fold(
     creature: &CreatureExport,
     uuid: &str,
     activation: f64,
-    mut draw: impl FnMut() -> f64,
 ) -> Result<Option<CreatureExport>, RemoveNeuronError> {
     validate_removal_request(creature, uuid)?;
 
@@ -216,12 +213,6 @@ pub fn remove_neuron_by_bias_fold(
         .enumerate()
         .map(|(position, neuron)| (neuron.uuid.as_str(), position))
         .collect();
-    // Runtime index: inputs first, then the listed neurons in order.
-    let index_of = |uuid: &str| {
-        canonical_input_index(uuid)
-            .filter(|&i| i < creature.input)
-            .or_else(|| position.get(uuid).map(|&p| creature.input + p))
-    };
 
     // TypeScript walks `outwardConnections`, which the runtime keeps sorted by
     // target index; inputs never receive synapses, so neuron order is enough.
@@ -259,40 +250,58 @@ pub fn remove_neuron_by_bias_fold(
         result.neurons[target].bias = new_bias;
     }
 
+    // Issue #908: no zero-weight reconnect. A hidden target left with no
+    // inbound edge reads `squash(bias)` on every record — a constant wearing
+    // a hidden's clothes — so convert it to one at the exact f32 value the
+    // runtime already read, moved into the constants section to keep rule 11.
+    // Outputs need no inbound edge and are left alone. A target whose squash
+    // does not parse or whose folded value is non-finite has no exact
+    // constant representation: decline the whole removal and keep the valid
+    // original.
+    let mut conversions: Vec<(usize, f64)> = Vec::new();
     for &(target, synapse) in &outward {
         let inbound = result
             .synapses
             .iter()
-            .filter(|existing| existing.to_uuid == synapse.to_uuid)
+            .filter(|existing| existing.to_uuid == synapse.to_uuid && existing.from_uuid != uuid)
             .count();
-        if inbound < 2 {
-            let u = draw();
-            if !(0.0..1.0).contains(&u) {
-                return Err(RemoveNeuronError::DrawOutOfRange { draw: u });
-            }
-            // `u < 1` and `input >= 1` keep the floor inside `0..input`.
-            let input = (u * creature.input as f64).floor() as usize;
-            let key = (input, creature.input + target);
-            let at = result
-                .synapses
-                .iter()
-                .position(|existing| {
-                    match (index_of(&existing.from_uuid), index_of(&existing.to_uuid)) {
-                        (Some(from), Some(to)) => (from, to) > key,
-                        _ => false,
-                    }
-                })
-                .unwrap_or(result.synapses.len());
-            result.synapses.insert(
-                at,
-                SynapseExport {
-                    from_uuid: input_wire_uuid(input),
-                    to_uuid: synapse.to_uuid.clone(),
-                    weight: 0.0,
-                    synapse_type: None,
-                },
-            );
+        if inbound > 0 {
+            continue;
         }
+        let neuron = &result.neurons[target];
+        if neuron.neuron_type != "hidden" {
+            continue;
+        }
+        let Some(squash) = parse_squash_name(neuron.squash.as_deref().unwrap_or("IDENTITY")).ok()
+        else {
+            return Ok(None);
+        };
+        let value = f64::from(zero_inward_activation(squash, neuron.bias));
+        if !value.is_finite() {
+            return Ok(None);
+        }
+        conversions.push((target, value));
+    }
+    if !conversions.is_empty() {
+        for (target, value) in &conversions {
+            let neuron = &mut result.neurons[*target];
+            neuron.neuron_type = "constant".to_string();
+            neuron.squash = None;
+            neuron.bias = *value;
+        }
+        // Constants precede hiddens (rule 11); the converted neuron moves to
+        // the constants section and the synapse list re-sorts into the new
+        // index order.
+        let mut ordered: Vec<NeuronExport> = Vec::with_capacity(result.neurons.len());
+        for wanted in ["constant", "hidden", "output"] {
+            for neuron in &result.neurons {
+                if neuron.neuron_type == wanted {
+                    ordered.push(neuron.clone());
+                }
+            }
+        }
+        result.neurons = ordered;
+        sort_synapses_canonically(&mut result);
     }
 
     remove_with_orphan_cascade(&mut result, uuid);
