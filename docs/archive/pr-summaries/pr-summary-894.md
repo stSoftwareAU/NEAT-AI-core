@@ -17,7 +17,7 @@ until a pass records no content change:
 
 This is a breaking change (documented runtime behaviour plus a new public
 field): the branch is `0.32.0`, the commit carries a `BREAKING CHANGE:` footer,
-and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
+and `RELEASING.md` has a `0.32.0` breaking-change log entry. Closes #894.
 
 ## Spec
 
