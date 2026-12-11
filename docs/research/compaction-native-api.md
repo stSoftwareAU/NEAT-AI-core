@@ -30,7 +30,7 @@ layer: `neat-core/src/compact_creature_json.rs`.
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with optional caller-supplied MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` and `prune_dead_subgraphs` |
-| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which judges every safe pass and discards one that moves outputs | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, judged against the input, and after every pass of the `Aggressive` continuation, judged against the post-prune creature it starts from (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
+| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which judges every safe pass and discards one that moves outputs | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, judged against the input, and after every pass of the `Aggressive` continuation, judged against the post-prune creature it starts from and armed when either the input or that creature carries the structure (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
 

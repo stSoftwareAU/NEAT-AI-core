@@ -53,6 +53,15 @@
 //! mode revisits the safe sequence again after its prune, and the report's
 //! [`CompactReport::passes`] counts the passes run.
 //!
+//! The Issue #814 exactness probe judges every pass against the call's input
+//! (the post-prune creature for the `Aggressive` continuation) and discards a
+//! pass that moves the probe outputs. Arming is decided from the creature each
+//! call receives, and the continuation stays armed when the input armed it, so
+//! one call never re-applies a rewrite it rejected. A *further* call on a
+//! result whose accepted passes removed every role-typed `IF` and
+//! discontinuous neuron is unarmed, so that result is not guaranteed to be a
+//! fixed point across calls.
+//!
 //! # Trace-dependent mode and deadlines
 //!
 //! [`CompactMode::TraceDependent`] runs `compactUnused`'s choice and removal as
@@ -287,6 +296,12 @@ pub struct CompactReport {
     /// [`CompactOutcome::NoOp`] with `passes == 1`, and a rejected later pass
     /// leaves a [`CompactOutcome::Changed`] result holding the earlier passes'
     /// steps, with `passes` the passes run including the rejected one.
+    ///
+    /// The probe is armed per call from the creature that call receives, so a
+    /// result whose later pass was rejected is not guaranteed to be a fixed
+    /// point for a further call: when the accepted passes removed every
+    /// role-typed `IF` and discontinuous neuron, the further call is unarmed
+    /// and applies the rejected rewrite.
     pub passes: usize,
     /// Input neurons that are not outputs, the TypeScript `old-neurons` count.
     pub old_neurons: usize,
@@ -539,7 +554,7 @@ pub fn compact_creature_variants_until(
     // draws, so the call still makes one MCMC proposal round.
     let safe = safe_pass_to_stability(
         creature.clone(),
-        Some(creature),
+        probe_armed(creature).then_some(creature),
         feedback_loop,
         mcmc,
         &mut safe_tags,
@@ -592,7 +607,10 @@ pub fn compact_creature_variants_until(
             // call's single proposal round was the safe stage's first pass.
             // Its reference is the post-prune creature it starts from: a safe
             // rule must not move behaviour relative to the creature it rewrites.
-            let reference = probe_armed(&candidate).then(|| candidate.clone());
+            // Armed by the call's input too: the safe stage may have removed
+            // the structure that armed it, and must not be undone here.
+            let reference =
+                (probe_armed(creature) || probe_armed(&candidate)).then(|| candidate.clone());
             let candidate = safe_pass_to_stability(
                 candidate,
                 reference.as_ref(),
@@ -696,23 +714,32 @@ fn iterate_to_stability(
 ///
 /// **Exactness probe (Issue #814).** The role-typed `IF` and discontinuous
 /// squash probe, the last check of `buildSafeCompact`, runs after every pass.
-/// `probe` is the reference creature: the original input for `Safe` and the
-/// safe stage of `Aggressive`, the post-prune creature for the Aggressive
-/// continuation (a safe rule must not move behaviour relative to the creature
-/// it rewrites; the speculative prune itself is the only inexact step). It arms
-/// the check only when that reference carries
-/// a role-typed `IF` structure or a discontinuous squash neuron (`STEP`,
-/// `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`, a departure
-/// from TypeScript, Issue #820). A pass that recorded steps and whose result
-/// moves the probe outputs relative to `probe` is discarded: its tags and
-/// result are restored to the pre-pass state, the loop sees no content change
-/// and stops. The last accepted pass's result is returned with its steps, a
-/// `NoOp` (the input, no steps) when the first pass is rejected, and the
-/// rejected pass is counted in `passes`. Probing per pass, rather than once
-/// after the fixed point, keeps an exact first pass from being thrown away
-/// with a later pass's rejected rewrite. `PostPrune` does not
-/// probe, as in TypeScript. Unarmed, no clones
-/// are taken.
+/// `probe` is the **armed** reference creature, or `None` when the probe does
+/// not apply; the caller decides arming through [`probe_armed`]. `Safe` and the
+/// safe stage of `Aggressive` pass the original input, armed when the input
+/// carries a role-typed `IF` structure or a discontinuous squash neuron
+/// (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`, a
+/// departure from TypeScript, Issue #820). The Aggressive continuation passes
+/// the post-prune creature it starts from (a safe rule must not move behaviour
+/// relative to the creature it rewrites; the speculative prune itself is the
+/// only inexact step), armed when **either** the call's input or that
+/// post-prune creature arms it: the safe stage's accepted passes can remove the
+/// very `IF` or discontinuous neuron that armed the probe, and an unarmed
+/// continuation would then re-apply the rewrite the safe stage just rejected.
+/// A pass that recorded steps and whose result moves the probe outputs relative
+/// to `probe` is discarded: its tags and result are restored to the pre-pass
+/// state, the loop sees no content change and stops. The last accepted pass's
+/// result is returned with its steps, a `NoOp` (the input, no steps) when the
+/// first pass is rejected, and the rejected pass is counted in `passes`.
+/// Probing per pass, rather than once after the fixed point, keeps an exact
+/// first pass from being thrown away with a later pass's rejected rewrite.
+/// `PostPrune` does not probe, as in TypeScript. Unarmed, no clones are taken.
+///
+/// Arming is decided per **call** from the creature that call receives, so the
+/// result of a later pass the probe rejected is not necessarily a fixed point
+/// for a further call: when the accepted passes removed every `IF` and
+/// discontinuous neuron, a fresh call is unarmed and applies the rejected
+/// rewrite, exactly as it would for any creature without those structures.
 ///
 /// **MCMC draws.** `mcmc` is handed to the **first** pass only, so a call makes
 /// exactly one proposal round of worsening rescales, as before the fixed point:
@@ -730,9 +757,8 @@ fn safe_pass_to_stability(
     passes: &mut usize,
 ) -> Result<CreatureExport, CompactError> {
     let mut mcmc = mcmc;
-    let armed = probe.filter(|input| probe_armed(input));
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        let Some(input) = armed else {
+        let Some(input) = probe else {
             return safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock);
         };
         let saved_current = current.clone();
@@ -749,7 +775,8 @@ fn safe_pass_to_stability(
     })
 }
 
-/// Whether the exactness probe applies to `creature` as its reference.
+/// Whether the exactness probe applies to `creature` as its reference: it
+/// carries a role-typed `IF` structure or a discontinuous squash neuron.
 fn probe_armed(creature: &CreatureExport) -> bool {
     has_role_typed_if_structure(creature) || has_discontinuous_squash(creature)
 }
@@ -800,7 +827,7 @@ fn compact_pipeline(
         }
         CompactMode::Safe => safe_pass_to_stability(
             creature.clone(),
-            Some(creature),
+            probe_armed(creature).then_some(creature),
             options.feedback_loop,
             mcmc,
             tags,
@@ -814,7 +841,7 @@ fn compact_pipeline(
         } => {
             let safe = safe_pass_to_stability(
                 creature.clone(),
-                Some(creature),
+                probe_armed(creature).then_some(creature),
                 options.feedback_loop,
                 mcmc,
                 tags,
@@ -837,8 +864,13 @@ fn compact_pipeline(
                 // the safe rules missed; revisit them to stability.
                 // No draws here: the call's one MCMC proposal round was the
                 // safe stage's first pass.
-                // Probed against the post-prune creature it starts from.
-                let reference = probe_armed(&current).then(|| current.clone());
+                // Probed against the post-prune creature it starts from, and
+                // armed by the call's input as well as by that creature: the
+                // safe stage's accepted passes may have removed the IF or
+                // discontinuous neuron that armed it, and the continuation
+                // must not re-apply a rewrite the safe stage rejected.
+                let reference =
+                    (probe_armed(creature) || probe_armed(&current)).then(|| current.clone());
                 current = safe_pass_to_stability(
                     current,
                     reference.as_ref(),

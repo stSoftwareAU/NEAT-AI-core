@@ -701,3 +701,165 @@ fn a_rejected_later_pass_rolls_back_its_tag_transfers() {
         "the surviving a -> h keeps the tag the rejected merge had moved"
     );
 }
+
+/// Pre-PR verifier finding on #894: a STEP that arms the Issue #814 probe and is
+/// removed by the safe stage's **accepted** pass, so the creature that pass
+/// leaves no longer arms the probe on its own.
+///
+/// Derivation. `d` is a recurrent STEP (self-loop `d -> d`) whose only edge
+/// towards an output is the signed-zero `d -> output-0` (weight -0.0). `c` is a
+/// hidden IDENTITY neuron (bias 0.7) whose only inbound is the signed-zero
+/// `input-0 -> c`. Pass 1: `ZeroWeightPrune` drops both zero edges. The cleanup
+/// engine turns `c` into a constant, keeping its value 0.7 because `c` still
+/// reaches the STEP `d`, and keeps `d` (its self-loop is an outgoing edge). The
+/// dead-subgraph walk that closes the cleanup step then removes `d` and its
+/// edges. Pass 1 is exact: `d` contributed `-0.0 * d`, and `c` was always 0.7.
+/// Pass 2: `ConstantMerge` rewires `c -> h` onto a unit constant with weight
+/// `0.7 * 0.3` in `f64`, moving `h` by one ulp (`f32(0.7) * f32(0.3) =
+/// 0.21000000834` becomes `f32(0.21) = 0.20999999344`). The TANH `g` amplifies
+/// that ulp. For x0 in `PROBE_X` (all below 0.21) `h = max(0.21000000834, x0)`
+/// is 0.21000000834, so `1e6 * h - 210000 = 0.00834` rounds onto the `f32` grid
+/// at 2^-6 to `2^-6`, and `output-0 = tanh(2^-6) = 0.0156237`. After the merge
+/// it is `-0.00656`, which rounds to 0 and gives `output-0 = 0`, a move of 0.0156,
+/// far past the probe tolerance of `1e-4` (the saturated rows put `max |before|`
+/// at 1). The input arms the probe (it carries the STEP), so pass 2 is rejected.
+fn disarming_step_fixture() -> CreatureExport {
+    creature(
+        2,
+        1,
+        vec![
+            neuron("hidden", "c", 0.7, "IDENTITY"),
+            neuron("hidden", "h", 0.0, "MAXIMUM"),
+            neuron("hidden", "g", -210_000.0, "TANH"),
+            neuron("hidden", "d", 0.0, "STEP"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "c", -0.0),
+            edge("c", "h", 0.3),
+            edge("input-0", "h", 1.0),
+            edge("h", "g", 1.0e6),
+            edge("g", "output-0", 1.0),
+            edge("c", "d", 1.0),
+            edge("input-1", "d", 1.0),
+            edge("d", "d", 1.0),
+            edge("d", "output-0", -0.0),
+        ],
+        false,
+    )
+}
+
+const PROBE_X: [f32; 3] = [-1.0, 0.0, 0.1];
+
+/// `tanh(2^-6)`: the hand-derived output while `c -> h` keeps weight 0.3.
+fn exact_disarming_output() -> f32 {
+    (2.0_f64.powi(-6)).tanh() as f32
+}
+
+fn assert_disarming_step_kept_c(input: &CreatureExport, result: &CreatureExport, label: &str) {
+    assert!(
+        !uuids(result).contains("d"),
+        "{label}: the STEP d is removed"
+    );
+    assert!(
+        uuids(result).contains("c"),
+        "{label}: the rejected merge keeps c"
+    );
+    let ch = result
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "c" && s.to_uuid == "h")
+        .unwrap_or_else(|| panic!("{label}: c -> h survives"));
+    assert_eq!(ch.weight, 0.3, "{label}: c -> h is not rescaled");
+    for x in PROBE_X {
+        let out = first_output(result, &[x, 0.5]);
+        assert_close(out, exact_disarming_output(), 1e-6);
+        assert_eq!(out, first_output(input, &[x, 0.5]), "{label}: x = {x}");
+    }
+}
+
+#[test]
+fn an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step() {
+    let input = disarming_step_fixture();
+    for x in PROBE_X {
+        assert_close(
+            first_output(&input, &[x, 0.5]),
+            exact_disarming_output(),
+            1e-6,
+        );
+    }
+
+    let safe = compact(&input, &safe_options(false));
+    assert_eq!(safe.outcome, CompactOutcome::Changed);
+    assert_eq!(
+        safe.passes, 2,
+        "pass 1 accepted, pass 2 rejected by the probe"
+    );
+    assert_disarming_step_kept_c(&input, &safe.creature, "safe");
+
+    let aggressive_options = CompactOptions {
+        mode: CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: Vec::new(),
+        },
+        feedback_loop: false,
+    };
+    let aggressive = compact(&input, &aggressive_options);
+    assert_eq!(aggressive.outcome, CompactOutcome::Changed);
+    assert_disarming_step_kept_c(&input, &aggressive.creature, "aggressive");
+
+    let variants = compact_creature_variants_until(
+        &input,
+        false,
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        &[],
+        None,
+        &CompactionTags::default(),
+        || false,
+    )
+    .expect("variants run");
+    assert_disarming_step_kept_c(&input, &variants.safe.creature, "variants safe");
+    let variant_aggressive = variants.aggressive.expect("aggressive continuation");
+    assert_eq!(variant_aggressive.outcome, CompactOutcome::Changed);
+    assert_disarming_step_kept_c(&input, &variant_aggressive.creature, "variants aggressive");
+
+    let json: serde_json::Value = serde_json::from_str(&neat_core::compact_creature_json(
+        &serde_json::json!({ "creature": input, "mode": "variants", "feedbackLoop": false })
+            .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["aggressive"]["outcome"], "changed", "{json}");
+    let result: CreatureExport =
+        serde_json::from_value(json["aggressive"]["creature"].clone()).unwrap();
+    assert_disarming_step_kept_c(&input, &result, "variants json aggressive");
+}
+
+/// Arming is decided per call from the creature that call receives. Once the
+/// accepted pass has removed the STEP, the result arms nothing, so a further
+/// call applies the `ConstantMerge` the first call's probe rejected, exactly as
+/// it would for any creature without an `IF` or discontinuous neuron. The
+/// result of a probe-rejected later pass is therefore not guaranteed to be a
+/// fixed point for a further call. Expected values: `c` is replaced by the unit
+/// constant and `output-0` becomes `tanh(0) = 0` (derivation on the fixture).
+#[test]
+fn a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected() {
+    let input = disarming_step_fixture();
+    let first = compact(&input, &safe_options(false));
+    assert_eq!(first.outcome, CompactOutcome::Changed);
+    assert!(uuids(&first.creature).contains("c"));
+
+    let again = compact(&first.creature, &safe_options(false));
+    assert_eq!(
+        again.outcome,
+        CompactOutcome::Changed,
+        "an unarmed call is not probed"
+    );
+    assert!(
+        !uuids(&again.creature).contains("c"),
+        "the merge replaces c"
+    );
+    for x in PROBE_X {
+        assert_eq!(first_output(&again.creature, &[x, 0.5]), 0.0, "x = {x}");
+    }
+}
