@@ -163,6 +163,42 @@ flowchart LR
   `fixed_point_late_constant_step`, each in Safe and Aggressive mode. No
   existing answer changed. `scripts/check_wasm_compact_parity.ts` grades the
   built bundle against this record in `wasm-bundle.yml`.
+- Both bundles were built from this head (`4cb06bc`) and graded locally, so the
+  multi-pass golden cases have now run on a real wasm runtime, not only
+  natively. This host has no `wasm-pack`, nightly or wasm target. I used the
+  official `rust-std-1.99.1-wasm32-unknown-unknown` and `rust-src-1.99.1`
+  components from `static.rust-lang.org`, both checked against their published
+  `.sha256`, in a private sysroot under `/tmp`. I also built `wasm-bindgen-cli`
+  0.2.130 from crates.io, matching `Cargo.lock`, because no aarch64 binary is
+  published. The rustc toolchain itself was not changed.
+  - wasm32:
+    `RUSTFLAGS="--sysroot <private>" cargo build -p neat-core --release --target wasm32-unknown-unknown`,
+    then `wasm-bindgen --target web --out-name wasm_activation`.
+  - wasm64:
+    `RUSTC_BOOTSTRAP=1 cargo build -p neat-core --release --target wasm64-unknown-unknown -Z build-std=std,panic_abort`
+    on stable 1.99.1 with `rust-src`, then the same `wasm-bindgen` step.
+  - These differ from CI in two ways: `wasm-pack` was not used, so `wasm-opt`
+    was not run, and wasm64 used stable with `RUSTC_BOOTSTRAP` rather than
+    nightly.
+
+  Results, gate by gate, with the same scripts `wasm-bundle.yml` runs:
+
+  - `check_wasm64_bundle.ts`: wasm32 passed with an i32 memory; wasm64 passed
+    with an i64 memory grown past 4 GiB. The export surface is present in the
+    module and the glue for both.
+  - `check_wasm_compact_parity.ts`: **117 cases agree** on wasm32 and on wasm64.
+    That covers both golden records, including all six multi-pass cases. Their
+    `passes` values are Safe/Aggressive 4/5 (`fixed_point_exposed_if`), 6/7
+    (`fixed_point_relay_chain`) and 2/3 (`fixed_point_late_constant_step`).
+  - Mutation check: the gate goes red (exit 1) when one multi-pass case's
+    recorded `passes` is incremented. Tried for `safe/fixed_point_exposed_if`,
+    `aggressive/fixed_point_relay_chain` and
+    `safe/fixed_point_late_constant_step`, against wasm32; the last also against
+    wasm64. Each run reported, for example, `$.passes: native 5, wasm 4`. So the
+    comparison reaches the new cases and is not vacuous.
+  - `check_wasm_arch_parity.ts`: wasm32 and wasm64 agree bit-for-bit on 485
+    values.
+  - `check_wasm_prune_parity.ts`: 27 cases agree on each bundle.
 - `scripts/check-downstream-consumers.sh` was not run locally. The required
   `downstream-consumers` CI job passed on #934 at `015b56b`. The later
   continuation-arming fix (`469cb66`) changes no public signature or type.
@@ -191,20 +227,48 @@ flowchart LR
   `neat-core/src/compact_creature.rs::fixed_point_loop_tests::a_rewrite_cycle_fails_as_not_stable_at_the_size_derived_cap`,
   `neat-core/tests/compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`
   — reviewer: met
-- **partial** — Test cascading removal (including an exact signed-zero edge
+- **met** — Test cascading removal (including an exact signed-zero edge
   stranding hidden neurons), rewrites exposing earlier rules, no-op and
   idempotence, recurrent and discontinuous edge cases, native/WASM parity, and
   realistic scale performance — evidence:
-  `neat-core/tests/compact_fixed_point.rs`,
-  `neat-core/tests/compact_creature_large.rs`, the multi-pass golden cases in
-  `neat-core/tests/golden/compact_wasm_parity.json` and
-  `neat-core/tests/compact_creature_json.rs::the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on`
-  — reviewer: partial — reason: the new golden cases are not yet graded against
-  a built WASM bundle (this host has no `wasm-pack` or wasm target; that first
-  happens in `wasm-bundle.yml` after merge). Also, a second call is not a no-op
-  on a result whose accepted passes removed every `IF` and discontinuous neuron.
-  That case is documented and pinned by
-  `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`
+  - Cascade, including signed-zero stranding:
+    - `neat-core/tests/compact_creature.rs::a_signed_zero_edge_stranding_a_hidden_neuron_cascades_away`
+    - `neat-core/tests/compact_fixed_point.rs::a_multi_hop_orphan_chain_cascades_and_a_shared_upstream_survives`
+    - `::a_last_zero_inbound_with_zero_bias_removes_the_neuron`
+    - `::a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`
+    - `::aggressive_pruning_cascades_the_neurons_it_strands`
+  - Rewrites exposing earlier rules:
+    - `::a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call`
+    - `neat-core/tests/compact_creature_json.rs::json_reports_the_passes_a_fixed_point_needed`
+    - `::a_probe_rejected_later_pass_keeps_the_exact_first_pass_result`
+  - No-op and idempotence:
+    - `compact_creature.rs::a_no_op_records_no_steps`
+    - `::a_second_safe_pass_over_a_changed_result_is_a_no_op`
+    - `::a_single_pass_reaches_the_fixed_point`
+    - the second-call `NoOp` with `passes == 1` in `assert_compacted_shape`
+    - the documented per-call-arming exception, pinned by
+      `::a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`
+  - Recurrent:
+    `::a_recurrent_creature_reaches_a_fixed_point_without_breaking_its_loop`.
+  - Discontinuous:
+    - `::a_discontinuous_output_and_an_isolated_neuron`
+    - `::an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step`
+  - Native/WASM parity: the multi-pass golden cases in
+    `neat-core/tests/golden/compact_wasm_parity.json`. Built wasm32 and wasm64
+    bundles from this head pass `check_wasm_compact_parity.ts` (117 cases each),
+    and a mutated `passes` value is caught (Evidence).
+  - Realistic scale: `neat-core/tests/compact_creature_large.rs`,
+    `neat-core/examples/compact_fixed_point_measure.rs` and the scorer
+    `compaction_bench`.
+
+  Reviewer: met. The reviewer re-ran the compaction parity gate against both
+  bundles, plus the mutated golden. On the disarmed-result case, it found the
+  exception needs an adversarial 1-ulp `ConstantMerge` drift amplified by a 1e6
+  TANH gain, after the accepted pass removed the STEP that armed the probe.
+  Closing it would mean changing Issue #814's per-call probe arming or making
+  `ConstantMerge` bit-exact, both outside the issue's "keep existing contracts"
+  requirement. The exception is pinned by a test and documented, and idempotence
+  is asserted on every other fixture.
 - **met** — Measure pass count, allocation, runtime, before/after
   neurons/synapses and authoritative score — evidence:
   `neat-core/examples/compact_fixed_point_measure.rs` (pass count, allocation,
@@ -418,7 +482,10 @@ Results at the head:
   clean.
 - The fixed-point and cascade tests in `compact_fixed_point.rs` were run only at
   the head. Several cascades may already hold on the base, because cleanup
-  recursed there too. The new golden cases have not yet been graded against a
-  built bundle; that first happens in `wasm-bundle.yml` after merge.
+  recursed there too.
+- The wasm32 and wasm64 bundles built from this head pass
+  `check_wasm64_bundle.ts`, `check_wasm_compact_parity.ts` (117 cases each),
+  `check_wasm_arch_parity.ts` and `check_wasm_prune_parity.ts`. The build
+  commands, the differences from CI and the mutation check are under Evidence.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
