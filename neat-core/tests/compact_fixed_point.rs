@@ -426,3 +426,80 @@ fn aggressive_pruning_cascades_the_neurons_it_strands() {
         .activate(&[0.5, 7.0], 1);
     assert_eq!(out, vec![0.5]);
 }
+
+// ---------------------------------------------------------------------------
+// Long relay chains: slow, steady progress is not a rewrite cycle (Issue #894).
+// ---------------------------------------------------------------------------
+
+/// `input-0 -> r000 -> … -> r{n-1} -> output-0`, every relay an `IDENTITY`
+/// with bias `0` and weight `1`, forward-only. Rule 2 folds one relay per pass,
+/// so the chain needs `n` changing passes plus the confirming one.
+fn identity_relay_chain(n: usize) -> CreatureExport {
+    let relay = |i: usize| format!("r{i:03}");
+    let mut neurons: Vec<NeuronExport> = (0..n)
+        .map(|i| neuron("hidden", &relay(i), 0.0, "IDENTITY"))
+        .collect();
+    neurons.push(neuron("output", "output-0", 0.0, "IDENTITY"));
+    let mut synapses = vec![edge("input-0", &relay(0), 1.0)];
+    synapses.extend((1..n).map(|i| edge(&relay(i - 1), &relay(i), 1.0)));
+    synapses.push(edge(&relay(n - 1), "output-0", 1.0));
+    creature(1, 1, neurons, synapses, true)
+}
+
+/// A chain of more relays than any small fixed pass cap folds completely in
+/// one call — through the native Safe entry point, the JSON ABI and the
+/// variants entry point alike — to the single edge `input-0 -> output-0`
+/// (weight `1·1·…·1 = 1`, output bias `0`, so `output = x`).
+#[test]
+fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
+    for n in [70, 200] {
+        let chain = identity_relay_chain(n);
+        let report = compact(&chain, &safe_options(false));
+        assert_eq!(report.outcome, CompactOutcome::Changed, "n = {n}");
+        assert!(
+            report
+                .creature
+                .neurons
+                .iter()
+                .all(|n| n.neuron_type == "output")
+        );
+        assert_eq!(
+            edges(&report.creature),
+            BTreeSet::from([("input-0", "output-0")])
+        );
+        assert_eq!(report.creature.synapses[0].weight, 1.0);
+        // `n` folds plus the pass that confirms stability.
+        assert_eq!(report.passes, n + 1, "n = {n}");
+        for x in [-2.5_f32, 0.0, 0.75, 3.0] {
+            assert_eq!(first_output(&report.creature, &[x]), x, "n = {n}");
+        }
+        let again = compact(&report.creature, &safe_options(false));
+        assert_eq!(again.outcome, CompactOutcome::NoOp);
+        assert_eq!(again.passes, 1);
+
+        let json: serde_json::Value = serde_json::from_str(&neat_core::compact_creature_json(
+            &serde_json::json!({ "creature": chain, "mode": "safe", "feedbackLoop": false })
+                .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(json["ok"], true, "n = {n}: {json}");
+        assert_eq!(json["passes"], n + 1);
+        let json_creature: CreatureExport =
+            serde_json::from_value(json["creature"].clone()).unwrap();
+        assert_eq!(json_creature, report.creature, "n = {n}");
+
+        let variants = neat_core::compact_creature_variants_until(
+            &chain,
+            false,
+            AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            &[],
+            None,
+            &neat_core::compact_tags::CompactionTags::default(),
+            || false,
+        )
+        .expect("the variants entry point folds the chain too");
+        assert_eq!(variants.safe, report, "n = {n}");
+        let aggressive = variants.aggressive.expect("aggressive continuation");
+        assert_eq!(aggressive.creature, report.creature, "n = {n}");
+    }
+}

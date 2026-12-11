@@ -34,7 +34,11 @@
 //! `mcmc: { "temperature": number, "draws": [number] }` optionally enables the
 //! existing probabilistic large-weight rescale in safe/aggressive modes. Draws
 //! must be in `[0, 1)` and are consumed only for non-improving proposals when
-//! temperature is positive. Non-positive temperature is greedy. An exhausted
+//! temperature is positive, and only by the first pass of the fixed point
+//! (Issue #894): a call makes one proposal round, so a worsening rescale
+//! rejected there is not re-proposed or re-drawn by a later pass, which
+//! accepts strictly improving rescales only. Non-positive temperature is
+//! greedy. An exhausted
 //! stream returns `MCMC_DRAWS_EXHAUSTED` with no candidate; surplus draws are
 //! permitted. Other modes reject this option. No random generator runs in core.
 //!

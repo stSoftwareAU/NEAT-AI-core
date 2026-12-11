@@ -2127,6 +2127,10 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
+    // Issue #894: a probe-discarded no-op still reports the passes that ran
+    // before the discard — the merging pass and the pass confirming its
+    // fixed point — so `passes == 1` does not follow from `NoOp`.
+    assert_eq!(report.passes, 2);
     for x in [-1.0_f32, 0.0, 0.1, 0.5] {
         assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
     }

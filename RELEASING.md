@@ -230,6 +230,38 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.32.0` — `compact_creature` iterates to a fixed point and reports `passes` (Issue #894)
+
+Two breaks: a **documented runtime behaviour** change and a new public field.
+
+- **Fixed point.** `compact_creature` (and `compact_creature_with_tags_until`,
+  `compact_creature_with_mcmc_until`, `compact_creature_variants_until` and the
+  JSON/WASM `compact_creature` export) used to run the safe sequence once. It now
+  repeats it — and `PostPrune`'s cleanup stage — until a pass records no content
+  change, and `Aggressive` revisits the safe sequence after its prune. A creature
+  with a simplification exposed late in a pass (a constant `IF` condition created
+  by cleanup, a relay chain) now comes back smaller, with more `steps`, in one
+  call; a second call is a `NoOp`.
+- **`CompactReport::passes: usize`** (JSON `"passes"`) counts the passes run: `1`
+  when the first pass changes nothing; a result the Issue #814 exactness probe
+  discards is a `NoOp` that still reports the passes run before the discard.
+- **`CleanupError::NotStable`** (as `CompactError::Cleanup`) is a new failure of
+  these entry points, reached only by a rewrite cycle: each loop's pass cap is
+  `8 + 4 · (neurons + synapses)` of the creature entering it, so steady progress
+  never reaches it.
+- **MCMC draws are unchanged in count:** only the first pass of a call receives
+  the caller's `McmcAcceptance`, so a call still makes one proposal round and a
+  rejected worsening rescale is not re-drawn by a later pass.
+
+**Migration:**
+
+- a caller building a `CompactReport` struct literal adds `passes` (none of the
+  registered consumers does — NEAT-AI-scorer only receives one);
+- a caller that called `compact_creature` repeatedly to reach a fixed point can
+  call it once;
+- a caller comparing against the single-pass TypeScript `buildSafeCompact`
+  capture sees the extra folds as new divergences.
+
 ### `0.31.0` — core rejects the squash names `HYPOT` and `HYPOTv2` (Issue #830)
 
 No public item's signature changed: this is a **documented runtime behaviour**

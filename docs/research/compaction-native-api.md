@@ -42,13 +42,24 @@ layer: `neat-core/src/compact_creature_json.rs`.
 - `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
   (input neurons that are not outputs), `passes` (the pipeline passes run
-  before stability; 1 for a no-op and in `TraceDependent` mode), `provenance`
+  before stability: 1 when the first pass changes nothing and in
+  `TraceDependent` mode; a result the Issue #814 exactness probe discards is a
+  `NoOp` that still reports the passes run before the discard, at least 2),
+  `provenance`
   (crate version, source revision, mode) and `unity_constant` (the unity
   constant a `TraceDependent` removal added, so the caller can write its slot
   tag back; `None` in every other mode).
-- A rewrite cycle that reaches 64 passes without stabilising fails as
-  `CleanupError::NotStable` (surfaced as `CompactError::Cleanup`) rather than
-  looping. The deadline is still consulted before every rule of every pass.
+- Each fixed-point loop's pass cap is derived from the creature entering it,
+  `8 + 4 · (neurons + synapses)` (the cleanup engine's own shape), so a long
+  chain that folds one relay per pass always completes; only a rewrite cycle
+  reaches the cap, and that fails as `CleanupError::NotStable` (surfaced as
+  `CompactError::Cleanup`) rather than looping. The Aggressive continuation is
+  bounded separately. The deadline is still consulted before every rule of
+  every pass.
+- MCMC draws: only the first pass of a call receives the caller's
+  `McmcAcceptance`, so a call makes one proposal round of worsening rescales,
+  as before the fixed point. Later passes accept strictly improving rescales
+  only and never draw.
 
 ## JSON and WASM
 

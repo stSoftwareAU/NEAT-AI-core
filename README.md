@@ -1748,8 +1748,11 @@ rule, and once it answers `true` the pass returns
 `cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
 its own beyond the recorded deviations. The sequence repeats until a pass
-changes nothing (Issue #894); a rewrite cycle that reaches the 64-pass cap fails
-as `CleanupError::NotStable`. The report carries `outcome`
+changes nothing (Issue #894). Each loop's pass cap is derived from the creature
+entering it (`8 + 4 · (neurons + synapses)`), so steady progress — a long relay
+chain folding one relay per pass — always completes, and only a rewrite cycle
+fails, as `CleanupError::NotStable`. Only the first pass of a call draws MCMC
+acceptances, so a call still makes one proposal round. The report carries `outcome`
 (`Changed` or `NoOp`), the per-rule `steps`, `old_neurons`, `passes` (the
 pipeline passes the fixed point took) and `provenance`. NEAT-AI reaches it over WASM as
 `compact_creature(request: string) -> string`, implemented in
