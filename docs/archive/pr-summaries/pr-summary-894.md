@@ -63,9 +63,9 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
   `compact_creature_variants_until`). The safe stage's accepted passes can
   remove the very `IF` or STEP that armed the probe. An unarmed continuation
   would then re-apply the rewrite the safe stage had just rejected, and the
-  pre-PR verifier found that on this branch. Unarmed, no clone is taken. One probe at the end
-  would discard an exact first pass the base accepted; the pre-PR verifier found
-  that on #934.
+  pre-PR verifier found that on this branch. Unarmed, no clone is taken. One
+  probe at the end would discard an exact first pass the base accepted; the
+  pre-PR verifier found that on #934.
 - **MCMC and edges.** Only the first pass receives the caller's
   `McmcAcceptance`, so a call still makes one proposal round. No rewrite here
   creates exact-zero or tiny edges; producer constructors are #908's scope, and
@@ -132,12 +132,12 @@ flowchart LR
   scoring (CPU, MSE, full corpus), once against base `Develop` and once against
   this branch after the continuation-arming fix:
 
-  | Mode       | Core          | Changed | Hidden / synapses (variant-00) | Max rel. error delta vs original | Score vs base candidate      | Compaction ms (9 creatures) |
-  | ---------- | ------------- | ------- | ------------------------------ | -------------------------------- | ---------------------------- | --------------------------- |
-  | Safe       | base 0.31.13  | 9/9     | 7809/65701 → 7526/63765        | 8.40e-9 (within tolerance)       | —                            | 3,922                       |
-  | Safe       | head 0.32.0   | 9/9     | 7809/65701 → 7525/63764        | 8.45e-9 (within tolerance)       | ≥ base on 9/9, up to +1.1e-7 | 9,085                       |
-  | Aggressive | base 0.31.13  | 9/9     | 7809/65701 → 7511/63452        | 6.03e-4                          | —                            | 5,095                       |
-  | Aggressive | head 0.32.0   | 9/9     | 7809/65701 → 7510/63451        | 6.03e-4                          | ≥ base on 9/9, up to +1.1e-7 | 12,583                      |
+  | Mode       | Core         | Changed | Hidden / synapses (variant-00) | Max rel. error delta vs original | Score vs base candidate      | Compaction ms (9 creatures) |
+  | ---------- | ------------ | ------- | ------------------------------ | -------------------------------- | ---------------------------- | --------------------------- |
+  | Safe       | base 0.31.13 | 9/9     | 7809/65701 → 7526/63765        | 8.40e-9 (within tolerance)       | —                            | 3,922                       |
+  | Safe       | head 0.32.0  | 9/9     | 7809/65701 → 7525/63764        | 8.45e-9 (within tolerance)       | ≥ base on 9/9, up to +1.1e-7 | 9,085                       |
+  | Aggressive | base 0.31.13 | 9/9     | 7809/65701 → 7511/63452        | 6.03e-4                          | —                            | 5,095                       |
+  | Aggressive | head 0.32.0  | 9/9     | 7809/65701 → 7510/63451        | 6.03e-4                          | ≥ base on 9/9, up to +1.1e-7 | 12,583                      |
 
   - The fixed point removes one more hidden neuron and one more synapse on each
     of the 8 variants: a second `complementBypass` that pass 1 exposed. On the
@@ -201,9 +201,9 @@ flowchart LR
   `neat-core/tests/compact_creature_json.rs::the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on`
   — reviewer: partial — reason: the new golden cases are not yet graded against
   a built WASM bundle (this host has no `wasm-pack` or wasm target; that first
-  happens in `wasm-bundle.yml` after merge). Also, a second call is not a
-  no-op on a result whose accepted passes removed every `IF` and discontinuous
-  neuron. That case is documented and pinned by
+  happens in `wasm-bundle.yml` after merge). Also, a second call is not a no-op
+  on a result whose accepted passes removed every `IF` and discontinuous neuron.
+  That case is documented and pinned by
   `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`
 - **met** — Measure pass count, allocation, runtime, before/after
   neurons/synapses and authoritative score — evidence:
@@ -244,10 +244,10 @@ flowchart LR
   `neat-core/tests/compact_fixed_point.rs` — reviewer: met
 - **unrequested** — The exactness probe judges each pass, and the `Aggressive`
   continuation is probed against its post-prune entry state, armed by the input
-  or by that state — reviewer:
-  unrequested — reason: iterating forced the choice. One probe at the end threw
-  away exact passes the base accepted, and an unprobed continuation closed a
-  STEP (`a_zero_inward_fold_that_would_close_a_step_is_not_made`)
+  or by that state — reviewer: unrequested — reason: iterating forced the
+  choice. One probe at the end threw away exact passes the base accepted, and an
+  unprobed continuation closed a STEP
+  (`a_zero_inward_fold_that_would_close_a_step_is_not_made`)
 - **unrequested** — MCMC draws only on the first pass of a call — reviewer:
   unrequested — reason: keeps the pre-existing one-proposal-round contract
   (`neat-core/tests/compact_mcmc.rs::a_multi_pass_call_draws_once_for_a_rejected_worsening_rescale`)
@@ -291,9 +291,8 @@ flowchart LR
   - The tests are "what" tests.
   - The `RELEASING.md`, README, native-API note and module/field docs match the
     code.
-  - One module-doc sentence ("one call never re-applies a rewrite it
-    rejected") claimed more than the code guarantees. It is reworded in this
-    diff.
+  - One module-doc sentence ("one call never re-applies a rewrite it rejected")
+    claimed more than the code guarantees. It is reworded in this diff.
 - **clean** — the probe has one home (`safe_pass_to_stability`) and every call
   site is reached by a test; rejection returns the pre-pass state and counts the
   pass; single MCMC draw; error paths drop candidate tags; independent oracles
@@ -351,12 +350,11 @@ The tests:
   0.0156. Safe, Aggressive, variants-safe, variants-aggressive and JSON variants
   all keep `c` and `c -> h` at 0.3, with outputs equal to the hand-derived
   `tanh(2^-6)` at x = -1, 0 and 0.1. It goes red with either continuation site
-  reverted to post-prune-only arming: `compact_pipeline` fails at
-  "aggressive", and `compact_creature_variants_until` fails at "variants
-  aggressive".
+  reverted to post-prune-only arming: `compact_pipeline` fails at "aggressive",
+  and `compact_creature_variants_until` fails at "variants aggressive".
 - `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`:
-  pins the corrected doc. A second Safe call on that result is `Changed`, `c`
-  is replaced, and the output is `tanh(0) = 0`.
+  pins the corrected doc. A second Safe call on that result is `Changed`, `c` is
+  replaced, and the output is `tanh(0) = 0`.
 - `a_rejected_later_pass_rolls_back_its_tag_transfers`: a non-freezing tag on
   `a -> h` survives `compact_creature_with_tags_until`. It was red with
   `*tags = saved_tags;` removed (`left: None`).
@@ -413,8 +411,8 @@ Results at the head:
 - `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!"). It
   was run after the continuation-arming fix and its doc rewording.
 - `cargo test -p neat-core --test compact_creature --test compact_creature_json --test compact_fixed_point --test compact_input_relay_fold --test compact_legacy_unused --test compact_mcmc --test compact_variants`
-  passed (59, 25, 13, 25, 9, 6 and 4 tests), and `compact_creature_large`
-  passed (5 tests). This run was after the continuation-arming fix.
+  passed (59, 25, 13, 25, 9, 6 and 4 tests), and `compact_creature_large` passed
+  (5 tests). This run was after the continuation-arming fix.
 - `deno test --allow-read tests/wasm_compact_parity_test.ts` passed (22 tests).
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` are
   clean.
