@@ -518,7 +518,7 @@ fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
 /// constant `a -> h` onto the shared constant, moving `h` by one ulp
 /// (`f32(0.7) * f32(0.3) = 0.21000000834` becomes `0.20999999344`), which closes
 /// the STEP `s` (bias -0.20999999344348907): the probe rejects that pass.
-/// For every x in the probe records (all at most 0.5, the largest above 0.21),
+/// For every x in the probe records (-1.0, 0.0, 0.1 and 0.5),
 /// `h = max(0.21000000834, x)` is at least 0.21000000834, so the pre-activation
 /// of `s` is at least 1.49e-8 > 0, `s` answers 1 and `output-0` is 1.0.
 fn late_constant_step_fixture() -> CreatureExport {
@@ -625,8 +625,9 @@ fn a_probe_rejected_later_pass_keeps_the_exact_first_pass_result() {
 /// The aggressive modes on the same fixture. Their continuation revisits the
 /// safe rules after the prune and probes each pass against the post-prune
 /// creature it starts from, so the inexact `ConstantMerge` that would close the
-/// STEP is rejected there as it is in the safe stage. The expectations are the hand-derived ones above: the STEP stays
-/// open, so `output-0` is 1.0 at every probe record.
+/// STEP is rejected there as it is in the safe stage. The expectations are the
+/// hand-derived ones above: the STEP stays open, so `output-0` is 1.0 at every
+/// probe record.
 #[test]
 fn an_aggressive_continuation_keeps_the_exact_first_pass_result() {
     let input = late_constant_step_fixture();
