@@ -469,7 +469,7 @@ fn producer_helper_drops_only_redundant_zero_edges() {
 /// exactly on the strict-`>` boundary.
 #[test]
 fn a_representative_grafted_tree_loses_only_redundant_edges() {
-    let mut creature = CreatureExport {
+    let creature = CreatureExport {
         input: 2,
         output: 1,
         neurons: vec![
