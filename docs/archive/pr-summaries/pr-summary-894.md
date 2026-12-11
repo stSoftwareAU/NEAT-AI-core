@@ -34,11 +34,12 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
 
 ### Essential Design Decisions
 
-- **Non-progress bound.** Each loop's pass cap is `8 + 4 · (neurons +
-  synapses)` of the creature entering it, the cleanup engine's own shape. Rules
-  1 and 2 fold one relay per pass, so a fixed cap would refuse a long chain
-  still making progress. Only a rewrite cycle reaches the cap, and it fails as
-  `CleanupError::NotStable` with no creature.
+- **Non-progress bound.** Each loop's pass cap is
+  `8 + 4 · (neurons +
+  synapses)` of the creature entering it, the cleanup
+  engine's own shape. Rules 1 and 2 fold one relay per pass, so a fixed cap
+  would refuse a long chain still making progress. Only a rewrite cycle reaches
+  the cap, and it fails as `CleanupError::NotStable` with no creature.
 - **Deadlines and incumbent.** The deadline is consulted before every rule of
   every pass, and expiry is `CompactError::DeadlineExceeded` with no creature.
   `compact_creature_variants_until` reports aggressive-stage failures in its
@@ -50,8 +51,8 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
   `passes == 1`, as on the base. `Safe` and the safe stage of `Aggressive` probe
   against the input. The `Aggressive` continuation probes against the post-prune
   creature it starts from. Unarmed, no clone is taken. One probe at the end
-  would discard an exact first pass the base accepted; the pre-PR verifier
-  found that on #934.
+  would discard an exact first pass the base accepted; the pre-PR verifier found
+  that on #934.
 - **MCMC and edges.** Only the first pass receives the caller's
   `McmcAcceptance`, so a call still makes one proposal round. No rewrite here
   creates exact-zero or tiny edges; producer constructors are #908's scope, and
@@ -94,7 +95,8 @@ flowchart LR
   - 2 for the late-constant STEP fixture, where pass 1 is accepted and pass 2 is
     rejected by the probe;
   - 1 for a no-op, and 1 for a probe-rejected first pass.
-- The example `cargo run --release -p neat-core --example compact_fixed_point_measure`
+- The example
+  `cargo run --release -p neat-core --example compact_fixed_point_measure`
   measures pass count, allocation, runtime, before/after size and output error.
   It wraps `System` in a counting global allocator; output MSE is against the
   original over 64 probe records. These figures are from the head, after the
@@ -115,8 +117,8 @@ flowchart LR
   it predates the per-pass probe.
 - Native/WASM parity: the WASM `compact_creature` export is
   `compact_creature_json`. Its golden record
-  `neat-core/tests/golden/compact_wasm_parity.json` gained `"passes"` keys and six
-  multi-pass cases: `fixed_point_exposed_if`, `fixed_point_relay_chain` and
+  `neat-core/tests/golden/compact_wasm_parity.json` gained `"passes"` keys and
+  six multi-pass cases: `fixed_point_exposed_if`, `fixed_point_relay_chain` and
   `fixed_point_late_constant_step`, each in Safe and Aggressive mode. No
   existing answer changed. `scripts/check_wasm_compact_parity.ts` grades the
   built bundle against this record in `wasm-bundle.yml`.
@@ -128,21 +130,29 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Reuse the canonical Rust rules and cleanup; no duplicate graph logic. Iterate safe zero pruning, dead-subgraph cleanup, constant/identity folding and eligible IF simplifications until structural/parameter stability — evidence:
-  `neat-core/src/compact_creature.rs::iterate_to_stability`,
+- **met** — Reuse the canonical Rust rules and cleanup; no duplicate graph
+  logic. Iterate safe zero pruning, dead-subgraph cleanup, constant/identity
+  folding and eligible IF simplifications until structural/parameter stability —
+  evidence: `neat-core/src/compact_creature.rs::iterate_to_stability`,
   `neat-core/tests/compact_fixed_point.rs::a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call`
   — reviewer: met
-- **met** — Keep existing exactness, role, aggregate, recurrence, ordering, validation and metadata/cache contracts — evidence:
+- **met** — Keep existing exactness, role, aggregate, recurrence, ordering,
+  validation and metadata/cache contracts — evidence:
   `neat-core/tests/compact_fixed_point.rs::a_probe_rejected_later_pass_keeps_the_exact_first_pass_result`,
   `::an_aggressive_continuation_keeps_the_exact_first_pass_result`,
   `::a_rejected_later_pass_rolls_back_its_tag_transfers`,
   `::a_recurrent_creature_reaches_a_fixed_point_without_breaking_its_loop` —
   reviewer: met
-- **met** — Detect rewrite cycles/nonprogress, impose explicit resource/deadline bounds, and return a valid result according to the existing deadline contract. Do not turn a timeout into a silently accepted partial result — evidence:
+- **met** — Detect rewrite cycles/nonprogress, impose explicit resource/deadline
+  bounds, and return a valid result according to the existing deadline contract.
+  Do not turn a timeout into a silently accepted partial result — evidence:
   `neat-core/src/compact_creature.rs::fixed_point_loop_tests::a_rewrite_cycle_fails_as_not_stable_at_the_size_derived_cap`,
   `neat-core/tests/compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`
   — reviewer: met
-- **met** — Test cascading removal (including an exact signed-zero edge stranding hidden neurons), rewrites exposing earlier rules, no-op and idempotence, recurrent and discontinuous edge cases, native/WASM parity, and realistic scale performance — evidence:
+- **met** — Test cascading removal (including an exact signed-zero edge
+  stranding hidden neurons), rewrites exposing earlier rules, no-op and
+  idempotence, recurrent and discontinuous edge cases, native/WASM parity, and
+  realistic scale performance — evidence:
   `neat-core/tests/compact_fixed_point.rs`,
   `neat-core/tests/compact_creature_large.rs`, the multi-pass golden cases in
   `neat-core/tests/golden/compact_wasm_parity.json` and
@@ -151,22 +161,28 @@ flowchart LR
   content-changing Safe passes. That gap is fixed in this diff: six multi-pass
   cases (Safe passes 4, 6 and 2) and a coverage assertion requiring a Safe
   answer of at least 3 passes
-- **partial** — Measure pass count, allocation, runtime, before/after neurons/synapses and authoritative score — evidence:
+- **partial** — Measure pass count, allocation, runtime, before/after
+  neurons/synapses and authoritative score — evidence:
   `neat-core/examples/compact_fixed_point_measure.rs` (table under Evidence) —
   reviewer: partial — reason: the scale-class score is output MSE through
   neat-core `activate`; the authoritative NEAT-AI-scorer score was measured only
   on the scorer's own small parity fixtures, not at scale
-- **partial** — No per-rule full dataset scoring for proven exact rewrites; validate end-to-end behavior and authoritative scorer non-regression. Preserve incumbent on failure — evidence:
+- **partial** — No per-rule full dataset scoring for proven exact rewrites;
+  validate end-to-end behavior and authoritative scorer non-regression. Preserve
+  incumbent on failure — evidence:
   `neat-core/tests/compact_variants.rs::native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires`
   — reviewer: partial — reason: the incumbent and no-per-rule-scoring parts are
   met. The scorer run (6/6) was on small fixtures, in an earlier session, before
   the per-pass probe. NEAT-AI-scorer is not on this host, so it was not repeated
-- **met** — Whenever a removed synapse was the last **outgoing** connection of a hidden or constant neuron, remove that now-unused neuron and all of its incoming connections, recursively — evidence:
+- **met** — Whenever a removed synapse was the last **outgoing** connection of a
+  hidden or constant neuron, remove that now-unused neuron and all of its
+  incoming connections, recursively — evidence:
   `neat-core/tests/compact_fixed_point.rs::a_multi_hop_orphan_chain_cascades_and_a_shared_upstream_survives`,
   `::a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`,
   `::a_declared_output_fed_only_by_a_zero_edge_is_preserved`,
   `::aggressive_pruning_cascades_the_neurons_it_strands` — reviewer: met
-- **met** — Any rewrite introduced by this issue must not fabricate exact-zero support edges or random/tiny replacement connections — evidence:
+- **met** — Any rewrite introduced by this issue must not fabricate exact-zero
+  support edges or random/tiny replacement connections — evidence:
   `assert_compacted_shape` (`zero_edges`) in
   `neat-core/tests/compact_fixed_point.rs` — reviewer: met
 - **unrequested** — The exactness probe judges each pass, and the `Aggressive`
@@ -209,8 +225,8 @@ flowchart LR
 - **clean** — the probe has one home (`safe_pass_to_stability`) and every call
   site is reached by a test; rejection returns the pre-pass state and counts the
   pass; single MCMC draw; error paths drop candidate tags; independent oracles
-  (hand-derived 1.0 at each probe record); no vacuous oracles; "what" tests;
-  no duplicated rule logic; Australian English. Optional notes not acted on:
+  (hand-derived 1.0 at each probe record); no vacuous oracles; "what" tests; no
+  duplicated rule logic; Australian English. Optional notes not acted on:
   `#[allow(clippy::too_many_arguments)]` on `safe_pass_to_stability`, and long
   unwrapped lines in `README.md:1779` and
   `neat-core/src/compact_behaviour_guard.rs`.
@@ -277,18 +293,19 @@ Other new tests:
   now also requires a Safe answer of at least 3 passes.
 
 Existing tests changed. Most single-pass expectations are obsolete because the
-issue requires that "Newly exposed simplifications should be revisited until
-the creature is stable":
+issue requires that "Newly exposed simplifications should be revisited until the
+creature is stable":
 
 - `compact_creature.rs::a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant`
-  and `::the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`
+  and
+  `::the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`
   each gain the `identityChainFold` step that pass 2 performs, and their final
   structure assertion is updated. The `steps[0]` and `steps[1]` assertions are
   kept.
 - `compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`:
-  - The first-pass prefix is the longest prefix of the full report's steps
-    whose `SAFE_RULE_ORDER` positions strictly increase. It no longer comes from
-    the deadline API.
+  - The first-pass prefix is the longest prefix of the full report's steps whose
+    `SAFE_RULE_ORDER` positions strictly increase. It no longer comes from the
+    deadline API.
   - With `Deadline::check` mutated to report `steps_completed: 0`, it goes red.
   - The late-expiry check takes the first budget that completes and asserts its
     report equals the unlimited run.
