@@ -20,8 +20,8 @@ layer: `neat-core/src/compact_creature_json.rs`.
 
 | TypeScript step | Core |
 |---|---|
-| 1. at most one COMPLEMENT bypass per pass (per call in TypeScript) | `bypass_complement` |
-| 2. IDENTITY chain fold loop (at most one fold per pass, per call in TypeScript) | `fold_identity_chain` |
+| 1. at most one COMPLEMENT bypass per call, repeated within a pass until none is left (once per call in TypeScript) | `bypass_complement` |
+| 2. IDENTITY chain fold, one fold per call, repeated within a pass until none is left (once per call in TypeScript) | `fold_identity_chain` |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
@@ -52,7 +52,9 @@ layer: `neat-core/src/compact_creature_json.rs`.
   tag back; `None` in every other mode).
 - Each fixed-point loop's pass cap is derived from the creature entering it,
   `8 + 4 · (neurons + synapses)` (the cleanup engine's own shape), so a long
-  chain that folds one relay per pass always completes; only a rewrite cycle
+  cascade that settles one pass at a time always completes (rules 1 and 2
+  repeat within a pass, so K independent bypasses or relays need one changing
+  pass, not K); only a rewrite cycle
   reaches the cap, and that fails as `CleanupError::NotStable` (surfaced as
   `CompactError::Cleanup`) rather than looping. The Aggressive continuation is
   bounded separately. The deadline is still consulted before every rule of

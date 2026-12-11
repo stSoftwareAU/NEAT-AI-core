@@ -14,6 +14,10 @@ until a pass records no content change:
   is kept when a later pass is rejected.
 - `CompactReport.passes` counts the passes, and the JSON/WASM ABI now reports it
   as `"passes"`.
+- Rules 1 (`ComplementBypass`) and 2 (`IdentityChainFold`) rewrite at most one
+  neuron per call. Each now repeats **within** a pass until it reports no
+  change, so K independent bypasses or relays settle in one changing pass. They
+  no longer need K + 1 full passes of the whole sequence.
 
 This is a breaking change (documented runtime behaviour plus a new public
 field): the branch is `0.32.0`, the commit carries a `BREAKING CHANGE:` footer,
@@ -44,11 +48,20 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Closes #894.
 - **Non-progress bound.** Each loop's pass cap is
   `8 + 4 · (neurons +
   synapses)` of the creature entering it, the cleanup
-  engine's own shape. Rules 1 and 2 fold one relay per pass, so a fixed cap
-  would refuse a long chain still making progress. Only a rewrite cycle reaches
-  the cap, and it fails as `CleanupError::NotStable` with no creature.
+  engine's own shape. A fixed cap would refuse a long cascade still making
+  progress, because a rewrite one rule exposes for another still settles one
+  pass at a time. Only a rewrite cycle reaches the cap, and it fails as
+  `CleanupError::NotStable` with no creature.
+- **Rules 1 and 2 repeat within a pass.** `bypass_complement_with_tags` and
+  `fold_identity_chain_with_tags` each remove at most one neuron per call. In
+  `safe_pass`, each is now called in a loop until it reports no change. The
+  deadline is consulted before every call, and each rewrite is recorded as one
+  step. Every changing call removes a neuron, so each loop ends. The pre-PR
+  verifier found the cost of the earlier form: one full pass (ten rules plus
+  three `canonical_order` clone-and-sorts) per independent rewrite.
 - **Deadlines and incumbent.** The deadline is consulted before every rule of
-  every pass, and expiry is `CompactError::DeadlineExceeded` with no creature.
+  every pass (and before every repeated rule-1/rule-2 call), and expiry is
+  `CompactError::DeadlineExceeded` with no creature.
   `compact_creature_variants_until` reports aggressive-stage failures in its
   `aggressive` field and keeps the safe result.
 - **Exactness probe per pass.** When the reference carries a role-typed `IF` or
@@ -105,8 +118,10 @@ flowchart LR
 - Measured pass counts:
   - 2 at both large scale classes, and 3 in Aggressive mode;
   - 2 for the multi-hop orphan chain;
-  - 4 for the exposed-`IF` fixture, and 6 for the five-relay chain;
-  - `n + 1` for an `n`-relay IDENTITY chain (71 and 201 in the tests);
+  - 4 for the exposed-`IF` fixture, and 2 for the five-relay chain;
+  - 2 for an `n`-relay IDENTITY chain (`n` = 70 and 200 in the tests), whatever
+    its length;
+  - 2 for K independent COMPLEMENT bypasses (K = 1, 12 and 40 in the tests);
   - 2 for the late-constant STEP fixture, where pass 1 is accepted and pass 2 is
     rejected by the probe;
   - 1 for a no-op, and 1 for a probe-rejected first pass.
@@ -115,15 +130,28 @@ flowchart LR
   measures pass count, allocation, runtime, before/after size and output error.
   It wraps `System` in a counting global allocator; output MSE is against the
   original over 64 probe records. These figures were re-run at the head after
-  the continuation-arming fix, and every column except runtime is unchanged.
-  Runtime is indicative only, on a shared, parallel host.
+  the in-pass repetition of rules 1 and 2. Passes, sizes, allocation and MSE
+  are unchanged from the previous head, because the scale fixture holds no
+  COMPLEMENT or relay. Runtime is indicative only, on a shared, parallel host.
 
   | Class      | Mode       | Passes | Neurons     | Synapses      | Allocated  | Alloc calls | Peak live | Runtime | Output MSE |
   | ---------- | ---------- | ------ | ----------- | ------------- | ---------- | ----------- | --------- | ------- | ---------- |
-  | Medium     | Safe       | 2      | 1054 → 1004 | 12938 → 12438 | 109.5 MiB  | 1,345,614   | 19.0 MiB  | 129 ms  | 2.8e-15    |
-  | Medium     | Aggressive | 3      | 1054 → 1004 | 12938 → 12038 | 177.0 MiB  | 2,172,917   | 19.0 MiB  | 169 ms  | 1.3e-13    |
-  | Production | Safe       | 2      | 5292 → 5092 | 85836 → 83436 | 728.5 MiB  | 8,631,472   | 127.0 MiB | 1054 ms | 8.4e-15    |
-  | Production | Aggressive | 3      | 5292 → 5092 | 85836 → 81436 | 1169.9 MiB | 13,969,298  | 127.0 MiB | 1381 ms | 4.2e-13    |
+  | Medium     | Safe       | 2      | 1054 → 1004 | 12938 → 12438 | 109.5 MiB  | 1,345,614   | 16.4 MiB  | 93 ms   | 2.8e-15    |
+  | Medium     | Aggressive | 3      | 1054 → 1004 | 12938 → 12038 | 177.0 MiB  | 2,172,917   | 16.4 MiB  | 134 ms  | 1.3e-13    |
+  | Production | Safe       | 2      | 5292 → 5092 | 85836 → 83436 | 728.5 MiB  | 8,631,472   | 109.8 MiB | 811 ms  | 8.4e-15    |
+  | Production | Aggressive | 3      | 5292 → 5092 | 85836 → 81436 | 1169.9 MiB | 13,969,298  | 109.8 MiB | 1154 ms | 4.2e-13    |
+
+- Independent COMPLEMENT bypasses at production scale (the pre-PR verifier's
+  finding). I used the production scale fixture plus K chains
+  `input -> COMPLEMENT -> LOGISTIC -> output-0`, in Safe mode with a release
+  build, via a throwaway example that is not committed. Before is the previous
+  head (`2a752b4`); after is this head:
+
+  | K  | Passes before | Runtime before | Passes after | Runtime after | Result (neurons / synapses), both |
+  | -- | ------------- | -------------- | ------------ | ------------- | --------------------------------- |
+  | 0  | 2             | 0.78 s         | 2            | 0.76 s        | 5092 / 83436                      |
+  | 10 | 11            | 3.44 s         | 2            | 0.81 s        | 5102 / 83456                      |
+  | 40 | 41            | 12.57 s        | 2            | 1.04 s        | 5132 / 83516                      |
 
 - Authoritative scorer at production scale. This run used NEAT-AI-scorer's
   `compaction_bench`, with its defaults: the production shape, a 200 MB corpus
@@ -150,6 +178,11 @@ flowchart LR
     the speculative prune is unchanged.
   - Compaction takes 2.3–2.5× longer, because of the extra passes. Scoring time
     is unchanged.
+  - This scorer run predates the in-pass repetition of rules 1 and 2 and was not
+    re-run after it, so its compaction times and candidates are not evidence for
+    the head. The repetition only lets a rule-1 or rule-2 rewrite happen in an
+    earlier pass. Whether these candidates or their timings changed was not
+    checked on the scorer.
 - The scorer's own suites, compiled against this branch after the fix:
   `rust_scorer/tests/compaction_score_parity.rs` passed 6/6 (among them
   `safe_candidates_keep_error_and_never_raise_structural_cost`,
@@ -161,9 +194,12 @@ flowchart LR
   `neat-core/tests/golden/compact_wasm_parity.json` gained `"passes"` keys and
   six multi-pass cases: `fixed_point_exposed_if`, `fixed_point_relay_chain` and
   `fixed_point_late_constant_step`, each in Safe and Aggressive mode. No
-  existing answer changed. `scripts/check_wasm_compact_parity.ts` grades the
+  existing answer changed. The in-pass repetition of rules 1 and 2 changed only
+  `fixed_point_relay_chain`'s `passes`, from 6/7 to 2/3 (Safe/Aggressive), and
+  its `note` text. Its creature and steps are unchanged; the record was
+  regenerated with `UPDATE_COMPACT_GOLDEN=1`. `scripts/check_wasm_compact_parity.ts` grades the
   built bundle against this record in `wasm-bundle.yml`.
-- Both bundles were built from this head (`4cb06bc`) and graded locally, so the
+- Both bundles were built from `4cb06bc` and graded locally, so the
   multi-pass golden cases have now run on a real wasm runtime, not only
   natively. This host has no `wasm-pack`, nightly or wasm target. I used the
   official `rust-std-1.99.1-wasm32-unknown-unknown` and `rust-src-1.99.1`
@@ -188,8 +224,15 @@ flowchart LR
     module and the glue for both.
   - `check_wasm_compact_parity.ts`: **117 cases agree** on wasm32 and on wasm64.
     That covers both golden records, including all six multi-pass cases. Their
-    `passes` values are Safe/Aggressive 4/5 (`fixed_point_exposed_if`), 6/7
-    (`fixed_point_relay_chain`) and 2/3 (`fixed_point_late_constant_step`).
+    `passes` values at `4cb06bc` were Safe/Aggressive 4/5
+    (`fixed_point_exposed_if`), 6/7 (`fixed_point_relay_chain`) and 2/3
+    (`fixed_point_late_constant_step`).
+  - **This grading predates the head.** The in-pass repetition of rules 1 and 2
+    changed `fixed_point_relay_chain` to 2/3. The bundles were **not** rebuilt
+    and re-graded against the regenerated record, because the private toolchain
+    is no longer on this host. The record is graded natively by
+    `the_wasm_golden_record_is_what_the_native_abi_answers_today`, and against
+    the built bundles by `wasm-bundle.yml` on push to `Develop`.
   - Mutation check: the gate goes red (exit 1) when one multi-pass case's
     recorded `passes` is incremented. Tried for `safe/fixed_point_exposed_if`,
     `aggressive/fixed_point_relay_chain` and
@@ -255,11 +298,15 @@ flowchart LR
     - `::an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step`
   - Native/WASM parity: the multi-pass golden cases in
     `neat-core/tests/golden/compact_wasm_parity.json`. Built wasm32 and wasm64
-    bundles from this head pass `check_wasm_compact_parity.ts` (117 cases each),
-    and a mutated `passes` value is caught (Evidence).
+    bundles from `4cb06bc` pass `check_wasm_compact_parity.ts` (117 cases each),
+    and a mutated `passes` value is caught (Evidence). They were not re-graded
+    after the relay-chain record changed `passes` from 6/7 to 2/3.
   - Realistic scale: `neat-core/tests/compact_creature_large.rs`,
     `neat-core/examples/compact_fixed_point_measure.rs` and the scorer
-    `compaction_bench`.
+    `compaction_bench`. The pass count no longer grows with independent rule-1
+    and rule-2 rewrites:
+    `neat-core/tests/compact_fixed_point.rs::independent_complement_bypasses_settle_in_one_changing_pass`
+    (added after this review, for the pre-PR verifier's finding).
 
   Reviewer: met. The reviewer re-ran the compaction parity gate against both
   bundles, plus the mutated golden. On the disarmed-result case, it found the
@@ -368,7 +415,7 @@ flowchart LR
 
 ## Test Plan
 
-New test file `neat-core/tests/compact_fixed_point.rs` (13 tests). Its shape
+New test file `neat-core/tests/compact_fixed_point.rs` (14 tests). Its shape
 tests check the following through `assert_compacted_shape`:
 
 - the result compiles;
@@ -397,7 +444,16 @@ The tests:
 - `aggressive_pruning_cascades_the_neurons_it_strands`.
 - `a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call`: 70- and
   200-relay chains fold to `input-0 -> output-0` in one call through native
-  Safe, JSON and `compact_creature_variants_until`, with `passes == n + 1`.
+  Safe, JSON and `compact_creature_variants_until`, with `passes == 2` and `n`
+  steps. Rule 2 now repeats within a pass, so this test expected `n + 1` passes
+  before that change.
+- `independent_complement_bypasses_settle_in_one_changing_pass`: K = 1, 12 and
+  40 independent chains `input-i -> COMPLEMENT -> LOGISTIC -> output-0` give
+  `passes == 2` and K `ComplementBypass` steps. Each `l_i` has the hand-derived
+  bias `-0.5 + 1.5·(1 - 0.25)` and inbound weight `-1.5·0.8`. The output matches
+  a plain-`f64` `Σ 0.1·logistic(0.625 - 1.2·x_i)` within 1e-3, and a second call
+  is a `NoOp`. It was red against the previous head (`k = 12`, `left: 13`,
+  `right: 2`).
 - `a_probe_rejected_later_pass_keeps_the_exact_first_pass_result`: on the
   late-constant STEP fixture, Safe, variants-safe and JSON variants are
   `Changed`, with `passes == 2`. `d` and the zero edges are gone and the
@@ -472,18 +528,20 @@ creature is stable":
 
 Results at the head:
 
-- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!"). It
-  was run after the continuation-arming fix and its doc rewording.
-- `cargo test -p neat-core --test compact_creature --test compact_creature_json --test compact_fixed_point --test compact_input_relay_fold --test compact_legacy_unused --test compact_mcmc --test compact_variants`
-  passed (59, 25, 13, 25, 9, 6 and 4 tests), and `compact_creature_large` passed
-  (5 tests). This run was after the continuation-arming fix.
-- `deno test --allow-read tests/wasm_compact_parity_test.ts` passed (22 tests).
+- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") at
+  the head, after the in-pass repetition of rules 1 and 2.
+- After the in-pass repetition, `cargo test --workspace --release
+  --no-fail-fast` passed with no failure. That includes every `compact*` suite,
+  with `compact_fixed_point` at 14 tests.
+- `deno test --allow-read tests/wasm_compact_parity_test.ts` passed (22 tests)
+  against the regenerated golden record.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` are
   clean.
 - The fixed-point and cascade tests in `compact_fixed_point.rs` were run only at
   the head. Several cascades may already hold on the base, because cleanup
   recursed there too.
-- The wasm32 and wasm64 bundles built from this head pass
+- The wasm32 and wasm64 bundles built from `4cb06bc` (before the in-pass
+  repetition, see Evidence) pass
   `check_wasm64_bundle.ts`, `check_wasm_compact_parity.ts` (117 cases each),
   `check_wasm_arch_parity.ts` and `check_wasm_prune_parity.ts`. The build
   commands, the differences from CI and the mutation check are under Evidence.

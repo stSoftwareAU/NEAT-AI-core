@@ -12691,7 +12691,7 @@
   },
   {
     "name": "safe/fixed_point_relay_chain",
-    "note": "a chain of identity relays folds one relay per pass",
+    "note": "a chain of identity relays folds completely within one pass",
     "request": {
       "creature": {
         "forwardOnly": false,
@@ -12796,7 +12796,7 @@
       "ok": true,
       "oldNeurons": 5,
       "outcome": "changed",
-      "passes": 6,
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -12852,7 +12852,7 @@
   },
   {
     "name": "aggressive/fixed_point_relay_chain",
-    "note": "a chain of identity relays folds one relay per pass",
+    "note": "a chain of identity relays folds completely within one pass",
     "request": {
       "creature": {
         "forwardOnly": false,
@@ -12957,7 +12957,7 @@
       "ok": true,
       "oldNeurons": 5,
       "outcome": "changed",
-      "passes": 7,
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"

@@ -646,7 +646,8 @@ fn exposed_if_fixture() -> CreatureExport {
     )
 }
 
-/// Five IDENTITY relays, which fold one per pass (6 passes in Safe mode).
+/// Five IDENTITY relays, which fold one per call and all within the first pass
+/// (2 passes in Safe mode).
 fn relay_chain_fixture() -> CreatureExport {
     let mut neurons: Vec<NeuronExport> = (0..5)
         .map(|i| fixture_neuron("hidden", &format!("r{i}"), 0.0, "IDENTITY"))
@@ -736,7 +737,7 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
         ),
         (
             "fixed_point_relay_chain",
-            "a chain of identity relays folds one relay per pass",
+            "a chain of identity relays folds completely within one pass",
             relay_chain_fixture(),
         ),
         (

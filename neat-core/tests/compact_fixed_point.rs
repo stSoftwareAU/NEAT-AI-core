@@ -434,8 +434,9 @@ fn aggressive_pruning_cascades_the_neurons_it_strands() {
 // ---------------------------------------------------------------------------
 
 /// `input-0 -> r000 -> … -> r{n-1} -> output-0`, every relay an `IDENTITY`
-/// with bias `0` and weight `1`, forward-only. Rule 2 folds one relay per pass,
-/// so the chain needs `n` changing passes plus the confirming one.
+/// with bias `0` and weight `1`, forward-only. Rule 2 folds one relay per call
+/// and repeats within a pass until it reports no change, so the whole chain
+/// folds in one changing pass plus the confirming one.
 fn identity_relay_chain(n: usize) -> CreatureExport {
     let relay = |i: usize| format!("r{i:03}");
     let mut neurons: Vec<NeuronExport> = (0..n)
@@ -470,8 +471,10 @@ fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
             BTreeSet::from([("input-0", "output-0")])
         );
         assert_eq!(report.creature.synapses[0].weight, 1.0);
-        // `n` folds plus the pass that confirms stability.
-        assert_eq!(report.passes, n + 1, "n = {n}");
+        // One pass folds all `n` relays (`n` steps); the second confirms
+        // stability. The pass count does not grow with the chain.
+        assert_eq!(report.passes, 2, "n = {n}");
+        assert_eq!(report.steps.len(), n, "n = {n}");
         for x in [-2.5_f32, 0.0, 0.75, 3.0] {
             assert_eq!(first_output(&report.creature, &[x]), x, "n = {n}");
         }
@@ -485,7 +488,7 @@ fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
         ))
         .unwrap();
         assert_eq!(json["ok"], true, "n = {n}: {json}");
-        assert_eq!(json["passes"], n + 1);
+        assert_eq!(json["passes"], 2);
         let json_creature: CreatureExport =
             serde_json::from_value(json["creature"].clone()).unwrap();
         assert_eq!(json_creature, report.creature, "n = {n}");
@@ -503,6 +506,92 @@ fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
         assert_eq!(variants.safe, report, "n = {n}");
         let aggressive = variants.aggressive.expect("aggressive continuation");
         assert_eq!(aggressive.creature, report.creature, "n = {n}");
+    }
+}
+
+/// `k` independent chains `input-i -> c_i -> l_i -> output-0`: `c_i` is a
+/// hidden `COMPLEMENT` (bias `0.25`), `l_i` a hidden `LOGISTIC` (bias `-0.5`),
+/// `input-i -> c_i` weighs `0.8`, `c_i -> l_i` weighs `1.5` and
+/// `l_i -> output-0` weighs `0.1`; `output-0` is IDENTITY with bias `0`.
+fn independent_complement_chains(k: usize) -> CreatureExport {
+    let mut neurons = Vec::new();
+    let mut synapses = Vec::new();
+    for i in 0..k {
+        let (c, l) = (format!("c{i:03}"), format!("l{i:03}"));
+        neurons.push(neuron("hidden", &c, 0.25, "COMPLEMENT"));
+        neurons.push(neuron("hidden", &l, -0.5, "LOGISTIC"));
+        synapses.push(edge(&format!("input-{i}"), &c, 0.8));
+        synapses.push(edge(&c, &l, 1.5));
+        synapses.push(edge(&l, "output-0", 0.1));
+    }
+    neurons.push(neuron("output", "output-0", 0.0, "IDENTITY"));
+    creature(k, 1, neurons, synapses, true)
+}
+
+/// Issue #894 verifier finding: the pass count must not grow with the number
+/// of independent rule-1 rewrites. COMPLEMENT bypass removes one neuron per
+/// call, so before it repeated within a pass `k` chains needed `k + 1` full
+/// passes of every rule.
+///
+/// Derivation. `c_i` emits `1 - (0.8·x_i + 0.25)`, so `l_i`'s sum is
+/// `1.5·(0.75 - 0.8·x_i) - 0.5 = 0.625 - 1.2·x_i`: the bypass rewrites
+/// `input-i -> l_i` to `-1.5·0.8 = -1.2` and `l_i`'s bias to
+/// `-0.5 + 1.5·(1 - 0.25) = 0.625`. The output is
+/// `Σ 0.1·logistic(0.625 - 1.2·x_i)`, computed here in plain `f64`.
+#[test]
+fn independent_complement_bypasses_settle_in_one_changing_pass() {
+    for k in [1, 12, 40] {
+        let chains = independent_complement_chains(k);
+        let report = compact(&chains, &safe_options(false));
+        assert_eq!(report.outcome, CompactOutcome::Changed, "k = {k}");
+        // One pass rewrites all `k` bypasses; the second confirms stability.
+        assert_eq!(report.passes, 2, "k = {k}");
+        let bypasses = report
+            .steps
+            .iter()
+            .filter(|s| s.rule == neat_core::CompactRule::ComplementBypass)
+            .count();
+        assert_eq!(bypasses, k, "k = {k}: one step per rewrite");
+        assert!(
+            report
+                .creature
+                .neurons
+                .iter()
+                .all(|n| n.squash.as_deref() != Some("COMPLEMENT")),
+            "k = {k}: every COMPLEMENT is bypassed"
+        );
+        for i in 0..k {
+            let l = format!("l{i:03}");
+            let target = report
+                .creature
+                .neurons
+                .iter()
+                .find(|n| n.uuid == l)
+                .unwrap();
+            assert_eq!(target.bias, -0.5 + 1.5 * (1.0 - 0.25), "k = {k}");
+            let folded = report
+                .creature
+                .synapses
+                .iter()
+                .find(|s| s.to_uuid == l)
+                .unwrap();
+            assert_eq!(folded.from_uuid, format!("input-{i}"));
+            assert_eq!(folded.weight, -1.5 * 0.8, "k = {k}");
+        }
+        let record: Vec<f32> = (0..k).map(|i| (i as f32) * 0.37 - 2.0).collect();
+        let expected: f64 = record
+            .iter()
+            .map(|&x| 0.1 / (1.0 + (-(0.625 - 1.2 * f64::from(x))).exp()))
+            .sum();
+        assert_close(
+            first_output(&report.creature, &record),
+            expected as f32,
+            1e-3,
+        );
+
+        let again = compact(&report.creature, &safe_options(false));
+        assert_eq!(again.outcome, CompactOutcome::NoOp, "k = {k}");
+        assert_eq!(again.passes, 1);
     }
 }
 

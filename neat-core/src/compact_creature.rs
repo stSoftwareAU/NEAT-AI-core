@@ -20,8 +20,8 @@
 //!
 //! | TypeScript step | Here |
 //! |---|---|
-//! | 1. at most one COMPLEMENT bypass per call | [`bypass_complement`](crate::compact_complement_bypass::bypass_complement) |
-//! | 2. IDENTITY chain fold, one relay per call | [`fold_identity_chain`](crate::compact_identity_chain::fold_identity_chain) |
+//! | 1. at most one COMPLEMENT bypass per call, repeated within a pass | [`bypass_complement`](crate::compact_complement_bypass::bypass_complement) |
+//! | 2. IDENTITY chain fold, one relay per call, repeated within a pass | [`fold_identity_chain`](crate::compact_identity_chain::fold_identity_chain) |
 //! | 3. `collapseConstantIf` | [`collapse_constant_if`](crate::compact_if_collapse::collapse_constant_if) |
 //! | 4. `foldConstants` | [`fold_constants`](crate::compact_constant_fold::fold_constants) |
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`](crate::compact_constant_merge::merge_redundant_constants) |
@@ -49,7 +49,10 @@
 //! pass cap is derived from the size of the creature entering it
 //! (`8 + 4 · (neurons + synapses)`, the cleanup engine's own shape), so only a
 //! rewrite cycle reaches it, and that fails as [`CleanupError::NotStable`]
-//! instead of looping. Only the first pass of a call draws MCMC acceptances. The aggressive
+//! instead of looping. Steps 1 and 2 rewrite at most one neuron per call, so
+//! each repeats *within* a pass until it reports no change: a creature holding
+//! K independent COMPLEMENT bypasses or identity relays settles in one changing
+//! pass, not K, so the pass count does not grow with them. Only the first pass of a call draws MCMC acceptances. The aggressive
 //! mode revisits the safe sequence again after its prune, and the report's
 //! [`CompactReport::passes`] counts the passes run.
 //!
@@ -656,8 +659,9 @@ pub fn compact_creature_variants_until(
 /// creature that is still making progress never reaches the bound, however
 /// long its relay chain. Only a rewrite cycle (a pass sequence that never
 /// settles) does, and that fails loud as [`CleanupError::NotStable`] instead
-/// of looping. A fixed constant would instead refuse a legitimate chain of
-/// more relays than the constant, since rules 1 and 2 fold one relay per pass.
+/// of looping. A fixed constant would instead refuse a legitimate cascade of
+/// more passes than the constant: rules 1 and 2 repeat within a pass, but a
+/// cascade one rule exposes for another can still settle one pass at a time.
 fn fixed_point_pass_cap(creature: &CreatureExport) -> usize {
     8 + 4 * (creature.neurons.len() + creature.synapses.len())
 }
@@ -965,9 +969,17 @@ fn safe_pass(
 ) -> Result<CreatureExport, CompactError> {
     let mut current = creature;
 
-    clock.check(steps)?;
-    let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
-    if bypass.changed() {
+    // Rules 1 and 2 each rewrite at most one neuron per call, so they repeat
+    // here until they report no change: a creature holding K independent
+    // bypasses or relays then settles in one pass instead of K + 1 full passes
+    // of the whole sequence. Every call removes a neuron, so each loop ends.
+    // The deadline is consulted before every call; each rewrite is one step.
+    loop {
+        clock.check(steps)?;
+        let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
+        if !bypass.changed() {
+            break;
+        }
         advance(
             steps,
             CompactRule::ComplementBypass,
@@ -977,9 +989,12 @@ fn safe_pass(
         );
     }
 
-    clock.check(steps)?;
-    let chain = fold_identity_chain_with_tags(&current, tags);
-    if chain.changed() {
+    loop {
+        clock.check(steps)?;
+        let chain = fold_identity_chain_with_tags(&current, tags);
+        if !chain.changed() {
+            break;
+        }
         advance(
             steps,
             CompactRule::IdentityChainFold,

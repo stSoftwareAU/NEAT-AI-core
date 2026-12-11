@@ -1749,9 +1749,11 @@ rule, and once it answers `true` the pass returns
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
 its own beyond the recorded deviations. The sequence repeats until a pass
 changes nothing (Issue #894). Each loop's pass cap is derived from the creature
-entering it (`8 + 4 · (neurons + synapses)`), so steady progress — a long relay
-chain folding one relay per pass — always completes, and only a rewrite cycle
-fails, as `CleanupError::NotStable`. Only the first pass of a call draws MCMC
+entering it (`8 + 4 · (neurons + synapses)`), so steady progress — a long
+cascade settling one pass at a time — always completes, and only a rewrite cycle
+fails, as `CleanupError::NotStable`. COMPLEMENT bypass and the identity-chain
+fold each rewrite one neuron per call and repeat within a pass until neither
+changes, so K independent bypasses or relays settle in one changing pass. Only the first pass of a call draws MCMC
 acceptances, so a call still makes one proposal round. The report carries `outcome`
 (`Changed` or `NoOp`), the per-rule `steps`, `old_neurons`, `passes` (the
 pipeline passes the fixed point took) and `provenance`. NEAT-AI reaches it over WASM as
