@@ -72,6 +72,36 @@ fn native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires() {
         draws += 1;
         0.0
     };
+    // Issue #894: the safe stage iterates to stability, consulting the
+    // deadline once per rule per pass (10 consults a pass). Learn the
+    // fixture's safe pass count with an unlimited budget, then expire one
+    // consult into the aggressive continuation.
+    // The probe must replay the same MCMC acceptance — with it the rescale
+    // happens (one draw) and the safe stage may need a different number of
+    // passes than without it.
+    let mut probe_draws = 0;
+    let mut probe_uniform = || {
+        probe_draws += 1;
+        0.0
+    };
+    let mut probe_checks = 0;
+    let probe = compact_creature_variants_until(
+        &creature,
+        false,
+        0.001,
+        &[],
+        Some(McmcAcceptance {
+            temperature: 1.0,
+            uniform: &mut probe_uniform,
+        }),
+        &tags,
+        || {
+            probe_checks += 1;
+            false
+        },
+    )
+    .unwrap();
+    let safe_consults = 10 * probe.safe.passes;
     let mut checks = 0;
     let both = compact_creature_variants_until(
         &creature,
@@ -85,7 +115,7 @@ fn native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires() {
         &tags,
         || {
             checks += 1;
-            checks > 10
+            checks > safe_consults
         },
     )
     .unwrap();

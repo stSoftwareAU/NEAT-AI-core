@@ -38,6 +38,18 @@
 //! the last inbound of an output for the backward removal), each documented on
 //! its primitive.
 //!
+//! # Fixed-point iteration (Issue #894)
+//!
+//! TypeScript runs the sequence once. A single pass can leave newly exposed
+//! simplifications on the table — cleanup folds a hidden neuron into a
+//! constant, say, *after* [`collapse_constant_if`] already ran — so the safe
+//! sequence and the cleanup stage each repeat until a pass records no content
+//! change. Rewrites only remove structure, so a healthy input stabilises in a
+//! handful of passes; [`FIXED_POINT_PASS_CAP`] turns a hypothetical rewrite
+//! cycle into [`CleanupError::NotStable`] instead of a loop. The aggressive
+//! mode revisits the safe sequence again after its prune, and the report's
+//! [`CompactReport::passes`] counts the passes run.
+//!
 //! # Trace-dependent mode and deadlines
 //!
 //! [`CompactMode::TraceDependent`] runs `compactUnused`'s choice and removal as
@@ -258,6 +270,13 @@ pub struct CompactReport {
     pub outcome: CompactOutcome,
     /// Every rule that changed the creature, in application order.
     pub steps: Vec<CompactStep>,
+    /// Passes of the pipeline sequence run before stability (Issue #894).
+    ///
+    /// The safe pipeline and the cleanup stage each iterate until a pass
+    /// records no content change, so newly exposed simplifications are
+    /// revisited. `1` for a single-pass no-op; larger when a later pass
+    /// folded something an earlier rule exposed.
+    pub passes: usize,
     /// Input neurons that are not outputs, the TypeScript `old-neurons` count.
     pub old_neurons: usize,
     /// Crate version, source revision and mode.
@@ -501,13 +520,18 @@ pub fn compact_creature_variants_until(
     };
     let mut safe_tags = tags.clone();
     let mut steps = Vec::new();
-    let safe = safe_pass(
+    let mut safe_passes = 0usize;
+    let mut mcmc = mcmc;
+    // Issue #894: the safe stage iterates to stability, sharing one draw
+    // callback across passes.
+    let safe = safe_pass_to_stability(
         creature.clone(),
         feedback_loop,
-        mcmc,
+        &mut mcmc,
         &mut safe_tags,
         &mut steps,
         clock,
+        &mut safe_passes,
     )?;
     let safe = exactness_probe(creature, safe, &mut steps);
     if steps.is_empty() {
@@ -521,24 +545,55 @@ pub fn compact_creature_variants_until(
         safe.clone(),
         steps.clone(),
         None,
+        safe_passes,
     );
     let mut aggressive_tags = safe_tags.clone();
     let aggressive_mode = CompactMode::Aggressive {
         weight_threshold,
         frozen_synapses: frozen_synapses.to_vec(),
     };
+    let mut aggressive_passes = safe_passes;
+    // The aggressive continuation keeps its own error channel: any failure —
+    // a refused prune or a deadline expiring after the safe stage — lands in
+    // the `aggressive` field so callers keep the safe result.
     let aggressive = if steps.is_empty() {
-        Ok(finish_report(creature, &aggressive_mode, safe, steps, None))
-    } else {
-        aggressive_pass(
+        Ok(finish_report(
+            creature,
+            &aggressive_mode,
             safe,
-            weight_threshold,
-            frozen_synapses,
-            &mut aggressive_tags,
-            &mut steps,
-            clock,
-        )
-        .map(|candidate| finish_report(creature, &aggressive_mode, candidate, steps, None))
+            steps,
+            None,
+            aggressive_passes,
+        ))
+    } else {
+        (|| -> Result<CompactReport, CompactError> {
+            let candidate = aggressive_pass(
+                safe,
+                weight_threshold,
+                frozen_synapses,
+                &mut aggressive_tags,
+                &mut steps,
+                clock,
+            )?;
+            let mut mcmc = mcmc;
+            let candidate = safe_pass_to_stability(
+                candidate,
+                feedback_loop,
+                &mut mcmc,
+                &mut aggressive_tags,
+                &mut steps,
+                clock,
+                &mut aggressive_passes,
+            )?;
+            Ok(finish_report(
+                creature,
+                &aggressive_mode,
+                candidate,
+                steps,
+                None,
+                aggressive_passes,
+            ))
+        })()
     };
     if let Ok(report) = &aggressive
         && report.outcome == CompactOutcome::Changed
@@ -553,6 +608,110 @@ pub fn compact_creature_variants_until(
         aggressive,
         aggressive_tags,
     })
+}
+
+/// Upper bound on pipeline passes before a nonprogress error (Issue #894).
+///
+/// The safe sequence and the cleanup stage each iterate until a pass records
+/// no content change. Every recorded step implies a content change, and each
+/// rewrite removes structure, so a healthy input stabilises in a handful of
+/// passes; the bound exists so a hypothetical rewrite cycle fails loud
+/// (as [`CleanupError::NotStable`]) instead of looping. It mirrors the
+/// cleanup engine's own `8 + 4 · (neurons + synapses)` cap, sized generously
+/// against it.
+const FIXED_POINT_PASS_CAP: usize = 64;
+
+/// Reborrow the caller's MCMC acceptance for one pass (Issue #894).
+///
+/// [`McmcAcceptance`] holds a `&mut` draw callback, so it cannot be copied;
+/// each pass of the fixed-point loop reborrows the same callback. Draws stay
+/// lazy — a pass that rescales nothing consumes nothing.
+fn reborrow_mcmc<'a, 'b>(mcmc: &'b mut Option<McmcAcceptance<'a>>) -> Option<McmcAcceptance<'b>> {
+    mcmc.as_mut().map(|m| McmcAcceptance {
+        temperature: m.temperature,
+        uniform: &mut *m.uniform,
+    })
+}
+
+/// Run the safe sequence (rules plus cleanup) to stability (Issue #894).
+///
+/// A single pass can leave newly exposed simplifications on the table —
+/// cleanup folds a hidden neuron into a constant, say, *after*
+/// [`CompactRule::ConstantIfCollapse`] already ran — so the sequence repeats
+/// until a pass records no content change. Steps recorded by a pass whose
+/// content did not move (order-only changes) are dropped, so `steps` always
+/// mirrors real rewrites. The caller's deadline keeps the documented
+/// cadence — consulted before every rule, including each pass's first rule
+/// — and a pass count above [`FIXED_POINT_PASS_CAP`] fails as
+/// [`CleanupError::NotStable`] rather than looping on a rewrite cycle.
+fn safe_pass_to_stability(
+    creature: CreatureExport,
+    feedback_loop: bool,
+    mcmc: &mut Option<McmcAcceptance<'_>>,
+    tags: &mut CompactionTags,
+    steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
+    passes: &mut usize,
+) -> Result<CreatureExport, CompactError> {
+    let mut current = creature;
+    loop {
+        *passes += 1;
+        let step_start = steps.len();
+        let before = canonical_order(&current);
+        let next = safe_pass(
+            current,
+            feedback_loop,
+            reborrow_mcmc(mcmc),
+            tags,
+            steps,
+            clock,
+        )?;
+        if same_content(&before, &next) {
+            // Stable: this pass changed no content, so any steps it recorded
+            // were order-only and are not rewrites.
+            steps.truncate(step_start);
+            return Ok(next);
+        }
+        current = next;
+        if *passes >= FIXED_POINT_PASS_CAP {
+            return Err(CompactError::Cleanup(CleanupError::NotStable {
+                passes: *passes,
+            }));
+        }
+    }
+}
+
+/// Run the cleanup stage to stability (Issue #894).
+///
+/// The cleanup engine is already fixed-point internally, but the validated
+/// dead-subgraph walk that follows it can expose one more engine pass; this
+/// wrapper repeats the pair until content stops moving, with the same
+/// nonprogress contract as [`safe_pass_to_stability`] and the caller's
+/// deadline consulted before every rule.
+fn cleanup_to_stability(
+    creature: CreatureExport,
+    tags: &mut CompactionTags,
+    steps: &mut Vec<CompactStep>,
+    clock: &mut Deadline<'_>,
+    passes: &mut usize,
+) -> Result<CreatureExport, CompactError> {
+    let mut current = creature;
+    loop {
+        *passes += 1;
+        let step_start = steps.len();
+        let before = canonical_order(&current);
+        let next = cleanup_step(current, tags, steps, clock)?;
+        if same_content(&before, &next) {
+            steps.truncate(step_start);
+            return Ok(next);
+        }
+        current = next;
+        if *passes >= FIXED_POINT_PASS_CAP {
+            return Err(CompactError::Cleanup(CleanupError::NotStable {
+                passes: *passes,
+            }));
+        }
+    }
 }
 
 fn compact_pipeline(
@@ -575,17 +734,22 @@ fn compact_pipeline(
     }
 
     let mut steps = Vec::new();
+    let mut passes = 0usize;
     let mut unity_constant = None;
     let pruned = match &options.mode {
-        CompactMode::PostPrune => cleanup_step(creature.clone(), tags, &mut steps, clock)?,
+        CompactMode::PostPrune => {
+            cleanup_to_stability(creature.clone(), tags, &mut steps, clock, &mut passes)?
+        }
         CompactMode::Safe => {
-            let safe = safe_pass(
+            let mut mcmc = mcmc;
+            let safe = safe_pass_to_stability(
                 creature.clone(),
                 options.feedback_loop,
-                mcmc,
+                &mut mcmc,
                 tags,
                 &mut steps,
                 clock,
+                &mut passes,
             )?;
             exactness_probe(creature, safe, &mut steps)
         }
@@ -593,29 +757,45 @@ fn compact_pipeline(
             weight_threshold,
             frozen_synapses,
         } => {
-            let safe = safe_pass(
+            let mut mcmc = mcmc;
+            let safe = safe_pass_to_stability(
                 creature.clone(),
                 options.feedback_loop,
-                mcmc,
+                &mut mcmc,
                 tags,
                 &mut steps,
                 clock,
+                &mut passes,
             )?;
             let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
             } else {
-                aggressive_pass(
+                let mut current = aggressive_pass(
                     safe,
                     *weight_threshold,
                     frozen_synapses,
                     tags,
                     &mut steps,
                     clock,
-                )?
+                )?;
+                // Issue #894: the aggressive pruning exposes simplifications
+                // the safe rules missed; revisit them to stability.
+                let mut mcmc = mcmc;
+                current = safe_pass_to_stability(
+                    current,
+                    options.feedback_loop,
+                    &mut mcmc,
+                    tags,
+                    &mut steps,
+                    clock,
+                    &mut passes,
+                )?;
+                current
             }
         }
         CompactMode::TraceDependent(pass) => {
+            passes = 1;
             let (next, slot) = trace_dependent_pass(creature.clone(), pass, &mut steps, clock)?;
             unity_constant = slot;
             next
@@ -628,6 +808,7 @@ fn compact_pipeline(
         pruned,
         steps,
         unity_constant,
+        passes,
     ))
 }
 
@@ -637,6 +818,7 @@ fn finish_report(
     pruned: CreatureExport,
     steps: Vec<CompactStep>,
     unity_constant: Option<UnitySlot>,
+    passes: usize,
 ) -> CompactReport {
     let old_neurons = creature.neurons.len()
         - creature
@@ -655,6 +837,7 @@ fn finish_report(
             creature: creature.clone(),
             outcome: CompactOutcome::NoOp,
             steps,
+            passes: passes.max(1),
             old_neurons,
             provenance,
             unity_constant: None,
@@ -673,6 +856,7 @@ fn finish_report(
         creature,
         outcome: CompactOutcome::Changed,
         steps,
+        passes: passes.max(1),
         old_neurons,
         provenance,
         unity_constant,
