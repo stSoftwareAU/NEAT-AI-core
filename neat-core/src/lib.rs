@@ -77,6 +77,7 @@ pub mod prune_synapse;
 pub mod range;
 pub mod reachability;
 pub mod safe_zone;
+pub mod score;
 pub mod score_scan;
 pub mod simd;
 pub mod squash;
