@@ -595,6 +595,99 @@ const WASM_GOLDEN_PATH: &str = concat!(
     "/tests/golden/compact_wasm_parity.json"
 );
 
+fn fixture_neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some(squash.to_string()),
+    }
+}
+
+fn fixture_edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: role.map(str::to_string),
+    }
+}
+
+fn fixture_creature(neurons: Vec<NeuronExport>, synapses: Vec<SynapseExport>) -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons,
+        synapses,
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// The zero-pruned edge exposes a constant IF condition that a single pass
+/// cannot collapse; later passes fold what that collapse exposes, and the
+/// final pass confirms stability (4 passes in all in Safe mode).
+fn exposed_if_fixture() -> CreatureExport {
+    fixture_creature(
+        vec![
+            fixture_neuron("hidden", "cond-1", 1.0, "IDENTITY"),
+            fixture_neuron("hidden", "if-1", 0.0, "IF"),
+            fixture_neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            fixture_edge("input-0", "cond-1", 0.0, None),
+            fixture_edge("cond-1", "if-1", 1.0, Some("condition")),
+            fixture_edge("input-0", "if-1", 1.0, Some("positive")),
+            fixture_edge("input-0", "if-1", 2.0, Some("negative")),
+            fixture_edge("if-1", "output-0", 1.0, None),
+        ],
+    )
+}
+
+/// Five IDENTITY relays, which fold one per pass (6 passes in Safe mode).
+fn relay_chain_fixture() -> CreatureExport {
+    let mut neurons: Vec<NeuronExport> = (0..5)
+        .map(|i| fixture_neuron("hidden", &format!("r{i}"), 0.0, "IDENTITY"))
+        .collect();
+    neurons.push(fixture_neuron("output", "output-0", 0.0, "IDENTITY"));
+    let mut synapses = vec![fixture_edge("input-0", "r0", 1.0, None)];
+    for i in 0..4 {
+        synapses.push(fixture_edge(
+            &format!("r{i}"),
+            &format!("r{}", i + 1),
+            1.0,
+            None,
+        ));
+    }
+    synapses.push(fixture_edge("r4", "output-0", 1.0, None));
+    fixture_creature(neurons, synapses)
+}
+
+/// Mirrors `late_constant_step_fixture` in `compact_fixed_point.rs`: pass 1 is
+/// accepted and pass 2 is rejected by the Issue #814 probe.
+fn late_constant_step_fixture() -> CreatureExport {
+    fixture_creature(
+        vec![
+            fixture_neuron("hidden", "a", 0.7, "IDENTITY"),
+            fixture_neuron("hidden", "h", 0.0, "MAXIMUM"),
+            fixture_neuron("hidden", "s", -0.20999999344348907, "STEP"),
+            fixture_neuron("hidden", "d", 0.0, "IDENTITY"),
+            fixture_neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            fixture_edge("input-0", "a", -0.0, None),
+            fixture_edge("a", "h", 0.3, None),
+            fixture_edge("input-0", "h", 1.0, None),
+            fixture_edge("h", "s", 1.0, None),
+            fixture_edge("s", "output-0", 1.0, None),
+            fixture_edge("input-0", "d", 1.0, None),
+            fixture_edge("d", "output-0", -0.0, None),
+        ],
+    )
+}
+
 fn wasm_golden_cases() -> Vec<GoldenCase> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -632,6 +725,34 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
                 note: "existing MCMC rescale acceptance with an explicit random stream".to_string(),
                 request: json!({ "creature": compact_mcmc_fixture::fixture(), "mode": mode,
                     "mcmc": {"temperature": 1.0, "draws": draws} }),
+            });
+        }
+    }
+    for (name, note, creature) in [
+        (
+            "fixed_point_exposed_if",
+            "a constant IF condition exposed by a pruned edge needs several passes to fold",
+            exposed_if_fixture(),
+        ),
+        (
+            "fixed_point_relay_chain",
+            "a chain of identity relays folds one relay per pass",
+            relay_chain_fixture(),
+        ),
+        (
+            "fixed_point_late_constant_step",
+            "pass 1 is accepted and pass 2 is rejected by the late-constant probe",
+            late_constant_step_fixture(),
+        ),
+    ] {
+        for mode in ["safe", "aggressive"] {
+            cases.push(GoldenCase {
+                name: format!("{mode}/{name}"),
+                note: note.to_string(),
+                request: wire(request(
+                    &creature,
+                    json!({ "mode": mode, "feedbackLoop": false }),
+                )),
             });
         }
     }
@@ -796,6 +917,11 @@ fn the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
     }
     assert!(
         oks.iter()
+            .any(|r| r["provenance"]["mode"] == "safe" && r["passes"].as_u64().unwrap_or(0) >= 3),
+        "no ok Safe answer needed 3 or more passes, so the golden record never grades a fixed point that changed the creature in two passes"
+    );
+    assert!(
+        oks.iter()
             .any(|r| r["steps"].as_array().is_some_and(|s| !s.is_empty())),
         "no ok answer with steps was recorded"
     );
@@ -831,41 +957,9 @@ fn the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
 
 #[test]
 fn json_reports_the_passes_a_fixed_point_needed() {
-    let neuron = |neuron_type: &str, uuid: &str, bias: f64, squash: &str| NeuronExport {
-        id: None,
-        neuron_type: neuron_type.to_string(),
-        uuid: uuid.to_string(),
-        bias,
-        squash: Some(squash.to_string()),
-    };
-    let edge = |from: &str, to: &str, weight: f64, role: Option<&str>| SynapseExport {
-        from_uuid: from.to_string(),
-        to_uuid: to.to_string(),
-        weight,
-        synapse_type: role.map(str::to_string),
-    };
-    // The zero-pruned edge exposes a constant IF condition that a single pass
-    // cannot collapse; later passes fold what that collapse exposes, and the
-    // final pass confirms stability (4 passes in all).
-    let creature = CreatureExport {
-        input: 1,
-        output: 1,
-        neurons: vec![
-            neuron("hidden", "cond-1", 1.0, "IDENTITY"),
-            neuron("hidden", "if-1", 0.0, "IF"),
-            neuron("output", "output-0", 0.0, "IDENTITY"),
-        ],
-        synapses: vec![
-            edge("input-0", "cond-1", 0.0, None),
-            edge("cond-1", "if-1", 1.0, Some("condition")),
-            edge("input-0", "if-1", 1.0, Some("positive")),
-            edge("input-0", "if-1", 2.0, Some("negative")),
-            edge("if-1", "output-0", 1.0, None),
-        ],
-        semantic_version: None,
-        forward_only: false,
-        memetic: None,
-    };
+    let neuron = fixture_neuron;
+    let edge = fixture_edge;
+    let creature = exposed_if_fixture();
     let answer = answer(&request(
         &creature,
         json!({ "mode": "safe", "feedbackLoop": false }),
