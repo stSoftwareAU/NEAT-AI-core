@@ -64,8 +64,8 @@
 //! `merge_redundant_constants` on its own is exact to that one hop only.
 //! `compact_creature` closes the rest: TypeScript discards such a result
 //! through `verifyExactBehaviour`, and the port of that probe (Issue #814) runs
-//! after the safe pass and returns the input unchanged when a role-typed `IF`
-//! creature's outputs move.
+//! after each safe pass and discards a pass that moves a role-typed `IF`
+//! creature's outputs, keeping the last accepted pass.
 //!
 //! A constant contributes `bias * weight` to its consumer, so the bias moves onto
 //! the outgoing weight: `bias b * weight w` becomes `bias 1 * weight (w * b)`. The

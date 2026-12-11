@@ -471,7 +471,10 @@ pub fn compact_creature_with_mcmc_until(
 /// Canonical compaction with transactional neuron/synapse tag metadata.
 ///
 /// Rewrite owners transfer tags while editing edges. A refusal, expired deadline
-/// or exactness rejection leaves both input and caller metadata unchanged.
+/// or a first-pass exactness rejection (a `NoOp`) leaves both input and caller
+/// metadata unchanged. A later pass the exactness probe rejects has its tag
+/// transfers rolled back, and the earlier passes' `Changed` result is committed
+/// with their tags.
 ///
 /// # Errors
 /// The same errors as [`compact_creature_until`].
@@ -589,10 +592,10 @@ pub fn compact_creature_variants_until(
             // call's single proposal round was the safe stage's first pass.
             // Its reference is the post-prune creature it starts from: a safe
             // rule must not move behaviour relative to the creature it rewrites.
-            let reference = candidate.clone();
+            let reference = probe_armed(&candidate).then(|| candidate.clone());
             let candidate = safe_pass_to_stability(
                 candidate,
-                Some(&reference),
+                reference.as_ref(),
                 feedback_loop,
                 None,
                 &mut aggressive_tags,
@@ -727,8 +730,7 @@ fn safe_pass_to_stability(
     passes: &mut usize,
 ) -> Result<CreatureExport, CompactError> {
     let mut mcmc = mcmc;
-    let armed =
-        probe.filter(|input| has_role_typed_if_structure(input) || has_discontinuous_squash(input));
+    let armed = probe.filter(|input| probe_armed(input));
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
         let Some(input) = armed else {
             return safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock);
@@ -745,6 +747,11 @@ fn safe_pass_to_stability(
         }
         Ok(next)
     })
+}
+
+/// Whether the exactness probe applies to `creature` as its reference.
+fn probe_armed(creature: &CreatureExport) -> bool {
+    has_role_typed_if_structure(creature) || has_discontinuous_squash(creature)
 }
 
 /// Run the cleanup stage to stability (Issue #894).
@@ -831,10 +838,10 @@ fn compact_pipeline(
                 // No draws here: the call's one MCMC proposal round was the
                 // safe stage's first pass.
                 // Probed against the post-prune creature it starts from.
-                let reference = current.clone();
+                let reference = probe_armed(&current).then(|| current.clone());
                 current = safe_pass_to_stability(
                     current,
-                    Some(&reference),
+                    reference.as_ref(),
                     options.feedback_loop,
                     None,
                     tags,

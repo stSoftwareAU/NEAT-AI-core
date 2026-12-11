@@ -2207,7 +2207,7 @@ fn safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition() {
     assert_eq!(output_at(&report.creature, 0.0), 1.0);
 }
 
-/// Aggressive mode runs its own `exactness_probe` over the Safe result. The same
+/// Aggressive's safe stage probes each of its passes against the input. The same
 /// candidate that moves the `IF` condition (output 1 -> 2) must be discarded
 /// there too, leaving the original creature rather than a branch-flipped one.
 #[test]

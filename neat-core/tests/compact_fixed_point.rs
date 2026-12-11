@@ -6,10 +6,11 @@
 
 use std::collections::BTreeSet;
 
+use neat_core::compact_tags::{CompactTag, CompactionTags};
 use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, CompactOutcome, CompactReport,
     CreatureExport, NeuronExport, SynapseExport, compact_creature, compact_creature_variants_until,
-    compile_creature,
+    compact_creature_with_tags_until, compile_creature,
 };
 
 fn safe_options(feedback_loop: bool) -> CompactOptions {
@@ -669,4 +670,34 @@ fn an_aggressive_continuation_keeps_the_exact_first_pass_result() {
     let result: CreatureExport =
         serde_json::from_value(json["aggressive"]["creature"].clone()).unwrap();
     assert_pass_one_kept_and_pass_two_rejected(&input, &result, "variants json aggressive");
+}
+
+/// Pass 2's rejected `ConstantMerge` of `a -> h` rewrites the caller's tags
+/// while it runs: the tag on `a -> h` moves onto the canonical constant edge
+/// and the source edge's entry is dropped with the edge. Because the probe
+/// rejects that merge, the surviving `a -> h` must still carry its tag, while
+/// pass 1's committed result stays `Changed`.
+#[test]
+fn a_rejected_later_pass_rolls_back_its_tag_transfers() {
+    let input = late_constant_step_fixture();
+    let ah = edge("a", "h", 0.3);
+    let key = CompactionTags::synapse_key(&ah);
+    let tag = CompactTag {
+        name: "origin".to_string(),
+        value: "late".to_string(),
+    };
+    let mut tags = CompactionTags::default();
+    tags.synapses.insert(key.clone(), vec![tag.clone()]);
+
+    let report =
+        compact_creature_with_tags_until(&input, &safe_options(false), None, &mut tags, || false)
+            .expect("the fixture is a valid creature");
+
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_pass_one_kept_and_pass_two_rejected(&input, &report.creature, "tags");
+    assert_eq!(
+        tags.synapses.get(&key),
+        Some(&vec![tag]),
+        "the surviving a -> h keeps the tag the rejected merge had moved"
+    );
 }

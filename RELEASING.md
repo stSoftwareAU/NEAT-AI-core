@@ -489,7 +489,7 @@ Two breaking counts, both consequences of the same port:
    **Second deviation: a contribution guard.** TypeScript merges every group
    unconditionally, and discards a result that moves a role-typed `IF`
    creature's output through `verifyExactBehaviour`, which `compact_creature`
-   ports as the #814 probe and runs after the safe pass. Here a group is merged
+   ports as the #814 probe and runs after each safe pass. Here a group is merged
    only when the value the forward pass forms at its consumer survives the
    merge. That value is read in `f32` from the consumer's
    constant-sourced terms and its own bias, including terms from existing
