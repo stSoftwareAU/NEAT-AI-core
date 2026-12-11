@@ -130,8 +130,8 @@ flowchart LR
   measures pass count, allocation, runtime, before/after size and output error.
   It wraps `System` in a counting global allocator; output MSE is against the
   original over 64 probe records. These figures were re-run at the head after
-  the in-pass repetition of rules 1 and 2. Passes, sizes, allocation and MSE
-  are unchanged from the previous head, because the scale fixture holds no
+  the in-pass repetition of rules 1 and 2. Passes, sizes, allocation and MSE are
+  unchanged from the previous head, because the scale fixture holds no
   COMPLEMENT or relay. Runtime is indicative only, on a shared, parallel host.
 
   | Class      | Mode       | Passes | Neurons     | Synapses      | Allocated  | Alloc calls | Peak live | Runtime | Output MSE |
@@ -197,16 +197,17 @@ flowchart LR
   existing answer changed. The in-pass repetition of rules 1 and 2 changed only
   `fixed_point_relay_chain`'s `passes`, from 6/7 to 2/3 (Safe/Aggressive), and
   its `note` text. Its creature and steps are unchanged; the record was
-  regenerated with `UPDATE_COMPACT_GOLDEN=1`. `scripts/check_wasm_compact_parity.ts` grades the
-  built bundle against this record in `wasm-bundle.yml`.
-- Both bundles were built from `4cb06bc` and graded locally, so the
-  multi-pass golden cases have now run on a real wasm runtime, not only
-  natively. This host has no `wasm-pack`, nightly or wasm target. I used the
-  official `rust-std-1.99.1-wasm32-unknown-unknown` and `rust-src-1.99.1`
-  components from `static.rust-lang.org`, both checked against their published
-  `.sha256`, in a private sysroot under `/tmp`. I also built `wasm-bindgen-cli`
-  0.2.130 from crates.io, matching `Cargo.lock`, because no aarch64 binary is
-  published. The rustc toolchain itself was not changed.
+  regenerated with `UPDATE_COMPACT_GOLDEN=1`.
+  `scripts/check_wasm_compact_parity.ts` grades the built bundle against this
+  record in `wasm-bundle.yml`.
+- Both bundles were built from `4cb06bc` and graded locally, so the multi-pass
+  golden cases have now run on a real wasm runtime, not only natively. This host
+  has no `wasm-pack`, nightly or wasm target. I used the official
+  `rust-std-1.99.1-wasm32-unknown-unknown` and `rust-src-1.99.1` components from
+  `static.rust-lang.org`, both checked against their published `.sha256`, in a
+  private sysroot under `/tmp`. I also built `wasm-bindgen-cli` 0.2.130 from
+  crates.io, matching `Cargo.lock`, because no aarch64 binary is published. The
+  rustc toolchain itself was not changed.
   - wasm32:
     `RUSTFLAGS="--sysroot <private>" cargo build -p neat-core --release --target wasm32-unknown-unknown`,
     then `wasm-bindgen --target web --out-name wasm_activation`.
@@ -530,9 +531,10 @@ Results at the head:
 
 - `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") at
   the head, after the in-pass repetition of rules 1 and 2.
-- After the in-pass repetition, `cargo test --workspace --release
-  --no-fail-fast` passed with no failure. That includes every `compact*` suite,
-  with `compact_fixed_point` at 14 tests.
+- After the in-pass repetition,
+  `cargo test --workspace --release
+  --no-fail-fast` passed with no failure.
+  That includes every `compact*` suite, with `compact_fixed_point` at 14 tests.
 - `deno test --allow-read tests/wasm_compact_parity_test.ts` passed (22 tests)
   against the regenerated golden record.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` are
@@ -541,9 +543,9 @@ Results at the head:
   the head. Several cascades may already hold on the base, because cleanup
   recursed there too.
 - The wasm32 and wasm64 bundles built from `4cb06bc` (before the in-pass
-  repetition, see Evidence) pass
-  `check_wasm64_bundle.ts`, `check_wasm_compact_parity.ts` (117 cases each),
-  `check_wasm_arch_parity.ts` and `check_wasm_prune_parity.ts`. The build
-  commands, the differences from CI and the mutation check are under Evidence.
+  repetition, see Evidence) pass `check_wasm64_bundle.ts`,
+  `check_wasm_compact_parity.ts` (117 cases each), `check_wasm_arch_parity.ts`
+  and `check_wasm_prune_parity.ts`. The build commands, the differences from CI
+  and the mutation check are under Evidence.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
