@@ -1747,8 +1747,11 @@ rule, and once it answers `true` the pass returns
 `simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,
 `cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
-its own beyond the recorded deviations. The report carries `outcome`
-(`Changed` or `NoOp`), the per-rule `steps`, `old_neurons` and `provenance`. NEAT-AI reaches it over WASM as
+its own beyond the recorded deviations. The sequence repeats until a pass
+changes nothing (Issue #894); a rewrite cycle that reaches the 64-pass cap fails
+as `CleanupError::NotStable`. The report carries `outcome`
+(`Changed` or `NoOp`), the per-rule `steps`, `old_neurons`, `passes` (the
+pipeline passes the fixed point took) and `provenance`. NEAT-AI reaches it over WASM as
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 

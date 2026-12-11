@@ -325,6 +325,7 @@ fn the_response_creature_equals_the_native_result_for_the_same_request() {
             "{name}"
         );
         assert_eq!(answer["oldNeurons"], native.old_neurons, "{name}");
+        assert_eq!(answer["passes"], native.passes, "{name}");
     }
 }
 
@@ -826,4 +827,72 @@ fn the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
     ] {
         assert!(names.contains(&name), "the case {name} is missing");
     }
+}
+
+#[test]
+fn json_reports_the_passes_a_fixed_point_needed() {
+    let neuron = |neuron_type: &str, uuid: &str, bias: f64, squash: &str| NeuronExport {
+        id: None,
+        neuron_type: neuron_type.to_string(),
+        uuid: uuid.to_string(),
+        bias,
+        squash: Some(squash.to_string()),
+    };
+    let edge = |from: &str, to: &str, weight: f64, role: Option<&str>| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: role.map(str::to_string),
+    };
+    // The zero-pruned edge exposes a constant IF condition that a single pass
+    // cannot collapse; later passes fold what that collapse exposes, and the
+    // final pass confirms stability (4 passes in all).
+    let creature = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "cond-1", 1.0, "IDENTITY"),
+            neuron("hidden", "if-1", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "cond-1", 0.0, None),
+            edge("cond-1", "if-1", 1.0, Some("condition")),
+            edge("input-0", "if-1", 1.0, Some("positive")),
+            edge("input-0", "if-1", 2.0, Some("negative")),
+            edge("if-1", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let answer = answer(&request(
+        &creature,
+        json!({ "mode": "safe", "feedbackLoop": false }),
+    ));
+    let native = compact_creature(
+        &creature,
+        &CompactOptions {
+            mode: CompactMode::Safe,
+            feedback_loop: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "changed");
+    assert_eq!(answer["passes"], 4);
+    assert_eq!(answer["passes"], native.passes);
+
+    let trivial = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![neuron("output", "output-0", 0.0, "IDENTITY")],
+        synapses: vec![edge("input-0", "output-0", 1.0, None)],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    };
+    let noop = answer_ok(&trivial);
+    assert_eq!(noop["outcome"], "noOp");
+    assert_eq!(noop["passes"], 1);
 }

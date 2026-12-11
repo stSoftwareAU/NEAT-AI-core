@@ -3,24 +3,25 @@
 `compact_creature` is the one canonical compaction entry point in `neat-core`.
 It composes the ported primitives in the order of the frozen NEAT-AI
 `buildSafeCompact` (revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`) and
-adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer:
-`neat-core/src/compact_creature_json.rs`.
+adds no rule of its own. Unlike TypeScript's single run, the sequence repeats to
+a fixed point (Issue #894). Source: `neat-core/src/compact_creature.rs`; JSON
+layer: `neat-core/src/compact_creature_json.rs`.
 
 ## Modes
 
 | Mode | TypeScript | Behaviour |
 |---|---|---|
-| `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup |
-| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup. Nothing at all when the safe pass is a no-op |
-| `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone |
-| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below) |
+| `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup, repeated until a pass changes nothing |
+| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup, then the safe sequence again to stability. Nothing at all when the safe pass is a no-op |
+| `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone, repeated to stability |
+| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below). A single pass (`passes` is 1) |
 
 ## Rule order
 
 | TypeScript step | Core |
 |---|---|
-| 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
-| 2. IDENTITY chain fold loop (at most one fold per call) | `fold_identity_chain` |
+| 1. at most one COMPLEMENT bypass per pass (per call in TypeScript) | `bypass_complement` |
+| 2. IDENTITY chain fold loop (at most one fold per pass, per call in TypeScript) | `fold_identity_chain` |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
@@ -40,10 +41,14 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 - `NoOp` returns a clone of the input, memetic record included, with no steps.
 - `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
-  (input neurons that are not outputs), `provenance` (crate version, source
-  revision, mode) and `unity_constant` (the unity constant a `TraceDependent`
-  removal added, so the caller can write its slot tag back; `None` in every
-  other mode).
+  (input neurons that are not outputs), `passes` (the pipeline passes run
+  before stability; 1 for a no-op and in `TraceDependent` mode), `provenance`
+  (crate version, source revision, mode) and `unity_constant` (the unity
+  constant a `TraceDependent` removal added, so the caller can write its slot
+  tag back; `None` in every other mode).
+- A rewrite cycle that reaches 64 passes without stabilising fails as
+  `CleanupError::NotStable` (surfaced as `CompactError::Cleanup`) rather than
+  looping. The deadline is still consulted before every rule of every pass.
 
 ## JSON and WASM
 
@@ -61,7 +66,7 @@ backward-synapse removal; `false` declares stateless activation, where a
 backward edge reads 0, and is the only setting under which step 7 runs.
 
 Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
-"provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
+"passes", "provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
 "message", "malformed" } }`. `unityConstant` (`{ "uuid", "slot" }`) is present
 only when a `traceDependent` removal added a unity constant. Reasons:
 `MALFORMED_REQUEST`, `INVALID_CREATURE`, `NON_FINITE_MERGE`,

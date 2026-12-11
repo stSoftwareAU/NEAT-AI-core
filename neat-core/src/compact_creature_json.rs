@@ -65,8 +65,11 @@
 //!   "steps": [{ "rule": "complementBypass", "removedNeurons": ["h"],
 //!               "synapsesBefore": 4, "synapsesAfter": 2, "rescaledNeurons": 0 }],
 //!   "oldNeurons": 1,
+//!   "passes": 1,
 //!   "provenance": { "crateVersion": "…", "sourceRevision": "…", "mode": "safe" } }
 //! ```
+//!
+//! `passes` is the number of pipeline passes the fixed point took (Issue #894).
 //!
 //! ```json
 //! { "ok": false, "failure": { "reason": "INVALID_CREATURE",
@@ -371,6 +374,8 @@ struct CompactResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     old_neurons: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    passes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     provenance: Option<ProvenanceJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unity_constant: Option<UnitySlotJson>,
@@ -449,6 +454,7 @@ impl CompactResponse {
             creature: Some(creature),
             steps: Some(report.steps.iter().map(StepJson::from).collect()),
             old_neurons: Some(report.old_neurons),
+            passes: Some(report.passes),
             provenance: Some(ProvenanceJson {
                 crate_version: report.provenance.crate_version,
                 source_revision: report.provenance.source_revision,

@@ -79,6 +79,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -192,6 +193,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -295,6 +297,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -398,6 +401,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -480,6 +484,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -584,6 +589,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -700,6 +706,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -824,6 +831,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -961,6 +969,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1077,6 +1086,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1172,6 +1182,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1293,6 +1304,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1407,6 +1419,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1542,6 +1555,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1668,6 +1682,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1783,6 +1798,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -1908,6 +1924,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -2012,6 +2029,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -2147,6 +2165,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -2251,6 +2270,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -2417,6 +2437,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -2500,6 +2521,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -3397,6 +3419,7 @@
       "ok": true,
       "oldNeurons": 36,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -3593,6 +3616,7 @@
       "ok": true,
       "oldNeurons": 4,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -3758,6 +3782,7 @@
       "ok": true,
       "oldNeurons": 5,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -3866,6 +3891,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -3979,6 +4005,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4082,6 +4109,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4185,6 +4213,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4267,6 +4296,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4371,6 +4401,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4487,6 +4518,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4611,6 +4643,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4748,6 +4781,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4864,6 +4898,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -4959,6 +4994,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5080,6 +5116,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5194,6 +5231,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5329,6 +5367,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5455,6 +5494,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5570,6 +5610,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5695,6 +5736,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5799,6 +5841,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -5934,6 +5977,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -6038,6 +6082,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -6204,6 +6249,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -6287,6 +6333,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7184,6 +7231,7 @@
       "ok": true,
       "oldNeurons": 36,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7380,6 +7428,7 @@
       "ok": true,
       "oldNeurons": 4,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7545,6 +7594,7 @@
       "ok": true,
       "oldNeurons": 5,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7669,6 +7719,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7772,6 +7823,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7875,6 +7927,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -7978,6 +8031,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8081,6 +8135,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8192,6 +8247,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8329,6 +8385,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8466,6 +8523,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8593,6 +8651,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8730,6 +8789,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8831,6 +8891,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -8946,6 +9007,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9061,6 +9123,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9208,6 +9271,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9323,6 +9387,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9438,6 +9503,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9563,6 +9629,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9678,6 +9745,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9825,6 +9893,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -9928,6 +9997,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -10097,6 +10167,7 @@
       "ok": true,
       "oldNeurons": 3,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -10171,6 +10242,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -11073,6 +11145,7 @@
       "ok": true,
       "oldNeurons": 36,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -11266,6 +11339,7 @@
       "ok": true,
       "oldNeurons": 4,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -11427,6 +11501,7 @@
       "ok": true,
       "oldNeurons": 5,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "postPrune",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -11610,6 +11685,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -11791,6 +11867,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -12058,6 +12135,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -12239,6 +12317,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "noOp",
+      "passes": 1,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -12465,6 +12544,7 @@
       "ok": true,
       "oldNeurons": 2,
       "outcome": "changed",
+      "passes": 3,
       "provenance": {
         "mode": "aggressive",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -12672,6 +12752,7 @@
       "ok": true,
       "oldNeurons": 1,
       "outcome": "changed",
+      "passes": 2,
       "provenance": {
         "mode": "safe",
         "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -13484,6 +13565,7 @@
         "ok": true,
         "oldNeurons": 1,
         "outcome": "changed",
+        "passes": 3,
         "provenance": {
           "mode": "aggressive",
           "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -13578,6 +13660,7 @@
         "ok": true,
         "oldNeurons": 1,
         "outcome": "changed",
+        "passes": 2,
         "provenance": {
           "mode": "safe",
           "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -13739,6 +13822,7 @@
         "ok": true,
         "oldNeurons": 0,
         "outcome": "noOp",
+        "passes": 1,
         "provenance": {
           "mode": "aggressive",
           "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
@@ -13770,6 +13854,7 @@
         "ok": true,
         "oldNeurons": 0,
         "outcome": "noOp",
+        "passes": 1,
         "provenance": {
           "mode": "safe",
           "sourceRevision": "60d6b4e5d3af20afbaaeb3420d588ad673ab8dab"
