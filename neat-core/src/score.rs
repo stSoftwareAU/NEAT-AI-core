@@ -33,22 +33,42 @@ pub enum ScoreError {
     InvalidObservationWidth,
     /// A synapse weight is not finite.
     NonFiniteSynapseWeight {
+        /// The offending weight.
         weight: f64,
+        /// The offending edge's source uuid.
         from: String,
+        /// The offending edge's target uuid.
         to: String,
     },
     /// A neuron bias is not finite.
-    NonFiniteNeuronBias { bias: f64, uuid: String },
+    NonFiniteNeuronBias {
+        /// The offending bias.
+        bias: f64,
+        /// The offending neuron's uuid.
+        uuid: String,
+    },
     /// `value_penalty` was given a negative value.
-    NegativeValue { value: f64 },
+    NegativeValue {
+        /// The offending value.
+        value: f64,
+    },
     /// `value_penalty` was given a non-finite value above 1.0.
-    NonFiniteValue { value: f64 },
+    NonFiniteValue {
+        /// The offending value.
+        value: f64,
+    },
     /// The average error is NaN.
     AverageErrorNaN,
     /// The average error is not finite.
-    NonFiniteAverageError { error: f64 },
+    NonFiniteAverageError {
+        /// The offending average error.
+        error: f64,
+    },
     /// The average error is negative.
-    NegativeAverageError { error: f64 },
+    NegativeAverageError {
+        /// The offending average error.
+        error: f64,
+    },
 }
 
 impl std::fmt::Display for ScoreError {
