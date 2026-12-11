@@ -25,8 +25,8 @@ below). Part of #894.
   traversal is duplicated, and orphan removal stays the shared
   `cleanup_creature` primitive.
 - A pass that changes only ordering counts as stable, and the steps it recorded
-  are dropped. As a result `steps` lists only real rewrites, and a second call on
-  the result is a `NoOp` with `passes == 1`.
+  are dropped. As a result `steps` lists only real rewrites, and a second call
+  on the result is a `NoOp` with `passes == 1`.
 
 ### Essential Design Decisions
 
@@ -34,24 +34,25 @@ below). Part of #894.
   `FIXED_POINT_PASS_CAP`), the call fails as `CleanupError::NotStable` and
   returns no creature. A rewrite cycle therefore fails loud instead of looping.
 - **Deadlines.** The deadline is still consulted before every rule of every
-  pass. Expiry is `CompactError::DeadlineExceeded` with no creature, so a timeout
-  never becomes an accepted partial result.
+  pass. Expiry is `CompactError::DeadlineExceeded` with no creature, so a
+  timeout never becomes an accepted partial result.
   `compact_creature_variants_until` reports aggressive-stage failures in the
   `aggressive` field and keeps the safe result as the incumbent.
 - **MCMC draws.** `McmcAcceptance` is reborrowed for each pass, and draws stay
   lazy.
-- **No fabricated edges.** No new rewrite creates exact-zero or tiny
-  replacement edges; every pass reuses the existing rules. Removing existing
-  producer constructors is #908's scope, and this PR does not depend on it.
+- **No fabricated edges.** No new rewrite creates exact-zero or tiny replacement
+  edges; every pass reuses the existing rules. Removing existing producer
+  constructors is #908's scope, and this PR does not depend on it.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed Develop@45b519791fe0 — since
   2026-12-03T08:55:29Z (issue opened). The worker's check was **not verified**
   because the issue names `compact_creature.rs` without its directory. I ran the
-  check myself with `gh api "repos/…/commits?sha=Develop&since=…&path=neat-core/src/compact_creature.rs"`.
-  It lists only `ca0a73d326` ("Add remaining canonical compaction migration
-  APIs (#910)"), which does not iterate the pipeline. The repository has no
+  check myself with
+  `gh api "repos/…/commits?sha=Develop&since=…&path=neat-core/src/compact_creature.rs"`.
+  It lists only `ca0a73d326` ("Add remaining canonical compaction migration APIs
+  (#910)"), which does not iterate the pipeline. The repository has no
   `INTENT.md`. Classification: **actionable**.
 - #893 (the dependency, role-aware signed-zero pruning) is closed. #908 is open
   and deliberately not a prerequisite, as the issue's no-cycle note asks.
@@ -83,10 +84,10 @@ flowchart LR
 - Runtime is indicative only, taken on a shared, parallel host with
   `cargo bench -p neat-core --bench compact_creature` (10 samples):
 
-  | Mode | Medium | Production |
-  |---|---|---|
-  | Safe | 87.3 ms | 967 ms |
-  | Aggressive | 166 ms | 1.53 s |
+  | Mode       | Medium  | Production |
+  | ---------- | ------- | ---------- |
+  | Safe       | 87.3 ms | 967 ms     |
+  | Aggressive | 166 ms  | 1.53 s     |
 
 - Native/WASM parity: the WASM `compact_creature` export is
   `compact_creature_json`. Its golden records
@@ -127,8 +128,8 @@ The tests:
   because `output-0` still reads it. 2 passes; the outputs match hand-computed
   logistic values.
 - `a_last_zero_inbound_with_zero_bias_removes_the_neuron` and
-  `a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`: in the
-  nonzero case, 2·logistic(0.5) is folded into `output-0`'s bias.
+  `a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`: in the nonzero
+  case, 2·logistic(0.5) is folded into `output-0`'s bias.
 - `a_declared_output_fed_only_by_a_zero_edge_is_preserved`.
 - `a_recurrent_creature_reaches_a_fixed_point_without_breaking_its_loop`: the
   self-loop survives, and outputs over 4 stateful records are bit-identical.
@@ -150,7 +151,8 @@ the issue requires that "Newly exposed simplifications should be revisited until
 the creature is stable":
 
 - `compact_creature.rs::a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant`
-  and `::the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`:
+  and
+  `::the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop`:
   - Each gains the `identityChainFold` step that pass 2 now performs, and its
     final structure assertion is updated to match.
   - The collapse and back-edge assertions on `steps[0]` and `steps[1]` are kept.
