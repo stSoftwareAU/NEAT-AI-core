@@ -35,18 +35,18 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
 - **Non-progress bound.** Each loop's pass cap is derived from the creature
   entering it, `8 + 4 · (neurons + synapses)`, the cleanup engine's own shape.
   Rules 1 and 2 fold one relay per pass, so a fixed cap would refuse a long
-  chain that is still making progress; the size-derived cap is reached only by
-  a rewrite cycle, which fails as `CleanupError::NotStable` with no creature.
-  The Aggressive continuation is bounded separately from the safe stage.
+  chain that is still making progress; the size-derived cap is reached only by a
+  rewrite cycle, which fails as `CleanupError::NotStable` with no creature. The
+  Aggressive continuation is bounded separately from the safe stage.
 - **Deadlines.** The deadline is still consulted before every rule of every
   pass. Expiry is `CompactError::DeadlineExceeded` with no creature, so a
   timeout never becomes an accepted partial result.
   `compact_creature_variants_until` reports aggressive-stage failures in the
   `aggressive` field and keeps the safe result as the incumbent.
 - **MCMC draws.** Only the first pass of a call receives the caller's
-  `McmcAcceptance`, so a call makes one proposal round of worsening rescales,
-  as before. Later passes accept strictly improving rescales only and never
-  draw, so a rejected worsening rescale is not re-proposed or re-drawn.
+  `McmcAcceptance`, so a call makes one proposal round of worsening rescales, as
+  before. Later passes accept strictly improving rescales only and never draw,
+  so a rejected worsening rescale is not re-proposed or re-drawn.
 - **No fabricated edges.** No new rewrite creates exact-zero or tiny replacement
   edges; every pass reuses the existing rules. Removing existing producer
   constructors is #908's scope, and this PR does not depend on it.
@@ -93,10 +93,10 @@ flowchart LR
   has 1,000 hidden neurons and the production class has 5,088.
 - Pass count, allocation, runtime, before/after size and output error are
   measured by the new example
-  `cargo run --release -p neat-core --example compact_fixed_point_measure`.
-  It wraps `System` in a counting global allocator. Output MSE is the
-  compacted creature's outputs against the original's over 64 probe records.
-  Runtime is indicative only on a shared, parallel host.
+  `cargo run --release -p neat-core --example compact_fixed_point_measure`. It
+  wraps `System` in a counting global allocator. Output MSE is the compacted
+  creature's outputs against the original's over 64 probe records. Runtime is
+  indicative only on a shared, parallel host.
 
   | Class      | Mode       | Passes | Neurons     | Synapses      | Allocated  | Alloc calls | Peak live | Runtime | Output MSE |
   | ---------- | ---------- | ------ | ----------- | ------------- | ---------- | ----------- | --------- | ------- | ---------- |
@@ -108,19 +108,18 @@ flowchart LR
 - Authoritative scorer: NEAT-AI-scorer's
   `rust_scorer/tests/compaction_score_parity.rs` was run against this branch,
   with the scorer's `neat-core` dependency switched to a path dependency on this
-  worktree (`cargo test --release -p rust_scorer --test compaction_score_parity`).
-  All 6 tests passed at the branch head (`neat-core v0.32.0` from this
-  worktree), among them
-  `safe_candidates_keep_error_and_never_raise_structural_cost`,
+  worktree
+  (`cargo test --release -p rust_scorer --test compaction_score_parity`). All 6
+  tests passed at the branch head (`neat-core v0.32.0` from this worktree),
+  among them `safe_candidates_keep_error_and_never_raise_structural_cost`,
   `noop_candidate_scores_bit_identically` and
   `native_and_wasm_abi_candidates_are_identical_and_score_identically`. That
   suite uses small fixtures. The scale classes above were checked by output MSE
   through neat-core, not by the scorer.
 - `scripts/check-downstream-consumers.sh` was not run locally: the sibling
   checkouts are not on this host. A code search of the registered consumers
-  finds `CompactReport` only in NEAT-AI-scorer, and only as a return type,
-  never as a struct literal. The required `downstream-consumers` CI job is the
-  gate.
+  finds `CompactReport` only in NEAT-AI-scorer, and only as a return type, never
+  as a struct literal. The required `downstream-consumers` CI job is the gate.
 
 - Native/WASM parity: the WASM `compact_creature` export is
   `compact_creature_json`. Its golden records
@@ -134,14 +133,42 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Reuse the canonical rules and cleanup, and iterate pruning, cleanup, folding and IF simplification until the creature is stable — evidence: `neat-core/src/compact_creature.rs::iterate_to_stability`, `compact_fixed_point.rs::a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call` — reviewer: met
-- **met** — Detect rewrite cycles and non-progress, enforce explicit bounds and deadlines, and never turn a timeout into an accepted partial result — evidence: `compact_creature.rs::fixed_point_loop_tests::a_rewrite_cycle_fails_as_not_stable_at_the_size_derived_cap`, `compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it` — reviewer: met
-- **met** — Cascade, no-op/idempotence, recurrent, discontinuous, native/WASM parity and scale tests; legacy tests not weakened — evidence: `neat-core/tests/compact_fixed_point.rs`, `compact_input_relay_fold.rs::assert_folds` (restored), golden WASM records — reviewer: met
-- **partial** — Measure pass count, allocation, runtime, before/after neurons/synapses and authoritative score — evidence: `neat-core/examples/compact_fixed_point_measure.rs` (table under Evidence) — reviewer: partial — reason: the scale-class "score" is output MSE through neat-core `activate`; the authoritative NEAT-AI-scorer score was checked only on its own small parity fixtures, not at scale
-- **met** — Validate end-to-end behaviour and authoritative-scorer non-regression — evidence: NEAT-AI-scorer `rust_scorer/tests/compaction_score_parity.rs` 6/6 green against this branch, plus forward-pass parity in the tests — reviewer: met
-- **met** — No per-rule full-dataset scoring; keep the incumbent on failure; no manufactured zero edges — evidence: `compact_variants.rs`, `assert_compacted_shape` (`zero_edges`) — reviewer: met
-- **unrequested** — MCMC draws only on the first pass of a call — reviewer: unrequested — reason: the fixed point forced a decision; this keeps the pre-existing one-proposal-round contract (`compact_mcmc.rs::a_multi_pass_call_draws_once_for_a_rejected_worsening_rescale`)
-- **unrequested** — `0.32.0` bump, `RELEASING.md` log entry, lockfiles — reviewer: unrequested — reason: repository release process for a breaking change
+- **met** — Reuse the canonical rules and cleanup, and iterate pruning, cleanup,
+  folding and IF simplification until the creature is stable — evidence:
+  `neat-core/src/compact_creature.rs::iterate_to_stability`,
+  `compact_fixed_point.rs::a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call`
+  — reviewer: met
+- **met** — Detect rewrite cycles and non-progress, enforce explicit bounds and
+  deadlines, and never turn a timeout into an accepted partial result —
+  evidence:
+  `compact_creature.rs::fixed_point_loop_tests::a_rewrite_cycle_fails_as_not_stable_at_the_size_derived_cap`,
+  `compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`
+  — reviewer: met
+- **met** — Cascade, no-op/idempotence, recurrent, discontinuous, native/WASM
+  parity and scale tests; legacy tests not weakened — evidence:
+  `neat-core/tests/compact_fixed_point.rs`,
+  `compact_input_relay_fold.rs::assert_folds` (restored), golden WASM records —
+  reviewer: met
+- **partial** — Measure pass count, allocation, runtime, before/after
+  neurons/synapses and authoritative score — evidence:
+  `neat-core/examples/compact_fixed_point_measure.rs` (table under Evidence) —
+  reviewer: partial — reason: the scale-class "score" is output MSE through
+  neat-core `activate`; the authoritative NEAT-AI-scorer score was checked only
+  on its own small parity fixtures, not at scale
+- **met** — Validate end-to-end behaviour and authoritative-scorer
+  non-regression — evidence: NEAT-AI-scorer
+  `rust_scorer/tests/compaction_score_parity.rs` 6/6 green against this branch,
+  plus forward-pass parity in the tests — reviewer: met
+- **met** — No per-rule full-dataset scoring; keep the incumbent on failure; no
+  manufactured zero edges — evidence: `compact_variants.rs`,
+  `assert_compacted_shape` (`zero_edges`) — reviewer: met
+- **unrequested** — MCMC draws only on the first pass of a call — reviewer:
+  unrequested — reason: the fixed point forced a decision; this keeps the
+  pre-existing one-proposal-round contract
+  (`compact_mcmc.rs::a_multi_pass_call_draws_once_for_a_rejected_worsening_rescale`)
+- **unrequested** — `0.32.0` bump, `RELEASING.md` log entry, lockfiles —
+  reviewer: unrequested — reason: repository release process for a breaking
+  change
 
 ## Test Plan
 
@@ -186,8 +213,8 @@ Other new tests:
 - `neat-core/tests/compact_mcmc.rs::a_multi_pass_call_draws_once_for_a_rejected_worsening_rescale`:
   the frozen MCMC case plus an exposed-`IF` gadget (so `passes >= 2`), with a
   rejecting draw. Safe and Aggressive each draw exactly once and apply no
-  rescale, and over JSON a single draw `[0.999999]` is enough (`ok: true`).
-  Red (3 draws) with the per-pass reborrow, green at head.
+  rescale, and over JSON a single draw `[0.999999]` is enough (`ok: true`). Red
+  (3 draws) with the per-pass reborrow, green at head.
 - `compact_creature.rs::safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant`
   now pins `passes == 2` on the Issue #814 probe-discarded `NoOp`.
 
