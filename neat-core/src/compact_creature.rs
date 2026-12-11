@@ -42,10 +42,10 @@
 //!
 //! TypeScript runs the sequence once. A single pass can leave newly exposed
 //! simplifications on the table — cleanup folds a hidden neuron into a
-//! constant, say, *after* [`collapse_constant_if`] already ran — so the safe
+//! constant, say, *after* [`collapse_constant_if`](crate::collapse_constant_if) already ran — so the safe
 //! sequence and the cleanup stage each repeat until a pass records no content
 //! change. Rewrites only remove structure, so a healthy input stabilises in a
-//! handful of passes; [`FIXED_POINT_PASS_CAP`] turns a hypothetical rewrite
+//! handful of passes; a cap of 64 passes (`FIXED_POINT_PASS_CAP`) turns a hypothetical rewrite
 //! cycle into [`CleanupError::NotStable`] instead of a loop. The aggressive
 //! mode revisits the safe sequence again after its prune, and the report's
 //! [`CompactReport::passes`] counts the passes run.
