@@ -30,7 +30,14 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
 - Both wrappers run through one private loop, `iterate_to_stability`.
 - A pass that changes only ordering counts as stable, and the steps it recorded
   are dropped. As a result `steps` lists only real rewrites, and a second call
-  on the result is a `NoOp` with `passes == 1`.
+  on the result is a `NoOp` with `passes == 1`. There is one exception. The
+  probe is armed per call, from the creature that call receives. Suppose a later
+  pass was rejected and the accepted passes had removed every role-typed `IF`
+  and discontinuous neuron. Then a further call is unarmed and applies the
+  rejected rewrite, as it would for any creature without those structures. That
+  behaviour is pinned by
+  `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`
+  and documented in `RELEASING.md`, `CompactReport::passes` and the module doc.
 
 ### Essential Design Decisions
 
@@ -50,7 +57,13 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
   accepted pass is kept with its steps. A rejected first pass is a `NoOp` with
   `passes == 1`, as on the base. `Safe` and the safe stage of `Aggressive` probe
   against the input. The `Aggressive` continuation probes against the post-prune
-  creature it starts from. Unarmed, no clone is taken. One probe at the end
+  creature it starts from. It is armed when **either** the call's input or that
+  creature carries the structure. The callers decide arming through
+  `probe_armed`, at both continuation sites (`compact_pipeline` and
+  `compact_creature_variants_until`). The safe stage's accepted passes can
+  remove the very `IF` or STEP that armed the probe. An unarmed continuation
+  would then re-apply the rewrite the safe stage had just rejected, and the
+  pre-PR verifier found that on this branch. Unarmed, no clone is taken. One probe at the end
   would discard an exact first pass the base accepted; the pre-PR verifier found
   that on #934.
 - **MCMC and edges.** Only the first pass receives the caller's
@@ -68,9 +81,11 @@ and `RELEASING.md` has a `0.32.0` breaking-change log entry. Part of #894.
   repository has no `INTENT.md`. Classification: **actionable**.
 - #893 (the dependency) is closed. #908 is open and deliberately not a
   prerequisite, as the issue's no-cycle note asks.
-- NEAT-AI-scorer is not checked out on this run's host, so the authoritative
-  scorer run under Evidence comes from an earlier session's host and was not
-  repeated after the per-pass probe change.
+- NEAT-AI-scorer pins `neat-core` by git tag (`v0.31.10`). The authoritative
+  scorer runs under Evidence use two throwaway clones of its `Develop` head
+  (`396d576`) in `/tmp`. One has its dependency repointed by path at this
+  branch, and the other at base `Develop` (`45b5197`, `0.31.13`). The host's
+  shared scorer checkout was left untouched.
 
 ## Evidence
 
@@ -99,22 +114,48 @@ flowchart LR
   `cargo run --release -p neat-core --example compact_fixed_point_measure`
   measures pass count, allocation, runtime, before/after size and output error.
   It wraps `System` in a counting global allocator; output MSE is against the
-  original over 64 probe records. These figures are from the head, after the
-  per-pass probe change. Runtime is indicative only, on a shared, parallel host.
+  original over 64 probe records. These figures were re-run at the head after
+  the continuation-arming fix, and every column except runtime is unchanged.
+  Runtime is indicative only, on a shared, parallel host.
 
   | Class      | Mode       | Passes | Neurons     | Synapses      | Allocated  | Alloc calls | Peak live | Runtime | Output MSE |
   | ---------- | ---------- | ------ | ----------- | ------------- | ---------- | ----------- | --------- | ------- | ---------- |
-  | Medium     | Safe       | 2      | 1054 → 1004 | 12938 → 12438 | 109.5 MiB  | 1,345,614   | 19.0 MiB  | 135 ms  | 2.8e-15    |
-  | Medium     | Aggressive | 3      | 1054 → 1004 | 12938 → 12038 | 177.0 MiB  | 2,172,917   | 19.0 MiB  | 173 ms  | 1.3e-13    |
-  | Production | Safe       | 2      | 5292 → 5092 | 85836 → 83436 | 728.5 MiB  | 8,631,472   | 127.0 MiB | 1203 ms | 8.4e-15    |
-  | Production | Aggressive | 3      | 5292 → 5092 | 85836 → 81436 | 1169.9 MiB | 13,969,298  | 127.0 MiB | 1502 ms | 4.2e-13    |
+  | Medium     | Safe       | 2      | 1054 → 1004 | 12938 → 12438 | 109.5 MiB  | 1,345,614   | 19.0 MiB  | 129 ms  | 2.8e-15    |
+  | Medium     | Aggressive | 3      | 1054 → 1004 | 12938 → 12038 | 177.0 MiB  | 2,172,917   | 19.0 MiB  | 169 ms  | 1.3e-13    |
+  | Production | Safe       | 2      | 5292 → 5092 | 85836 → 83436 | 728.5 MiB  | 8,631,472   | 127.0 MiB | 1054 ms | 8.4e-15    |
+  | Production | Aggressive | 3      | 5292 → 5092 | 85836 → 81436 | 1169.9 MiB | 13,969,298  | 127.0 MiB | 1381 ms | 4.2e-13    |
 
-- Authoritative scorer: an earlier session ran NEAT-AI-scorer's
-  `rust_scorer/tests/compaction_score_parity.rs` against this branch, with the
-  scorer's `neat-core` dependency pointed at that worktree. All 6 tests passed,
-  among them `safe_candidates_keep_error_and_never_raise_structural_cost` and
-  `noop_candidate_scores_bit_identically`. That suite uses small fixtures, and
-  it predates the per-pass probe.
+- Authoritative scorer at production scale. This run used NEAT-AI-scorer's
+  `compaction_bench`, with its defaults: the production shape, a 200 MB corpus
+  of 19,904 records, the plain base plus 8 compactable variants, and 3
+  alternating repeats. Both modes ran through the scorer's own directory-mode
+  scoring (CPU, MSE, full corpus), once against base `Develop` and once against
+  this branch after the continuation-arming fix:
+
+  | Mode       | Core          | Changed | Hidden / synapses (variant-00) | Max rel. error delta vs original | Score vs base candidate      | Compaction ms (9 creatures) |
+  | ---------- | ------------- | ------- | ------------------------------ | -------------------------------- | ---------------------------- | --------------------------- |
+  | Safe       | base 0.31.13  | 9/9     | 7809/65701 → 7526/63765        | 8.40e-9 (within tolerance)       | —                            | 3,922                       |
+  | Safe       | head 0.32.0   | 9/9     | 7809/65701 → 7525/63764        | 8.45e-9 (within tolerance)       | ≥ base on 9/9, up to +1.1e-7 | 9,085                       |
+  | Aggressive | base 0.31.13  | 9/9     | 7809/65701 → 7511/63452        | 6.03e-4                          | —                            | 5,095                       |
+  | Aggressive | head 0.32.0   | 9/9     | 7809/65701 → 7510/63451        | 6.03e-4                          | ≥ base on 9/9, up to +1.1e-7 | 12,583                      |
+
+  - The fixed point removes one more hidden neuron and one more synapse on each
+    of the 8 variants: a second `complementBypass` that pass 1 exposed. On the
+    plain base it changes nothing.
+  - The head candidate's authoritative error stays within 2.6e-9 (relative) of
+    the base candidate's.
+  - The head candidate's score is never below the base candidate's. In Safe mode
+    it beats the original on all 9 creatures, by 4.8e-5 to 5.8e-5.
+  - Aggressive's 6.03e-4 relative error delta is identical on the base, because
+    the speculative prune is unchanged.
+  - Compaction takes 2.3–2.5× longer, because of the extra passes. Scoring time
+    is unchanged.
+- The scorer's own suites, compiled against this branch after the fix:
+  `rust_scorer/tests/compaction_score_parity.rs` passed 6/6 (among them
+  `safe_candidates_keep_error_and_never_raise_structural_cost`,
+  `noop_candidate_scores_bit_identically` and
+  `native_and_wasm_abi_candidates_are_identical_and_score_identically`), and
+  `compaction_bench_smoke.rs` passed 3/3.
 - Native/WASM parity: the WASM `compact_creature` export is
   `compact_creature_json`. Its golden record
   `neat-core/tests/golden/compact_wasm_parity.json` gained `"passes"` keys and
@@ -122,9 +163,9 @@ flowchart LR
   `fixed_point_late_constant_step`, each in Safe and Aggressive mode. No
   existing answer changed. `scripts/check_wasm_compact_parity.ts` grades the
   built bundle against this record in `wasm-bundle.yml`.
-- `scripts/check-downstream-consumers.sh` was not run locally, because the
-  sibling checkouts are not on this host. The required `downstream-consumers` CI
-  job passed on #934.
+- `scripts/check-downstream-consumers.sh` was not run locally. The required
+  `downstream-consumers` CI job passed on #934 at `015b56b`. The later
+  continuation-arming fix (`469cb66`) changes no public signature or type.
 
 ## Acceptance Criteria
 
@@ -140,6 +181,7 @@ flowchart LR
   validation and metadata/cache contracts — evidence:
   `neat-core/tests/compact_fixed_point.rs::a_probe_rejected_later_pass_keeps_the_exact_first_pass_result`,
   `::an_aggressive_continuation_keeps_the_exact_first_pass_result`,
+  `::an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step`,
   `::a_rejected_later_pass_rolls_back_its_tag_transfers`,
   `::a_recurrent_creature_reaches_a_fixed_point_without_breaking_its_loop` —
   reviewer: met
@@ -149,7 +191,7 @@ flowchart LR
   `neat-core/src/compact_creature.rs::fixed_point_loop_tests::a_rewrite_cycle_fails_as_not_stable_at_the_size_derived_cap`,
   `neat-core/tests/compact_creature.rs::a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it`
   — reviewer: met
-- **met** — Test cascading removal (including an exact signed-zero edge
+- **partial** — Test cascading removal (including an exact signed-zero edge
   stranding hidden neurons), rewrites exposing earlier rules, no-op and
   idempotence, recurrent and discontinuous edge cases, native/WASM parity, and
   realistic scale performance — evidence:
@@ -157,23 +199,29 @@ flowchart LR
   `neat-core/tests/compact_creature_large.rs`, the multi-pass golden cases in
   `neat-core/tests/golden/compact_wasm_parity.json` and
   `neat-core/tests/compact_creature_json.rs::the_wasm_golden_record_covers_the_shapes_the_bundle_is_graded_on`
-  — reviewer: partial — reason: the reviewer found no golden case with two
-  content-changing Safe passes. That gap is fixed in this diff: six multi-pass
-  cases (Safe passes 4, 6 and 2) and a coverage assertion requiring a Safe
-  answer of at least 3 passes
-- **partial** — Measure pass count, allocation, runtime, before/after
+  — reviewer: partial — reason: the new golden cases are not yet graded against
+  a built WASM bundle (this host has no `wasm-pack` or wasm target; that first
+  happens in `wasm-bundle.yml` after merge). Also, a second call is not a
+  no-op on a result whose accepted passes removed every `IF` and discontinuous
+  neuron. That case is documented and pinned by
+  `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`
+- **met** — Measure pass count, allocation, runtime, before/after
   neurons/synapses and authoritative score — evidence:
-  `neat-core/examples/compact_fixed_point_measure.rs` (table under Evidence) —
-  reviewer: partial — reason: the scale-class score is output MSE through
-  neat-core `activate`; the authoritative NEAT-AI-scorer score was measured only
-  on the scorer's own small parity fixtures, not at scale
-- **partial** — No per-rule full dataset scoring for proven exact rewrites;
-  validate end-to-end behavior and authoritative scorer non-regression. Preserve
-  incumbent on failure — evidence:
+  `neat-core/examples/compact_fixed_point_measure.rs` (pass count, allocation,
+  runtime, size), NEAT-AI-scorer `compaction_bench` at production scale (the
+  authoritative score, base against head; both tables under Evidence) —
+  reviewer: met
+- **met** — Do not weaken legacy tests — evidence: the changed expectations
+  listed under Test Plan are multi-pass updates or replaced derivations; no
+  coverage is deleted — reviewer: met
+- **met** — No per-rule full dataset scoring for proven exact rewrites; validate
+  end-to-end behavior and authoritative scorer non-regression. Preserve
+  incumbent on failure — evidence: the probe scores synthetic probe records
+  only; the scorer's `compaction_bench` scores the head ≥ base on 9/9 creatures
+  in both modes; scorer `compaction_score_parity.rs` passes 6/6 and
+  `compaction_bench_smoke.rs` passes 3/3, both against this branch;
   `neat-core/tests/compact_variants.rs::native_variants_draw_once_and_keep_safe_when_aggressive_deadline_expires`
-  — reviewer: partial — reason: the incumbent and no-per-rule-scoring parts are
-  met. The scorer run (6/6) was on small fixtures, in an earlier session, before
-  the per-pass probe. NEAT-AI-scorer is not on this host, so it was not repeated
+  — reviewer: met
 - **met** — Whenever a removed synapse was the last **outgoing** connection of a
   hidden or constant neuron, remove that now-unused neuron and all of its
   incoming connections, recursively — evidence:
@@ -181,12 +229,22 @@ flowchart LR
   `::a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`,
   `::a_declared_output_fed_only_by_a_zero_edge_is_preserved`,
   `::aggressive_pruning_cascades_the_neurons_it_strands` — reviewer: met
+- **met** — If removal leaves a hidden neuron with no incoming synapses but live
+  outgoing connections, fold its contribution to an equivalent constant before
+  removing it — evidence:
+  `neat-core/tests/compact_fixed_point.rs::a_last_zero_inbound_with_nonzero_bias_keeps_its_contribution`,
+  `::a_last_zero_inbound_with_zero_bias_removes_the_neuron` — reviewer: met
+- **met** — Run this cleanup after both exact pruning and speculative candidate
+  pruning; repeat compaction to a fixed point — evidence:
+  `neat-core/tests/compact_fixed_point.rs::aggressive_pruning_cascades_the_neurons_it_strands`,
+  `assert_compacted_shape` — reviewer: met
 - **met** — Any rewrite introduced by this issue must not fabricate exact-zero
   support edges or random/tiny replacement connections — evidence:
   `assert_compacted_shape` (`zero_edges`) in
   `neat-core/tests/compact_fixed_point.rs` — reviewer: met
 - **unrequested** — The exactness probe judges each pass, and the `Aggressive`
-  continuation is probed against its post-prune entry state — reviewer:
+  continuation is probed against its post-prune entry state, armed by the input
+  or by that state — reviewer:
   unrequested — reason: iterating forced the choice. One probe at the end threw
   away exact passes the base accepted, and an unprobed continuation closed a
   STEP (`a_zero_inward_fold_that_would_close_a_step_is_not_made`)
@@ -222,6 +280,20 @@ flowchart LR
 - **violation** — doc made false: a test comment named the deleted
   `exactness_probe` — evidence: `neat-core/tests/compact_creature.rs:2210` —
   reason: fixed in this diff
+- **clean** — the continuation-arming fix (`469cb66`), reviewed separately
+  against AGENTS.md (the repository has no `CODING-STANDARDS.md`):
+  - Undoing either arming site turns
+    `an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step`
+    red.
+  - The expected values `tanh(2^-6)` and `0` are derived by hand, and the
+    reviewer re-checked that derivation with `f32` rounding.
+  - The oracle is the plain `activate` forward pass, not the probe.
+  - The tests are "what" tests.
+  - The `RELEASING.md`, README, native-API note and module/field docs match the
+    code.
+  - One module-doc sentence ("one call never re-applies a rewrite it
+    rejected") claimed more than the code guarantees. It is reworded in this
+    diff.
 - **clean** — the probe has one home (`safe_pass_to_stability`) and every call
   site is reached by a test; rejection returns the pre-pass state and counts the
   pass; single MCMC draw; error paths drop candidate tags; independent oracles
@@ -233,7 +305,7 @@ flowchart LR
 
 ## Test Plan
 
-New test file `neat-core/tests/compact_fixed_point.rs` (11 tests). Its shape
+New test file `neat-core/tests/compact_fixed_point.rs` (13 tests). Its shape
 tests check the following through `assert_compacted_shape`:
 
 - the result compiles;
@@ -243,7 +315,8 @@ tests check the following through `assert_compacted_shape`:
 - declared outputs are kept;
 - no zero edge was manufactured;
 - the structure strictly shrank;
-- a second call is a `NoOp` with `passes == 1`.
+- a second call is a `NoOp` with `passes == 1` (true for these fixtures; the
+  disarmed-result exception has its own test below).
 
 The tests:
 
@@ -271,6 +344,19 @@ The tests:
 - `an_aggressive_continuation_keeps_the_exact_first_pass_result`: the same
   fixture through Aggressive, variants-aggressive and JSON. It was red with the
   continuation unprobed (output 0.0 instead of 1.0 at x = -1).
+- `an_aggressive_continuation_stays_probed_after_the_safe_stage_removes_the_step`:
+  a recurrent STEP `d` arms the probe. Pass 1 removes it through the
+  dead-subgraph walk after cleanup kept `c` at 0.7. Pass 2's `ConstantMerge`
+  then moves `h` by one ulp, and a TANH with weight 1e6 amplifies that to
+  0.0156. Safe, Aggressive, variants-safe, variants-aggressive and JSON variants
+  all keep `c` and `c -> h` at 0.3, with outputs equal to the hand-derived
+  `tanh(2^-6)` at x = -1, 0 and 0.1. It goes red with either continuation site
+  reverted to post-prune-only arming: `compact_pipeline` fails at
+  "aggressive", and `compact_creature_variants_until` fails at "variants
+  aggressive".
+- `a_further_call_on_a_disarmed_result_applies_the_rewrite_the_probe_rejected`:
+  pins the corrected doc. A second Safe call on that result is `Changed`, `c`
+  is replaced, and the output is `tanh(0) = 0`.
 - `a_rejected_later_pass_rolls_back_its_tag_transfers`: a non-freezing tag on
   `a -> h` survives `compact_creature_with_tags_until`. It was red with
   `*tags = saved_tags;` removed (`left: None`).
@@ -324,10 +410,11 @@ creature is stable":
 
 Results at the head:
 
-- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!"), run
-  after the last code commit.
+- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!"). It
+  was run after the continuation-arming fix and its doc rewording.
 - `cargo test -p neat-core --test compact_creature --test compact_creature_json --test compact_fixed_point --test compact_input_relay_fold --test compact_legacy_unused --test compact_mcmc --test compact_variants`
-  passed (59, 25, 11, 25, 9, 6 and 4 tests).
+  passed (59, 25, 13, 25, 9, 6 and 4 tests), and `compact_creature_large`
+  passed (5 tests). This run was after the continuation-arming fix.
 - `deno test --allow-read tests/wasm_compact_parity_test.ts` passed (22 tests).
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` are
   clean.

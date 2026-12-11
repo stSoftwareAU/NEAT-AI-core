@@ -57,7 +57,8 @@
 //! (the post-prune creature for the `Aggressive` continuation) and discards a
 //! pass that moves the probe outputs. Arming is decided from the creature each
 //! call receives, and the continuation stays armed when the input armed it, so
-//! one call never re-applies a rewrite it rejected. A *further* call on a
+//! it is never left unprobed because the safe stage removed the structure that
+//! armed the probe. A *further* call on a
 //! result whose accepted passes removed every role-typed `IF` and
 //! discontinuous neuron is unarmed, so that result is not guaranteed to be a
 //! fixed point across calls.
