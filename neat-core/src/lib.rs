@@ -188,8 +188,11 @@ pub use magnitude_penalty::{
     MAGNITUDE_DECADE_CAP, MAX_SAFE_MAGNITUDE, MagnitudePenaltyError, magnitude_penalty,
     mean_magnitude_penalty,
 };
-// Issue #777 — exact zero-weight synapse pruning from the safe compact pass.
-pub use compact_zero_weight::{ZeroWeightPrune, prune_zero_weight_synapses};
+// Issue #777 — exact zero-weight synapse pruning from the safe compact pass;
+// Issue #893 — the role-aware exact-zero rule and its producer decision.
+pub use compact_zero_weight::{
+    ZeroEdgeSource, ZeroWeightPrune, prune_zero_weight_synapses, redundant_zero_role_edges,
+};
 // Issue #777 — exact COMPLEMENT bypass from the safe compact pass.
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.

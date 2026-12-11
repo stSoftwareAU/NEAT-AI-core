@@ -1,4 +1,4 @@
-//! Exact zero-weight synapse pruning (Issue #777).
+//! Exact zero-weight synapse pruning (Issue #777, role-aware since #893).
 //!
 //! Ports NEAT-AI `pruneZeroWeightSynapses`
 //! (`src/compact/SynapsePruning.ts`) into this crate. A synapse whose weight
@@ -9,6 +9,18 @@
 //! those is kept (Issue #823). The other
 //! guards below are the existing TypeScript ones; this pass does not invent a
 //! threshold or a new removal.
+//!
+//! Issue #893 adds the role-aware rule: a **role-typed** edge (`condition`,
+//! `positive`, `negative`) of exactly `±0.0` weight is redundant too, and is
+//! dropped when its target is an `IF` (the only neuron that reads roles), its
+//! source activates provably finite ([`ZeroEdgeSource::Input`] or
+//! [`ZeroEdgeSource::Constant`] — `0 × ±∞` is `NaN`, so a hidden source whose
+//! activation can leave the finite range keeps its edge), and its role keeps
+//! at least one other inbound edge. When every edge of a role qualifies, the
+//! last one in listing order stays: validation rule 12 requires one edge per
+//! role, and this pass never repairs one back into existence. The decision
+//! lives in [`redundant_zero_role_edges`], which producers (NEAT-AI-Forests
+//! grafting) call before emitting so the redundant edge is never built.
 //!
 //! Dead neurons that removal strands are **not** deleted here.
 //! [`crate::prune_cleanup::cleanup_creature`] already removes every non-output
@@ -31,12 +43,93 @@ use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name};
 use crate::squash::SquashType;
 
+/// How a role edge's source activates, for the exact-zero rule.
+///
+/// A `±0.0` weight times a **finite** activation is `±0.0` and adds nothing
+/// to the role's sum, but `0 × ±∞` is `NaN`, so a zero edge is only redundant
+/// when its source's activation is provably finite:
+///
+/// - [`Input`](Self::Input) — observations are finite under the family data
+///   contract the untyped half of this pass already assumes;
+/// - [`Constant`](Self::Constant) — validation rule 8 keeps every non-input
+///   bias finite, and a constant neuron activates to exactly its bias;
+/// - [`Unbounded`](Self::Unbounded) — a hidden or output neuron whose sum or
+///   squash can leave the finite range (an `IDENTITY` sum is unbounded, `EXP`
+///   overflows); its zero edge stays because `0 × a` is not provably zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ZeroEdgeSource {
+    /// An input neuron — finite by the family data contract.
+    Input,
+    /// A constant neuron — finite by validation rule 8.
+    Constant,
+    /// A hidden or output neuron — not provably finite.
+    Unbounded,
+}
+
+/// Which exact-zero edges of one `IF` role the canonical rule drops.
+///
+/// `role` lists the role's inbound edges as `(source kind, weight)` pairs in
+/// listing order. An edge is dropped when its weight is finite and exactly
+/// zero (`+0.0` and `-0.0` identically), its source is an input or a constant,
+/// and the role keeps at least one other edge. When **every** edge qualifies,
+/// the last qualifying edge in listing order stays — validation rule 12
+/// requires one edge of each role, and neither this rule nor the pass that
+/// applies it repairs one back into existence. The returned indices ascend,
+/// matching listing order, so callers can remove in place without reordering.
+///
+/// This is the single owner of the decision:
+/// [`prune_zero_weight_synapses`] applies it creature-wide, and producers
+/// call it per role before emitting, so a redundant edge is never built
+/// (NEAT-AI-Forests #160).
+///
+/// # Examples
+///
+/// ```
+/// use neat_core::{ZeroEdgeSource, redundant_zero_role_edges};
+///
+/// // A unity-constant threshold edge of weight -0.0 beside a live input
+/// // term: the zero edge is redundant and goes (index 1).
+/// let role = [
+///     (ZeroEdgeSource::Input, 1.0),
+///     (ZeroEdgeSource::Constant, -0.0),
+/// ];
+/// assert_eq!(redundant_zero_role_edges(&role), vec![1]);
+///
+/// // Nothing but removable zeros: the last one in order is the required
+/// // role edge and stays.
+/// let all_zero = [
+///     (ZeroEdgeSource::Input, 0.0),
+///     (ZeroEdgeSource::Constant, -0.0),
+/// ];
+/// assert_eq!(redundant_zero_role_edges(&all_zero), vec![0]);
+/// ```
+#[must_use]
+pub fn redundant_zero_role_edges(role: &[(ZeroEdgeSource, f64)]) -> Vec<usize> {
+    let removable = |edge: &&(ZeroEdgeSource, f64)| {
+        let (kind, weight) = **edge;
+        weight.is_finite()
+            && weight == 0.0
+            && matches!(kind, ZeroEdgeSource::Input | ZeroEdgeSource::Constant)
+    };
+    let mut drops: Vec<usize> = role
+        .iter()
+        .enumerate()
+        .filter_map(|(i, edge)| removable(&edge).then_some(i))
+        .collect();
+    // A role may not end up empty: keep its last qualifying zero edge.
+    if drops.len() == role.len() {
+        drops.pop();
+    }
+    drops
+}
+
 /// Result of [`prune_zero_weight_synapses`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZeroWeightPrune {
     /// The creature after the pass. Equal to the input when nothing was removed.
     pub creature: CreatureExport,
-    /// Untyped exact-zero synapses removed.
+    /// Exact-zero synapses removed: the untyped rule (Issue #777) plus the
+    /// role-aware rule (Issue #893).
     ///
     /// Does not count a zero edge that a guard kept, and does not count
     /// non-finite weights.
@@ -60,19 +153,22 @@ impl ZeroWeightPrune {
     }
 }
 
-/// Drop exact-zero synapses, keeping the TypeScript guards.
+/// Drop exact-zero synapses, keeping the TypeScript guards and adding the
+/// Issue #893 role-aware rule.
 ///
-/// A synapse is removed only when its weight is finite and exactly zero, it
-/// has no role (`type`), and its target is not an `IF` neuron or an aggregate
-/// whose result depends on a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`;
-/// Issue #823). Further guards keep a row that would otherwise
-/// qualify:
+/// The untyped rule removes a synapse whose weight is finite and exactly zero,
+/// whose target is not an `IF` neuron or an aggregate whose result depends on
+/// a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOTv2`; Issue #823). Further
+/// guards keep a row that would otherwise qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
 ///   counts the term. Every point-wise squash still drops it;
-/// - any role (`condition`, `positive`, `negative`, or any other non-empty
-///   `type`) stays, because dropping it changes an `IF` or strips a role the
-///   load-side repair would reinvent;
+/// - a role (`condition`, `positive`, `negative`, or any other non-empty
+///   `type`) stays — **unless** the role-aware rule removes it: an exact
+///   `±0.0` role edge into an `IF` target drops when its source is an input
+///   or a constant and its role keeps another edge. See
+///   [`redundant_zero_role_edges`] for the shared decision, including the
+///   last-role-edge guard;
 /// - the first exact-zero untyped inbound of an output stays when that output
 ///   would otherwise have no inbound left. Outputs are part of the declared
 ///   width and must keep a structural inbound, matching `Creature.fix()`;
@@ -156,12 +252,94 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
+    // Role-aware removal (Issue #893): group each `IF` target's typed role
+    // edges in listing order and apply the shared decision. An untyped edge
+    // into an `IF` feeds the positive sum, so it joins the positive bucket as
+    // a [`ZeroEdgeSource::Unbounded`] entry — it counts towards the role's
+    // survival but is never itself this rule's to drop.
+    //
+    // Inputs are wire neurons: they never appear in `creature.neurons`, so
+    // their kind comes from the declared width, not the neuron list.
+    let input_uuids: HashSet<String> = (0..creature.input).map(|i| format!("input-{i}")).collect();
+    let source_kind: HashMap<&str, ZeroEdgeSource> = creature
+        .neurons
+        .iter()
+        .map(|neuron| {
+            (
+                neuron.uuid.as_str(),
+                match neuron.neuron_type.as_str() {
+                    "input" => ZeroEdgeSource::Input,
+                    "constant" => ZeroEdgeSource::Constant,
+                    _ => ZeroEdgeSource::Unbounded,
+                },
+            )
+        })
+        .collect();
+    let kind_of = |uuid: &str| {
+        if input_uuids.contains(uuid) {
+            ZeroEdgeSource::Input
+        } else {
+            source_kind
+                .get(uuid)
+                .copied()
+                .unwrap_or(ZeroEdgeSource::Unbounded)
+        }
+    };
+    let if_targets: HashSet<&str> = creature
+        .neurons
+        .iter()
+        .filter(|neuron| {
+            parse_squash_name(neuron.squash.as_deref().unwrap_or("IDENTITY"))
+                .is_ok_and(|squash| squash == SquashType::If)
+        })
+        .map(|neuron| neuron.uuid.as_str())
+        .collect();
+    // Per target: condition, positive, negative buckets of
+    // `(synapse index, source kind, weight)`.
+    type RoleBuckets = [Vec<(usize, ZeroEdgeSource, f64)>; 3];
+    let mut if_roles: HashMap<&str, RoleBuckets> = HashMap::new();
+    for (index, synapse) in creature.synapses.iter().enumerate() {
+        if !if_targets.contains(synapse.to_uuid.as_str()) {
+            continue;
+        }
+        let kind = kind_of(&synapse.from_uuid);
+        // Only the three known role strings are this rule's to drop. An
+        // untyped (or unknown-type) edge feeds the positive sum and joins
+        // that bucket as an unbounded survivor — it is never removed here.
+        let (bucket, kind) = match synapse.synapse_type.as_deref() {
+            Some("condition") => (0, kind),
+            Some("negative") => (2, kind),
+            Some("positive") => (1, kind),
+            _ => (1, ZeroEdgeSource::Unbounded),
+        };
+        let entry = (index, kind, synapse.weight);
+        match bucket {
+            0 => if_roles.entry(synapse.to_uuid.as_str()).or_default()[0].push(entry),
+            2 => if_roles.entry(synapse.to_uuid.as_str()).or_default()[2].push(entry),
+            _ => if_roles.entry(synapse.to_uuid.as_str()).or_default()[1].push(entry),
+        }
+    }
+    let mut role_drop: HashSet<usize> = HashSet::new();
+    for buckets in if_roles.values() {
+        for bucket in buckets {
+            let decision = redundant_zero_role_edges(
+                &bucket
+                    .iter()
+                    .map(|(_, kind, weight)| (*kind, *weight))
+                    .collect::<Vec<_>>(),
+            );
+            for dropped in decision {
+                role_drop.insert(bucket[dropped].0);
+            }
+        }
+    }
+
     let mut kept_inbound: HashMap<&str, usize> = HashMap::new();
-    for synapse in &creature.synapses {
+    for (index, synapse) in creature.synapses.iter().enumerate() {
         if !synapse.weight.is_finite() {
             continue;
         }
-        if always_keep(synapse, &zero_term_targets) {
+        if always_keep(synapse, &zero_term_targets) && !role_drop.contains(&index) {
             *kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0) += 1;
         }
     }
@@ -171,9 +349,16 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
     let mut removed_zero_synapses = 0usize;
     let mut repaired_non_finite = 0usize;
 
-    for synapse in &creature.synapses {
+    for (index, synapse) in creature.synapses.iter().enumerate() {
         if !synapse.weight.is_finite() {
             repaired_non_finite += 1;
+            continue;
+        }
+        if role_drop.contains(&index) {
+            // A redundant `±0.0` role edge (Issue #893). An `IF` target keeps
+            // one edge per role by rule 12, so the inbound guards below never
+            // apply to it.
+            removed_zero_synapses += 1;
             continue;
         }
         if always_keep(synapse, &zero_term_targets) {
@@ -216,6 +401,10 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 /// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron (`HYPOTv2` is an unknown
 /// name since Issue #830).
 ///
+/// A typed `±0.0` edge into an `IF` may still go: the role-aware rule
+/// (Issue #893) drops it by the shared [`redundant_zero_role_edges`]
+/// decision, which [`prune_zero_weight_synapses`] applies ahead of this guard.
+///
 /// The aggregates are a departure from TypeScript, which only guards `IF`
 /// (Issue #823).
 ///
@@ -235,7 +424,9 @@ fn always_keep(
 }
 
 /// JavaScript treats `""` as untyped (`if (s.type)` is false). Any other
-/// `type` string is a role and must stay.
+/// `type` string is a role and must stay — except a `±0.0` condition,
+/// positive or negative edge into an `IF`, which the role-aware rule
+/// (Issue #893) may drop.
 fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
     matches!(synapse.synapse_type.as_deref(), Some(role) if !role.is_empty())
 }
