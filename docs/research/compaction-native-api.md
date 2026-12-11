@@ -30,7 +30,7 @@ layer: `neat-core/src/compact_creature_json.rs`.
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with optional caller-supplied MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` and `prune_dead_subgraphs` |
-| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
+| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which judges every safe pass and discards one that moves outputs | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
 
@@ -43,8 +43,9 @@ layer: `neat-core/src/compact_creature_json.rs`.
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
   (input neurons that are not outputs), `passes` (the pipeline passes run
   before stability: 1 when the first pass changes nothing and in
-  `TraceDependent` mode; a result the Issue #814 exactness probe discards is a
-  `NoOp` that still reports the passes run before the discard, at least 2),
+  `TraceDependent` mode; a pass the Issue #814 exactness probe rejects ends the
+  loop and is counted: a rejected first pass is a `NoOp` with 1, a rejected later
+  pass leaves a `Changed` result),
   `provenance`
   (crate version, source revision, mode) and `unity_constant` (the unity
   constant a `TraceDependent` removal added, so the caller can write its slot
@@ -291,7 +292,7 @@ Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `2e-8` from that, which the tolerance absorbs. The same capture is graded at
 `1e-6` in `tests/compact_constant_fold.rs`. Alongside the `IF` exactness probe,
-which discards a safe result whose outputs move, `fold_constants` refuses a fold
+which discards a safe pass whose outputs move, `fold_constants` refuses a fold
 that would change the f32 activation of a neuron feeding an `IF` condition
 or reaching a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`, `TAN`), directly or through other neurons, and
 refuses any fold into such a neuron whose value depends on the inputs

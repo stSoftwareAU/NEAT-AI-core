@@ -30,7 +30,7 @@
 //! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with optional caller-supplied MCMC |
 //! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`](crate::prune_cleanup::cleanup_creature) |
-//! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards the whole result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814) |
+//! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards a pass whose probe outputs move | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, and of the Aggressive continuation, which is judged against the post-prune creature it starts from (Issue #814) |
 //!
 //! Every safe step of the frozen `buildSafeCompact` is composed here. Steps 2
 //! and 7 carry guards stricter than TypeScript (listing order and `IF`
@@ -76,9 +76,12 @@
 //! # Outcome and memetic data
 //!
 //! A pass that records no step is [`CompactOutcome::NoOp`] and returns the
-//! input unchanged, memetic record included. A safe result that the exactness
-//! probe discards (Issue #814) is also a `NoOp`: its steps are cleared, so the
-//! input comes back unchanged and `Aggressive` has no safe result to prune.
+//! input unchanged, memetic record included. The exactness probe (Issue #814)
+//! judges each safe pass against its reference creature (the input, or for the
+//! Aggressive continuation the post-prune creature it starts from) and discards a pass whose probe
+//! outputs move, ending the loop. A rejected first pass leaves no step, so it
+//! is also a `NoOp` and `Aggressive` has no safe result to prune; a rejected
+//! later pass leaves the earlier passes' result, which is `Changed`.
 //! A pass that records a step is [`CompactOutcome::Changed`]: in `Safe` and
 //! `Aggressive` the memetic record is dropped, because every rewrite
 //! invalidates the values tuned for the old creature, as TypeScript's
@@ -279,10 +282,11 @@ pub struct CompactReport {
     /// records no content change, so newly exposed simplifications are
     /// revisited. Counts the passes actually run: `1` when the first pass
     /// changes nothing, larger when a later pass folded something an earlier
-    /// rule exposed. A result the Issue #814 exactness probe discards comes
-    /// back as a [`CompactOutcome::NoOp`] that still reports the passes that
-    /// ran before the discard — at least `2` (a changing pass plus the
-    /// confirming one) — so `passes == 1` does not follow from `NoOp`.
+    /// rule exposed. A pass the Issue #814 exactness probe rejects is counted
+    /// too, and ends the loop: a rejected first pass is a
+    /// [`CompactOutcome::NoOp`] with `passes == 1`, and a rejected later pass
+    /// leaves a [`CompactOutcome::Changed`] result holding the earlier passes'
+    /// steps, with `passes` the passes run including the rejected one.
     pub passes: usize,
     /// Input neurons that are not outputs, the TypeScript `old-neurons` count.
     pub old_neurons: usize,
@@ -532,6 +536,7 @@ pub fn compact_creature_variants_until(
     // draws, so the call still makes one MCMC proposal round.
     let safe = safe_pass_to_stability(
         creature.clone(),
+        Some(creature),
         feedback_loop,
         mcmc,
         &mut safe_tags,
@@ -539,7 +544,6 @@ pub fn compact_creature_variants_until(
         clock,
         &mut safe_passes,
     )?;
-    let safe = exactness_probe(creature, safe, &mut steps);
     if steps.is_empty() {
         safe_tags = tags.clone();
     } else {
@@ -583,8 +587,12 @@ pub fn compact_creature_variants_until(
             )?;
             // The continuation revisits the safe rules without drawing: the
             // call's single proposal round was the safe stage's first pass.
+            // Its reference is the post-prune creature it starts from: a safe
+            // rule must not move behaviour relative to the creature it rewrites.
+            let reference = candidate.clone();
             let candidate = safe_pass_to_stability(
                 candidate,
+                Some(&reference),
                 feedback_loop,
                 None,
                 &mut aggressive_tags,
@@ -683,12 +691,34 @@ fn iterate_to_stability(
 /// through [`iterate_to_stability`]. The caller's deadline keeps the documented
 /// cadence — consulted before every rule, including each pass's first rule.
 ///
+/// **Exactness probe (Issue #814).** The role-typed `IF` and discontinuous
+/// squash probe, the last check of `buildSafeCompact`, runs after every pass.
+/// `probe` is the reference creature: the original input for `Safe` and the
+/// safe stage of `Aggressive`, the post-prune creature for the Aggressive
+/// continuation (a safe rule must not move behaviour relative to the creature
+/// it rewrites; the speculative prune itself is the only inexact step). It arms
+/// the check only when that reference carries
+/// a role-typed `IF` structure or a discontinuous squash neuron (`STEP`,
+/// `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`, a departure
+/// from TypeScript, Issue #820). A pass that recorded steps and whose result
+/// moves the probe outputs relative to `probe` is discarded: its tags and
+/// result are restored to the pre-pass state, the loop sees no content change
+/// and stops. The last accepted pass's result is returned with its steps, a
+/// `NoOp` (the input, no steps) when the first pass is rejected, and the
+/// rejected pass is counted in `passes`. Probing per pass, rather than once
+/// after the fixed point, keeps an exact first pass from being thrown away
+/// with a later pass's rejected rewrite. `PostPrune` does not
+/// probe, as in TypeScript. Unarmed, no clones
+/// are taken.
+///
 /// **MCMC draws.** `mcmc` is handed to the **first** pass only, so a call makes
 /// exactly one proposal round of worsening rescales, as before the fixed point:
 /// a later pass accepts only strictly improving rescales and never draws, so a
 /// worsening rescale rejected in pass 1 is not re-proposed and re-drawn.
+#[allow(clippy::too_many_arguments)]
 fn safe_pass_to_stability(
     creature: CreatureExport,
+    probe: Option<&CreatureExport>,
     feedback_loop: bool,
     mcmc: Option<McmcAcceptance<'_>>,
     tags: &mut CompactionTags,
@@ -697,8 +727,23 @@ fn safe_pass_to_stability(
     passes: &mut usize,
 ) -> Result<CreatureExport, CompactError> {
     let mut mcmc = mcmc;
+    let armed =
+        probe.filter(|input| has_role_typed_if_structure(input) || has_discontinuous_squash(input));
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock)
+        let Some(input) = armed else {
+            return safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock);
+        };
+        let saved_current = current.clone();
+        let saved_tags = tags.clone();
+        let step_start = steps.len();
+        let next = safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock)?;
+        if steps.len() > step_start && !exact_behaviour_preserved(input, &next) {
+            // Rejected: hand back the pre-pass state so the loop sees no
+            // content change, drops this pass's steps and stops.
+            *tags = saved_tags;
+            return Ok(saved_current);
+        }
+        Ok(next)
     })
 }
 
@@ -746,24 +791,23 @@ fn compact_pipeline(
         CompactMode::PostPrune => {
             cleanup_to_stability(creature.clone(), tags, &mut steps, clock, &mut passes)?
         }
-        CompactMode::Safe => {
-            let safe = safe_pass_to_stability(
-                creature.clone(),
-                options.feedback_loop,
-                mcmc,
-                tags,
-                &mut steps,
-                clock,
-                &mut passes,
-            )?;
-            exactness_probe(creature, safe, &mut steps)
-        }
+        CompactMode::Safe => safe_pass_to_stability(
+            creature.clone(),
+            Some(creature),
+            options.feedback_loop,
+            mcmc,
+            tags,
+            &mut steps,
+            clock,
+            &mut passes,
+        )?,
         CompactMode::Aggressive {
             weight_threshold,
             frozen_synapses,
         } => {
             let safe = safe_pass_to_stability(
                 creature.clone(),
+                Some(creature),
                 options.feedback_loop,
                 mcmc,
                 tags,
@@ -771,7 +815,6 @@ fn compact_pipeline(
                 clock,
                 &mut passes,
             )?;
-            let safe = exactness_probe(creature, safe, &mut steps);
             if steps.is_empty() {
                 safe
             } else {
@@ -787,8 +830,11 @@ fn compact_pipeline(
                 // the safe rules missed; revisit them to stability.
                 // No draws here: the call's one MCMC proposal round was the
                 // safe stage's first pass.
+                // Probed against the post-prune creature it starts from.
+                let reference = current.clone();
                 current = safe_pass_to_stability(
                     current,
+                    Some(&reference),
                     options.feedback_loop,
                     None,
                     tags,
@@ -993,32 +1039,6 @@ fn safe_pass(
 
     cleanup_step_into(&mut current, tags, steps, clock)?;
     Ok(current)
-}
-
-/// The role-typed `IF` exactness probe (Issue #814), the last check of
-/// `buildSafeCompact`.
-///
-/// When the input carries a role-typed `IF` structure or a discontinuous squash
-/// neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or
-/// `TAN`, a departure from TypeScript, Issue #820) and the
-/// safe pass changed it, a safe result whose probe outputs move is discarded as
-/// a whole: the steps are cleared and the input is returned unchanged, so the
-/// pass reports `NoOp`.
-/// Only `Safe` and the safe stage of `Aggressive` run it. `PostPrune` does not,
-/// as in TypeScript.
-fn exactness_probe(
-    input: &CreatureExport,
-    safe: CreatureExport,
-    steps: &mut Vec<CompactStep>,
-) -> CreatureExport {
-    if !steps.is_empty()
-        && (has_role_typed_if_structure(input) || has_discontinuous_squash(input))
-        && !exact_behaviour_preserved(input, &safe)
-    {
-        steps.clear();
-        return input.clone();
-    }
-    safe
 }
 
 /// The aggressive pass: low-weight pruning over the safe result, then cleanup.

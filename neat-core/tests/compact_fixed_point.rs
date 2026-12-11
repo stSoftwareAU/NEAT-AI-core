@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, CompactOutcome, CompactReport,
-    CreatureExport, NeuronExport, SynapseExport, compact_creature, compile_creature,
+    CreatureExport, NeuronExport, SynapseExport, compact_creature, compact_creature_variants_until,
+    compile_creature,
 };
 
 fn safe_options(feedback_loop: bool) -> CompactOptions {
@@ -502,4 +503,169 @@ fn a_relay_chain_longer_than_sixty_four_folds_completely_in_one_call() {
         let aggressive = variants.aggressive.expect("aggressive continuation");
         assert_eq!(aggressive.creature, report.creature, "n = {n}");
     }
+}
+
+/// Issue #894, probe per pass. A step neuron keeps the Issue #814/#820 exactness
+/// probe armed. Pass 1 is exact and pass 2 is the rewrite the probe rejects.
+///
+/// Derivation. `a` is a hidden IDENTITY neuron (bias 0.7) whose only inbound is
+/// the signed-zero edge `input-0 -> a` (weight -0.0). Pass 1: `ZeroWeightPrune`
+/// drops that edge and cleanup turns the now input-less `a` into a constant
+/// (exact: `a` was already always 0.7). `d` (IDENTITY) is fed by `input-0` and
+/// reaches `output-0` only through `d -> output-0` at -0.0, so pass 1 prunes that
+/// edge and cleanup removes the dead `d` and `input-0 -> d` (exact: it
+/// contributed `-0.0 * x`, a zero). Pass 2: `ConstantMerge` rewires the new
+/// constant `a -> h` onto the shared constant, moving `h` by one ulp
+/// (`f32(0.7) * f32(0.3) = 0.21000000834` becomes `0.20999999344`), which closes
+/// the STEP `s` (bias -0.20999999344348907): the probe rejects that pass.
+/// For every x in the probe records (all at most 0.5, the largest above 0.21),
+/// `h = max(0.21000000834, x)` is at least 0.21000000834, so the pre-activation
+/// of `s` is at least 1.49e-8 > 0, `s` answers 1 and `output-0` is 1.0.
+fn late_constant_step_fixture() -> CreatureExport {
+    creature(
+        1,
+        1,
+        vec![
+            neuron("hidden", "a", 0.7, "IDENTITY"),
+            neuron("hidden", "h", 0.0, "MAXIMUM"),
+            neuron("hidden", "s", -0.20999999344348907, "STEP"),
+            neuron("hidden", "d", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            edge("input-0", "a", -0.0),
+            edge("a", "h", 0.3),
+            edge("input-0", "h", 1.0),
+            edge("h", "s", 1.0),
+            edge("s", "output-0", 1.0),
+            edge("input-0", "d", 1.0),
+            edge("d", "output-0", -0.0),
+        ],
+        false,
+    )
+}
+
+const LATE_PROBE_RECORDS: [f32; 4] = [-1.0, 0.0, 0.1, 0.5];
+
+fn assert_pass_one_kept_and_pass_two_rejected(
+    input: &CreatureExport,
+    result: &CreatureExport,
+    label: &str,
+) {
+    assert!(!uuids(result).contains("d"), "{label}: d is removed");
+    assert!(
+        zero_edges(result).is_empty(),
+        "{label}: the zero edges are gone"
+    );
+    assert!(
+        edges(result).contains(&("input-0", "h")) && edges(result).contains(&("s", "output-0")),
+        "{label}: the live path stays"
+    );
+    // Pass 2's constant merge was rejected, so `a` is still the constant pass 1
+    // made, feeding `h` directly.
+    assert!(
+        edges(result).contains(&("a", "h")),
+        "{label}: the rejected merge is not applied"
+    );
+    for x in LATE_PROBE_RECORDS {
+        assert_eq!(first_output(result, &[x]), 1.0, "{label}: x = {x}");
+        assert_eq!(
+            first_output(result, &[x]),
+            first_output(input, &[x]),
+            "{label}: x = {x}"
+        );
+    }
+}
+
+#[test]
+fn a_probe_rejected_later_pass_keeps_the_exact_first_pass_result() {
+    let input = late_constant_step_fixture();
+    for x in LATE_PROBE_RECORDS {
+        assert_eq!(first_output(&input, &[x]), 1.0, "oracle: x = {x}");
+    }
+
+    let safe = compact(&input, &safe_options(false));
+    assert_eq!(safe.outcome, CompactOutcome::Changed);
+    assert_eq!(
+        safe.passes, 2,
+        "pass 1 accepted, pass 2 rejected by the probe"
+    );
+    assert_pass_one_kept_and_pass_two_rejected(&input, &safe.creature, "safe");
+    assert!(size(&safe.creature) < size(&input));
+
+    let again = compact(&safe.creature, &safe_options(false));
+    assert_eq!(again.outcome, CompactOutcome::NoOp);
+
+    let variants = compact_creature_variants_until(
+        &input,
+        false,
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        &[],
+        None,
+        &neat_core::compact_tags::CompactionTags::default(),
+        || false,
+    )
+    .expect("variants run");
+    assert_eq!(variants.safe, safe);
+    assert_eq!(variants.safe.outcome, CompactOutcome::Changed);
+
+    let json: serde_json::Value = serde_json::from_str(&neat_core::compact_creature_json(
+        &serde_json::json!({ "creature": input, "mode": "variants", "feedbackLoop": false })
+            .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["safe"]["ok"], true, "{json}");
+    assert_eq!(json["safe"]["outcome"], "changed");
+    let result: CreatureExport = serde_json::from_value(json["safe"]["creature"].clone()).unwrap();
+    assert_pass_one_kept_and_pass_two_rejected(&input, &result, "variants json safe");
+    assert_eq!(json["safe"]["passes"], 2);
+}
+
+/// The aggressive modes on the same fixture. Their continuation revisits the
+/// safe rules after the prune and probes each pass against the post-prune
+/// creature it starts from, so the inexact `ConstantMerge` that would close the
+/// STEP is rejected there as it is in the safe stage. The expectations are the hand-derived ones above: the STEP stays
+/// open, so `output-0` is 1.0 at every probe record.
+#[test]
+fn an_aggressive_continuation_keeps_the_exact_first_pass_result() {
+    let input = late_constant_step_fixture();
+    let aggressive_options = CompactOptions {
+        mode: CompactMode::Aggressive {
+            weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: Vec::new(),
+        },
+        feedback_loop: false,
+    };
+    let aggressive = compact(&input, &aggressive_options);
+    assert_eq!(aggressive.outcome, CompactOutcome::Changed);
+    assert_pass_one_kept_and_pass_two_rejected(&input, &aggressive.creature, "aggressive");
+
+    let variants = compact_creature_variants_until(
+        &input,
+        false,
+        AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        &[],
+        None,
+        &neat_core::compact_tags::CompactionTags::default(),
+        || false,
+    )
+    .expect("variants run");
+    let variant_aggressive = variants.aggressive.expect("aggressive continuation");
+    assert_eq!(variant_aggressive.outcome, CompactOutcome::Changed);
+    assert_pass_one_kept_and_pass_two_rejected(
+        &input,
+        &variant_aggressive.creature,
+        "variants aggressive",
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&neat_core::compact_creature_json(
+        &serde_json::json!({ "creature": input, "mode": "variants", "feedbackLoop": false })
+            .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(json["aggressive"]["outcome"], "changed", "{json}");
+    let result: CreatureExport =
+        serde_json::from_value(json["aggressive"]["creature"].clone()).unwrap();
+    assert_pass_one_kept_and_pass_two_rejected(&input, &result, "variants json aggressive");
 }

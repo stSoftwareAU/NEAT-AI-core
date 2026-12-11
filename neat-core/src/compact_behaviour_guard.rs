@@ -9,8 +9,8 @@
 //! squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`
 //! or `TAN`), the safe
 //! candidate is run over a deterministic probe matrix next to the original.
-//! If its outputs move beyond `max(1e-5, 1e-4 * scale)`, the whole safe result
-//! is discarded. The probe exists because a rewrite can be exact in real
+//! If its outputs move beyond `max(1e-5, 1e-4 * scale)`, the pass is discarded
+//! (compaction judges each safe pass and keeps the last accepted one). The probe exists because a rewrite can be exact in real
 //! arithmetic and still move one term by an ulp; an `IF` that then takes the
 //! other branch on every record is a behaviour change no structural check sees.
 //!
@@ -24,7 +24,7 @@
 //! [`crate::network::CompiledNetwork::activate`]), never through a batched
 //! kernel.
 //!
-//! The probe has two callers: [`crate::compact_creature`], after its safe pass,
+//! The probe has two callers: [`crate::compact_creature`], after each safe pass,
 //! and [`crate::merge_shared_signature_neurons`] as its self-guard (Issue #847).
 //! [`exact_behaviour_preserved`] stays `pub(crate)`: consumers that want the
 //! verdict call one of those two.

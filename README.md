@@ -1308,7 +1308,7 @@ key, as every other cap merge is. The rescale multiplies **every** inward weight
 of that `MEAN`, including the edge of a constant kept at its own bias under
 Issue #819, so that edge is no longer bit-identical to what it was; the owner
 accepted that float-level drift. Where the input carries a role-typed `IF` or a
-discontinuous squash, `Safe` compaction's probe still discards a result that
+discontinuous squash, `Safe` compaction's probe still discards a pass that
 moves an output past `max(1e-5, 1e-4 * scale)`.
 
 That is a **deliberate divergence** from the TypeScript captures in
@@ -1776,7 +1776,7 @@ COMPLEMENT bypass and by that removal. The role-typed `IF` exactness probe is po
 (Issue #814). When the input has a role-typed `IF`
 structure, or a discontinuous-squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`) neuron (a deliberate
 departure from TypeScript, Issue #820), `Safe`, and the safe stage of
-`Aggressive`, discard the whole safe result if its probe outputs move, and report it as `NoOp`. `fold_constants`
+`Aggressive`, judge every safe pass against the input, and a pass whose probe outputs move is discarded and ends the loop; the last accepted pass's result is kept with its steps. A rejected first pass is a `NoOp` (`passes == 1`); a rejected later pass leaves a `Changed` result, and `passes` counts it too. The `Aggressive` continuation after the speculative prune judges each pass against the post-prune creature it starts from, and `PostPrune` does not probe. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
 `IF` condition or a discontinuous-squash neuron, directly or through other
 neurons, and refuses any fold into such a neuron whose value depends on the

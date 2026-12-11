@@ -243,8 +243,14 @@ Two breaks: a **documented runtime behaviour** change and a new public field.
   by cleanup, a relay chain) now comes back smaller, with more `steps`, in one
   call; a second call is a `NoOp`.
 - **`CompactReport::passes: usize`** (JSON `"passes"`) counts the passes run: `1`
-  when the first pass changes nothing; a result the Issue #814 exactness probe
-  discards is a `NoOp` that still reports the passes run before the discard.
+  when the first pass changes nothing; a pass the Issue #814 exactness probe
+  rejects ends the loop and is counted too, so a rejected first pass is a `NoOp`
+  with `passes == 1` and a rejected later pass leaves a `Changed` result.
+- **The exactness probe judges each pass.** Where the input carries a role-typed
+  `IF` or a discontinuous squash, a pass whose probe outputs move is discarded
+  and the last accepted pass's result is kept with its steps, so an exact
+  earlier pass survives a later rejected one. The `Aggressive` continuation is
+  probed against its post-prune entry state; `PostPrune` does not probe.
 - **`CleanupError::NotStable`** (as `CompactError::Cleanup`) is a new failure of
   these entry points, reached only by a rewrite cycle: each loop's pass cap is
   `8 + 4 · (neurons + synapses)` of the creature entering it, so steady progress
@@ -470,7 +476,7 @@ Two breaking counts, both consequences of the same port:
    memetic record is dropped when the creature changes, and outputs are
    unchanged to `f32` rounding. The contribution guard below keeps the branch of
    the one consumer it judges, and the `IF` exactness probe (Issue #814), which
-   runs after the safe pass, discards a result that moves a role-typed `IF`
+   runs after each safe pass, discards a pass that moves a role-typed `IF`
    creature's output further downstream. Called on its own,
    `merge_redundant_constants` is exact to that one hop only.
 
