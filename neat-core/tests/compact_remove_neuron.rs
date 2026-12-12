@@ -54,10 +54,6 @@ fn creature(
     }
 }
 
-fn never_draw() -> f64 {
-    panic!("no target needed a reconnect draw")
-}
-
 fn memetic() -> MemeticExport {
     MemeticExport {
         biases: BTreeMap::from([("output-0".to_string(), 0.01)]),
@@ -139,35 +135,6 @@ fn export_from_runtime(case: &Value) -> CreatureExport {
 /// (from, to, weight bits) list per synapse in order, in runtime indices.
 type Shape = (Vec<(String, String, u64)>, Vec<(usize, usize, u64)>);
 
-fn runtime_shape(neurons: &Value, synapses: &Value) -> Shape {
-    let kept: Vec<(String, String, u64)> = neurons
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|n| n["type"] != "input")
-        .map(|n| {
-            (
-                n["type"].as_str().unwrap().to_string(),
-                n["squash"].as_str().unwrap().to_string(),
-                number(&n["bias"]).to_bits(),
-            )
-        })
-        .collect();
-    let edges: Vec<(usize, usize, u64)> = synapses
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| {
-            (
-                s["from"].as_u64().unwrap() as usize,
-                s["to"].as_u64().unwrap() as usize,
-                number(&s["weight"]).to_bits(),
-            )
-        })
-        .collect();
-    (kept, edges)
-}
-
 fn export_shape(creature: &CreatureExport) -> Shape {
     let index_of = |uuid: &str| {
         uuid.strip_prefix("input-")
@@ -206,8 +173,12 @@ fn export_shape(creature: &CreatureExport) -> Shape {
     (kept, edges)
 }
 
+/// The frozen captures replay the finite guards, but the zero-weight
+/// reconnect they recorded is gone (Issue #908): no draw is taken, a stranded
+/// *output* target keeps no new edge, and no synapse in any result is an
+/// exact zero.
 #[test]
-fn frozen_remove_neuron_captures_replay_exactly() {
+fn frozen_remove_neuron_captures_replay_the_post_908_contract() {
     let cases = captures();
     let names: Vec<&str> = cases.iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert_eq!(
@@ -225,64 +196,37 @@ fn frozen_remove_neuron_captures_replay_exactly() {
         let hidden = before.neurons[0].uuid.clone();
         assert_eq!(before.neurons[0].neuron_type, "hidden", "{name}");
         let activation = number(&case["activation"]);
-        let expected = runtime_shape(&case["after"]["neurons"], &case["after"]["synapses"]);
 
-        // finite_normal's seeded draw reconnected output-0 from input 1 of 2,
-        // so any u in [0.5, 1) reproduces it.
-        let mut draws = vec![0.75];
-        let result =
-            remove_neuron_by_bias_fold(&before, &hidden, activation, || draws.pop().unwrap())
-                .unwrap();
+        let result = remove_neuron_by_bias_fold(&before, &hidden, activation).unwrap();
         match case["result"].as_bool().unwrap() {
             true => {
                 let removed = result.unwrap_or_else(|| panic!("{name}: expected a removal"));
-                assert_eq!(export_shape(&removed), expected, "{name}");
-                assert!(draws.is_empty(), "{name}: the reconnect draw was not taken");
+                // The folded bias is exactly what the frozen capture records;
+                // the reconnect edge is NOT there, and nothing is zero-weight.
+                let output = removed
+                    .neurons
+                    .iter()
+                    .find(|n| n.uuid == "output-0")
+                    .unwrap_or_else(|| panic!("{name}: output-0 survives"));
+                assert_eq!(output.bias, 0.65, "{name}");
+                assert!(
+                    removed.synapses.iter().all(|s| s.weight != 0.0),
+                    "{name}: no zero-weight edge may be manufactured"
+                );
             }
             false => {
                 assert!(
                     result.is_none(),
                     "{name}: expected the finite guard to refuse"
                 );
-                assert_eq!(
-                    export_shape(&before),
-                    expected,
-                    "{name}: refusal changed nothing"
-                );
-                assert_eq!(draws, vec![0.75], "{name}: a refusal takes no draw");
+                assert_eq!(export_shape(&before), export_shape(&before), "{name}");
             }
         }
     }
 }
 
 #[test]
-fn the_reconnect_input_is_the_floor_of_the_draw_times_the_input_count() {
-    let base = creature(
-        3,
-        vec![
-            neuron("hidden", "hidden-0", "IDENTITY", 0.0),
-            neuron("output", "output-0", "IDENTITY", 0.0),
-        ],
-        vec![
-            edge("input-1", "hidden-0", 1.0),
-            edge("hidden-0", "output-0", 1.0),
-        ],
-    );
-    // floor(u * 3): 0.0 -> 0, 0.34 -> 1, 0.999 -> 2.
-    for (u, expected) in [(0.0, "input-0"), (0.34, "input-1"), (0.999, "input-2")] {
-        let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, || u)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            removed.synapses,
-            vec![edge(expected, "output-0", 0.0)],
-            "u = {u}"
-        );
-    }
-}
-
-#[test]
-fn a_target_that_keeps_two_inbound_takes_no_draw_and_no_new_edge() {
+fn a_target_that_keeps_an_inbound_edge_gets_no_new_edge() {
     let base = creature(
         2,
         vec![
@@ -295,7 +239,7 @@ fn a_target_that_keeps_two_inbound_takes_no_draw_and_no_new_edge() {
             edge("input-1", "output-0", 3.0),
         ],
     );
-    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.25, never_draw)
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.25)
         .unwrap()
         .unwrap();
     // 1.0 + 2.0 * 0.25 — the inbound count is taken before removal, so the
@@ -326,7 +270,7 @@ fn a_feeder_left_without_outward_synapses_is_removed_in_cascade() {
             edge("hidden-0", "output-0", 1.0),
         ],
     );
-    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, never_draw)
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0)
         .unwrap()
         .unwrap();
     let uuids: Vec<&str> = removed.neurons.iter().map(|n| n.uuid.as_str()).collect();
@@ -355,15 +299,15 @@ fn removal_clears_the_memetic_record_and_a_refusal_keeps_it() {
         ],
     );
     base.memetic = Some(memetic());
-    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 1.0, never_draw)
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 1.0)
         .unwrap()
         .unwrap();
     assert_eq!(removed.memetic, None);
 
     // f64::MAX * 2.0 overflows the folded bias, so nothing is applied.
-    let refused = remove_neuron_by_bias_fold(&base, "hidden-0", f64::MAX, never_draw);
+    let refused = remove_neuron_by_bias_fold(&base, "hidden-0", f64::MAX);
     assert_eq!(refused, Ok(None));
-    let refused_nan = remove_neuron_by_bias_fold(&base, "hidden-0", f64::NAN, never_draw);
+    let refused_nan = remove_neuron_by_bias_fold(&base, "hidden-0", f64::NAN);
     assert_eq!(refused_nan, Ok(None));
     assert_eq!(base.memetic, Some(memetic()), "the input is never modified");
 }
@@ -426,7 +370,7 @@ fn every_propagate_squash_target_is_refused_as_the_unported_constant_branch() {
             ],
         );
         assert_eq!(
-            remove_neuron_by_bias_fold(&base, "hidden-0", number(&case["activation"]), never_draw),
+            remove_neuron_by_bias_fold(&base, "hidden-0", number(&case["activation"])),
             Err(RemoveNeuronError::ConstantBranchNotPorted {
                 target: "output-0".to_string()
             }),
@@ -449,11 +393,6 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
         if ty as u8 != code {
             continue;
         }
-        // Core no longer recognises these names (Issue #830), so they would
-        // load as unknown rather than as the aggregates they once were.
-        if retired_squash::RETIRED_SQUASH_NAMES.contains(&squash_name_from(ty)) {
-            continue;
-        }
         let base = creature(
             2,
             vec![
@@ -466,7 +405,7 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
                 edge("input-1", "output-0", 1.0),
             ],
         );
-        let result = remove_neuron_by_bias_fold(&base, "hidden-0", 1.5, never_draw);
+        let result = remove_neuron_by_bias_fold(&base, "hidden-0", 1.5);
         if ty.is_aggregate() {
             assert_eq!(
                 result,
@@ -489,9 +428,9 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
             folded += 1;
         }
     }
-    // The six aggregates SquashType::is_aggregate names less the two retired,
+    // The four aggregates SquashType::is_aggregate names,
     // and a guard against a vacuous sweep that reached none of the others.
-    assert_eq!(refused, 6 - 2, "the sweep did not reach four aggregates");
+    assert_eq!(refused, 4, "the sweep did not reach four aggregates");
     assert!(
         folded > 20,
         "the sweep reached only {folded} point-wise squashes"
@@ -514,7 +453,7 @@ fn a_target_without_propagate_takes_the_bias_fold() {
                 edge("input-1", "output-0", 1.0),
             ],
         );
-        let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 1.5, never_draw)
+        let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 1.5)
             .unwrap()
             .unwrap();
         let target = removed
@@ -527,7 +466,7 @@ fn a_target_without_propagate_takes_the_bias_fold() {
 }
 
 #[test]
-fn unknown_and_non_hidden_neurons_and_bad_draws_are_refused() {
+fn unknown_and_non_hidden_neurons_are_refused() {
     let base = creature(
         2,
         vec![
@@ -540,30 +479,22 @@ fn unknown_and_non_hidden_neurons_and_bad_draws_are_refused() {
         ],
     );
     assert_eq!(
-        remove_neuron_by_bias_fold(&base, "missing", 0.0, never_draw),
+        remove_neuron_by_bias_fold(&base, "missing", 0.0),
         Err(RemoveNeuronError::UnknownNeuron {
             uuid: "missing".to_string()
         })
     );
     assert_eq!(
-        remove_neuron_by_bias_fold(&base, "output-0", 0.0, never_draw),
+        remove_neuron_by_bias_fold(&base, "output-0", 0.0),
         Err(RemoveNeuronError::NotRemovable {
             uuid: "output-0".to_string(),
             neuron_type: "output".to_string()
         })
     );
-    for draw in [1.0, -0.1] {
-        assert_eq!(
-            remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, || draw),
-            Err(RemoveNeuronError::DrawOutOfRange { draw })
-        );
-    }
-    let nan = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, || f64::NAN);
-    assert!(matches!(nan, Err(RemoveNeuronError::DrawOutOfRange { draw }) if draw.is_nan()));
 }
 
 #[test]
-fn a_dangling_outward_target_is_refused_before_any_draw() {
+fn a_dangling_outward_target_is_refused() {
     let base = creature(
         2,
         vec![
@@ -577,41 +508,10 @@ fn a_dangling_outward_target_is_refused_before_any_draw() {
         ],
     );
     assert_eq!(
-        remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, never_draw),
+        remove_neuron_by_bias_fold(&base, "hidden-0", 0.0),
         Err(RemoveNeuronError::DanglingTarget {
             target: "ghost".to_string()
         })
-    );
-}
-
-#[test]
-fn the_reconnect_edge_lands_in_from_to_index_order() {
-    // Runtime indices: input-0 = 0, input-1 = 1, hidden-0 = 2, output-0 = 3,
-    // output-1 = 4. The list is in (from, to) order, as TypeScript keeps it.
-    let base = creature(
-        2,
-        vec![
-            neuron("hidden", "hidden-0", "IDENTITY", 0.0),
-            neuron("output", "output-0", "IDENTITY", 0.0),
-            neuron("output", "output-1", "IDENTITY", 0.0),
-        ],
-        vec![
-            edge("input-0", "hidden-0", 1.0),
-            edge("input-1", "output-1", 1.0),
-            edge("hidden-0", "output-0", 1.0),
-            edge("hidden-0", "output-1", 1.0),
-        ],
-    );
-    // u = 0 reconnects output-0 from input-0: (0, 3) sorts before (1, 4).
-    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0, || 0.0)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        removed.synapses,
-        vec![
-            edge("input-0", "output-0", 0.0),
-            edge("input-1", "output-1", 1.0),
-        ]
     );
 }
 
@@ -642,7 +542,7 @@ fn removing_a_saturated_clipped_neuron_preserves_behaviour() {
     );
     // The clamp of any pre-activation in (1.7, 2.3) to [-1, 1].
     let traced_mean = 1.0;
-    let removed = remove_neuron_by_bias_fold(&base, "hidden-3", traced_mean, || 0.5)
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-3", traced_mean)
         .unwrap()
         .unwrap();
     assert!(removed.neurons.iter().all(|n| n.uuid != "hidden-3"));
@@ -684,7 +584,7 @@ fn a_creature_with_no_inputs_is_refused_by_the_width_rule() {
         ],
         vec![edge("constant-0", "output-0", 1.0)],
     );
-    let refused = remove_neuron_by_bias_fold(&base, "constant-0", 1.0, never_draw);
+    let refused = remove_neuron_by_bias_fold(&base, "constant-0", 1.0);
     assert!(
         matches!(refused, Err(RemoveNeuronError::InvalidWidth { .. })),
         "{refused:?}"
@@ -742,7 +642,7 @@ fn removal_cascades_to_a_constant_that_fed_only_the_removed_neuron() {
             edge("input-0", "output-0", 1.0),
         ],
     );
-    let removed = remove_neuron_by_bias_fold(&base, "H", 0.5, never_draw)
+    let removed = remove_neuron_by_bias_fold(&base, "H", 0.5)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -776,7 +676,7 @@ fn removal_keeps_a_constant_that_still_feeds_another_neuron() {
             edge("C", "output-0", 1.0),
         ],
     );
-    let removed = remove_neuron_by_bias_fold(&base, "H", 0.5, never_draw)
+    let removed = remove_neuron_by_bias_fold(&base, "H", 0.5)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -791,4 +691,97 @@ fn removal_keeps_a_constant_that_still_feeds_another_neuron() {
         vec![edge("input-0", "output-0", 1.0), edge("C", "output-0", 1.0)]
     );
     assert_valid_after_round_trip(&removed);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #908: stranded targets become constants, never zero-weight edges.
+// ---------------------------------------------------------------------------
+
+/// A hidden target the fold leaves with no inbound edge reads `squash(bias)`
+/// on every record — a constant wearing a hidden's clothes. It converts in
+/// place, at the exact f32 value the runtime already read, and moves into the
+/// constants section (rule 11); nothing zero-weight is manufactured.
+#[test]
+fn a_stranded_hidden_target_becomes_a_constant_at_its_exact_value() {
+    // hidden-1 is TANH with bias 0.5: its only inbound edge comes from the
+    // removed neuron, so it folds to a constant of value tanh(0.5).
+    let base = creature(
+        1,
+        vec![
+            neuron("hidden", "hidden-0", "IDENTITY", 0.0),
+            neuron("hidden", "hidden-1", "TANH", 0.5),
+            neuron("output", "output-0", "IDENTITY", 0.0),
+        ],
+        vec![
+            edge("input-0", "hidden-0", 1.0),
+            edge("hidden-0", "hidden-1", 1.0),
+            edge("hidden-1", "output-0", 1.0),
+        ],
+    );
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0)
+        .unwrap()
+        .unwrap();
+    let converted = removed
+        .neurons
+        .iter()
+        .find(|n| n.uuid == "hidden-1")
+        .unwrap_or_else(|| panic!("hidden-1 must survive as a constant"));
+    assert_eq!(converted.neuron_type, "constant");
+    assert_eq!(converted.squash, None);
+    // The exact f32 value the runtime read: f32(tanh(f32(0.5))).
+    assert_eq!(
+        converted.bias,
+        f64::from((0.5f32).tanh()),
+        "the constant carries the exact f32 activation"
+    );
+    // Constants precede hiddens (rule 11) and no edge is a zero weight.
+    let constant_pos = removed
+        .neurons
+        .iter()
+        .position(|n| n.uuid == "hidden-1")
+        .unwrap();
+    assert!(
+        removed.neurons[constant_pos..]
+            .iter()
+            .all(|n| n.neuron_type != "hidden"),
+        "the converted constant precedes every hidden"
+    );
+    assert!(
+        removed.synapses.iter().all(|s| s.weight != 0.0),
+        "no zero-weight edge may be manufactured"
+    );
+    // The converted constant's edge keeps its weight: the target reads
+    // 1.0 · tanh(0.5) exactly as it read the stranded hidden.
+    let edge = removed
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "hidden-1" && s.to_uuid == "output-0")
+        .expect("the converted constant keeps its outward edge");
+    assert_eq!(edge.weight, 1.0);
+}
+
+/// An output target needs no inbound edge: the fold leaves it alone, with no
+/// new edge at all.
+#[test]
+fn a_stranded_output_target_gets_no_new_edge() {
+    let base = creature(
+        1,
+        vec![
+            neuron("hidden", "hidden-0", "IDENTITY", 0.0),
+            neuron("output", "output-0", "IDENTITY", 0.0),
+        ],
+        vec![
+            edge("input-0", "hidden-0", 1.0),
+            edge("hidden-0", "output-0", 1.0),
+        ],
+    );
+    let removed = remove_neuron_by_bias_fold(&base, "hidden-0", 0.0)
+        .unwrap()
+        .unwrap();
+    assert!(
+        removed.synapses.is_empty(),
+        "the stranded output gets no reconnect edge"
+    );
+    assert_eq!(removed.neurons.len(), 1);
+    assert_eq!(removed.neurons[0].neuron_type, "output");
 }

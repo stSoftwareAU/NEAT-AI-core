@@ -230,6 +230,95 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.35.0` — the sum-of-squares kernels are removed (Issue #833)
+
+One break: **removal of the public sum-of-squares SIMD and scalar kernels**,
+which implemented only the retired `HYPOT` / `HYPOTv2` squashes removed in the
+same release (Issue #832, below) and had no caller left. Both removals shipped
+together in `0.35.0` (squash of #941, which was stacked on #940).
+
+- Deleted: `weighted_sum_of_squares_simd`,
+  `weighted_sum_of_squares_simd_unchecked`, `weighted_sum_of_squares_v2_simd`
+  and `weighted_sum_of_squares_v2_simd_unchecked` in `simd.rs` (wasm) and
+  `simd_native.rs` (native, including the `_fma` and `_neon` forms); the
+  reference kernels `weighted_sum_of_squares`, `weighted_sum_of_squares_v2`
+  and the tail helpers `tail_sum_of_squares`, `tail_sum_of_squares_v2` in
+  `simd/scalar.rs`; the `gather4_products` scaffold helper, whose only callers
+  were the two wasm squares kernels.
+- The `simd` module doc, the "Unsafe & SIMD invariants" section of `AGENTS.md`
+  (kernel lists and the chunk-walk Mermaid diagram) and the benchmark example
+  now describe the two remaining single-record kernels.
+
+**Migration:** a consumer calling any of these kernels stops compiling. They
+had no consumer outside this repository (a `gh` code search over every
+registered downstream found no use), which is what the `downstream-consumers`
+gate proves.
+
+### `0.35.0` — the `Hypotenuse` and `HypotenuseV2` variants are removed (Issue #832)
+
+One break: **removal of the two deprecated `SquashType` variants**, the last
+phase of their removal under #817 (deprecation `0.28.0` #829, name rejection
+`0.31.0` #830, load rejection `0.33.0` #831).
+
+- `SquashType::Hypotenuse` (35) and `SquashType::HypotenuseV2` (36) no longer
+  exist. Every `match` arm, `From<u8>` arm, name mapping (`squash_name_from`,
+  `squash_name`), derivative/error/profile row, forward-pass arm (including the
+  4-way `process_hypotenuse_*` helpers) and pruning rule that named them is
+  deleted. Codes 35 and 36 are retired and never reused; `SquashType::from`
+  maps them to `Identity` as it maps every unassigned code, but a compiled
+  network declaring either is rejected at load before that mapping runs
+  (#831), and `squash_name_for` in the packed validator reads them back as
+  `UNKNOWN_SQUASH`.
+- `SquashType::is_aggregate` now names **four** aggregates: `Minimum`,
+  `Maximum`, `If`, `Mean`. Dispatch, hint semantics and the pruning rules that
+  read the set follow it.
+- `prune_cleanup`'s `merge_rule` answers `MergeRule::Never` for `MEAN` only;
+  the `HYPOT` / `HYPOTv2` exceptions are gone, as are the
+  `zero_edge_rewrite` (`HYPOTv2 → ABSOLUTE`) and the `HYPOT` magnitude-fold
+  special case in `prune_neuron`, and the `HYPOT → ABSOLUTE` rules in
+  `prune_rewrite`'s single-edge conversion table.
+- The public sum-of-squares kernels in `simd.rs`, `simd_native.rs` and
+  `simd/scalar.rs` are removed in the same release (Issue #833, above).
+
+**Migration:** a consumer that names either variant stops compiling — remove
+the arms or classify through `SquashType::is_aggregate()`. Stored creatures and
+compiled networks were already refused by #830 / #831, so no data change rides
+with this release.
+
+### `0.34.0` — compaction never manufactures an exact signed-zero synapse (Issue #908)
+
+The zero-weight reconnect and every computed path that could create an exact
+signed-zero synapse are gone; several public surfaces are removed or changed
+behaviour.
+
+- **`CompactError`** loses the `ReconnectDrawsExhausted` variant (and its
+  `Display` / `source` arms). Callers matching on the enum exhaustively must
+  drop the arm.
+- **`remove_neuron`** (`compact_unity_constant.rs`) drops the reconnect-draw
+  closure parameter. A stranded hidden target converts to a constant at the
+  exact `f32` value the runtime already read (`zero_inward_activation`), moved
+  into the constants section; an output target keeps no new edge. The `draw`
+  parameters on the TypeScript ABI (`TraceDependentPass.reconnect_draws`, JSON
+  `reconnectDraws`) stay accepted but are never consumed, so frozen callers
+  keep working unchanged.
+- **Computed-zero refusals.** Every site that derives a new weight —
+  `merge_redundant_constants`, the parallel-bridge merge, the identity-chain
+  fold, the complement bypass, `merge_weights` splices and `can_repoint_onto`
+  — refuses a result that cancels or rounds to exactly zero, so no compaction
+  mode returns a creature carrying a zero edge the input did not carry.
+- **Cleanup support constants.** `restore_if_role` and `feed_with_zero_weight`
+  write a unit-weight edge from a zero-valued support constant (`1.0 · 0.0`)
+  instead of a zero-weight edge from a bias-1 constant; `normalise_constants`
+  never rescales a bias-0 constant. Recurrent tick-late reads keep their
+  semantics.
+
+**Migration:**
+
+- a caller matching `CompactError` drops the `ReconnectDrawsExhausted` arm
+  (none of the registered consumers does);
+- a caller passing reconnect draws to `remove_neuron` drops the argument;
+  the ABI still accepts the draws and ignores them.
+
 ### `0.33.0` — compiled networks declaring squash codes 35 and 36 are rejected on load (Issue #831)
 
 One break: **new load-time rejection**, a documented runtime behaviour change.

@@ -14,9 +14,9 @@ use neat_core::{
 use neat_core::{SquashType, SynapseType};
 
 /// Every variant `parse_squash_name` accepts the canonical name of. The
-/// deprecated `Hypotenuse` / `HypotenuseV2` are excluded: their names are
-/// rejected since Issue #830 (the variants stay until #832); see
-/// `retired_squash_variants_names_are_rejected`.
+/// retired `HYPOT` / `HYPOTv2` names are excluded: their variants were removed
+/// in Issue #832 and the names have been rejected since Issue #830; see
+/// `retired_squash_names_are_rejected`.
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
@@ -188,14 +188,15 @@ fn every_squash_variant_roundtrips_through_name_helpers() {
 }
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
-fn retired_squash_variants_names_are_rejected() {
-    for variant in [SquashType::Hypotenuse, SquashType::HypotenuseV2] {
-        let name = squash_name_from(variant);
+fn retired_squash_names_are_rejected() {
+    // The names keep failing after the variants that carried them are gone
+    // (Issue #832): a stored creature written before the retirement still
+    // loads, only to be refused with the named error from Issue #830.
+    for name in ["HYPOT", "HYPOTv2"] {
         let result = parse_squash_name(name);
         assert!(
             matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == name),
-            "expected UnknownSquash({name:?}) for {variant:?}, got {result:?}"
+            "expected UnknownSquash({name:?}), got {result:?}"
         );
     }
 }

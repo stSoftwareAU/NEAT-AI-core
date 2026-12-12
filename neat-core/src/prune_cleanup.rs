@@ -815,8 +815,8 @@ enum MergeRule {
     /// `MAXIMUM`, by the same argument as [`MergeRule::MinWeight`] with the
     /// two orderings swapped.
     MaxWeight,
-    /// The target reads its inward **count** (`MEAN`) or squares each term
-    /// (`HYPOT`, `HYPOTv2`), so no single edge carries the same value.
+    /// The target reads its inward **count** (`MEAN`), so no single edge
+    /// carries the same value.
     Never,
 }
 
@@ -833,8 +833,7 @@ fn merge_rule(squash: SquashType) -> MergeRule {
     match squash {
         SquashType::Minimum => MergeRule::MinWeight,
         SquashType::Maximum => MergeRule::MaxWeight,
-        #[allow(deprecated)] // #832: merge rule for the deprecated variants
-        SquashType::Mean | SquashType::Hypotenuse | SquashType::HypotenuseV2 => MergeRule::Never,
+        SquashType::Mean => MergeRule::Never,
         _ => MergeRule::Sum,
     }
 }
@@ -1135,15 +1134,17 @@ impl Engine {
         self.removed_synapses.extend(removed);
     }
 
-    /// Give an `IF` back a branch role, on a zero-weight edge from a support
-    /// constant so nothing it computes moves.
+    /// Give an `IF` back a branch role, as a unit-weight edge from a
+    /// zero-valued support constant: the role's term reads `1.0 · 0.0`,
+    /// exactly what a missing term contributes, without manufacturing a
+    /// zero-weight synapse (Issue #908).
     fn restore_if_role(&mut self, uuid: &str, role: SynapseType) {
-        let support = self.any_support_constant();
+        let support = self.any_zero_valued_constant();
 
         self.creature.synapses.push(SynapseExport {
             from_uuid: support.clone(),
             to_uuid: uuid.to_string(),
-            weight: 0.0,
+            weight: 1.0,
             synapse_type: synapse_type_name_from(role).map(str::to_string),
         });
         self.restored_if_roles.push(SynapseKey {
@@ -1153,34 +1154,38 @@ impl Engine {
         });
     }
 
-    /// Give a hidden neuron a zero-weight untyped inward edge from a support
-    /// constant, so it has an input without its pre-activation moving.
+    /// Give a hidden neuron a unit-weight untyped inward edge from a
+    /// zero-valued support constant, so it has an input without its
+    /// pre-activation moving (Issue #908: `1.0 · 0.0` instead of a
+    /// zero-weight edge; the neuron stays a hidden, so its recurrent
+    /// tick-late reads keep their semantics).
     fn feed_with_zero_weight(&mut self, uuid: &str) {
-        let support = self.any_support_constant();
+        let support = self.any_zero_valued_constant();
         self.creature.synapses.push(SynapseExport {
             from_uuid: support,
             to_uuid: uuid.to_string(),
-            weight: 0.0,
+            weight: 1.0,
             synapse_type: None,
         });
     }
 
-    /// A zero-weight edge reads any constant because `0 · bias` is 0, so the
-    /// first one serves, else one is minted.
-    fn any_support_constant(&mut self) -> String {
+    /// The first constant whose value is exactly zero, else one minted —
+    /// the source of unit-weight edges whose terms must read exactly zero
+    /// (Issue #908).
+    fn any_zero_valued_constant(&mut self) -> String {
         match self
             .creature
             .neurons
             .iter()
-            .find(|n| n.neuron_type == "constant")
+            .find(|n| n.neuron_type == "constant" && n.bias == 0.0)
         {
             Some(constant) => constant.uuid.clone(),
-            None => self.mint_support_constant(),
+            None => self.mint_constant(0.0),
         }
     }
 
-    /// Add a bias-1 support constant under a name no neuron already carries.
-    fn mint_support_constant(&mut self) -> String {
+    /// Mint a support constant carrying exactly `bias`.
+    fn mint_constant(&mut self, bias: f64) -> String {
         let mut index = 0usize;
         let uuid = loop {
             let candidate = format!("{SUPPORT_CONSTANT_PREFIX}{index}");
@@ -1193,7 +1198,7 @@ impl Engine {
             id: None,
             neuron_type: "constant".to_string(),
             uuid: uuid.clone(),
-            bias: SUPPORT_CONSTANT_BIAS,
+            bias,
             squash: None,
         });
         uuid
@@ -1287,14 +1292,10 @@ impl Engine {
     /// record list names it.
     ///
     /// The one-term repair is exact for the scalar squashes and for `MINIMUM`,
-    /// `MAXIMUM`, `MEAN` and `HYPOT`, which compute `bias` from `1 · 0` just as
-    /// they do from no terms (see [`zero_inward_activation`]). `HYPOTv2` keeps
-    /// its bias inside the per-synapse square, so one term would give `|bias|`
-    /// where no terms give `0` — but a neuron that is `0` on every record is `0`
-    /// a tick late as well, so it takes the ordinary fold instead (as does any
-    /// squash whose empty-input activation is `0`). `IF`, which needs its three
-    /// roles, cannot be kept exact with one term, but it never reaches here:
-    /// `repair_if_neurons` runs first in every pass and both `IfRepair`
+    /// `MAXIMUM` and `MEAN`, which compute `bias` from `1 · 0` just as they do
+    /// from no terms (see [`zero_inward_activation`]). `IF`, which needs its
+    /// three roles, cannot be kept exact with one term, but it never reaches
+    /// here: `repair_if_neurons` runs first in every pass and both `IfRepair`
     /// policies flatten a zero-inward `IF` to `IDENTITY`, which is then fed or
     /// folded like any `IDENTITY`. The `IF` arm below is defensive only.
     ///
@@ -1324,7 +1325,7 @@ impl Engine {
                         continue;
                     }
                     // A neuron that is `0` on every record is `0` a tick late
-                    // too, so the ordinary fold is exact (`HYPOTv2` always).
+                    // too, so the ordinary fold is exact.
                     if zero_inward_activation(squash, neuron.bias) != 0.0 {
                         let uuid = neuron.uuid.clone();
                         self.feed_with_zero_weight(&uuid);
@@ -1357,13 +1358,18 @@ impl Engine {
         // same reason. `apply_limit_range(Identity, ..)` is a no-op on `value`
         // (finite `f32`, within `±F32_LARGE`), so the constant's forward value
         // is `value` itself.
-        if reaches_decision(&self.creature).contains(&uuid)
-            && self
-                .creature
-                .synapses
-                .iter()
-                .filter(|s| s.from_uuid == uuid)
-                .any(|s| !rescale_term_is_exact(value, s.weight))
+        // Issue #908: a zero-valued fold must never rescale its outward
+        // edges (multiplying by zero would manufacture zero-weight
+        // synapses); it converts in place at bias 0, edges untouched —
+        // exact for every target, aggregate term counts included.
+        if value == 0.0
+            || (reaches_decision(&self.creature).contains(&uuid)
+                && self
+                    .creature
+                    .synapses
+                    .iter()
+                    .filter(|s| s.from_uuid == uuid)
+                    .any(|s| !rescale_term_is_exact(value, s.weight)))
         {
             for neuron in &mut self.creature.neurons {
                 if neuron.uuid == uuid {
@@ -1448,10 +1454,10 @@ impl Engine {
 
     /// Would moving every outward edge of `from` onto `onto` stay exact?
     ///
-    /// A second edge landing on a `HYPOT` / `HYPOTv2` is always refused. One
-    /// landing on a `MEAN` is refused under [`MeanCollision::Refuse`] and allowed
-    /// under [`MeanCollision::Rescale`], where the caller then makes the merge
-    /// exact with [`Engine::merge_onto_mean_rescaled`] (Issue #810).
+    /// A second edge landing on a `MEAN` is refused under
+    /// [`MeanCollision::Refuse`] and allowed under [`MeanCollision::Rescale`],
+    /// where the caller then makes the merge exact with
+    /// [`Engine::merge_onto_mean_rescaled`] (Issue #810).
     ///
     /// `scale` is the factor each moved weight is multiplied by on arrival: `1.0`
     /// for the constant cap, the neuron's value for a fold. A collision at a
@@ -1544,6 +1550,16 @@ impl Engine {
                     added,
                     squashes,
                 )
+            {
+                return false;
+            }
+            // Issue #908: a landed edge that would cancel the key's weight to
+            // exactly zero must not be manufactured as a zero-weight synapse;
+            // the repoint declines and the constant survives (correctness
+            // outranks the budget).
+            if let Some(existing) = existing
+                && merge_rule(*target_squash) == MergeRule::Sum
+                && existing + added == 0.0
             {
                 return false;
             }
@@ -1826,9 +1842,9 @@ impl Engine {
     ///
     /// | Refusal | Why |
     /// |---|---|
-    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM`/`MEAN`/`HYPOT` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
+    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM`/`MEAN` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
     /// | an `IF` target and a bias, in a creature carrying no support constant | the `IF` adds its bias to **whichever** branch runs, so the relay's constant has to ride a role-scoped edge instead of the target's bias — and minting a node to retire one is no gain |
-    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: a `MEAN` reads its inward count and a `HYPOT` squares each term, so one row cannot say what two said |
+    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: a `MEAN` reads its inward count, so one row cannot say what two said |
     /// | a product, bias fold or merged weight the forward pass cannot carry ([`representable`]) | the compiled network computes in `f32`, so a value past that range reaches it as an infinity |
     /// | more than [`MAX_NET_NEW_SYNAPSES_PER_SPLICE`] net new synapses | the score's 10:1 neuron-to-synapse ratio: past nine, the trade stops paying |
     ///
@@ -2079,6 +2095,10 @@ impl Engine {
             .neurons
             .iter()
             .filter(|n| n.neuron_type == "constant" && n.bias != SUPPORT_CONSTANT_BIAS)
+            // Issue #908: a bias-0 constant is never rescaled — multiplying
+            // its outward edges by zero would manufacture zero-weight
+            // synapses, and `1.0 · 0.0` already reads exactly zero.
+            .filter(|n| n.bias != 0.0)
             .filter(|n| self.constant_rewrite_allowed(&n.uuid))
             .filter(|n| {
                 !reaching.contains(&n.uuid)
@@ -2123,8 +2143,7 @@ impl Engine {
     /// `compact_creature`'s Safe exactness probe (Issue #814), which runs when the
     /// input carries a role-typed `IF` or a discontinuous squash; a direct
     /// cleanup or prune call runs no probe and accepts the drift.
-    /// A merge that cannot be made exactly — an edge landing on a `HYPOT` /
-    /// `HYPOTv2` target that already reads the host constant, or a sum into a
+    /// A merge that cannot be made exactly — a sum into a
     /// target that reaches a decision (or into an `IF` condition) whose
     /// bias-seeded `f32` sum is not provably bit-identical (Issue #826) — is skipped: the next host
     /// is tried, and otherwise its constant survives. The budget is an invariant of
@@ -2394,7 +2413,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// This has to mirror [`crate::network::CompiledNetwork::activate`] exactly,
 /// and [`apply_squash`] alone does not: the aggregate squashes are handled
 /// outside the sum-then-squash path there, and `apply_squash` documents itself
-/// as a single-value *fallback* for them (`HYPOT(x) = |x|`), which is not what
+/// as a single-value *fallback* for them, which is not what
 /// an empty aggregate produces. Getting this wrong is silent — the creature
 /// keeps scoring, just differently — so each aggregate is spelled out:
 ///
@@ -2403,8 +2422,6 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// | `MINIMUM` / `MAXIMUM` | `bias` | no terms, so the extreme falls back to the bias |
 /// | `MEAN` | `bias` | `n == 0`, so the division is skipped |
 /// | `IF` | `bias` | the condition sum is `0`, so the empty negative branch is taken |
-/// | `HYPOT` | `bias` | `sqrt(0) + bias` |
-/// | `HYPOTv2` | `0` | the bias lives *inside* the per-synapse square, so an empty sum never sees it |
 /// | anything else | `squash(bias)` | the ordinary weighted-sum path with a sum of zero |
 ///
 /// The result goes through [`apply_limit_range`] because the forward pass does.
@@ -2419,14 +2436,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
     let bias = bias as f32;
     let raw = match squash {
-        #[allow(deprecated)] // #832: empty-input rule for the deprecated Hypotenuse variant
-        SquashType::Minimum
-        | SquashType::Maximum
-        | SquashType::Mean
-        | SquashType::Hypotenuse
-        | SquashType::If => bias,
-        #[allow(deprecated)] // #832: empty-input rule for the deprecated HypotenuseV2 variant
-        SquashType::HypotenuseV2 => 0.0,
+        SquashType::Minimum | SquashType::Maximum | SquashType::Mean | SquashType::If => bias,
         _ => apply_squash(squash, bias),
     };
     apply_limit_range(squash, raw)
@@ -2807,23 +2817,29 @@ fn merge_weights(
         to_uuid: synapse.to_uuid.clone(),
         squash: squash_name_from(target_squash),
     };
-    match rule {
-        MergeRule::Sum => Ok(existing + added),
+    let merged = match rule {
+        MergeRule::Sum => existing + added,
         // Exact only for a constant source of bias `b`: both terms are then
         // `b · w` on every record, and `b · w` is monotone in `w`, so the
         // extreme term belongs to the extreme weight — the smaller one for
         // `b >= 0` at a `MINIMUM` and the larger one for `b < 0`, mirrored at a
         // `MAXIMUM`. At bias 1 this is the plain extreme of the two weights.
         MergeRule::MinWeight => match source_bias {
-            Some(bias) if bias >= 0.0 => Ok(existing.min(added)),
-            Some(_) => Ok(existing.max(added)),
-            None => Err(inexact()),
+            Some(bias) if bias >= 0.0 => existing.min(added),
+            Some(_) => existing.max(added),
+            None => return Err(inexact()),
         },
         MergeRule::MaxWeight => match source_bias {
-            Some(bias) if bias >= 0.0 => Ok(existing.max(added)),
-            Some(_) => Ok(existing.min(added)),
-            None => Err(inexact()),
+            Some(bias) if bias >= 0.0 => existing.max(added),
+            Some(_) => existing.min(added),
+            None => return Err(inexact()),
         },
-        MergeRule::Never => Err(inexact()),
+        MergeRule::Never => return Err(inexact()),
+    };
+    // Issue #908: a merge that cancels to an exact-zero weight must not be
+    // manufactured; the splice keeps the two separate edges instead.
+    if merged == 0.0 {
+        return Err(inexact());
     }
+    Ok(merged)
 }

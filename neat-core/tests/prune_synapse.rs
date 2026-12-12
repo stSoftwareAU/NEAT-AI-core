@@ -1016,7 +1016,10 @@ fn a_restored_branch_role_reuses_the_support_constant_already_there() {
     let before = creature(IF_WITH_SUPPORT_CONSTANT_JSON);
     let result = pruned(&before, &key("h-a", "if-1", SynapseType::Positive), None);
 
-    // Constants are support nodes, not something a repair may proliferate.
+    // Issue #908: the restored role reads `1.0 · 0.0`, so it needs a
+    // zero-valued support constant — the existing `c-1` is bias 1 and cannot
+    // serve without a zero weight. The repair mints one zero-valued support;
+    // constants are still support nodes, not something a repair proliferates.
     let constants: Vec<&str> = result
         .creature
         .neurons
@@ -1026,11 +1029,18 @@ fn a_restored_branch_role_reuses_the_support_constant_already_there() {
         .collect();
     assert_eq!(
         constants,
-        vec!["c-1"],
-        "the restored role minted a constant instead of reusing c-1"
+        vec!["c-1", "prune-support-0"],
+        "the restored role mints one zero-valued support constant"
     );
     assert_eq!(result.restored_if_roles.len(), 1);
-    assert_eq!(result.restored_if_roles[0].from_uuid, "c-1");
+    assert_eq!(result.restored_if_roles[0].from_uuid, "prune-support-0");
+    let restored_edge = result
+        .creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "prune-support-0" && s.to_uuid == "if-1")
+        .expect("the restored role edge exists");
+    assert_eq!(restored_edge.weight, 1.0);
 
     let twin = with_edge_zeroed(&before, "h-a", "if-1", Some("positive"));
     assert_same_function("restored_role_reuses_support", &twin, &result.creature);
@@ -1212,6 +1222,8 @@ fn the_result_names_every_if_neuron_the_rewrite_touched() {
     let edge = &restored.restored_if_roles[0];
     assert_eq!(edge.to_uuid, "if-1");
     assert_eq!(edge.role, SynapseType::Positive);
+    // Issue #908: the restored role carries nothing via a unit-weight edge
+    // from a zero-valued constant — `1.0 · 0.0` — never a zero-weight edge.
     assert_close(
         "the restored role carries nothing",
         role_weight(
@@ -1220,13 +1232,18 @@ fn the_result_names_every_if_neuron_the_rewrite_touched() {
             "if-1",
             Some("positive"),
         ),
-        0.0,
+        1.0,
     );
     // The creature named no constant, so the rewrite had to add one — and the
     // result says so rather than leaving it to be discovered.
     assert_eq!(
         neuron(&restored.creature, &edge.from_uuid).neuron_type,
         "constant"
+    );
+    assert_close(
+        "the restored role's support reads zero",
+        neuron(&restored.creature, &edge.from_uuid).bias,
+        0.0,
     );
     assert!(
         !has_neuron(&before, &edge.from_uuid),
@@ -1876,20 +1893,18 @@ fn unusable_statistics_still_refuse_an_aggregate_prune() {
 }
 
 #[test]
-#[allow(deprecated)] // #832: the bound table names the deprecated Hypotenuse and HypotenuseV2 variants
 fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     // The guard inside `prune_rewrite` reads `apply_get_range`, so asserting one
     // range against the other would move both sides of the comparison when that
     // table changes. The independent oracle is the documented bound *literals*:
     // `F32_LARGE` either side for the unbounded squashes, and a `0` floor for
-    // `ABSOLUTE` and `HYPOTv2`.
+    // `ABSOLUTE`.
     const LARGE: f32 = 3.4028235e38;
     for squash in [
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::Mean,
         SquashType::Identity,
-        SquashType::Hypotenuse,
     ] {
         assert_eq!(
             apply_get_range(squash),
@@ -1897,17 +1912,14 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
             "{squash:?} is documented as unbounded either side"
         );
     }
-    for squash in [SquashType::Absolute, SquashType::HypotenuseV2] {
-        assert_eq!(
-            apply_get_range(squash),
-            (0.0, LARGE),
-            "{squash:?} is documented as floored at zero"
-        );
-    }
+    assert_eq!(
+        apply_get_range(SquashType::Absolute),
+        (0.0, LARGE),
+        "ABSOLUTE is documented as floored at zero"
+    );
 }
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn the_replacement_clamps_every_converted_activation_the_same_way() {
     // A conversion is only exact if the forward pass's own output clamp treats
     // the replacement as it treated the aggregate, so the rule table is only
@@ -1925,7 +1937,6 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
         (SquashType::Minimum, SquashType::Identity),
         (SquashType::Maximum, SquashType::Identity),
         (SquashType::Mean, SquashType::Identity),
-        (SquashType::HypotenuseV2, SquashType::Absolute),
     ] {
         for value in probes {
             assert_eq!(
@@ -1935,22 +1946,6 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
             );
         }
     }
-
-    // `HYPOT → ABSOLUTE` is the one rule whose replacement clamps more tightly
-    // — `ABSOLUTE` floors at `0` — which is exactly why it is taken only at
-    // bias `0`, where the activation is `|w·a|` and the floor cannot bite.
-    for value in [0.0_f32, 2.5, 3.3e38, f32::INFINITY, f32::NAN] {
-        assert_eq!(
-            apply_limit_range(SquashType::Hypotenuse, value).to_bits(),
-            apply_limit_range(SquashType::Absolute, value).to_bits(),
-            "HYPOT -> ABSOLUTE clamps the non-negative {value} differently"
-        );
-    }
-    assert_ne!(
-        apply_limit_range(SquashType::Hypotenuse, -2.5).to_bits(),
-        apply_limit_range(SquashType::Absolute, -2.5).to_bits(),
-        "the ABSOLUTE floor is what the bias-0 condition protects"
-    );
 }
 
 // --- a target left with no inward edge takes the fold (Ockham #196) ----------

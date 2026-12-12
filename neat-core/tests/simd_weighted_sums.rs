@@ -2,9 +2,8 @@
 
 use neat_core::network::{SynapseData, hot_synapse_soa};
 use neat_core::simd::{
-    weighted_sum_interleaved_8, weighted_sum_no_bias_simd, weighted_sum_of_squares_simd,
-    weighted_sum_of_squares_v2_simd, weighted_sum_simd, weighted_sum_simd_4records,
-    weighted_sum_simd_8records,
+    weighted_sum_interleaved_8, weighted_sum_no_bias_simd, weighted_sum_simd,
+    weighted_sum_simd_4records, weighted_sum_simd_8records,
 };
 
 /// Helper to create test synapse data
@@ -169,46 +168,6 @@ fn test_weighted_sum_negative_weights_and_activations() {
 }
 
 #[test]
-fn test_weighted_sum_of_squares_empty() {
-    let synapses: Vec<SynapseData> = vec![];
-    let activations: Vec<f32> = vec![1.0];
-    let result = weighted_sum_of_squares_simd(&synapses, &activations, 0, 0);
-    assert!((result).abs() < 1e-6, "Empty should return 0");
-}
-
-#[test]
-fn test_weighted_sum_of_squares_basic() {
-    let synapses = vec![make_synapse(0, 2.0), make_synapse(1, 3.0)];
-    let activations = vec![1.0, 2.0];
-    let result = weighted_sum_of_squares_simd(&synapses, &activations, 0, 2);
-    // (1*2)^2 + (2*3)^2 = 4 + 36 = 40
-    assert!(
-        (result - 40.0).abs() < 1e-4,
-        "Sum of squares: got {result}, expected 40.0"
-    );
-}
-
-#[test]
-fn test_weighted_sum_of_squares_simd_path() {
-    // 5 synapses: exercises SIMD (4) + scalar remainder (1)
-    let synapses: Vec<SynapseData> = (0..5)
-        .map(|i| make_synapse(i, (i as f32 + 1.0) * 0.5))
-        .collect();
-    let activations: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0, 5.0];
-    let result = weighted_sum_of_squares_simd(&synapses, &activations, 0, 5);
-
-    let mut expected = 0.0f32;
-    for i in 0..5 {
-        let val = activations[i] * synapses[i].weight;
-        expected += val * val;
-    }
-    assert!(
-        (result - expected).abs() < 1e-3,
-        "Sum of squares SIMD: got {result}, expected {expected}"
-    );
-}
-
-#[test]
 fn test_weighted_sum_no_bias_empty() {
     let synapses: Vec<SynapseData> = vec![];
     let activations: Vec<f32> = vec![1.0];
@@ -233,77 +192,17 @@ fn test_weighted_sum_no_bias_basic() {
     );
 }
 
-#[test]
-fn test_weighted_sum_of_squares_v2_basic() {
-    let synapses = vec![make_synapse(0, 1.0), make_synapse(1, 2.0)];
-    let activations = vec![1.0, 2.0];
-    let bias = 0.5;
-    let result = weighted_sum_of_squares_v2_simd(&synapses, &activations, 0, 2, bias);
-    // (0.5 + 1*1)^2 + (0.5 + 2*2)^2 = 1.5^2 + 4.5^2 = 2.25 + 20.25 = 22.5
-    assert!(
-        (result - 22.5).abs() < 1e-4,
-        "Sum of squares V2: got {result}, expected 22.5"
-    );
-}
-
-#[test]
-fn test_weighted_sum_of_squares_v2_simd_path() {
-    let synapses: Vec<SynapseData> = (0..5).map(|i| make_synapse(i, 1.0)).collect();
-    let activations: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0, 5.0];
-    let bias = -1.0;
-    let result = weighted_sum_of_squares_v2_simd(&synapses, &activations, 0, 5, bias);
-
-    let mut expected = 0.0f32;
-    for i in 0..5 {
-        let val = bias + activations[i] * synapses[i].weight;
-        expected += val * val;
-    }
-    assert!(
-        (result - expected).abs() < 1e-3,
-        "Sum of squares V2 SIMD: got {result}, expected {expected}"
-    );
-}
-
 // Issue #153 - The single-record primitives now dispatch to native SIMD
 // (AVX2/FMA on x86_64, NEON on aarch64) with a scalar tail. These cases sweep a
 // range of synapse counts — including counts that exercise the SIMD body, the
 // 0..3 remainder, and offset ranges — and assert the public (SIMD) result agrees
 // with an independent scalar reference within f32 tolerance.
 
-/// Independent scalar references (mirrors the production scalar fallbacks).
-fn ref_sum_of_squares(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    let mut s = 0.0f32;
-    for syn in synapses.iter().take(end).skip(start) {
-        let v = activations[syn.from_index as usize] * syn.weight;
-        s += v * v;
-    }
-    s
-}
-
+/// Independent scalar reference (mirrors the production scalar fallback).
 fn ref_no_bias(synapses: &[SynapseData], activations: &[f32], start: usize, end: usize) -> f32 {
     let mut s = 0.0f32;
     for syn in synapses.iter().take(end).skip(start) {
         s += activations[syn.from_index as usize] * syn.weight;
-    }
-    s
-}
-
-fn ref_sum_of_squares_v2(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-    bias: f32,
-) -> f32 {
-    let mut s = 0.0f32;
-    for syn in synapses.iter().take(end).skip(start) {
-        let v = bias + activations[syn.from_index as usize] * syn.weight;
-        s += v * v;
     }
     s
 }
@@ -338,22 +237,6 @@ fn simd_and_scalar_agree_across_counts() {
             (got - want).abs() <= tol,
             "weighted_sum_no_bias_simd count={count}: got {got}, want {want}"
         );
-
-        let got = weighted_sum_of_squares_simd(&synapses, &activations, 0, end);
-        let want = ref_sum_of_squares(&synapses, &activations, 0, end);
-        let tol = 1e-4 * (1.0 + want.abs());
-        assert!(
-            (got - want).abs() <= tol,
-            "weighted_sum_of_squares_simd count={count}: got {got}, want {want}"
-        );
-
-        let got = weighted_sum_of_squares_v2_simd(&synapses, &activations, 0, end, bias);
-        let want = ref_sum_of_squares_v2(&synapses, &activations, 0, end, bias);
-        let tol = 1e-4 * (1.0 + want.abs());
-        assert!(
-            (got - want).abs() <= tol,
-            "weighted_sum_of_squares_v2_simd count={count}: got {got}, want {want}"
-        );
     }
 }
 
@@ -375,14 +258,6 @@ fn simd_and_scalar_agree_with_offset() {
             assert!(
                 (got - want).abs() <= tol,
                 "offset weighted_sum_simd start={start} end={end}: got {got}, want {want}"
-            );
-
-            let want = ref_sum_of_squares_v2(&synapses, &activations, start, end, bias);
-            let got = weighted_sum_of_squares_v2_simd(&synapses, &activations, start, end, bias);
-            let tol = 1e-4 * (1.0 + want.abs());
-            assert!(
-                (got - want).abs() <= tol,
-                "offset v2 start={start} end={end}: got {got}, want {want}"
             );
         }
     }

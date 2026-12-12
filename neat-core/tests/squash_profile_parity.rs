@@ -20,17 +20,24 @@ use neat_core::{
 };
 
 /// Every `SquashType`, by discriminant, so no variant escapes the sweep.
-const ALL_SQUASH: [SquashType; 38] = {
-    let mut all = [SquashType::Identity; 38];
+/// Codes 35 and 36 are retired (Issue #832): their variants are gone, so the
+/// sweep skips the two codes rather than padding them with a duplicate.
+const ALL_SQUASH: [SquashType; 36] = {
+    let mut all = [SquashType::Identity; 36];
     let mut i = 0;
+    let mut j = 0;
     while i < 38 {
-        all[i] = squash_from_index(i);
+        if i == 35 || i == 36 {
+            i += 1;
+            continue;
+        }
+        all[j] = squash_from_index(i);
         i += 1;
+        j += 1;
     }
     all
 };
 
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 const fn squash_from_index(i: usize) -> SquashType {
     match i {
         0 => SquashType::Identity,
@@ -68,8 +75,6 @@ const fn squash_from_index(i: usize) -> SquashType {
         32 => SquashType::Minimum,
         33 => SquashType::Maximum,
         34 => SquashType::If,
-        35 => SquashType::Hypotenuse,
-        36 => SquashType::HypotenuseV2,
         37 => SquashType::Mean,
         _ => SquashType::Identity,
     }
@@ -82,7 +87,6 @@ const fn squash_from_index(i: usize) -> SquashType {
 // an untouched second route to the same numbers.
 // ---------------------------------------------------------------------------
 
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn reference_get_range(squash_type: SquashType) -> (f32, f32) {
     match squash_type {
         // Unbounded functions: use large f32 values
@@ -135,8 +139,6 @@ fn reference_get_range(squash_type: SquashType) -> (f32, f32) {
         SquashType::Minimum => (-F32_LARGE, F32_LARGE),
         SquashType::Maximum => (-F32_LARGE, F32_LARGE),
         SquashType::If => (-F32_LARGE, F32_LARGE),
-        SquashType::Hypotenuse => (-F32_LARGE, F32_LARGE),
-        SquashType::HypotenuseV2 => (0.0, F32_LARGE), // HYPOTv2 output >= 0
         SquashType::Mean => (-F32_LARGE, F32_LARGE),
     }
 }
@@ -197,7 +199,6 @@ fn reference_bounded_safe_zone(
 /// * `raw_input` - The raw input value before squashing
 /// * `error` - The error value from backpropagation
 /// * `weight` - The synapse weight (used by some activation functions)
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn reference_safe_zone_adjustment(
     squash_type: SquashType,
     raw_input: f32,
@@ -735,7 +736,7 @@ fn reference_safe_zone_adjustment(
 
         // Aggregate functions - not differentiable, always return 0
         SquashType::Minimum | SquashType::Maximum | SquashType::If => 0.0,
-        SquashType::Hypotenuse | SquashType::HypotenuseV2 | SquashType::Mean => 0.0,
+        SquashType::Mean => 0.0,
     }
 }
 
