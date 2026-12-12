@@ -403,6 +403,11 @@ impl CompiledNetwork {
     /// - every neuron's `start_synapse + num_synapses` is within the synapse
     ///   table ([`NetworkError::InvalidSynapseSpan`]), so the span walk is.
     ///
+    /// A neuron declaring a retired squash code (35 or 36) is refused with
+    /// [`NetworkError::RetiredSquashCode`], so a stored `HYPOT` / `HYPOTv2`
+    /// network fails loudly instead of computing the `IDENTITY` fallback
+    /// (Issue #831).
+    ///
     /// A node count past [`MAX_NODE_COUNT`] is rejected with
     /// [`NetworkError::TooManyNodes`], as in [`Self::new`].
     pub fn from_parts(
