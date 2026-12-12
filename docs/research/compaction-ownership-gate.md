@@ -29,15 +29,16 @@ A path present in the committed `HEAD` also fails: deleting it locally or
 omitting it from a sparse checkout does not establish released retirement.
 
 The check also rejects a **definition** of any retired function name in
-JavaScript and TypeScript files, both at the committed `HEAD` and in
-the working tree (untracked files included), anywhere in each of the fourteen
-checkouts. A definition is a line-start `function` declaration (optionally
-`export`, `default`, `async`, or a generator) or a `const`, `let` or `var`
-binding of that exact name. Imports, calls, comments, longer names, Rust and
-Markdown are not matched. If the underlying `git grep` errors, the check fails
-closed with `cannot scan for retired definitions` rather than passing. The PASS
-line reads "bounded retired-path and retired-definition check passed; this is
-not family acceptance."
+JavaScript and TypeScript files, both at the committed `HEAD` and in the
+working tree (untracked files included, files ignored by `.gitignore`
+excluded — unlike the path check, which tests the disk directly), anywhere in
+each of the fourteen checkouts. A definition is a line-start `function`
+declaration (optionally `export`, `default`, `async`, or a generator) or a
+`const`, `let` or `var` binding of that exact name. Imports, calls, comments,
+longer names, Rust and Markdown are not matched. If the underlying `git grep`
+errors, the check fails closed with `cannot scan for retired definitions`
+rather than passing. The PASS line reads "bounded retired-path and
+retired-definition check passed; this is not family acceptance."
 
 Exit status is `0` for this bounded check only, `1` for incomplete/failed
 ownership evidence, and `2` for usage or missing-tool errors. On 2026-12-12
@@ -46,16 +47,17 @@ it. There is no temporary allowlist, warning-only mode or skip-missing-checkouts
 
 ## What this does not prove
 
-This is an explicit path and name inventory, not an algorithm detector. A
-moved copy that keeps a retired function name is now caught at any path, but
-the following are outside the detection boundary: a renamed function, a
-re-implementation under new names, a definition split across lines (for
-example `export function` followed by the name on the next line), a class
-method, and Rust or other languages. It does not inspect Rust function bodies
-in Ockham or other consumers, prove that a surviving adapter actually
-dispatches to core, or validate the code inside the canonical core
-implementation. Empty synthetic checkouts can pass this path check; tests use
-them to isolate the gate's own contract.
+This is an explicit path and name inventory, not an algorithm detector. A moved
+copy that keeps a retired function name is now caught at any path, but the
+following are outside the detection boundary: a renamed function, a
+re-implementation under new names, a definition split across lines (for example
+`export function` followed by the name on the next line), a class method, Rust
+or other languages, and a definition in a file the checkout's `.gitignore`
+ignores and that was never committed. It does not inspect Rust function bodies
+in Ockham or other consumers, prove that a surviving adapter actually dispatches
+to core, or validate the code inside the canonical core implementation. Empty
+synthetic checkouts can pass this path check; tests use them to isolate the
+gate's own contract.
 
 `CompactCreature.ts`, `CompactUnused.ts`, `CompactVariants.ts`, `CompactUtils.ts`
 and `optimize/Simplify.ts` can remain as thin adapters/types. Existing producer
