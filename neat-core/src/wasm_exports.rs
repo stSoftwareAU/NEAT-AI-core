@@ -271,6 +271,78 @@ pub fn wasm_compact_creature(request: &str) -> String {
     compact_creature_json(request)
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// A JS `(creature: string) => string` scorer.
+    #[wasm_bindgen(typescript_type = "(creature: string) => string")]
+    pub type ScoreCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_scorer(
+        this: &ScoreCallback,
+        this_arg: &JsValue,
+        creature: &str,
+    ) -> Result<JsValue, JsValue>;
+
+    /// A JS `() => boolean` deadline poll.
+    #[wasm_bindgen(typescript_type = "() => boolean")]
+    pub type DeadlineCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_deadline(this: &DeadlineCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
+
+    /// Whatever a callback threw, read for its `message`.
+    type ThrownError;
+    #[wasm_bindgen(method, structural, getter)]
+    fn message(this: &ThrownError) -> JsValue;
+}
+
+/// The text of a thrown value: the string itself, else an `Error`'s `message`.
+fn thrown_text(thrown: &JsValue) -> String {
+    if let Some(text) = thrown.as_string() {
+        return text;
+    }
+    if thrown.is_object()
+        && let Some(text) = thrown.unchecked_ref::<ThrownError>().message().as_string()
+    {
+        return text;
+    }
+    "the scorer threw a value that is neither a string nor an Error".to_string()
+}
+
+// Issue #895 — score-verified pruning, JSON in and JSON out, with the caller's scorer
+// and deadline as JS callbacks. A translation over `crate::score_verified_prune_json_until`.
+/// JS `score_verified_prune(request: string, scorer: (creature: string) => string,
+/// expired: () => boolean) -> string`.
+///
+/// The scorer must return a JSON string. A scorer that throws answers
+/// `SCORER_FAILED` carrying the thrown string or `Error.message`; one that
+/// returns a non-string answers `SCORER_FAILED` too. A deadline callback that
+/// throws, or answers a non-boolean, stops the search exactly as an expired
+/// deadline does (`DEADLINE_EXCEEDED`, no creature, the caller keeps its own),
+/// so it can never promote a result. Nothing here panics.
+#[wasm_bindgen(js_name = score_verified_prune)]
+pub fn wasm_score_verified_prune(
+    request: &str,
+    scorer: &ScoreCallback,
+    expired: &DeadlineCallback,
+) -> String {
+    crate::compact_score_verified_json::score_verified_prune_json_until(
+        request,
+        |creature: &str| -> Result<String, String> {
+            match scorer.call_scorer(&JsValue::UNDEFINED, creature) {
+                Ok(value) => value.as_string().ok_or_else(|| {
+                    "the scorer returned a non-string value; it must return a JSON string"
+                        .to_string()
+                }),
+                Err(thrown) => Err(thrown_text(&thrown)),
+            }
+        },
+        || match expired.call_deadline(&JsValue::UNDEFINED) {
+            Ok(value) => value.as_bool().unwrap_or(true),
+            Err(_) => true,
+        },
+    )
+}
+
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.
 /// The host may skip JSON coalescing only when this answers false.
 #[wasm_bindgen(js_name = has_duplicate_synapses_indexed)]

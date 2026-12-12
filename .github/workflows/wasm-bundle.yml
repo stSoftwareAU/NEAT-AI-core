@@ -232,6 +232,20 @@ jobs:
           deno run --allow-read scripts/check_wasm_compact_parity.ts compact-parity/wasm64/pkg
           rm -rf compact-parity
 
+      # Issue #895 — the score-verified pruning sibling: the recorded requests,
+      # the deterministic scorer's call counts and native's answers are replayed
+      # through the built bundle's `score_verified_prune`. Both arches are
+      # checked, as for compaction.
+      - name: Check native / WASM score-verified pruning parity
+        run: |
+          set -euo pipefail
+          rm -rf score-parity && mkdir -p score-parity/wasm32 score-parity/wasm64
+          tar -xzf wasm_activation-pkg.tar.gz -C score-parity/wasm32
+          tar -xzf wasm_activation-wasm64-pkg.tar.gz -C score-parity/wasm64
+          deno run --allow-read scripts/check_wasm_score_verified_parity.ts score-parity/wasm32/pkg
+          deno run --allow-read scripts/check_wasm_score_verified_parity.ts score-parity/wasm64/pkg
+          rm -rf score-parity
+
       # Issue #438 — publish a per-revision SHA-256 anchor next to each tarball.
       # NEAT-AI's build.sh verifies the downloaded bundle against this sidecar;
       # without it the only hash a consumer holds for a *new* revision is the

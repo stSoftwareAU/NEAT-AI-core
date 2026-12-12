@@ -792,6 +792,12 @@ jobs:
       - name: Run the native/WASM compaction parity record and comparator tests
         run: deno test --allow-read tests/wasm_compact_parity_test.ts < /dev/null
 
+      # Issue #895 — the score-verified pruning sibling: the twinned scorer must
+      # keep scoring as documented and the committed golden record must keep
+      # covering every outcome and failure reason. `--allow-read` only.
+      - name: Run the native/WASM score-verified parity record and comparator tests
+        run: deno test --allow-read tests/wasm_score_verified_parity_test.ts < /dev/null
+
   security:
     uses: ./.github/workflows/security.yml
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
