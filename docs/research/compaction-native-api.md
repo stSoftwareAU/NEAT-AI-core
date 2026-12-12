@@ -459,15 +459,73 @@ out_of_sample }`; higher is better.
   budget: the search costs at most `2n - 1` trial scores for `n` candidates
   (the full bisection tree), and the caller's existing deadline bounds it in
   time with the canonical `DeadlineExceeded` contract.
+- `score_verified_prune_ranked` takes caller-measured per-synapse
+  contributions (`SynapseContribution`, for example mean `|weight * source
+  activation|` over the caller's sample). An edge with a contribution is
+  nominated only when that contribution is also below `weight_threshold` (a
+  `NaN` keeps it out), and candidates are ordered by contribution where given,
+  `|weight|` otherwise. Every `IF` `condition` edge is ordered after all other
+  candidates, because the condition compares with zero and a tiny change can
+  flip the branch; they form one contiguous trailing run, so no bisection split
+  interleaves them with other candidates. Core does not test the boundary
+  itself; only the caller's score can. `score_verified_prune` is the ranked
+  driver with no contributions.
 - A `Changed` result always drops the memetic record, as every changing
   compaction does; a `NoOp` returns the input with its memetic record intact.
 - A deadline or scorer error leaves the caller's tags untouched and returns no
   creature.
 - The result is approximate and never claimed exact.
 
-This is a native Rust API with a caller closure. It has no JSON or WASM ABI
-entry point: WASM-side callers keep using the `aggressive` and `variants` modes
-and score the variant themselves.
+This is a native Rust API with a caller closure. It has no WASM ABI entry
+point yet: WASM-side callers keep using the `aggressive` and `variants` modes
+and score the variant themselves, or wait for a `wasm_exports.rs` shim over the
+JSON entry point below.
+
+### JSON entry point
+
+`score_verified_prune_json(request: &str, scorer: impl FnMut(&str) ->
+Result<String, E>) -> String` (`neat-core/src/compact_score_verified_json.rs`,
+re-exported from the crate root) wraps the ranked driver. Unknown request keys
+are denied, creature tags are carried, and an optional `contributions` array
+(`{fromUUID, toUUID, type?, contribution}`) feeds `score_verified_prune_ranked`.
+The deadline is not a wire field, because the clock is the caller's:
+`score_verified_prune_json_until(request, scorer, expired)` takes it as a
+callback polled exactly as the native driver polls it, and an expired deadline
+answers `DEADLINE_EXCEEDED` with no creature, so the caller keeps the creature
+it sent. `score_verified_prune_json` never expires. The scorer receives each
+trial creature as JSON and answers `{"score": number, "outOfSample":
+number|null}`.
+
+```json
+{ "creature": { "...": "CreatureExport" },
+  "feedbackLoop": false,
+  "weightThreshold": 0.001,
+  "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": null }] }
+```
+
+Success:
+`{"ok":true,"outcome":"changed","creature":{...},"baseline":{"score":..,"outOfSample":..},"best":{...},"accepted":[...],"candidates":n,"candidateScores":n}`
+(`outcome` is `changed` or `noOp`). Failure:
+`{"ok":false,"failure":{"reason":"...","message":"...","malformed":false}}`
+with reasons `MALFORMED_REQUEST` (`malformed` true), the compaction reasons
+shared with `compact_creature_json`, `SCORER_FAILED`, `MALFORMED_SCORE`,
+`NON_FINITE_SCORE` (unreachable over JSON) and `OUT_OF_SAMPLE_MISMATCH`. It is
+natively tested for parity with the Rust driver; no `wasm_bindgen` export
+exists yet.
+
+### Benchmarks
+
+The `score_verified` group in `neat-core/benches/compact_creature.rs` times the
+accept-everything path and a `*_one_harmful` case in which the scorer punishes
+the absence of one tiny edge, forcing bisection down to it (at most
+`2 * ceil(log2 n) + 1` trial scores). The trial-score counts are
+deterministic, and the bench's own pre-timing check asserts each against that
+bound: 400 candidates take 19 trial scores at the medium scale, and 2,000
+candidates take 23 at production. The medium timing is indicative only: about
+1.13 s per run (one 10-sample run on a shared, parallel host; it gates
+nothing). The production one-harmful case took about 16.5 s per run
+(15.2–17.8 s, one 10-sample run on the same shared, parallel host; indicative
+only, it gates nothing).
 
 ## Constant-fold cache validation
 

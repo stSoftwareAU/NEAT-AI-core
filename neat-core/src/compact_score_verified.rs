@@ -25,7 +25,7 @@
 //! score is strictly higher than the best so far and the out-of-sample score,
 //! when present, does not get worse. Nothing here claims behavioural exactness.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::aggressive_prune;
@@ -36,6 +36,7 @@ use crate::compact_creature::{
 use crate::compact_tags::CompactionTags;
 use crate::creature::{CreatureExport, SynapseExport, parse_synapse_type, validate_creature_width};
 use crate::prune_cleanup::SynapseKey;
+use crate::synapse_type::SynapseType;
 
 /// Inputs to [`score_verified_prune`].
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +58,26 @@ pub struct CandidateScore {
     /// An optional held-out score. When present it must be present on every
     /// call, and a trial is rejected if it is lower than the best so far.
     pub out_of_sample: Option<f64>,
+}
+
+/// A caller-measured contribution of one synapse (Issue #895), for
+/// [`score_verified_prune_ranked`].
+///
+/// Core holds no dataset, so it cannot measure how much an edge matters; a
+/// caller that can (for example the mean `|weight * source activation|` over
+/// its own sample) hands the number in. It is a **candidate-selection
+/// heuristic only** and is compared with the same
+/// [`ScoreVerifiedOptions::weight_threshold`]: an edge is nominated only when
+/// both its `|weight|` and its contribution are below it, and every nominated
+/// edge is still scored before it is removed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SynapseContribution {
+    /// The synapse, by `(from, to, role)`. A key that matches nothing is
+    /// ignored.
+    pub key: SynapseKey,
+    /// The measured contribution magnitude. A value that is not below the
+    /// threshold — `NaN` included — keeps the edge out of the candidates.
+    pub contribution: f64,
 }
 
 /// The result of [`score_verified_prune`].
@@ -187,7 +208,7 @@ fn improves<E>(
 /// compaction's deadline contract, and the caller's tags are untouched.
 ///
 /// The candidates are exactly the synapses [`aggressive_prune`] would remove
-/// from the Safe-compacted input (it never offers exact zeros), ordered by `|weight|` ascending (ties in original order). They are
+/// from the Safe-compacted input (it never offers exact zeros), ordered by `|weight|` ascending (ties in original order), with every `IF` `condition` edge after the rest (see [`score_verified_prune_ranked`]). They are
 /// tried as one batch; a rejected batch is split at the midpoint and the first
 /// half is tried next. A rejected single edge is dropped.
 ///
@@ -256,6 +277,40 @@ pub fn score_verified_prune<E>(
     creature: &CreatureExport,
     options: &ScoreVerifiedOptions,
     tags: &mut CompactionTags,
+    scorer: impl FnMut(&CreatureExport) -> Result<CandidateScore, E>,
+    expired: impl FnMut() -> bool,
+) -> Result<ScoreVerifiedReport, ScoreVerifiedError<E>> {
+    score_verified_prune_ranked(creature, options, &[], tags, scorer, expired)
+}
+
+/// [`score_verified_prune`] with caller-measured contributions (Issue #895).
+///
+/// Everything [`score_verified_prune`] documents holds; `contributions` changes
+/// only which synapses are nominated and the order they are batched in:
+///
+/// - **Selection.** A synapse with a contribution entry is nominated only when
+///   that contribution is below `weight_threshold` as well as its `|weight|`.
+///   A tiny weight on a large-magnitude source is therefore never offered.
+/// - **Order.** Candidates are ordered by contribution where the caller gave
+///   one and by `|weight|` otherwise, ascending, ties in original order.
+/// - **IF decision boundary.** Every `IF` `condition` edge is ordered after
+///   every other candidate, whatever its size. The condition is compared with
+///   zero, so a tiny change can flip the branch. Keeping those edges in one
+///   contiguous trailing run means a bisection split never interleaves them
+///   with the other candidates; it does not test the boundary itself, which
+///   only the caller's score can do.
+///
+/// An empty `contributions` slice is exactly [`score_verified_prune`] apart
+/// from the condition-edge order.
+///
+/// # Errors
+///
+/// As [`score_verified_prune`].
+pub fn score_verified_prune_ranked<E>(
+    creature: &CreatureExport,
+    options: &ScoreVerifiedOptions,
+    contributions: &[SynapseContribution],
+    tags: &mut CompactionTags,
     mut scorer: impl FnMut(&CreatureExport) -> Result<CandidateScore, E>,
     mut expired: impl FnMut() -> bool,
 ) -> Result<ScoreVerifiedReport, ScoreVerifiedError<E>> {
@@ -302,7 +357,21 @@ pub fn score_verified_prune<E>(
     let baseline = score!(&start, 0);
 
     // The nominated candidates: what the one structural owner would remove.
-    let nominated = aggressive_prune(&start, threshold, &caller_frozen(&start, &caller_keys))
+    let measured: HashMap<&SynapseKey, f64> = contributions
+        .iter()
+        .map(|c| (&c.key, c.contribution))
+        .collect();
+    let selection_keys: HashSet<SynapseKey> = caller_keys
+        .iter()
+        .cloned()
+        .chain(
+            measured
+                .iter()
+                .filter(|(_, c)| c.is_nan() || **c >= threshold)
+                .map(|(k, _)| (*k).clone()),
+        )
+        .collect();
+    let nominated = aggressive_prune(&start, threshold, &caller_frozen(&start, &selection_keys))
         .map_err(|e| compact_err(CompactError::Aggressive(e)))?;
     let surviving: HashSet<SynapseKey> = nominated.creature.synapses.iter().map(key_of).collect();
     let mut ordered: Vec<(usize, &SynapseExport)> = start
@@ -311,10 +380,20 @@ pub fn score_verified_prune<E>(
         .enumerate()
         .filter(|(_, s)| !surviving.contains(&key_of(s)))
         .collect();
+    let rank = |synapse: &SynapseExport| {
+        let key = key_of(synapse);
+        let size = measured
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| synapse.weight.abs());
+        (key.role == SynapseType::Condition, size)
+    };
     ordered.sort_by(|a, b| {
-        a.1.weight
-            .abs()
-            .total_cmp(&b.1.weight.abs())
+        let (a_condition, a_size) = rank(a.1);
+        let (b_condition, b_size) = rank(b.1);
+        a_condition
+            .cmp(&b_condition)
+            .then(a_size.total_cmp(&b_size))
             .then(a.0.cmp(&b.0))
     });
     let candidates: Vec<SynapseKey> = ordered.iter().map(|(_, s)| key_of(s)).collect();

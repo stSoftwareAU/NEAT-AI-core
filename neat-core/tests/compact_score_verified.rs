@@ -10,8 +10,8 @@ use neat_core::compact_tags::{CompactTag, CompactionTags};
 use neat_core::{
     AggressivePruneError, CandidateScore, CompactError, CompactMode, CompactOptions,
     CompactOutcome, CreatureExport, MemeticExport, NeuronExport, ScoreVerifiedError,
-    ScoreVerifiedOptions, SynapseExport, SynapseKey, SynapseType, compact_creature,
-    compile_creature, score_verified_prune,
+    ScoreVerifiedOptions, SynapseContribution, SynapseExport, SynapseKey, SynapseType,
+    compact_creature, compile_creature, score_verified_prune, score_verified_prune_ranked,
 };
 
 const OUT: &str = "output-0";
@@ -1072,4 +1072,140 @@ fn a_tiny_edge_that_never_wins_a_maximum_is_removed() {
     assert_eq!(report.accepted.len(), 2);
     assert!(!has_edge(&report.creature, "input-1"));
     assert!(!has_edge(&report.creature, "input-2"));
+}
+
+// ---- Caller-measured contributions and the IF decision boundary ----------
+
+fn ranked(
+    c: &CreatureExport,
+    contributions: &[SynapseContribution],
+) -> neat_core::ScoreVerifiedReport {
+    let mut tags = CompactionTags::default();
+    score_verified_prune_ranked(
+        c,
+        &options(),
+        contributions,
+        &mut tags,
+        fewer_synapses,
+        || false,
+    )
+    .expect("ranked score-verified prune")
+}
+
+fn measured(from: &str, contribution: f64) -> SynapseContribution {
+    SynapseContribution {
+        key: plain_key(from),
+        contribution,
+    }
+}
+
+#[test]
+fn a_tiny_weight_with_a_large_measured_contribution_is_never_offered() {
+    // plain(4): edges input-1..4 of |w| 1e-6..4e-6, all under the 1e-3
+    // threshold. input-1 is measured at 0.5 (a tiny weight on a large source),
+    // which is not below the threshold, so it is not a candidate: 4 - 1 = 3.
+    // fewer_synapses accepts the other three in one batch: 1 trial score.
+    let report = ranked(&plain(4), &[measured("input-1", 0.5)]);
+    assert_eq!(report.candidates, 3);
+    assert_eq!(report.candidate_scores, 1);
+    assert_eq!(
+        report.accepted,
+        vec![
+            plain_key("input-2"),
+            plain_key("input-3"),
+            plain_key("input-4")
+        ]
+    );
+    assert_eq!(
+        report.creature.synapses,
+        vec![
+            syn("input-0", OUT, 1.0, None),
+            syn("input-1", OUT, 1e-6, None)
+        ]
+    );
+}
+
+#[test]
+fn a_nan_contribution_keeps_the_edge_out_of_the_candidates() {
+    // An unmeasurable contribution cannot show the edge is small: 4 - 1 = 3.
+    let report = ranked(&plain(4), &[measured("input-2", f64::NAN)]);
+    assert_eq!(report.candidates, 3);
+    assert!(has_edge(&report.creature, "input-2"));
+    assert!(!has_edge(&report.creature, "input-1"));
+}
+
+#[test]
+fn measured_contributions_order_the_candidates_ahead_of_weight() {
+    // Ranks: input-4 measured 1e-7, input-2 |w| 2e-6, input-3 |w| 3e-6,
+    // input-1 measured 9e-4 (still below the threshold, so still offered).
+    // By |weight| alone the order would be input-1, 2, 3, 4.
+    let report = ranked(
+        &plain(4),
+        &[measured("input-1", 9e-4), measured("input-4", 1e-7)],
+    );
+    assert_eq!(report.candidates, 4);
+    assert_eq!(
+        report.accepted,
+        vec![
+            plain_key("input-4"),
+            plain_key("input-2"),
+            plain_key("input-3"),
+            plain_key("input-1")
+        ]
+    );
+}
+
+#[test]
+fn no_contributions_answers_exactly_as_the_unranked_driver() {
+    let input = if_creature();
+    let unranked = run(&input, &options(), fewer_synapses);
+    assert_eq!(ranked(&input, &[]), unranked);
+}
+
+/// [`if_creature`] with the tiny condition edge made the *smallest* candidate:
+/// condition `i2 -> IF` 1e-7, positive sibling `i2 -> IF` 1e-6.
+fn if_creature_smallest_condition() -> CreatureExport {
+    let mut c = if_creature();
+    c.synapses[1].weight = 1e-7;
+    c
+}
+
+#[test]
+fn an_if_condition_edge_is_batched_after_every_other_candidate() {
+    // By |weight| the condition edge (1e-7) would come first. The decision
+    // boundary rule puts it last, so acceptance order is positive, condition.
+    let report = run(
+        &if_creature_smallest_condition(),
+        &options(),
+        fewer_synapses,
+    );
+    assert_eq!(report.candidates, 2);
+    assert_eq!(report.candidate_scores, 1);
+    assert_eq!(
+        report.accepted,
+        vec![
+            key("input-2", "if-0", SynapseType::Positive),
+            key("input-2", "if-0", SynapseType::Condition)
+        ]
+    );
+}
+
+#[test]
+fn a_measured_condition_edge_still_follows_a_larger_standard_candidate() {
+    // The condition edge is measured at 1e-9, below the positive sibling's
+    // |w| of 1e-6, and is still ordered after it.
+    let report = ranked(
+        &if_creature_smallest_condition(),
+        &[SynapseContribution {
+            key: key("input-2", "if-0", SynapseType::Condition),
+            contribution: 1e-9,
+        }],
+    );
+    assert_eq!(
+        report.accepted,
+        vec![
+            key("input-2", "if-0", SynapseType::Positive),
+            key("input-2", "if-0", SynapseType::Condition)
+        ]
+    );
 }
