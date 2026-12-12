@@ -571,3 +571,262 @@ fn a_plank_floor_effective_weight_is_counted() {
         counts
     );
 }
+
+// ---------------------------------------------------------------------------
+// Faults the checked loop still hid after phase 1
+//
+// Phase 1 gave the loop a checked entry point for the unknown-synapse
+// reference only. Inside that same loop a bad neuron index, a missing
+// expected value, a non-finite activation, weight, bias or target, and an
+// upstream target that overflowed were still skipped or turned into zero.
+// The checked entry point now refuses each of them, naming the neuron (and
+// the synapse where there is one); the legacy entry point keeps the old
+// shape until the consumers migrate.
+// ---------------------------------------------------------------------------
+
+use neat_core::accumulate::AccumulateField;
+
+/// Runs the checked loop over `fixture` with `expected` and the fixture's
+/// own 2-input, 1-output shape, and returns the refusal it must give.
+fn checked_refusal(fixture: &CreatureFixture, expected: &[f32]) -> PropagateError {
+    let input = assemble(
+        &fixture.neurons,
+        &fixture.synapses,
+        &fixture.inward_starts,
+        &fixture.inward_counts,
+        &fixture.inward_indices,
+        &fixture.order,
+        expected,
+    );
+    propagate_topological_loop_checked(&input).expect_err("the checked loop must refuse the fault")
+}
+
+#[test]
+fn a_reverse_topo_entry_past_the_neuron_table_is_refused() {
+    let mut fixture = clean_creature();
+    fixture.order = vec![3, 7];
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(
+        error,
+        PropagateError::NeuronIndexOutOfRange {
+            position: 1,
+            neuron_ref: 7,
+        }
+    );
+    let text = error.to_string();
+    assert!(text.contains('7'), "the text names the reference: {text}");
+}
+
+#[test]
+fn an_output_without_an_expected_value_is_refused() {
+    let fixture = clean_creature();
+    let error = checked_refusal(&fixture, &[]);
+    assert_eq!(
+        error,
+        PropagateError::MissingExpected {
+            output: 0,
+            expected_len: 0,
+        }
+    );
+}
+
+#[test]
+fn more_outputs_than_neurons_is_refused() {
+    let fixture = clean_creature();
+    let expected = [1.0f32; 9];
+    let input = PropagateInput {
+        output_count: 9,
+        ..assemble(
+            &fixture.neurons,
+            &fixture.synapses,
+            &fixture.inward_starts,
+            &fixture.inward_counts,
+            &fixture.inward_indices,
+            &fixture.order,
+            &expected,
+        )
+    };
+    let error = propagate_topological_loop_checked(&input)
+        .expect_err("nine outputs over four neurons must be refused");
+    assert_eq!(
+        error,
+        PropagateError::OutputCountExceedsNeurons {
+            output_count: 9,
+            neuron_count: 4,
+        }
+    );
+}
+
+#[test]
+fn a_non_finite_expected_value_is_refused_at_its_output() {
+    let fixture = clean_creature();
+    let error = checked_refusal(&fixture, &[f32::NAN]);
+    assert_eq!(error, PropagateError::NonFiniteTarget { neuron: 3 });
+    let text = error.to_string();
+    assert!(text.contains('3'), "the text names the neuron: {text}");
+}
+
+#[test]
+fn a_non_finite_upstream_activation_is_refused_naming_the_synapse() {
+    let mut fixture = clean_creature();
+    fixture.neurons[2].adjusted_activation = f32::NAN;
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(
+        error,
+        PropagateError::NonFiniteValue {
+            neuron: 3,
+            synapse: Some(2),
+            field: AccumulateField::Activation,
+        }
+    );
+}
+
+#[test]
+fn a_non_finite_synapse_weight_is_refused_naming_the_synapse() {
+    // The adjusted snapshot is clean; only the original weight, which the
+    // weight accumulation reads, is not finite.
+    let mut fixture = clean_creature();
+    fixture.synapses[2].original_weight = f32::INFINITY;
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(
+        error,
+        PropagateError::NonFiniteValue {
+            neuron: 3,
+            synapse: Some(2),
+            field: AccumulateField::CurrentWeight,
+        }
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("synapse 2") && text.contains("neuron 3"),
+        "the text names the synapse and the neuron: {text}"
+    );
+}
+
+#[test]
+fn a_non_finite_bias_is_refused_naming_the_neuron() {
+    let mut fixture = clean_creature();
+    fixture.neurons[3].adjusted_bias = f32::NAN;
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(
+        error,
+        PropagateError::NonFiniteValue {
+            neuron: 3,
+            synapse: None,
+            field: AccumulateField::CurrentBias,
+        }
+    );
+}
+
+#[test]
+fn a_synapse_from_past_the_neuron_table_is_refused() {
+    let mut fixture = clean_creature();
+    fixture.synapses[2].from = 42;
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(
+        error,
+        PropagateError::SynapseSourceOutOfRange {
+            neuron: 3,
+            synapse: 2,
+            from: 42,
+        }
+    );
+}
+
+#[test]
+fn an_inward_list_past_the_index_table_is_refused() {
+    // The output declares five inward links from offset 2, but the index
+    // table holds three entries.
+    let mut fixture = clean_creature();
+    fixture.inward_counts[3] = 5;
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(error, PropagateError::InwardListOutOfRange { neuron: 3 });
+}
+
+#[test]
+fn a_missing_inward_offset_is_refused() {
+    // The offset tables stop before the output neuron.
+    let mut fixture = clean_creature();
+    fixture.inward_starts.truncate(3);
+    fixture.inward_counts.truncate(3);
+    let error = checked_refusal(&fixture, &[1.0]);
+    assert_eq!(error, PropagateError::InwardListOutOfRange { neuron: 3 });
+}
+
+#[test]
+fn an_upstream_target_that_overflows_is_refused_naming_the_synapse() {
+    // IDENTITY hidden and output with unbounded ranges, a plank below the
+    // smallest normal f32 and a weight of 1e-38 just above it: the output's
+    // per-link error (about 9.5) divided by that weight is about 9.5e38,
+    // past f32::MAX, so the upstream target is infinite. The legacy loop
+    // drops it without a word.
+    let mut fixture = clean_creature();
+    for n in &mut fixture.neurons[2..] {
+        n.squash_type = 0; // IDENTITY
+        n.range_low = f32::NEG_INFINITY;
+        n.range_high = f32::INFINITY;
+    }
+    fixture.synapses[2] = synapse(2, 3, 1.0e-38);
+    let expected = [10.0f32];
+    let input = PropagateInput {
+        plank_constant: 1.0e-40,
+        ..assemble(
+            &fixture.neurons,
+            &fixture.synapses,
+            &fixture.inward_starts,
+            &fixture.inward_counts,
+            &fixture.inward_indices,
+            &fixture.order,
+            &expected,
+        )
+    };
+    let error = propagate_topological_loop_checked(&input)
+        .expect_err("an overflowing upstream target must be refused");
+    assert_eq!(
+        error,
+        PropagateError::NonFiniteUpstreamTarget {
+            neuron: 3,
+            synapse: 2,
+        }
+    );
+}
+
+#[test]
+fn the_legacy_loop_still_skips_these_faults_until_cutover() {
+    // A stray reverse-topo entry and a NaN bias: the legacy loop carries on,
+    // as it did before Issue #930.
+    let mut fixture = clean_creature();
+    fixture.order = vec![3, 7, 2];
+    let expected = [1.0f32];
+    let input = assemble(
+        &fixture.neurons,
+        &fixture.synapses,
+        &fixture.inward_starts,
+        &fixture.inward_counts,
+        &fixture.inward_indices,
+        &fixture.order,
+        &expected,
+    );
+    let out = propagate_topological_loop(&input);
+    assert!(matches!(out.neurons[3], PropagateOutcome::Standard(_)));
+
+    fixture.order = vec![3, 2];
+    fixture.neurons[3].adjusted_bias = f32::NAN;
+    let input = assemble(
+        &fixture.neurons,
+        &fixture.synapses,
+        &fixture.inward_starts,
+        &fixture.inward_counts,
+        &fixture.inward_indices,
+        &fixture.order,
+        &expected,
+    );
+    let out = propagate_topological_loop(&input);
+    match out.neurons[3] {
+        PropagateOutcome::Standard(outcome) => {
+            // The bias accumulation silently contributes nothing.
+            assert_eq!(outcome.bias_count_delta, 0);
+        }
+        other => panic!("neuron 3: expected Standard, got {:?}", other),
+    }
+}

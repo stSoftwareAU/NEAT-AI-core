@@ -22,7 +22,9 @@
 //! - NEAT-AI #2341 — architecture decision to keep `wasm_activation` in NEAT-AI.
 //! - NEAT-AI #2366 / #2369 — parent epic and source audit.
 
-use crate::accumulate::{accumulate_bias_single, accumulate_weight_single};
+use crate::accumulate::{
+    AccumulateField, accumulate_bias_single_checked, accumulate_weight_single_checked,
+};
 use crate::squash::SquashType;
 use crate::unsquash::apply_unsquash;
 use std::fmt;
@@ -258,7 +260,13 @@ pub struct PropagateFallbackCounts {
 }
 
 /// Why [`propagate_topological_loop_checked`] refused the run (Issue #930).
+///
+/// Every variant names the neuron (and the synapse, where there is one) at
+/// fault, so a training run can report it beside the record it was on. The
+/// enum is `#[non_exhaustive]` so a later fault can be named without another
+/// break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PropagateError {
     /// A neuron's inward list references a synapse index past the synapse
     /// table. The legacy entry point answers this as a zeroed self-loop;
@@ -268,6 +276,73 @@ pub enum PropagateError {
         neuron: usize,
         /// The out-of-range synapse index.
         synapse_ref: u32,
+    },
+    /// An entry of `reverse_topo_order` is past the neuron table. The legacy
+    /// entry point skips it.
+    NeuronIndexOutOfRange {
+        /// The entry's position in `reverse_topo_order`.
+        position: usize,
+        /// The out-of-range neuron index.
+        neuron_ref: u32,
+    },
+    /// `output_count` is larger than the neuron table. The legacy entry point
+    /// seeds the outputs that fit and stops.
+    OutputCountExceedsNeurons {
+        /// The declared output count.
+        output_count: usize,
+        /// The length of the neuron table.
+        neuron_count: usize,
+    },
+    /// An output has no expected value. The legacy entry point seeds it with
+    /// `0.0`.
+    MissingExpected {
+        /// The output's position (0-based) among the outputs.
+        output: usize,
+        /// The length of `expected`.
+        expected_len: usize,
+    },
+    /// A neuron's inward list is missing from, or runs past, the inward
+    /// tables. The legacy entry point panics on a missing offset and treats
+    /// a short index table as unknown synapses.
+    InwardListOutOfRange {
+        /// The neuron whose inward list is out of range.
+        neuron: usize,
+    },
+    /// A synapse's source neuron is past the neuron table. The legacy entry
+    /// point panics without naming it.
+    SynapseSourceOutOfRange {
+        /// The neuron whose inward list holds the synapse.
+        neuron: usize,
+        /// The synapse index.
+        synapse: usize,
+        /// The out-of-range source neuron index.
+        from: u32,
+    },
+    /// A neuron's target activation is not finite, which comes from a
+    /// non-finite expected value, activation or accumulated delta.
+    NonFiniteTarget {
+        /// The neuron whose target is not finite.
+        neuron: usize,
+    },
+    /// A value the loop reads or accumulates is not finite. The legacy entry
+    /// point lets the update silently contribute nothing.
+    NonFiniteValue {
+        /// The neuron being processed.
+        neuron: usize,
+        /// The inward synapse the value belongs to; `None` for the neuron's
+        /// own bias.
+        synapse: Option<usize>,
+        /// Which value is not finite.
+        field: AccumulateField,
+    },
+    /// The target pushed upstream through a synapse is not finite, usually an
+    /// f32 overflow from dividing by a small weight. The legacy entry point
+    /// drops it.
+    NonFiniteUpstreamTarget {
+        /// The neuron being processed.
+        neuron: usize,
+        /// The inward synapse the target would cross.
+        synapse: usize,
     },
 }
 
@@ -281,24 +356,96 @@ impl fmt::Display for PropagateError {
                 f,
                 "neuron {neuron} references synapse {synapse_ref}, past the synapse table"
             ),
+            Self::NeuronIndexOutOfRange {
+                position,
+                neuron_ref,
+            } => write!(
+                f,
+                "reverse_topo_order[{position}] is neuron {neuron_ref}, past the neuron table"
+            ),
+            Self::OutputCountExceedsNeurons {
+                output_count,
+                neuron_count,
+            } => write!(
+                f,
+                "{output_count} outputs declared over only {neuron_count} neurons"
+            ),
+            Self::MissingExpected {
+                output,
+                expected_len,
+            } => write!(
+                f,
+                "output {output} has no expected value (expected holds {expected_len})"
+            ),
+            Self::InwardListOutOfRange { neuron } => write!(
+                f,
+                "neuron {neuron}'s inward list is missing from or runs past the inward tables"
+            ),
+            Self::SynapseSourceOutOfRange {
+                neuron,
+                synapse,
+                from,
+            } => write!(
+                f,
+                "synapse {synapse} into neuron {neuron} comes from neuron {from}, past the neuron table"
+            ),
+            Self::NonFiniteTarget { neuron } => {
+                write!(f, "neuron {neuron} has a non-finite target activation")
+            }
+            Self::NonFiniteValue {
+                neuron,
+                synapse: Some(synapse),
+                field,
+            } => write!(
+                f,
+                "synapse {synapse} into neuron {neuron} has a non-finite {field}",
+                field = field.name()
+            ),
+            Self::NonFiniteValue {
+                neuron,
+                synapse: None,
+                field,
+            } => write!(
+                f,
+                "neuron {neuron} has a non-finite {field}",
+                field = field.name()
+            ),
+            Self::NonFiniteUpstreamTarget { neuron, synapse } => write!(
+                f,
+                "the upstream target through synapse {synapse} into neuron {neuron} is not finite"
+            ),
         }
     }
 }
 
 impl std::error::Error for PropagateError {}
 
-/// How the loop answers an inward-synapse reference past the synapse table.
+/// How the loop answers a fault in its input or arithmetic.
 ///
-/// The legacy entry point keeps the pre-Issue #930 zeroed-self-loop shape
+/// The legacy entry point keeps the pre-Issue #930 shape (an unknown synapse
+/// is a zeroed self-loop, everything else is skipped or contributes nothing)
 /// until the registered consumers have migrated; the checked entry point
-/// refuses the reference. One loop body, two behaviours — this enum is the
-/// phase-1 dual and goes when the legacy entry point does.
+/// refuses the fault with a [`PropagateError`]. One loop body, two
+/// behaviours — this enum is the phase-1 dual and goes when the legacy entry
+/// point does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UnknownSynapseHandling {
-    /// Treat the reference as a zeroed self-loop (the legacy behaviour).
-    ZeroedSelfLoop,
-    /// Return [`PropagateError::UnknownSynapseReference`].
+enum FaultHandling {
+    /// Skip the fault as the legacy entry point always has.
+    Legacy,
+    /// Return the [`PropagateError`] naming the fault.
     FailLoud,
+}
+
+impl FaultHandling {
+    /// `Err(fault)` under [`FaultHandling::FailLoud`]; `Ok(())` under
+    /// [`FaultHandling::Legacy`], whose caller then skips as it always has.
+    #[inline]
+    fn refuse(self, fault: PropagateError) -> Result<(), PropagateError> {
+        match self {
+            Self::Legacy => Ok(()),
+            Self::FailLoud => Err(fault),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -323,30 +470,45 @@ enum UnknownSynapseHandling {
 /// recomputation case).
 #[deprecated(
     since = "0.35.0",
-    note = "Issue #930: an unknown synapse reference is answered as a zeroed self-loop. Use `propagate_topological_loop_checked` for a typed refusal naming the neuron and the reference."
+    note = "Issue #930: an unknown synapse reference is answered as a zeroed self-loop, and a bad index or non-finite value is skipped or contributes nothing. Use `propagate_topological_loop_checked` for a typed refusal naming the neuron and the synapse."
 )]
 pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput {
-    propagate_loop(input, UnknownSynapseHandling::ZeroedSelfLoop)
-        .expect("the zeroed-self-loop handling never returns an error")
+    propagate_loop(input, FaultHandling::Legacy)
+        .expect("the legacy fault handling never returns an error")
         .0
 }
 
 /// The Issue #930 checked form of [`propagate_topological_loop`].
 ///
-/// Same loop, same numbers, but an inward-synapse reference past the synapse
-/// table is a typed [`PropagateError::UnknownSynapseReference`] naming the
-/// neuron and the reference instead of a zeroed self-loop. The returned
-/// [`PropagateFallbackCounts`] report how often each numerical fallback
-/// fired, for the training journal.
+/// Same loop, same numbers on a clean input, but every fault the legacy
+/// loop hides is a typed [`PropagateError`] naming the neuron (and the
+/// synapse, where there is one):
+///
+/// - an inward-synapse reference past the synapse table, instead of a zeroed
+///   self-loop;
+/// - a `reverse_topo_order` entry past the neuron table, too many outputs, a
+///   missing expected value, an inward list outside the inward tables, or a
+///   synapse whose source is past the neuron table, instead of a skip, a
+///   `0.0` seed or an unnamed panic;
+/// - a non-finite target, activation, weight or bias, or a weight or bias
+///   update that comes out non-finite, instead of a silent zero contribution;
+/// - an upstream target that is not finite (an f32 overflow through a small
+///   weight), instead of a silent drop.
+///
+/// IF / MAXIMUM / MINIMUM neurons still come back as
+/// [`PropagateOutcome::Special`]; handling them in the loop is Issue #929.
+///
+/// The returned [`PropagateFallbackCounts`] report how often each numerical
+/// fallback fired, for the training journal.
 pub fn propagate_topological_loop_checked(
     input: &PropagateInput<'_>,
 ) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
-    propagate_loop(input, UnknownSynapseHandling::FailLoud)
+    propagate_loop(input, FaultHandling::FailLoud)
 }
 
 fn propagate_loop(
     input: &PropagateInput<'_>,
-    unknown_synapse: UnknownSynapseHandling,
+    handling: FaultHandling,
 ) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
     let neuron_count = input.neurons.len();
     let synapse_count = input.synapses.len();
@@ -362,6 +524,12 @@ fn propagate_loop(
 
     // Seed output neurons with (expected − adjustedActivation).
     let output_count = input.output_count as usize;
+    if output_count > neuron_count {
+        handling.refuse(PropagateError::OutputCountExceedsNeurons {
+            output_count,
+            neuron_count,
+        })?;
+    }
     if output_count > 0 {
         let last_output_idx = neuron_count.saturating_sub(output_count);
         for i in 0..output_count {
@@ -374,7 +542,16 @@ fn propagate_loop(
                 continue;
             }
             let activation = n.adjusted_activation;
-            let expected = input.expected.get(i).copied().unwrap_or(0.0);
+            let expected = match input.expected.get(i) {
+                Some(&value) => value,
+                None => {
+                    handling.refuse(PropagateError::MissingExpected {
+                        output: i,
+                        expected_len: input.expected.len(),
+                    })?;
+                    0.0
+                }
+            };
             target_delta_sum[idx] = (expected - activation) as f64;
             target_delta_count[idx] = 1;
         }
@@ -399,9 +576,13 @@ fn propagate_loop(
     let mut is_self_loop_cache: Vec<bool> = Vec::new();
 
     // Process each neuron exactly once in reverse topological order.
-    for &neuron_index_u32 in input.reverse_topo_order {
+    for (position, &neuron_index_u32) in input.reverse_topo_order.iter().enumerate() {
         let neuron_index = neuron_index_u32 as usize;
         if neuron_index >= neuron_count {
+            handling.refuse(PropagateError::NeuronIndexOutOfRange {
+                position,
+                neuron_ref: neuron_index_u32,
+            })?;
             continue;
         }
 
@@ -426,6 +607,11 @@ fn propagate_loop(
         let requested_activation = activation as f64 + total_delta;
         let target_activation =
             requested_activation.clamp(n.range_low as f64, n.range_high as f64) as f32;
+        if !target_activation.is_finite() {
+            handling.refuse(PropagateError::NonFiniteTarget {
+                neuron: neuron_index,
+            })?;
+        }
 
         let raw_error_abs = (target_activation - activation).abs();
         if raw_error_abs < plank {
@@ -450,10 +636,31 @@ fn propagate_loop(
         }
 
         let current_bias = n.adjusted_bias;
+        if !current_bias.is_finite() {
+            handling.refuse(PropagateError::NonFiniteValue {
+                neuron: neuron_index,
+                synapse: None,
+                field: AccumulateField::CurrentBias,
+            })?;
+        }
         let mut improved_value: f64 = current_bias as f64;
 
-        let start = input.inward_starts[neuron_index] as usize;
-        let list_length = input.inward_counts[neuron_index] as usize;
+        let (start, list_length) = match (
+            input.inward_starts.get(neuron_index),
+            input.inward_counts.get(neuron_index),
+        ) {
+            (Some(&start), Some(&count)) => (start as usize, count as usize),
+            // The legacy loop indexes the tables directly and panics here.
+            _ if handling == FaultHandling::Legacy => (
+                input.inward_starts[neuron_index] as usize,
+                input.inward_counts[neuron_index] as usize,
+            ),
+            _ => {
+                return Err(PropagateError::InwardListOutOfRange {
+                    neuron: neuron_index,
+                });
+            }
+        };
 
         // Reuse the hoisted scratch buffers: clear retains capacity, so the
         // push-based fill below reallocates only when this neuron's inward
@@ -469,36 +676,35 @@ fn propagate_loop(
         is_self_loop_cache.clear();
 
         for index in 0..list_length {
-            let raw_syn_idx = input
-                .inward_synapse_indices
-                .get(start + index)
-                .copied()
-                .unwrap_or(u32::MAX);
+            let raw_syn_idx = match input.inward_synapse_indices.get(start + index) {
+                Some(&raw) => raw,
+                None => {
+                    handling.refuse(PropagateError::InwardListOutOfRange {
+                        neuron: neuron_index,
+                    })?;
+                    // The legacy shape: answered below as an unknown synapse.
+                    u32::MAX
+                }
+            };
             let syn_idx = raw_syn_idx as usize;
             synapse_idx_cache.push(syn_idx);
 
             if syn_idx >= synapse_count {
-                match unknown_synapse {
-                    UnknownSynapseHandling::ZeroedSelfLoop => {
-                        // Issue #930: the legacy shape until the consumers
-                        // have migrated — a zeroed self-loop.
-                        from_activation_cache.push(0.0f32);
-                        from_weight_cache.push(0.0f32);
-                        from_value_cache.push(0.0f32);
-                        fused_squash_types.push(SquashType::Identity as u8);
-                        fused_hint_values.push(0.0f32);
-                        fused_activations.push(0.0f32);
-                        fused_weights.push(0.0f32);
-                        is_self_loop_cache.push(true);
-                        continue;
-                    }
-                    UnknownSynapseHandling::FailLoud => {
-                        return Err(PropagateError::UnknownSynapseReference {
-                            neuron: neuron_index,
-                            synapse_ref: raw_syn_idx,
-                        });
-                    }
-                }
+                handling.refuse(PropagateError::UnknownSynapseReference {
+                    neuron: neuron_index,
+                    synapse_ref: raw_syn_idx,
+                })?;
+                // Issue #930: the legacy shape until the consumers have
+                // migrated — a zeroed self-loop.
+                from_activation_cache.push(0.0f32);
+                from_weight_cache.push(0.0f32);
+                from_value_cache.push(0.0f32);
+                fused_squash_types.push(SquashType::Identity as u8);
+                fused_hint_values.push(0.0f32);
+                fused_activations.push(0.0f32);
+                fused_weights.push(0.0f32);
+                is_self_loop_cache.push(true);
+                continue;
             }
 
             let syn = input.synapses[syn_idx];
@@ -515,9 +721,30 @@ fn propagate_loop(
             }
 
             let from = syn.from as usize;
+            if from >= neuron_count && handling == FaultHandling::FailLoud {
+                return Err(PropagateError::SynapseSourceOutOfRange {
+                    neuron: neuron_index,
+                    synapse: syn_idx,
+                    from: syn.from,
+                });
+            }
             let from_neuron = &input.neurons[from];
             let from_activation = from_neuron.adjusted_activation;
             let from_weight = syn.adjusted_weight;
+            let non_finite = if !from_activation.is_finite() {
+                Some(AccumulateField::Activation)
+            } else if !from_weight.is_finite() || !syn.original_weight.is_finite() {
+                Some(AccumulateField::CurrentWeight)
+            } else {
+                None
+            };
+            if let Some(field) = non_finite {
+                handling.refuse(PropagateError::NonFiniteValue {
+                    neuron: neuron_index,
+                    synapse: Some(syn_idx),
+                    field,
+                })?;
+            }
 
             from_activation_cache.push(from_activation);
             from_weight_cache.push(from_weight);
@@ -667,6 +894,12 @@ fn propagate_loop(
                     // than dropping them.
                     let clamped_target =
                         target_from_activation.clamp(from_neuron.range_low, from_neuron.range_high);
+                    if !clamped_target.is_finite() {
+                        handling.refuse(PropagateError::NonFiniteUpstreamTarget {
+                            neuron: neuron_index,
+                            synapse: syn_idx,
+                        })?;
+                    }
                     if clamped_target.is_finite() && from >= input_count {
                         target_delta_sum[from] += (clamped_target - from_activation) as f64;
                         target_delta_count[from] = target_delta_count[from].saturating_add(1);
@@ -677,7 +910,7 @@ fn propagate_loop(
             // Accumulate per-synapse weight statistics.
             if update_needed && from_activation.abs() > plank {
                 let (d_count, d_pos_act, d_neg_act, d_cnt_pos, d_cnt_neg, d_pos_adj, d_neg_adj) =
-                    accumulate_weight_single(
+                    match accumulate_weight_single_checked(
                         syn.original_weight as f64,
                         target_from_value as f64,
                         from_activation as f64,
@@ -685,7 +918,18 @@ fn propagate_loop(
                         0.0,
                         0.0,
                         0.0,
-                    );
+                    ) {
+                        Ok(deltas) => deltas,
+                        Err(field) => {
+                            handling.refuse(PropagateError::NonFiniteValue {
+                                neuron: neuron_index,
+                                synapse: Some(syn_idx),
+                                field,
+                            })?;
+                            // The legacy shape: the update contributes nothing.
+                            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                        }
+                    };
                 let s = &mut synapses_out[syn_idx];
                 s.count += d_count as f32;
                 s.total_positive_activation += d_pos_act as f32;
@@ -716,7 +960,7 @@ fn propagate_loop(
 
         let limited_activation = if update_needed {
             let target_value = apply_unsquash(squash, target_activation, n.hint_value);
-            let (d_count, d_total_bias, d_adj_bias) = accumulate_bias_single(
+            let (d_count, d_total_bias, d_adj_bias) = match accumulate_bias_single_checked(
                 target_value as f64,
                 improved_value,
                 current_bias as f64,
@@ -724,7 +968,18 @@ fn propagate_loop(
                 0.0,
                 0.0,
                 0.0,
-            );
+            ) {
+                Ok(deltas) => deltas,
+                Err(field) => {
+                    handling.refuse(PropagateError::NonFiniteValue {
+                        neuron: neuron_index,
+                        synapse: None,
+                        field,
+                    })?;
+                    // The legacy shape: the update contributes nothing.
+                    (0.0, 0.0, 0.0)
+                }
+            };
             outcome.bias_count_delta = d_count as u32;
             outcome.total_bias_delta = d_total_bias as f32;
             outcome.total_adjusted_bias_delta = d_adj_bias as f32;
