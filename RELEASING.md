@@ -230,6 +230,38 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.36.0` — the checked backprop loop refuses every fault it still hid (Issue #930)
+
+One break: **`PropagateError` gains variants and becomes `#[non_exhaustive]`**,
+and `propagate_topological_loop_checked` refuses more inputs (a documented
+behaviour change). Phase 1 (`0.35.4`) gave the checked loop a refusal for the
+unknown synapse reference only; the same loop still skipped or zeroed every
+other fault. No registered consumer calls the checked loop yet (phase 2 has
+not started), so nothing downstream matches on the enum.
+
+- **New `PropagateError` variants**, each naming the neuron and, where there is
+  one, the synapse: `NeuronIndexOutOfRange` (a `reverse_topo_order` entry past
+  the neuron table, which was skipped), `OutputCountExceedsNeurons` (outputs
+  past the table were dropped), `MissingExpected` (seeded as `0.0`),
+  `InwardListOutOfRange` (a panic or a phantom unknown synapse),
+  `SynapseSourceOutOfRange` (an unnamed panic), `NonFiniteTarget`,
+  `NonFiniteValue { neuron, synapse, field }` (a non-finite activation,
+  weight or bias, or a weight or bias update that comes out non-finite, which
+  contributed nothing) and `NonFiniteUpstreamTarget` (an f32 overflow through a
+  small weight, which was dropped). `NonFiniteValue` reuses
+  `accumulate::AccumulateField` to say which value.
+- The enum is now `#[non_exhaustive]`, so the next fault (Issue #929 handles
+  IF / MAXIMUM / MINIMUM in the loop) can be named without another break.
+- The deprecated `propagate_topological_loop` is unchanged: it still skips
+  every one of these, until phase 3 removes it.
+- Each refusal is per call, which is one record; the caller names the record
+  beside the error.
+
+**Migration:** a consumer matching on `PropagateError` adds a wildcard arm. A
+consumer already on the checked loop may now see an error where it used to get
+a silently skipped update; that error is the fault, and the fix belongs in the
+input or in core.
+
 ### `0.35.4` — the backprop fault-hiding fallbacks are deprecated (Issue #930, phase 1)
 
 No break: the legacy entry points keep their exact behaviour, but every
