@@ -31,12 +31,13 @@ PASS: bounded retired-path and retired-definition check passed; this is not fami
 ```
 
 Corpus check of the definition scan: zero hits across those fourteen checkouts,
-so no false positives. The positive control below was the earlier run of the
-day and was not repeated for the refresh. Positive control: the eight retired files fetched from
-NEAT-AI `7c9b2bc` (the parent of their deletion) and placed untracked at a new
-path `src/moved/` in one checkout produced exactly 11 `retired definition`
-blockers, one per exported function (those files hold 11 `export function`
-lines). They were removed afterwards.
+so no false positives.
+
+Positive control, from the earlier run of the day and not repeated for the
+refresh: the eight retired files fetched from NEAT-AI `7c9b2bc` (the parent of
+their deletion) and placed untracked at a new path `src/moved/` in one checkout
+produced exactly 11 `retired definition` blockers, one per exported function
+(those files hold 11 `export function` lines). They were removed afterwards.
 
 ## Consumer delivery status
 
@@ -167,11 +168,8 @@ names, and a second for local graph edits (`neurons` / `synapses` `.retain`,
 `.remove`, `.splice`, `.filter`). Every local graph edit it found outside test
 modules is accounted for:
 
-- Rebase `require_cleanup_replayable` (`rebase/src/ockham.rs`) walks the
-  dead/orphan cascade on a scratch clone only to keep Rebase's old refusals
-  (aggregate orphan, typed outward synapse, feeds an aggregate). The scratch
-  copy is discarded and core performs the cleanup. It is a precondition check
-  that restates core's cascade order, not a rewrite.
+- Rebase `require_cleanup_replayable` is not settled here; see "Items left for
+  an owner ruling" below.
 - Lamarck `structural.rs` (`split_incoming_synapse`, add-neuron bridge
   rollback) is growth, not compaction.
 - Examples `injectConstantNeurons` (`neuron_pruning/neuron_pruning.ts:325-360`)
@@ -182,24 +180,38 @@ modules is accounted for:
   edits synthetic cohort fixtures for parity tests and benches.
 - Discovery `neurons.retain` in `src/focus/ranking/mod.rs` filters a ranked
   candidate list, not a creature.
-- Every other hit was inside a `#[cfg(test)]` module.
+- The remaining Examples hits (`crispr_injection/crispr_injection.ts`,
+  `crossover/crossover_example.ts`, `evolution_showcase/evolution_showcase.ts`)
+  are read-only `.filter` calls that select neurons by type; they do not
+  write the creature back.
+- Every other hit was inside a Rust `#[cfg(test)]` module.
 
-### Ruling on the two NEAT-AI items
+### Items left for an owner ruling
 
-This ruling was made by this snapshot's author from the code and the issue's
-text ("Thin adapters and independent authoritative scoring/acceptance remain
-permitted"), not by the owner.
+These three items are not dispatch to core in the sense of the tables above.
+They are recorded rather than hidden. Each needs an owner ruling on whether it
+falls within the migration's "no ... other local implementation/fallback
+survives" rule. The reading noted under each is this snapshot's author's, not a
+ruling.
 
-- `removeSyntheticSynapses`: within scope as caller-side candidate selection,
-  not a local rewrite. It chooses which synthetic edges a training run gives up
-  (untyped, |weight| <= 1e-7, the backpropagation plank constant) and sets them
-  to exactly 0. Core's `compact_creature` (via `compactVariants`) decides and
-  performs every removal and cascade. Core's own rules apply no epsilon, so the
-  threshold is the trainer's policy, like Lamarck choosing a suspect for
-  `prune_synapse`. It stays; moving the threshold into core would add the
-  blanket epsilon core rejects.
-- `compactModuleGraft`: out of scope. It is graph construction (a donor module
-  transplant, NEAT-AI Issue #2493), not compaction.
+- `removeSyntheticSynapses` (NEAT-AI `src/propagate/RemoveSyntheticSynapses.ts:62-64`)
+  chooses untyped synthetic edges with |weight| <= 1e-7 (the backpropagation
+  plank constant) and sets them to exactly 0 in TypeScript. Core's
+  `compact_creature` (via `compactVariants`) then performs every removal and
+  cascade. Author's reading: caller-side candidate selection, since core
+  applies no blanket weight-removal threshold of its own. Counter-reading: the
+  issue lists "signed/near-zero handling" among the shared rules, and this is a
+  near-zero threshold in TypeScript.
+- `compactModuleGraft` (NEAT-AI `src/transfer/CompactModuleGraft.ts`) builds a
+  donor module transplant. Author's reading: graph construction (NEAT-AI Issue
+  #2493), not compaction, despite its name.
+- Rebase `require_cleanup_replayable` (`rebase/src/ockham.rs`) walks the
+  dead/orphan cascade on a discarded scratch clone to keep Rebase's old
+  refusals (aggregate orphan, non-finite constant, typed outward synapse, feeds
+  an aggregate) before calling core, which performs the cleanup. Author's
+  reading: a precondition check, not a rewrite. Counter-reading: it restates
+  core's cascade order locally, so a change to core's cascade would not reach
+  it.
 
 Ockham pins `neat-core` `v0.31.13` and Forests pins `v0.31.12`, so their
 callees are only as current as those tags.
@@ -225,9 +237,11 @@ dependency: all seven registered consumers (`scripts/downstream-consumers.txt`)
 pin a git tag, the scorer included (`rust_scorer/Cargo.toml:89`, tag v0.31.10,
 "Pinned to a NEAT-AI-core RELEASE TAG (Issue #630)"). Core's README, AGENTS.md
 and RELEASING.md still describe the scorer as a path-dependency consumer; that
-drift is filed as #960. The `downstream-consumers` gate injects a `[patch]` for
-git-pinned consumers (`scripts/check-downstream-consumers.sh`), so it compiles
-all seven against the candidate core regardless.
+drift is filed as #960. In its default clone mode, as CI runs it, the
+`downstream-consumers` gate injects a `[patch]` for git-pinned consumers
+(`scripts/check-downstream-consumers.sh`), so it compiles all seven against the
+candidate core regardless. Its `--workspace` mode writes nothing into local
+checkouts, so it suits only consumers that still carry the path dependency.
 
 The lever at each stage is independent. With no stage 2 consumer, a bad core
 release can be held at every consumer by leaving its pin where it is. Which
@@ -241,5 +255,6 @@ loader fault inside a single release.
   alternating pairs on a shared VM, explicitly not a no-regression or speedup
   acceptance. A quiet-machine run remains an owner step.
 - Uniform latest-compatible pins (above).
+- An owner ruling on the three items in "Items left for an owner ruling" above.
 
 No issue is closed by this snapshot. Private consumer checks remain private.
