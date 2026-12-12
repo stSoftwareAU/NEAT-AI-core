@@ -230,6 +230,40 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.33.0` — compaction never manufactures an exact signed-zero synapse (Issue #908)
+
+The zero-weight reconnect and every computed path that could create an exact
+signed-zero synapse are gone; several public surfaces are removed or changed
+behaviour.
+
+- **`CompactError`** loses the `ReconnectDrawsExhausted` variant (and its
+  `Display` / `source` arms). Callers matching on the enum exhaustively must
+  drop the arm.
+- **`remove_neuron`** (`compact_unity_constant.rs`) drops the reconnect-draw
+  closure parameter. A stranded hidden target converts to a constant at the
+  exact `f32` value the runtime already read (`zero_inward_activation`), moved
+  into the constants section; an output target keeps no new edge. The `draw`
+  parameters on the TypeScript ABI (`TraceDependentPass.reconnect_draws`, JSON
+  `reconnectDraws`) stay accepted but are never consumed, so frozen callers
+  keep working unchanged.
+- **Computed-zero refusals.** Every site that derives a new weight —
+  `merge_redundant_constants`, the parallel-bridge merge, the identity-chain
+  fold, the complement bypass, `merge_weights` splices and `can_repoint_onto`
+  — refuses a result that cancels or rounds to exactly zero, so no compaction
+  mode returns a creature carrying a zero edge the input did not carry.
+- **Cleanup support constants.** `restore_if_role` and `feed_with_zero_weight`
+  write a unit-weight edge from a zero-valued support constant (`1.0 · 0.0`)
+  instead of a zero-weight edge from a bias-1 constant; `normalise_constants`
+  never rescales a bias-0 constant. Recurrent tick-late reads keep their
+  semantics.
+
+**Migration:**
+
+- a caller matching `CompactError` drops the `ReconnectDrawsExhausted` arm
+  (none of the registered consumers does);
+- a caller passing reconnect draws to `remove_neuron` drops the argument;
+  the ABI still accepts the draws and ignores them.
+
 ### `0.32.0` — `compact_creature` iterates to a fixed point and reports `passes` (Issue #894)
 
 Two breaks: a **documented runtime behaviour** change and a new public field.
