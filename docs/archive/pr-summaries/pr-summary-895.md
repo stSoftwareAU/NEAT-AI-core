@@ -10,10 +10,11 @@ part still open was native/WASM parity, because no `wasm_bindgen` export reached
 the driver. This PR adds:
 
 - **`score_verified_prune` WASM export** (`neat-core/src/wasm_exports.rs`). Its
-  JS signature is `score_verified_prune(request: string, scorer: (creature:
-  string) => string, expired: () => boolean) -> string`, and it is a thin shim
-  over `score_verified_prune_json_until`. The JS callbacks are bound through
-  structural extern types, because the crate has no `js-sys`.
+  JS signature is
+  `score_verified_prune(request: string, scorer: (creature:
+  string) => string, expired: () => boolean) -> string`,
+  and it is a thin shim over `score_verified_prune_json_until`. The JS callbacks
+  are bound through structural extern types, because the crate has no `js-sys`.
   - The scorer's string answer is passed through.
   - A non-string answer becomes `SCORER_FAILED`. So does a throw, which carries
     the thrown string or the thrown object's string `message`.
@@ -59,10 +60,12 @@ Closes #895.
 ### Essential Design Decisions
 
 - **The scorer is twinned on purpose.** One scorer rule exists in the Rust test
-  and one in the TypeScript gate. Both compute `-(synapses) - 1000 × (missing
-  protected edges)`, and the record also covers malformed, thrown and non-string
-  answers and the three deadline kinds. The recorded `scorerCalls` and answers
-  tie the two copies together: if they drift, the bundle replay fails.
+  and one in the TypeScript gate. Both compute
+  `-(synapses) - 1000 × (missing
+  protected edges)`, and the record also covers
+  malformed, thrown and non-string answers and the three deadline kinds. The
+  recorded `scorerCalls` and answers tie the two copies together: if they drift,
+  the bundle replay fails.
 - **A broken deadline callback counts as expired.** A boolean poll has no error
   channel. Stopping is the only answer that can never promote a result.
 - **The callbacks are bound with structural `call` on extern types**, not with
@@ -75,8 +78,8 @@ Closes #895.
 - Intent revalidation: clear — reviewed Develop@7ec879a51fd5 — since
   2026-12-03T08:55:31Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **partially superseded**. #948 and
-  #951 already delivered every criterion except native/WASM parity, and this
-  PR delivers that remainder. Both PRs have merged and #895 is still open.
+  #951 already delivered every criterion except native/WASM parity, and this PR
+  delivers that remainder. Both PRs have merged and #895 is still open.
 - No PR gate builds wasm32. To compile and run the export locally, this run
   installed the official `rust-std-1.99.1-wasm32-unknown-unknown` (SHA-256
   checked against the channel manifest) into a private sysroot copy under
@@ -234,8 +237,8 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
 - **violation** — a workflow invariant had a positive test and no negative one:
   the step order before `gh release create`, and each arch's replay line —
   evidence: `tests/scripts/wasm_bundle_score_verified_parity.bats` — reason:
-  fixed in this diff (negative fixtures for the step moved after the release
-  and for each arch's line dropped on its own, behind one per-arch helper)
+  fixed in this diff (negative fixtures for the step moved after the release and
+  for each arch's line dropped on its own, behind one per-arch helper)
 - **violation** — the `compact_score_verified_json.rs` module doc still said no
   `wasm_bindgen` export exists (raised by the Spec reviewer) — evidence:
   `neat-core/src/compact_score_verified_json.rs` — reason: fixed in this diff
@@ -243,8 +246,8 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   - review-enforced "what" not "how" tests;
   - oracle rules 1–5: the shim is graded against native without the shim, the
     bisection counts are hand-derived, `parseGolden` refuses an empty record,
-    one definition of each live pattern in the bats suite, and the comparator
-    is tested on synthetic mismatches;
+    one definition of each live pattern in the bats suite, and the comparator is
+    tested on synthetic mismatches;
   - TDD wiring in `ci.yml`, `quality.sh` and the bats suite;
   - one wasm cfg (`target_family`);
   - Actions step conventions;
@@ -270,16 +273,16 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   - coverage of the committed record.
 - New `tests/scripts/wasm_bundle_score_verified_parity.bats` (11 tests):
   - the publish job replays both arches before the Release;
-  - negative fixtures for a removed step, a reordered step and each dropped
-    arch line;
+  - negative fixtures for a removed step, a reordered step and each dropped arch
+    line;
   - the wiring in `ci.yml` and `quality.sh`, each with a commented-out negative.
-- `./quality.sh < /dev/null` passed on the final head (`93b3305`, exit 0):
-  fmt, clippy `-D warnings`, rustdoc, every `cargo test`, the Deno and bats
-  suites, markdownlint and the release build.
+- `./quality.sh < /dev/null` passed on the final head (`93b3305`, exit 0): fmt,
+  clippy `-D warnings`, rustdoc, every `cargo test`, the Deno and bats suites,
+  markdownlint and the release build.
 - After the review fixes, these passed: `cargo fmt --all -- --check`, rustdoc
-  with `-D warnings`, `cargo test -p neat-core --doc compact_score_verified_json`
-  (2 passed) and `bats tests/scripts/wasm_bundle_score_verified_parity.bats`
-  (11 ok).
+  with `-D warnings`,
+  `cargo test -p neat-core --doc compact_score_verified_json` (2 passed) and
+  `bats tests/scripts/wasm_bundle_score_verified_parity.bats` (11 ok).
 - Not run here: the wasm64 build and replay (no nightly toolchain; they run in
   `wasm-bundle.yml`), `scripts/check-downstream-consumers.sh` (CI runs it), and
   the authoritative NEAT-AI scorer at production scale.
