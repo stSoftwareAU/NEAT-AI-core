@@ -21,9 +21,7 @@ use neat_core::network::{SynapseData, hot_synapse_soa};
 use neat_core::simd::bounds::{interleaved_span_in_bounds, span_in_bounds, span_in_bounds_multi};
 use neat_core::simd::{
     weighted_sum_interleaved_8, weighted_sum_interleaved_8_unchecked, weighted_sum_no_bias_simd,
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_of_squares_simd,
-    weighted_sum_of_squares_simd_unchecked, weighted_sum_of_squares_v2_simd,
-    weighted_sum_of_squares_v2_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
+    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
     weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records,
     weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
 };
@@ -115,20 +113,6 @@ const SAFE_KERNELS: &[SafeKernel] = &[
         span_name: "weighted_sum_no_bias_simd_rejects_a_span_past_the_synapse_slice",
         call: |synapses, acts, end| {
             weighted_sum_no_bias_simd(synapses, acts, 0, end);
-        },
-    },
-    SafeKernel {
-        name: "weighted_sum_of_squares_simd_rejects_out_of_range_from_index",
-        span_name: "weighted_sum_of_squares_simd_rejects_a_span_past_the_synapse_slice",
-        call: |synapses, acts, end| {
-            weighted_sum_of_squares_simd(synapses, acts, 0, end);
-        },
-    },
-    SafeKernel {
-        name: "weighted_sum_of_squares_v2_simd_rejects_out_of_range_from_index",
-        span_name: "weighted_sum_of_squares_v2_simd_rejects_a_span_past_the_synapse_slice",
-        call: |synapses, acts, end| {
-            weighted_sum_of_squares_v2_simd(synapses, acts, 0, end, 0.5);
         },
     },
     SafeKernel {
@@ -256,23 +240,6 @@ fn safe_entry_points_match_their_unchecked_twins_on_valid_spans() {
             weighted_sum_no_bias_simd(&synapses, acts, 0, end).to_bits(),
             want.to_bits(),
             "weighted_sum_no_bias_simd drifted at end={end}"
-        );
-
-        // SAFETY: as above.
-        let want = unsafe { weighted_sum_of_squares_simd_unchecked(&synapses, acts, 0, end) };
-        assert_eq!(
-            weighted_sum_of_squares_simd(&synapses, acts, 0, end).to_bits(),
-            want.to_bits(),
-            "weighted_sum_of_squares_simd drifted at end={end}"
-        );
-
-        // SAFETY: as above.
-        let want =
-            unsafe { weighted_sum_of_squares_v2_simd_unchecked(&synapses, acts, 0, end, -0.5) };
-        assert_eq!(
-            weighted_sum_of_squares_v2_simd(&synapses, acts, 0, end, -0.5).to_bits(),
-            want.to_bits(),
-            "weighted_sum_of_squares_v2_simd drifted at end={end}"
         );
 
         // SAFETY: as above.

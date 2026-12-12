@@ -8,16 +8,15 @@
 //!
 //! Two layers, deliberately distinct:
 //!
-//! - **Reference kernels** ([`weighted_sum`], [`weighted_sum_of_squares`],
-//!   [`weighted_sum_no_bias`], [`weighted_sum_of_squares_v2`]) seed their own
-//!   accumulator and index the activation buffer safely. They are what a
-//!   below-threshold count falls back to on every target.
-//! - **Seed-taking tail helpers** ([`tail_sum`], [`tail_sum_of_squares`],
-//!   [`tail_sum_of_squares_v2`]) take the caller's *running* accumulator, so a
-//!   SIMD kernel's 0..3 remainder continues the same f32 rounding order rather
-//!   than starting a second sum. They index with `get_unchecked` under the
-//!   load-time index-validation invariant documented in `AGENTS.md`
-//!   ("Unsafe & SIMD invariants"), which is why they are `unsafe fn`.
+//! - **Reference kernels** ([`weighted_sum`], [`weighted_sum_no_bias`]) seed
+//!   their own accumulator and index the activation buffer safely. They are
+//!   what a below-threshold count falls back to on every target.
+//! - **Seed-taking tail helpers** ([`tail_sum`]) take the caller's *running*
+//!   accumulator, so a SIMD kernel's 0..3 remainder continues the same f32
+//!   rounding order rather than starting a second sum. They index with
+//!   `get_unchecked` under the load-time index-validation invariant documented
+//!   in `AGENTS.md` ("Unsafe & SIMD invariants"), which is why they are
+//!   `unsafe fn`.
 //!
 //! The two layers are pinned to each other by
 //! `neat-core/tests/simd_scalar_layer.rs`: splitting a range at any point and
@@ -56,22 +55,6 @@ pub fn weighted_sum(
     sum
 }
 
-/// Reference kernel: `sum((activation[from] * weight)^2)` (Hypotenuse).
-#[inline]
-pub fn weighted_sum_of_squares(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    let mut sum_sq = 0.0f32;
-    for synapse in synapses.iter().take(end).skip(start) {
-        let val = activations[synapse.from_index as usize] * synapse.weight;
-        sum_sq += val * val;
-    }
-    sum_sq
-}
-
 /// Reference kernel: `sum(activation[from] * weight)`, no bias (Mean).
 #[inline]
 pub fn weighted_sum_no_bias(
@@ -85,23 +68,6 @@ pub fn weighted_sum_no_bias(
         sum += activations[synapse.from_index as usize] * synapse.weight;
     }
     sum
-}
-
-/// Reference kernel: `sum((bias + activation[from] * weight)^2)` (HypotenuseV2).
-#[inline]
-pub fn weighted_sum_of_squares_v2(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-    bias: f32,
-) -> f32 {
-    let mut sum_sq = 0.0f32;
-    for synapse in synapses.iter().take(end).skip(start) {
-        let val = bias + activations[synapse.from_index as usize] * synapse.weight;
-        sum_sq += val * val;
-    }
-    sum_sq
 }
 
 /// Continue a running plain weighted sum over the `i..end` remainder.
@@ -133,62 +99,6 @@ pub unsafe fn tail_sum(
         // validation in `CompiledNetwork::new`).
         let s = unsafe { synapses.get_unchecked(idx) };
         sum += unsafe { *activations.get_unchecked(s.from_index as usize) } * s.weight;
-        idx += 1;
-    }
-    sum
-}
-
-/// Continue a running sum of squared weighted activations over `i..end`.
-///
-/// Seeding it with `0.0` and `i == start` reproduces
-/// [`weighted_sum_of_squares`] exactly.
-///
-/// # Safety
-/// Same contract as [`tail_sum`].
-#[inline]
-pub unsafe fn tail_sum_of_squares(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    i: usize,
-    end: usize,
-    acc: f32,
-) -> f32 {
-    let mut sum = acc;
-    let mut idx = i;
-    while idx < end {
-        // SAFETY: same as `tail_sum` — load-time index validation.
-        let s = unsafe { synapses.get_unchecked(idx) };
-        let val = unsafe { *activations.get_unchecked(s.from_index as usize) } * s.weight;
-        sum += val * val;
-        idx += 1;
-    }
-    sum
-}
-
-/// Continue a running sum of squared `(bias + weighted activation)` over
-/// `i..end`.
-///
-/// Seeding it with `0.0` and `i == start` reproduces
-/// [`weighted_sum_of_squares_v2`] exactly.
-///
-/// # Safety
-/// Same contract as [`tail_sum`].
-#[inline]
-pub unsafe fn tail_sum_of_squares_v2(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    i: usize,
-    end: usize,
-    acc: f32,
-    bias: f32,
-) -> f32 {
-    let mut sum = acc;
-    let mut idx = i;
-    while idx < end {
-        // SAFETY: same as `tail_sum` — load-time index validation.
-        let s = unsafe { synapses.get_unchecked(idx) };
-        let val = bias + unsafe { *activations.get_unchecked(s.from_index as usize) } * s.weight;
-        sum += val * val;
         idx += 1;
     }
     sum

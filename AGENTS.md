@@ -575,7 +575,7 @@ removing the feature turns all five of its tests red.
 
 `neuron_activation_scalar` (`neat-core/src/batch_scoring.rs`) is the single home
 of the rule that turns a neuron's synapse range into an activation — constants,
-the six aggregate squashes (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean),
+the four aggregate squashes (Minimum/Maximum/If/Mean),
 the standard weighted-sum fall-through, then `apply_limit_range`. **Every**
 batched kernel that drops to one record at a time (the per-lane aggregate loops
 and the scalar tails in `loss.rs`) calls it, so a record's activation never
@@ -609,12 +609,12 @@ only their scalar fallback goes through `inline_squash`.
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
 rule that says *which squash types are aggregates* — Minimum, Maximum, If,
-Hypotenuse, HypotenuseV2, Mean: the six that cannot be lane-vectorised and must
+Mean: the four that cannot be lane-vectorised and must
 take the exact single-record kernel. That one predicate drives both dispatch
 (`has_aggregate_squash`, the 8-record and 4-record group loops in
 `batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
 hint semantics (`activate_and_trace` reports the activation itself as the hint;
-`apply_unsquash` prefers the caller's hint). Adding a seventh aggregate type is
+`apply_unsquash` prefers the caller's hint). Adding a fifth aggregate type is
 an edit **there and nowhere else** — do not restate the membership list at a
 call site, because a missed site fails **silently**: the new type would be
 routed down the lane-vectorised weighted-sum path and produce numbers that
@@ -811,19 +811,17 @@ bit-for-bit. It carries no intrinsics and no `cfg`, so the wasm kernels in
 
 Two layers, deliberately distinct:
 
-- **Reference kernels** (`weighted_sum`, `weighted_sum_of_squares`,
-  `weighted_sum_no_bias`, `weighted_sum_of_squares_v2`) seed their own
-  accumulator and index safely. Every target's below-threshold count
+- **Reference kernels** (`weighted_sum`, `weighted_sum_no_bias`) seed their
+  own accumulator and index safely. Every target's below-threshold count
   (`synapse_count(start, end) < SINGLE_RECORD_SIMD_MIN`) falls back to them.
-- **Seed-taking tail helpers** (`tail_sum`, `tail_sum_of_squares`,
-  `tail_sum_of_squares_v2`) take the caller's **running** accumulator, so a SIMD
-  kernel's 0..3 remainder continues the reference f32 rounding order instead of
-  starting a second sum. They cannot be replaced by the reference kernels — that
-  would reseed and break the bit-parity the tests rely on. They index with
-  `get_unchecked` under the load-time index-validation invariant above, so they
-  are `unsafe fn` with a `# Safety` contract; calling them from a
-  `#[target_feature]` fn is sound and inlinable because no vector types cross the
-  boundary.
+- **Seed-taking tail helpers** (`tail_sum`) take the caller's **running**
+  accumulator, so a SIMD kernel's 0..3 remainder continues the reference f32
+  rounding order instead of starting a second sum. They cannot be replaced by
+  the reference kernels — that would reseed and break the bit-parity the tests
+  rely on. They index with `get_unchecked` under the load-time
+  index-validation invariant above, so they are `unsafe fn` with a `# Safety`
+  contract; calling them from a `#[target_feature]` fn is sound and inlinable
+  because no vector types cross the boundary.
 
 `synapse_count` is the count prologue: **saturating**, so a reversed range
 (`end < start`) counts as zero instead of underflowing. Every kernel prologue on
@@ -849,13 +847,12 @@ flowchart LR
 ## One chunk-walk scaffold for the wasm weighted-sum kernels (Issue #448)
 
 The scaffold helpers at the top of `neat-core/src/simd.rs` — `gather4`,
-`gather4_products`, `reduce4` — are the single home of the rule that says *how a
+`reduce4` — are the single home of the rule that says *how a
 wasm kernel walks a synapse span*: chunk into fours, gather weights and
 activations into `f32x4` lanes, fold, reduce the lanes, then finish the 0..3
 remainder from the **running** accumulator through the `scalar::tail_*` helpers
-(Issue #447). All four single-record kernels — `weighted_sum_simd`,
-`weighted_sum_of_squares_simd`, `weighted_sum_no_bias_simd`,
-`weighted_sum_of_squares_v2_simd` — call them, so a change to the walk lands on
+(Issue #447). Both single-record kernels — `weighted_sum_simd` and
+`weighted_sum_no_bias_simd` — call them, so a change to the walk lands on
 every kernel at once. It previously did not: the Issue #1197 dual-accumulator
 rework reached `weighted_sum_simd` alone and the doc on
 `weighted_sum_no_bias_simd` claimed otherwise for four releases.
@@ -867,12 +864,12 @@ Two constraints on anyone editing the scaffold:
   the intrinsics do not compile and the vector arguments do not inline into the
   caller.
 - **The fold stays in each kernel.** These are calls, not a parameterised
-  super-helper: plain FMA, square-the-product, and square-the-biased-product are
-  genuinely different folds, and unifying them would need a mode flag. If a
-  future kernel only fits behind a flag, leave it out of the scaffold instead.
+  super-helper: the plain-FMA and no-bias folds are genuinely different, and
+  unifying them would need a mode flag. If a future kernel only fits behind a
+  flag, leave it out of the scaffold instead.
 
 The dual-accumulator form (two chains, chunks of eight) is still on
-`weighted_sum_simd` only, and the docs now say so; promoting the other three is
+`weighted_sum_simd` only, and the docs now say so; promoting the other kernel is
 a fold-level edit on top of the shared walk.
 
 `neat-core/tests/simd_chunk_walk_scaffold.rs` pins the rule: every kernel
@@ -889,10 +886,8 @@ edit diff the `f32` bit patterns under WASI, per
 
 ```mermaid
 flowchart LR
-    K1["weighted_sum_simd"] --> G["gather4 / gather4_products"]
-    K2["weighted_sum_of_squares_simd"] --> G
-    K3["weighted_sum_no_bias_simd"] --> G
-    K4["weighted_sum_of_squares_v2_simd"] --> G
+    K1["weighted_sum_simd"] --> G["gather4"]
+    K2["weighted_sum_no_bias_simd"] --> G
     G --> F["fold — stays in each kernel"]
     F --> R["reduce4"]
     R --> T["scalar::tail_* — seed-taking remainder"]

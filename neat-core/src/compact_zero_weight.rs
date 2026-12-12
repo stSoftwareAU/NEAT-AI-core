@@ -158,7 +158,7 @@ impl ZeroWeightPrune {
 ///
 /// The untyped rule removes a synapse whose weight is finite and exactly zero,
 /// whose target is not an `IF` neuron or an aggregate whose result depends on
-/// a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`, `HYPOTv2`; Issue #823). Further
+/// a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`; Issue #823). Further
 /// guards keep a row that would otherwise qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
@@ -438,19 +438,11 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 ///   can be that extreme.
 /// - `Mean` divides by the inward edge count, so a zero term moves the mean
 ///   towards zero.
-/// - `HypotenuseV2` is `sqrt(sum((bias + w * a)^2))`, so each synapse adds
-///   `bias^2` even at weight zero.
 ///
-/// `Hypotenuse` is `sqrt(sum((w * a)^2)) + bias`, where a zero term adds nothing,
-/// and point-wise squashes see only the weighted sum, so neither is listed.
-#[allow(deprecated)] // #832: the zero-term rule names the deprecated HypotenuseV2 variant
+/// Point-wise squashes see only the weighted sum, so they are not listed.
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
-        SquashType::If
-            | SquashType::Minimum
-            | SquashType::Maximum
-            | SquashType::Mean
-            | SquashType::HypotenuseV2
+        SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
     )
 }
