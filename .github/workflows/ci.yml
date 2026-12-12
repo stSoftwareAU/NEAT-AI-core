@@ -707,6 +707,7 @@ jobs:
 
       - name: Check f32 consumer parser isolation
         run: |
+          set -euo pipefail
           cargo fetch --locked
           ./scripts/check-f32-rewrite-isolation.sh
 
