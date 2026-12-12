@@ -1,6 +1,6 @@
 //! Issue #929 — the reverse-topological loop trains IF / MINIMUM / MAXIMUM /
-//! MEAN neurons itself instead of handing them back as
-//! [`PropagateOutcome::Special`].
+//! MEAN neurons itself instead of handing them back to the caller (the
+//! hand-back, `PropagateOutcome::Special`, went with NEAT-AI #4240).
 //!
 //! `propagate_topological_loop_with_roles` takes the synapse roles beside the
 //! usual input, selects the links that carried each aggregate's activation on
@@ -14,7 +14,7 @@
 //!
 //! The reference behaviour is NEAT-AI-Backpropagation's
 //! `PropagateLayout::linearise_aggregates`, which rewrites the inward lists
-//! and presents each aggregate as `IDENTITY` before calling the checked loop.
+//! and presents each aggregate as `IDENTITY` before calling the plain loop.
 //! [`reference_linearise`] below is that implementation kept verbatim in
 //! shape (an independent route to the same answer), and the differential
 //! tests pin the in-loop selection to it bit for bit.
@@ -22,9 +22,18 @@
 use neat_core::SquashType;
 use neat_core::SynapseType;
 use neat_core::topological_backprop::{
-    NeuronInput, PropagateError, PropagateInput, PropagateOutcome, PropagateOutput, SynapseInput,
-    propagate_topological_loop_checked, propagate_topological_loop_with_roles,
+    NeuronInput, PropagateError, PropagateFallbackCounts, PropagateInput, PropagateOutcome,
+    PropagateOutput, SynapseInput, propagate_topological_loop_with_roles,
 };
+
+/// The loop over an input with no aggregates, every synapse a standard one:
+/// the reference path's plain loop.
+fn plain_loop(
+    input: &PropagateInput<'_>,
+) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
+    let roles = vec![SynapseType::Standard; input.synapses.len()];
+    propagate_topological_loop_with_roles(input, &roles)
+}
 
 const NEURON_TYPE_INPUT: u8 = 0;
 const NEURON_TYPE_HIDDEN: u8 = 1;
@@ -130,7 +139,7 @@ impl Creature {
 
     /// The reference: linearise the inward lists the way
     /// NEAT-AI-Backpropagation does, present aggregates as IDENTITY and call
-    /// the plain checked loop.
+    /// the plain loop.
     fn run_reference(&self) -> PropagateOutput {
         let mut tables = self.tables();
         reference_linearise(self, &mut tables);
@@ -146,9 +155,7 @@ impl Creature {
             })
             .collect();
         let input = self.input(&tables, &presented);
-        propagate_topological_loop_checked(&input)
-            .expect("the reference propagates")
-            .0
+        plain_loop(&input).expect("the reference propagates").0
     }
 }
 
@@ -448,32 +455,6 @@ fn a_chain_of_aggregates_carries_blame_down_the_winning_path() {
     assert_eq!(trained_synapses(&out), vec![1, 4]);
 }
 
-#[test]
-fn no_outcome_is_ever_special() {
-    for creature in [
-        aggregate_chain(),
-        single_aggregate(
-            SquashType::If,
-            [0.7, 0.3, 0.6],
-            [1.0, 1.0, 1.0],
-            [
-                SynapseType::Condition,
-                SynapseType::Positive,
-                SynapseType::Negative,
-            ],
-            0.4,
-            0.9,
-        ),
-    ] {
-        for outcome in creature.run().neurons {
-            assert!(
-                !matches!(outcome, PropagateOutcome::Special { .. }),
-                "Special outcome: {outcome:?}"
-            );
-        }
-    }
-}
-
 /// A mixed creature: standard hidden neurons upstream and downstream of every
 /// aggregate kind, a self-loop on an aggregate, and an untyped IF link.
 fn mixed_creature() -> Creature {
@@ -553,21 +534,6 @@ fn the_negative_if_branch_matches_the_reference_too() {
 }
 
 #[test]
-fn a_creature_without_aggregates_matches_the_checked_loop_bit_for_bit() {
-    let mut creature = mixed_creature();
-    for n in creature.neurons.iter_mut().skip(3) {
-        if SquashType::from(n.squash_type).is_aggregate() {
-            n.squash_type = SquashType::Identity as u8;
-        }
-    }
-    let tables = creature.tables();
-    let input = creature.input(&tables, &creature.neurons);
-    let checked = propagate_topological_loop_checked(&input).unwrap();
-    let with_roles = propagate_topological_loop_with_roles(&input, &creature.roles).unwrap();
-    assert_eq!(with_roles, checked);
-}
-
-#[test]
 fn the_fallback_counts_match_the_reference() {
     let creature = mixed_creature();
     let tables = creature.tables();
@@ -588,7 +554,7 @@ fn the_fallback_counts_match_the_reference() {
         })
         .collect();
     let ref_input = creature.input(&ref_tables, &presented);
-    let (_, ref_counts) = propagate_topological_loop_checked(&ref_input).unwrap();
+    let (_, ref_counts) = plain_loop(&ref_input).unwrap();
     assert_eq!(counts, ref_counts);
 }
 

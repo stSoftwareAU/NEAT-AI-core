@@ -1,4 +1,3 @@
-#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Throughput benchmark for the reverse-topological backprop loop (Issue #154).
 //!
 //! Builds a dense feed-forward network and runs many backward passes, timing
@@ -12,7 +11,7 @@ use std::time::Instant;
 
 use neat_core::{
     NEURON_TYPE_HIDDEN, NEURON_TYPE_INPUT, NEURON_TYPE_OUTPUT, NeuronInput, PropagateInput,
-    SynapseInput, propagate_topological_loop,
+    SynapseInput, SynapseType, propagate_topological_loop_with_roles,
 };
 
 // Identity squash constant (0) — kept local so the example does not depend on
@@ -122,17 +121,20 @@ fn main() {
         normalise_gradients: false,
     };
 
+    let roles = vec![SynapseType::Standard; input.synapses.len()];
     let passes = 50_000u32;
     // Warm-up.
     let mut checksum = 0u64;
     for _ in 0..1_000 {
-        let out = propagate_topological_loop(&input);
+        let (out, _) = propagate_topological_loop_with_roles(&input, &roles)
+            .expect("the example network is well formed");
         checksum = checksum.wrapping_add(out.synapses.len() as u64);
     }
 
     let start = Instant::now();
     for _ in 0..passes {
-        let out = propagate_topological_loop(&input);
+        let (out, _) = propagate_topological_loop_with_roles(&input, &roles)
+            .expect("the example network is well formed");
         checksum = checksum.wrapping_add(out.synapses.len() as u64);
     }
     let elapsed = start.elapsed();

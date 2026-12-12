@@ -65,6 +65,6 @@ RUN (./scripts/build-wasm-bundle.sh --arch wasm32 --rev oss-scanner \
 RUN (cargo test --workspace --all-features --locked --lib -q -- --test-threads=2 \
       || echo "WARNING: cargo lib tests reported failures") \
     && (cargo test --locked -p neat-core -q --test simd_public_bounds \
-          --test network_header_input_count --test propagate_codec_header_bounds \
+          --test network_header_input_count \
           --test creature_validate_json_boundary \
       || echo "WARNING: boundary tests reported failures")

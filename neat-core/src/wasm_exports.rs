@@ -5,9 +5,7 @@
 //! cannot bind those directly, so this module wraps them in thin shims that:
 //!
 //! - take `u8` activation codes and convert to `SquashType`,
-//! - return `Vec<f32>` / `Vec<f64>` / `Vec<i32>` instead of tuples,
-//! - decode the byte-packed `propagate_topological` ABI mirrored from
-//!   NEAT-AI's `WasmTopologicalBackprop.ts`.
+//! - return `Vec<f32>` / `Vec<f64>` / `Vec<i32>` instead of tuples.
 //!
 //! All exports use `js_name` to match the canonical
 //! `wasm_activation/pkg/wasm_activation.d.ts` surface that NEAT-AI consumes.
@@ -24,13 +22,11 @@ use crate::creature_validate_packed::creature_validate_packed;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::fused_error::apply_fused_error_distribution;
-use crate::propagate_codec::{decode_propagate_buffer, encode_propagate_output};
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
 use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
-use crate::topological_backprop::propagate_topological_loop;
 use crate::unsquash::apply_unsquash;
 
 // ---------------------------------------------------------------------------
@@ -335,56 +331,4 @@ pub fn wasm_apply_remove_neuron_compensation_rows(
 #[wasm_bindgen(js_name = version)]
 pub fn wasm_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
-}
-
-// ---------------------------------------------------------------------------
-// propagate_topological — byte-packed ABI mirror of
-// NEAT-AI's `WasmTopologicalBackprop.ts`. The decoder/encoder live in
-// `propagate_codec` so they can be unit-tested natively (Issue #2463).
-//
-// Buffer layout (mirrors the canonical TS contract from Issue #1954):
-//   Header (36 bytes):
-//     u32: neuron_count
-//     u32: input_count
-//     u32: output_count
-//     u32: synapse_count
-//     u32: order_length
-//     u32: total_inward_entries
-//     f64: plank_constant
-//     u8:  normalise_gradients
-//     [3 bytes padding]
-//   Per neuron (24 bytes each):
-//     u8 squash_type, u8 neuron_type, u8 propagate_needed, u8 update_needed,
-//     f32 hint_value, f32 range_low, f32 range_high, f32 adjusted_activation,
-//     f32 adjusted_bias
-//   Per synapse (20 bytes each):
-//     u32 from, u32 to, f32 original_weight, f32 adjusted_weight,
-//     u8 is_self_loop, [3 bytes padding]
-//   Inward mapping (8 bytes per neuron): u32 start, u32 count
-//   Inward indices (4 bytes each): u32 synapse_index
-//   Reverse topo order (4 bytes each): u32 neuron_index
-//   Expected outputs (4 bytes each): f32
-//
-// Output (Float64Array):
-//   Section 1 (neuron_count × 7 f64): per-neuron deltas with sentinel encoding:
-//     -Infinity in cached_activation → NoChange
-//     +Infinity in cached_activation → Special (target_activation in trace slot)
-//     finite → Standard or Skipped (Skipped has all NaN for cached/trace)
-//   Section 2 (synapse_count × 7 f64): per-synapse accumulator deltas.
-// ---------------------------------------------------------------------------
-
-/// JS `propagate_topological(data: Uint8Array) -> Float64Array`.
-///
-/// Decodes the byte-packed buffer, runs the reverse-topological backprop
-/// loop, and re-encodes the result with the TS↔WASM sentinel contract.
-#[wasm_bindgen(js_name = propagate_topological)]
-pub fn wasm_propagate_topological(data: &[u8]) -> Vec<f64> {
-    let Ok(decoded) = decode_propagate_buffer(data) else {
-        // Header too short or buffer truncated — return an empty
-        // Float64Array. The TS wrapper treats `undefined`/empty as a
-        // signal to fall back to the TS path.
-        return Vec::new();
-    };
-    let output = propagate_topological_loop(&decoded.as_input());
-    encode_propagate_output(&output)
 }

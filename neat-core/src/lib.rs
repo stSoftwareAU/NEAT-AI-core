@@ -70,7 +70,6 @@ pub mod loss;
 pub mod magnitude_penalty;
 pub mod network;
 pub mod parallel_scoring;
-pub mod propagate_codec;
 pub mod prune_cleanup;
 pub mod prune_corpus_if;
 pub mod prune_fixtures;
@@ -100,9 +99,8 @@ pub mod training_data;
 pub mod training_state;
 pub mod unsquash;
 
-// Issue #36 — WASM-only `#[wasm_bindgen]` shims that wrap apply_* helpers,
-// tuple returns, and the byte-packed `propagate_topological` ABI. Native
-// targets do not see this module.
+// Issue #36 — WASM-only `#[wasm_bindgen]` shims that wrap apply_* helpers
+// and tuple returns. Native targets do not see this module.
 #[cfg(target_family = "wasm")]
 pub mod wasm_exports;
 
@@ -307,15 +305,10 @@ pub use range::{
 pub use safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 pub use score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 pub use squash::apply_squash;
-#[allow(deprecated)]
-// Issue #930 phase 1: the legacy entry point stays re-exported until the consumers migrate.
 pub use topological_backprop::{
     NEURON_TYPE_CONSTANT, NEURON_TYPE_HIDDEN, NEURON_TYPE_INPUT, NEURON_TYPE_OUTPUT, NeuronInput,
-    NeuronType, PropagateInput, PropagateOutcome, PropagateOutput, StandardOutcome, SynapseDelta,
-    SynapseInput, propagate_topological_loop,
-};
-pub use topological_backprop::{
-    PropagateError, PropagateFallbackCounts, propagate_topological_loop_checked,
+    NeuronType, PropagateError, PropagateFallbackCounts, PropagateInput, PropagateOutcome,
+    PropagateOutput, StandardOutcome, SynapseDelta, SynapseInput,
     propagate_topological_loop_with_roles,
 };
 pub use topology_export::{NodeKind, squash_name, synapse_type_name, to_dot, to_topology_json};

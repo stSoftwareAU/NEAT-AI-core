@@ -230,6 +230,27 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.38.0` — one backprop entry point; `PropagateOutcome::Special` and the WASM propagate ABI removed (NEAT-AI #4240)
+
+Phase 3 of Issue #930 for the backprop loop, and the core step of NEAT-AI
+#4240, which deleted NEAT-AI's TypeScript back-propagation path. Removed:
+
+- **`propagate_topological_loop`** (deprecated since `0.35.0`) and
+  **`propagate_topological_loop_checked`**. `propagate_topological_loop_with_roles`
+  is the one entry point. Every registered consumer that trains
+  (NEAT-AI-Backpropagation, NEAT-AI-Lamarck) already calls it.
+- **`PropagateOutcome::Special`**. The loop trains IF / MINIMUM / MAXIMUM /
+  MEAN neurons itself (Issue #929), so no outcome is handed back to a caller
+  to train.
+- **The `propagate_codec` module** and the WASM **`propagate_topological`**
+  export: the byte-packed ABI existed only for NEAT-AI's TypeScript trainer.
+  `scripts/wasm64_bundle_gate.ts` no longer requires the export.
+
+**Migration:** call `propagate_topological_loop_with_roles(input, roles)` with
+one `SynapseType` per synapse (all `SynapseType::Standard` for a creature with
+no role-typed synapses) and handle its `PropagateError`. Drop any
+`PropagateOutcome::Special` match arm.
+
 ### `0.37.0` — the checked backprop loop refuses every fault it still hid (Issue #930)
 
 One break: **`PropagateError` gains variants and becomes `#[non_exhaustive]`**,

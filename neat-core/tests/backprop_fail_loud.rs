@@ -3,16 +3,16 @@
 //! Every path that used to swallow a fault (an unknown synapse reference, a
 //! non-finite value, a malformed batch slice) now has a checked entry point
 //! that returns a typed error naming the neuron, synapse, lane or slice at
-//! fault. The legacy entry points keep their exact pre-Issue #930 behaviour
-//! until the registered consumers have migrated, and a differential test pins
-//! that the two agree bit-for-bit on a clean creature.
+//! fault. The backprop loop has only the checked form since NEAT-AI #4240
+//! removed the legacy `propagate_topological_loop`; the batch helpers keep
+//! their deprecated legacy forms until the consumers migrate.
 //!
 //! The numerical fallbacks (safe-zone collapse, weight² and equal splits, the
 //! plank-floor effective weight) are intended maths, not faults: the loop now
 //! counts how often each fires so the training journal can report them.
 //!
-//! The legacy pins in this file call the deprecated entry points on purpose —
-//! that is what keeps them pinned until the consumers migrate.
+//! The batch-helper legacy pins in this file call the deprecated entry points
+//! on purpose — that is what keeps them pinned until the consumers migrate.
 #![allow(deprecated)]
 
 use neat_core::accumulate::{
@@ -30,10 +30,19 @@ use neat_core::elastic_distribution::{
 use neat_core::fused_error::{
     FusedDistributionError, apply_fused_error_distribution, apply_fused_error_distribution_checked,
 };
+use neat_core::synapse_type::SynapseType;
 use neat_core::topological_backprop::{
-    NeuronInput, PropagateError, PropagateInput, PropagateOutcome, PropagateOutput, SynapseInput,
-    propagate_topological_loop, propagate_topological_loop_checked,
+    NeuronInput, PropagateError, PropagateFallbackCounts, PropagateInput, PropagateOutput,
+    SynapseInput, propagate_topological_loop_with_roles,
 };
+
+/// The backprop loop over a creature with no role-typed synapses.
+fn checked(
+    input: &PropagateInput<'_>,
+) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
+    let roles = vec![SynapseType::Standard; input.synapses.len()];
+    propagate_topological_loop_with_roles(input, &roles)
+}
 
 const NEURON_TYPE_INPUT: u8 = 0;
 const NEURON_TYPE_HIDDEN: u8 = 1;
@@ -149,8 +158,7 @@ fn an_unknown_synapse_reference_errors_naming_the_neuron_and_the_reference() {
         &expected,
     );
 
-    let error = propagate_topological_loop_checked(&input)
-        .expect_err("an out-of-range synapse reference must be refused");
+    let error = checked(&input).expect_err("an out-of-range synapse reference must be refused");
     assert_eq!(
         error,
         PropagateError::UnknownSynapseReference {
@@ -168,72 +176,6 @@ fn an_unknown_synapse_reference_errors_naming_the_neuron_and_the_reference() {
         text.contains("99"),
         "the error text names the reference: {text}"
     );
-}
-
-#[test]
-fn the_legacy_loop_keeps_the_zeroed_self_loop_shape_until_cutover() {
-    let fixture = clean_creature();
-    let (neurons, synapses, order) = (fixture.neurons, fixture.synapses, fixture.order);
-    let inward_starts = vec![0u32, 0, 0, 2];
-    let inward_counts = vec![0u32, 0, 2, 2];
-    let inward_indices = vec![0u32, 1, 99u32];
-    let expected = vec![1.0f32];
-    let input = assemble(
-        &neurons,
-        &synapses,
-        &inward_starts,
-        &inward_counts,
-        &inward_indices,
-        &order,
-        &expected,
-    );
-
-    // The legacy entry point still answers the phantom reference as a zeroed
-    // self-loop: the output is Standard, and no phantom synapse delta exists.
-    let out = propagate_topological_loop(&input);
-    assert_eq!(out.neurons.len(), 4);
-    assert_eq!(out.synapses.len(), 3);
-    match out.neurons[3] {
-        PropagateOutcome::Standard(_) => {}
-        other => panic!("neuron 3: expected Standard, got {:?}", other),
-    }
-    // The phantom contributes nothing: every real synapse delta stays zero.
-    assert!(out.synapses.iter().all(|s| {
-        s.count == 0.0
-            && s.total_positive_activation == 0.0
-            && s.total_negative_activation == 0.0
-            && s.total_positive_adjusted_value == 0.0
-            && s.total_negative_adjusted_value == 0.0
-    }));
-}
-
-#[test]
-fn checked_and_legacy_agree_bit_for_bit_on_a_clean_creature() {
-    let fixture = clean_creature();
-    let (neurons, synapses, inward_starts, inward_counts, inward_indices, order) = (
-        fixture.neurons,
-        fixture.synapses,
-        fixture.inward_starts,
-        fixture.inward_counts,
-        fixture.inward_indices,
-        fixture.order,
-    );
-    let expected = vec![1.0f32];
-    let input = assemble(
-        &neurons,
-        &synapses,
-        &inward_starts,
-        &inward_counts,
-        &inward_indices,
-        &order,
-        &expected,
-    );
-
-    let legacy: PropagateOutput = propagate_topological_loop(&input);
-    let (checked, _counts): (PropagateOutput, _) = propagate_topological_loop_checked(&input)
-        .expect("a clean creature passes the checked loop");
-    assert_eq!(legacy.neurons, checked.neurons);
-    assert_eq!(legacy.synapses, checked.synapses);
 }
 
 // ---------------------------------------------------------------------------
@@ -496,8 +438,7 @@ fn a_safe_zone_collapse_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) =
-        propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.safe_zone_collapses >= 1,
         "a no-safe-zone neuron must count a collapse: {:?}",
@@ -529,8 +470,7 @@ fn an_equal_split_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) =
-        propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.equal_splits >= 1,
         "an equal split must be counted: {:?}",
@@ -563,8 +503,7 @@ fn a_plank_floor_effective_weight_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) =
-        propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.plank_floors >= 1,
         "a below-plank effective weight must count a floor: {:?}",
@@ -579,9 +518,8 @@ fn a_plank_floor_effective_weight_is_counted() {
 // reference only. Inside that same loop a bad neuron index, a missing
 // expected value, a non-finite activation, weight, bias or target, and an
 // upstream target that overflowed were still skipped or turned into zero.
-// The checked entry point now refuses each of them, naming the neuron (and
-// the synapse where there is one); the legacy entry point keeps the old
-// shape until the consumers migrate.
+// The loop now refuses each of them, naming the neuron (and the synapse
+// where there is one).
 // ---------------------------------------------------------------------------
 
 use neat_core::accumulate::AccumulateField;
@@ -598,7 +536,7 @@ fn checked_refusal(fixture: &CreatureFixture, expected: &[f32]) -> PropagateErro
         &fixture.order,
         expected,
     );
-    propagate_topological_loop_checked(&input).expect_err("the checked loop must refuse the fault")
+    checked(&input).expect_err("the checked loop must refuse the fault")
 }
 
 #[test]
@@ -646,8 +584,7 @@ fn more_outputs_than_neurons_is_refused() {
             &expected,
         )
     };
-    let error = propagate_topological_loop_checked(&input)
-        .expect_err("nine outputs over four neurons must be refused");
+    let error = checked(&input).expect_err("nine outputs over four neurons must be refused");
     assert_eq!(
         error,
         PropagateError::OutputCountExceedsNeurons {
@@ -758,8 +695,7 @@ fn an_upstream_target_that_overflows_is_refused_naming_the_synapse() {
     // IDENTITY hidden and output with unbounded ranges, a plank below the
     // smallest normal f32 and a weight of 1e-38 just above it: the output's
     // per-link error (about 9.5) divided by that weight is about 9.5e38,
-    // past f32::MAX, so the upstream target is infinite. The legacy loop
-    // drops it without a word.
+    // past f32::MAX, so the upstream target is infinite.
     let mut fixture = clean_creature();
     for n in &mut fixture.neurons[2..] {
         n.squash_type = 0; // IDENTITY
@@ -780,8 +716,7 @@ fn an_upstream_target_that_overflows_is_refused_naming_the_synapse() {
             &expected,
         )
     };
-    let error = propagate_topological_loop_checked(&input)
-        .expect_err("an overflowing upstream target must be refused");
+    let error = checked(&input).expect_err("an overflowing upstream target must be refused");
     assert_eq!(
         error,
         PropagateError::NonFiniteUpstreamTarget {
@@ -789,44 +724,4 @@ fn an_upstream_target_that_overflows_is_refused_naming_the_synapse() {
             synapse: 2,
         }
     );
-}
-
-#[test]
-fn the_legacy_loop_still_skips_these_faults_until_cutover() {
-    // A stray reverse-topo entry and a NaN bias: the legacy loop carries on,
-    // as it did before Issue #930.
-    let mut fixture = clean_creature();
-    fixture.order = vec![3, 7, 2];
-    let expected = [1.0f32];
-    let input = assemble(
-        &fixture.neurons,
-        &fixture.synapses,
-        &fixture.inward_starts,
-        &fixture.inward_counts,
-        &fixture.inward_indices,
-        &fixture.order,
-        &expected,
-    );
-    let out = propagate_topological_loop(&input);
-    assert!(matches!(out.neurons[3], PropagateOutcome::Standard(_)));
-
-    fixture.order = vec![3, 2];
-    fixture.neurons[3].adjusted_bias = f32::NAN;
-    let input = assemble(
-        &fixture.neurons,
-        &fixture.synapses,
-        &fixture.inward_starts,
-        &fixture.inward_counts,
-        &fixture.inward_indices,
-        &fixture.order,
-        &expected,
-    );
-    let out = propagate_topological_loop(&input);
-    match out.neurons[3] {
-        PropagateOutcome::Standard(outcome) => {
-            // The bias accumulation silently contributes nothing.
-            assert_eq!(outcome.bias_count_delta, 0);
-        }
-        other => panic!("neuron 3: expected Standard, got {:?}", other),
-    }
 }

@@ -31,7 +31,7 @@ There are four bench targets:
 | --- | --- | --- |
 | `forward_pass` | `CompiledNetwork::activate` | small ~50, medium ~500, large ~5000, `production`, `production_2x` |
 | `batched_scoring` | `activate_and_trace_batch_4way`, 8-record `mse_sum_batch_packed` (all shapes), production-sized `mse_sum_batch_packed` (`mse_sum_production`, Issue #384) | 8-record: same five shapes; `mse_sum_production`: `production`, `production_2x`, `production_exact` |
-| `backprop` | one `propagate_topological_loop` step | same five shapes |
+| `backprop` | one `propagate_topological_loop_with_roles` step | same five shapes |
 | `reverse_topological_order` | `compute_reverse_topological_order` over a creature's full synapse list (Issue #388) | all six shapes |
 | `scoring` | `CompiledNetwork::score_records_flat` over a production-sized record batch | `production`, `production_2x`, `production_exact` |
 | `topology_ops` | `scan_available_connections` — the mutation-time availability scan (Issue #387); `compute_reverse_topological_order` — the per-creature backprop-ordering setup (Issue #388) | `n1666_21513`, `n4127_21513` |

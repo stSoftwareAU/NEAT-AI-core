@@ -2045,9 +2045,8 @@ valid creature and a rejected one, and `cargo test --doc` is part of the gate.
 
 **NEAT-AI** calls the same code over the WASM boundary as
 `creature_validate(request: string) -> string`. The ABI is **JSON in, JSON
-out** — the existing exports split between packed byte buffers
-(`propagate_topological`) and scalar arguments, and neither fits a whole
-creature in and a structured failure out:
+out** — the other exports take scalar arguments or flat arrays, and neither
+fits a whole creature in and a structured failure out:
 
 ```jsonc
 // in
@@ -2116,7 +2115,7 @@ neuron the shared rules stopped on.
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.
 
-`neat-core` keeps the **per-sample** training primitives (`propagate_topological_loop`, the packed propagate ABI, `mse_mean_streaming`, the topology helpers); the `trainDir` **epoch** loop and its journal, CLI apply policy and `traceStore` layout stay in NEAT-AI-Backpropagation. The rule and the gate that enforces it live in [`AGENTS.md`](AGENTS.md#ownership-fence-issue-544) (Issue #544).
+`neat-core` keeps the **per-sample** training primitives (`propagate_topological_loop_with_roles`, `mse_mean_streaming`, the topology helpers); the `trainDir` **epoch** loop and its journal, CLI apply policy and `traceStore` layout stay in NEAT-AI-Backpropagation. The rule and the gate that enforces it live in [`AGENTS.md`](AGENTS.md#ownership-fence-issue-544) (Issue #544).
 
 | Repository | Role |
 |------------|------|
