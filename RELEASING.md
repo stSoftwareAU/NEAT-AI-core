@@ -261,6 +261,7 @@ not started), so nothing downstream matches on the enum.
 consumer already on the checked loop may now see an error where it used to get
 a silently skipped update; that error is the fault, and the fix belongs in the
 input or in core.
+
 ### `0.36.0` — speculative pruning reaches IF roles, runs on safe no-ops and keeps exact zeros (Issue #895)
 
 Three breaks of **documented behaviour**, and one additive surface. No
