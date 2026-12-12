@@ -1,7 +1,8 @@
 // Tests for the native/WASM score-verified pruning parity record and
 // comparator — Issue #895.
 //
-// The end-to-end gate needs a *built* bundle, so it runs in `wasm-bundle.yml`.
+// The end-to-end gate needs a *built* bundle, so it runs in the
+// `wasm-score-verified-parity` job of `ci.yml` (on pull requests, before merge).
 // What these tests pin is the part that can silently go vacuous: a twinned
 // scorer that stops scoring as documented, a comparator that reports agreement
 // it never checked, and a golden record that stops covering the outcomes and

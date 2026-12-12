@@ -47,12 +47,20 @@ the driver. This PR adds:
     pins equal the publish job's.
 - **Docs.** `README.md`, `docs/research/compaction-native-api.md` and the
   `compact_score_verified_json.rs` module doc no longer say that the export is
-  missing.
+  missing. The README, the research doc and the header of
+  `tests/wasm_score_verified_parity_test.ts` name the `ci.yml`
+  `wasm-score-verified-parity` job as the pre-merge replay, and none of them
+  says `wasm-bundle.yml` replays it.
+- **Tool downloads.** The job's two pinned release downloads (wasm-pack and the
+  wasm-bindgen CLI) are the same SHA-256-checked fetches `wasm-bundle.yml`
+  already makes. Each `curl` now carries its literal `https://github.com/...`
+  URL on the command line instead of through a `$url` variable, so the host is
+  readable to the egress gate.
 
-Part of #895. The wasm32 replay was run on a real bundle in this run; the wasm64
-replay has not been run yet (this host has no nightly toolchain) and is first
-run by the new pull-request job, so the parity criterion is recorded as partial
-until that job is green.
+Part of #895. The wasm32 replay was run on a real bundle locally. The wasm64
+replay needs a nightly toolchain this host lacks, so it runs in the new
+pull-request job; on the previous head that job logged 15 agreeing cases on each
+of wasm32 and wasm64. This head's CI run is what confirms it again.
 
 ## Spec
 

@@ -524,10 +524,12 @@ The export is graded against native by the golden record
 `neat-core/tests/golden/score_verified_wasm_parity.json`, which holds requests,
 a deterministic scorer spec and native's answers (pinned natively by
 `neat-core/tests/score_verified_wasm_parity.rs`).
-`scripts/check_wasm_score_verified_parity.ts` replays it against the wasm32 and
-wasm64 bundles in `wasm-bundle.yml` before the Release is created, and
-`tests/wasm_score_verified_parity_test.ts` (run by `ci.yml` on every PR) pins
-the record and comparator.
+`scripts/check_wasm_score_verified_parity.ts` replays it against freshly built
+wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml`,
+on every pull request and so before merge. `wasm-bundle.yml` does not replay it:
+its publish job keeps the identity, integrity and delivery checks.
+`tests/wasm_score_verified_parity_test.ts` (also run by `ci.yml`) pins the
+record and comparator.
 
 ### Benchmarks
 
