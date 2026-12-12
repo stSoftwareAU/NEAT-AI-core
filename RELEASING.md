@@ -232,8 +232,9 @@ point back at this file.
 
 ### `0.38.0` — one backprop entry point; `PropagateOutcome::Special` and the WASM propagate ABI removed (NEAT-AI #4240)
 
-Phase 3 of Issue #930 for the backprop loop, and the core step of NEAT-AI
-#4240, which deleted NEAT-AI's TypeScript back-propagation path. Removed:
+Phase 3 of Issue #930 for the backprop loop, and the core step of
+NEAT-AI #4240, which deleted NEAT-AI's TypeScript back-propagation path.
+Removed:
 
 - **`propagate_topological_loop`** (deprecated since `0.35.0`) and
   **`propagate_topological_loop_checked`**. `propagate_topological_loop_with_roles`
