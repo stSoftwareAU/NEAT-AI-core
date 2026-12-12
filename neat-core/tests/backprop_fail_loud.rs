@@ -16,31 +16,35 @@
 #![allow(deprecated)]
 
 use neat_core::accumulate::{
-    accumulate_bias_batch_4way, accumulate_bias_batch_4way_checked,
-    accumulate_bias_batch_8way, accumulate_bias_batch_8way_checked,
-    accumulate_weight_batch_4way, accumulate_weight_batch_4way_checked,
-    accumulate_weight_batch_8way, accumulate_weight_batch_8way_checked, calculate_bias_batch_4way,
+    AccumulateBatchError, accumulate_bias_batch_4way, accumulate_bias_batch_4way_checked,
+    accumulate_bias_batch_8way, accumulate_bias_batch_8way_checked, accumulate_weight_batch_4way,
+    accumulate_weight_batch_4way_checked, accumulate_weight_batch_8way,
+    accumulate_weight_batch_8way_checked, calculate_bias_batch_4way,
     calculate_bias_batch_4way_checked, calculate_weight_batch_4way,
-    calculate_weight_batch_4way_checked, AccumulateBatchError,
+    calculate_weight_batch_4way_checked,
 };
 use neat_core::elastic_distribution::{
-    apply_distribute_elastic_error, apply_distribute_elastic_error_checked,
-    ElasticDistributionError,
+    ElasticDistributionError, apply_distribute_elastic_error,
+    apply_distribute_elastic_error_checked,
 };
 use neat_core::fused_error::{
-    apply_fused_error_distribution, apply_fused_error_distribution_checked,
-    apply_fused_error_distribution_counted, FusedDistributionError,
+    FusedDistributionError, apply_fused_error_distribution, apply_fused_error_distribution_checked,
 };
 use neat_core::topological_backprop::{
-    propagate_topological_loop, propagate_topological_loop_checked, NeuronInput,
-    PropagateError, PropagateInput, PropagateOutcome, PropagateOutput, SynapseInput,
+    NeuronInput, PropagateError, PropagateInput, PropagateOutcome, PropagateOutput, SynapseInput,
+    propagate_topological_loop, propagate_topological_loop_checked,
 };
 
 const NEURON_TYPE_INPUT: u8 = 0;
 const NEURON_TYPE_HIDDEN: u8 = 1;
 const NEURON_TYPE_OUTPUT: u8 = 2;
 
-fn make_neuron(squash: u8, neuron_type: u8, adjusted_activation: f32, adjusted_bias: f32) -> NeuronInput {
+fn make_neuron(
+    squash: u8,
+    neuron_type: u8,
+    adjusted_activation: f32,
+    adjusted_bias: f32,
+) -> NeuronInput {
     NeuronInput {
         squash_type: squash,
         neuron_type,
@@ -66,37 +70,35 @@ fn synapse(from: u32, to: u32, weight: f32) -> SynapseInput {
 
 /// A clean 2-input → 1-hidden → 1-output creature with a real error seeded at
 /// the output: every structure the loop touches, nothing malformed.
-fn clean_creature() -> (
-    Vec<NeuronInput>,
-    Vec<SynapseInput>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<u32>,
-) {
+struct CreatureFixture {
+    neurons: Vec<NeuronInput>,
+    synapses: Vec<SynapseInput>,
+    inward_starts: Vec<u32>,
+    inward_counts: Vec<u32>,
+    inward_indices: Vec<u32>,
+    order: Vec<u32>,
+}
+
+fn clean_creature() -> CreatureFixture {
     let neurons = vec![
         make_neuron(1, NEURON_TYPE_INPUT, 0.6, 0.0), // ReLU input
         make_neuron(1, NEURON_TYPE_INPUT, 0.4, 0.0), // ReLU input
         make_neuron(1, NEURON_TYPE_HIDDEN, 0.5, 0.0), // ReLU hidden
         make_neuron(1, NEURON_TYPE_OUTPUT, 0.5, 0.0), // ReLU output
     ];
-    let synapses = vec![
-        synapse(0, 2, 0.5),
-        synapse(1, 2, 0.5),
-        synapse(2, 3, 1.0),
-    ];
+    let synapses = vec![synapse(0, 2, 0.5), synapse(1, 2, 0.5), synapse(2, 3, 1.0)];
     let inward_starts = vec![0u32, 0, 0, 2];
     let inward_counts = vec![0u32, 0, 2, 1];
     let inward_indices = vec![0u32, 1, 2];
     let order = vec![3u32, 2u32];
-    (
+    CreatureFixture {
         neurons,
         synapses,
         inward_starts,
         inward_counts,
         inward_indices,
         order,
-    )
+    }
 }
 
 fn assemble<'a>(
@@ -129,8 +131,8 @@ fn assemble<'a>(
 
 #[test]
 fn an_unknown_synapse_reference_errors_naming_the_neuron_and_the_reference() {
-    let (neurons, synapses, inward_starts, inward_counts, inward_indices, order) =
-        clean_creature();
+    let fixture = clean_creature();
+    let (neurons, synapses, order) = (fixture.neurons, fixture.synapses, fixture.order);
     // The output neuron (index 3) declares an inward synapse index 99, past
     // the synapse table (len 3).
     let inward_starts = vec![0u32, 0, 0, 2];
@@ -158,13 +160,20 @@ fn an_unknown_synapse_reference_errors_naming_the_neuron_and_the_reference() {
     );
     // The error names both halves in its text.
     let text = error.to_string();
-    assert!(text.contains("3"), "the error text names the neuron: {text}");
-    assert!(text.contains("99"), "the error text names the reference: {text}");
+    assert!(
+        text.contains("3"),
+        "the error text names the neuron: {text}"
+    );
+    assert!(
+        text.contains("99"),
+        "the error text names the reference: {text}"
+    );
 }
 
 #[test]
 fn the_legacy_loop_keeps_the_zeroed_self_loop_shape_until_cutover() {
-    let (neurons, synapses, _, _, _, order) = clean_creature();
+    let fixture = clean_creature();
+    let (neurons, synapses, order) = (fixture.neurons, fixture.synapses, fixture.order);
     let inward_starts = vec![0u32, 0, 0, 2];
     let inward_counts = vec![0u32, 0, 2, 2];
     let inward_indices = vec![0u32, 1, 99u32];
@@ -200,8 +209,9 @@ fn the_legacy_loop_keeps_the_zeroed_self_loop_shape_until_cutover() {
 
 #[test]
 fn checked_and_legacy_agree_bit_for_bit_on_a_clean_creature() {
+    let fixture = clean_creature();
     let (neurons, synapses, inward_starts, inward_counts, inward_indices, order) =
-        clean_creature();
+        (fixture.neurons, fixture.synapses, fixture.inward_starts, fixture.inward_counts, fixture.inward_indices, fixture.order);
     let expected = vec![1.0f32];
     let input = assemble(
         &neurons,
@@ -220,7 +230,6 @@ fn checked_and_legacy_agree_bit_for_bit_on_a_clean_creature() {
     assert_eq!(legacy.synapses, checked.synapses);
 }
 
-
 // ---------------------------------------------------------------------------
 // Non-finite accumulation faults (accumulate.rs:218, :253, :415)
 // ---------------------------------------------------------------------------
@@ -230,10 +239,9 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
     let weights = [1.0, f64::NAN, 1.0, 1.0];
     let targets = [0.5, 0.5, 0.5, 0.5];
     let activations = [0.5, 0.5, 0.5, 0.5];
-    let error = accumulate_weight_batch_4way_checked(
-        &weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0,
-    )
-    .expect_err("a NaN weight must be refused");
+    let error =
+        accumulate_weight_batch_4way_checked(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a NaN weight must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 1),
         other => panic!("expected NonFinite, got {:?}", other),
@@ -243,10 +251,9 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
 
     let targets = [0.5, 0.5, f64::INFINITY, 0.5];
     let weights = [1.0, 1.0, 1.0, 1.0];
-    let error = accumulate_weight_batch_4way_checked(
-        &weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0,
-    )
-    .expect_err("an infinite target must be refused");
+    let error =
+        accumulate_weight_batch_4way_checked(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("an infinite target must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 2),
         other => panic!("expected NonFinite, got {:?}", other),
@@ -254,10 +261,9 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
 
     let activations = [0.5, 0.5, 0.5, f64::NEG_INFINITY];
     let targets = [0.5, 0.5, 0.5, 0.5];
-    let error = accumulate_weight_batch_4way_checked(
-        &weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0,
-    )
-    .expect_err("an infinite activation must be refused");
+    let error =
+        accumulate_weight_batch_4way_checked(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("an infinite activation must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 3),
         other => panic!("expected NonFinite, got {:?}", other),
@@ -271,10 +277,9 @@ fn a_computed_non_finite_weight_errors_naming_the_lane() {
     let weights = [1.0, 1.0, 1.0, 1.0];
     let targets = [1e308, 0.5, 0.5, 0.5];
     let activations = [1e-40, 0.5, 0.5, 0.5];
-    let error = accumulate_weight_batch_4way_checked(
-        &weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0,
-    )
-    .expect_err("a computed non-finite weight must be refused");
+    let error =
+        accumulate_weight_batch_4way_checked(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a computed non-finite weight must be refused");
     match error {
         AccumulateBatchError::NonFiniteComputed { lane, .. } => assert_eq!(lane, 0),
         other => panic!("expected NonFiniteComputed, got {:?}", other),
@@ -288,8 +293,9 @@ fn a_non_finite_bias_input_errors_naming_the_lane() {
     let targets = [0.5, f64::NAN, 0.5, 0.5];
     let pre_acts = [0.5, 0.5, 0.5, 0.5];
     let biases = [0.0, 0.0, 0.0, 0.0];
-    let error = accumulate_bias_batch_4way_checked(&targets, &pre_acts, &biases, 1e-7, 0.1, 1.0, 1.0)
-        .expect_err("a NaN bias input must be refused");
+    let error =
+        accumulate_bias_batch_4way_checked(&targets, &pre_acts, &biases, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a NaN bias input must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 1),
         other => panic!("expected NonFinite, got {:?}", other),
@@ -305,62 +311,41 @@ fn a_short_slice_errors_naming_the_short_slice() {
     let weights = [1.0, 1.0, 1.0, 1.0];
     let targets = [0.5, 0.5, 0.5];
     let activations = [0.5, 0.5, 0.5, 0.5];
-    let error = accumulate_weight_batch_4way_checked(
-        &weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0,
-    )
-    .expect_err("a short target slice must be refused");
+    let error =
+        accumulate_weight_batch_4way_checked(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a short target slice must be refused");
     assert!(
         matches!(error, AccumulateBatchError::ShortSlice { .. }),
         "expected ShortSlice, got {:?}",
         error
     );
     let text = error.to_string();
-    assert!(text.contains("3"), "the error names the short length: {text}");
+    assert!(
+        text.contains("3"),
+        "the error names the short length: {text}"
+    );
 
     // The 8-way variant names its short slice too.
-    let error = accumulate_weight_batch_8way_checked(
-        &[1.0; 8],
-        &[0.5; 4],
-        &[0.5; 8],
-        1e-7,
-        0.1,
-        1.0,
-        1.0,
-    )
-    .expect_err("a short target slice must be refused in the 8-way");
+    let error =
+        accumulate_weight_batch_8way_checked(&[1.0; 8], &[0.5; 4], &[0.5; 8], 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a short target slice must be refused in the 8-way");
     assert!(matches!(error, AccumulateBatchError::ShortSlice { .. }));
 }
 
 #[test]
 fn the_remaining_checked_entry_points_error_on_short_slices() {
-    let error = accumulate_bias_batch_8way_checked(
-        &[0.5; 8],
-        &[0.5; 4],
-        &[1.0; 8],
-        1e-7,
-        0.1,
-        1.0,
-        1.0,
-    )
-    .expect_err("a short pre-activation slice must be refused in the 8-way bias");
+    let error =
+        accumulate_bias_batch_8way_checked(&[0.5; 8], &[0.5; 4], &[1.0; 8], 1e-7, 0.1, 1.0, 1.0)
+            .expect_err("a short pre-activation slice must be refused in the 8-way bias");
     assert!(matches!(error, AccumulateBatchError::ShortSlice { .. }));
 
     let error = calculate_weight_batch_4way_checked(&[0.0; 16], 1.0, 1e-7, 0.1, 1.0, 1.0, 0.0, 0.0)
         .expect_err("a short packed_state must be refused");
     assert!(matches!(error, AccumulateBatchError::ShortSlice { .. }));
 
-    let error = calculate_bias_batch_4way_checked(
-        &[0.0; 6],
-        &[0u8; 4],
-        1.0,
-        1e-7,
-        0.1,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-    )
-    .expect_err("a short packed_state must be refused");
+    let error =
+        calculate_bias_batch_4way_checked(&[0.0; 6], &[0u8; 4], 1.0, 1e-7, 0.1, 1.0, 1.0, 0.0, 0.0)
+            .expect_err("a short packed_state must be refused");
     assert!(matches!(error, AccumulateBatchError::ShortSlice { .. }));
 }
 
@@ -394,12 +379,12 @@ fn a_short_elastic_slice_errors_naming_the_short_slice() {
         1e-7,
     )
     .expect_err("a short safe-zone slice must be refused");
-    assert!(matches!(
-        error,
-        ElasticDistributionError::ShortSlice { .. }
-    ));
+    assert!(matches!(error, ElasticDistributionError::ShortSlice { .. }));
     let text = error.to_string();
-    assert!(text.contains('2'), "the error names the short length: {text}");
+    assert!(
+        text.contains('2'),
+        "the error names the short length: {text}"
+    );
 }
 
 #[test]
@@ -427,50 +412,42 @@ fn legacy_batch_entry_points_keep_the_empty_sentinel_until_cutover() {
     let weights = [1.0, 1.0, 1.0, 1.0];
     let targets = [0.5, 0.5, 0.5];
     let activations = [0.5, 0.5, 0.5, 0.5];
-    assert!(accumulate_weight_batch_4way(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
-        .is_empty());
-    assert!(accumulate_weight_batch_8way(&[1.0; 8], &[0.5; 4], &[0.5; 8], 1e-7, 0.1, 1.0, 1.0)
-        .is_empty());
-    assert!(accumulate_bias_batch_4way(&targets, &activations, &weights, 1e-7, 0.1, 1.0, 1.0)
-        .is_empty());
-    assert!(accumulate_bias_batch_8way(&[0.5; 8], &[0.5; 4], &[1.0; 8], 1e-7, 0.1, 1.0, 1.0)
-        .is_empty());
-    assert!(calculate_weight_batch_4way(
-        &[0.0; 16],
-        1.0,
-        1e-7,
-        0.1,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-    )
-    .is_empty());
-    assert!(calculate_bias_batch_4way(
-        &[0.0; 6],
-        &[0u8; 4],
-        1.0,
-        1e-7,
-        0.1,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-    )
-    .is_empty());
-    assert!(apply_distribute_elastic_error(1.0, &[0.5, 0.5], &[1.0], &[0.4, 0.4], 1e-7)
-        .is_empty());
-    assert!(apply_fused_error_distribution(
-        neat_core::squash::SquashType::Relu,
-        0.5,
-        1.0,
-        0.0,
-        &[0u8, 0u8],
-        &[0.0],
-        &[0.5, 0.5],
-        &[0.4, 0.4],
-    )
-    .is_empty());
+    assert!(
+        accumulate_weight_batch_4way(&weights, &targets, &activations, 1e-7, 0.1, 1.0, 1.0)
+            .is_empty()
+    );
+    assert!(
+        accumulate_weight_batch_8way(&[1.0; 8], &[0.5; 4], &[0.5; 8], 1e-7, 0.1, 1.0, 1.0)
+            .is_empty()
+    );
+    assert!(
+        accumulate_bias_batch_4way(&targets, &activations, &weights, 1e-7, 0.1, 1.0, 1.0)
+            .is_empty()
+    );
+    assert!(
+        accumulate_bias_batch_8way(&[0.5; 8], &[0.5; 4], &[1.0; 8], 1e-7, 0.1, 1.0, 1.0).is_empty()
+    );
+    assert!(
+        calculate_weight_batch_4way(&[0.0; 16], 1.0, 1e-7, 0.1, 1.0, 1.0, 0.0, 0.0,).is_empty()
+    );
+    assert!(
+        calculate_bias_batch_4way(&[0.0; 6], &[0u8; 4], 1.0, 1e-7, 0.1, 1.0, 1.0, 0.0, 0.0,)
+            .is_empty()
+    );
+    assert!(apply_distribute_elastic_error(1.0, &[0.5, 0.5], &[1.0], &[0.4, 0.4], 1e-7).is_empty());
+    assert!(
+        apply_fused_error_distribution(
+            neat_core::squash::SquashType::Relu,
+            0.5,
+            1.0,
+            0.0,
+            &[0u8, 0u8],
+            &[0.0],
+            &[0.5, 0.5],
+            &[0.4, 0.4],
+        )
+        .is_empty()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -513,7 +490,8 @@ fn a_safe_zone_collapse_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) =
+        propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
         counts.safe_zone_collapses >= 1,
         "a no-safe-zone neuron must count a collapse: {:?}",
@@ -545,7 +523,8 @@ fn an_equal_split_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) =
+        propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
         counts.equal_splits >= 1,
         "an equal split must be counted: {:?}",
@@ -563,11 +542,7 @@ fn a_plank_floor_effective_weight_is_counted() {
         make_neuron(1, NEURON_TYPE_HIDDEN, 0.5, 0.0),
         make_neuron(1, NEURON_TYPE_OUTPUT, 0.5, 0.0),
     ];
-    let synapses = vec![
-        synapse(0, 2, 0.5),
-        synapse(1, 2, 0.5),
-        synapse(2, 3, 1e-9),
-    ];
+    let synapses = vec![synapse(0, 2, 0.5), synapse(1, 2, 0.5), synapse(2, 3, 1e-9)];
     let inward_starts = vec![0u32, 0, 0, 2];
     let inward_counts = vec![0u32, 0, 2, 1];
     let inward_indices = vec![0u32, 1, 2];
@@ -582,7 +557,8 @@ fn a_plank_floor_effective_weight_is_counted() {
         &order,
         &expected,
     );
-    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) =
+        propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
         counts.plank_floors >= 1,
         "a below-plank effective weight must count a floor: {:?}",

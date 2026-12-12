@@ -253,24 +253,27 @@ pub use training_data::{
 };
 
 // Re-export core functions
-#[allow(deprecated)] // Issue #930 phase 1: the legacy sentinel entry points stay re-exported until the consumers migrate.
+#[allow(deprecated)]
+// Issue #930 phase 1: the legacy sentinel entry points stay re-exported until the consumers migrate.
 pub use accumulate::{
-    accumulate_bias_batch_4way, accumulate_bias_batch_4way_checked,
-    accumulate_bias_batch_8way, accumulate_bias_batch_8way_checked,
-    accumulate_weight_batch_4way, accumulate_weight_batch_4way_checked,
-    accumulate_weight_batch_8way, accumulate_weight_batch_8way_checked, calculate_bias,
-    calculate_bias_batch_4way_checked, calculate_weight, calculate_weight_batch_4way_checked,
-    AccumulateBatchError, AccumulateField,
+    AccumulateBatchError, AccumulateField, accumulate_bias_batch_4way,
+    accumulate_bias_batch_4way_checked, accumulate_bias_batch_8way,
+    accumulate_bias_batch_8way_checked, accumulate_weight_batch_4way,
+    accumulate_weight_batch_4way_checked, accumulate_weight_batch_8way,
+    accumulate_weight_batch_8way_checked, calculate_bias, calculate_bias_batch_4way_checked,
+    calculate_weight, calculate_weight_batch_4way_checked,
 };
 pub use derivative::apply_derivative;
-#[allow(deprecated)] // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
+#[allow(deprecated)]
+// Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
 pub use elastic_distribution::distribute_elastic_error;
 pub use elastic_distribution::{
     ElasticDistributionError, ElasticFallback, apply_distribute_elastic_error_checked,
     apply_distribute_elastic_error_counted,
 };
 pub use error::apply_calculate_error;
-#[allow(deprecated)] // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
+#[allow(deprecated)]
+// Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
 pub use fused_error::apply_fused_error_distribution;
 pub use fused_error::{
     FusedDistributionError, apply_fused_error_distribution_checked,
@@ -287,7 +290,8 @@ pub use range::{
 pub use safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 pub use score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 pub use squash::apply_squash;
-#[allow(deprecated)] // Issue #930 phase 1: the legacy entry point stays re-exported until the consumers migrate.
+#[allow(deprecated)]
+// Issue #930 phase 1: the legacy entry point stays re-exported until the consumers migrate.
 pub use topological_backprop::{
     NEURON_TYPE_CONSTANT, NEURON_TYPE_HIDDEN, NEURON_TYPE_INPUT, NEURON_TYPE_OUTPUT, NeuronInput,
     NeuronType, PropagateInput, PropagateOutcome, PropagateOutput, StandardOutcome, SynapseDelta,

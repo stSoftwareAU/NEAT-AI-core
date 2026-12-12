@@ -42,10 +42,7 @@ impl fmt::Display for FusedDistributionError {
                 expected,
                 found,
                 which,
-            } => write!(
-                f,
-                "{which} has {found} values, the batch needs {expected}"
-            ),
+            } => write!(f, "{which} has {found} values, the batch needs {expected}"),
         }
     }
 }

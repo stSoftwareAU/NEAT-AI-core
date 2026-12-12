@@ -34,10 +34,7 @@ impl fmt::Display for ElasticDistributionError {
                 expected,
                 found,
                 which,
-            } => write!(
-                f,
-                "{which} has {found} values, the batch needs {expected}"
-            ),
+            } => write!(f, "{which} has {found} values, the batch needs {expected}"),
         }
     }
 }
@@ -221,7 +218,14 @@ pub fn apply_distribute_elastic_error(
         return vec![0.0; count];
     }
 
-    distribute_impl(error, activations, safe_zone_factors, weights, plank_constant).0
+    distribute_impl(
+        error,
+        activations,
+        safe_zone_factors,
+        weights,
+        plank_constant,
+    )
+    .0
 }
 
 /// The Issue #930 checked form of [`apply_distribute_elastic_error`].
@@ -256,7 +260,14 @@ pub fn apply_distribute_elastic_error_checked(
     if !error.is_finite() || count == 0 {
         return Ok(vec![0.0; count]);
     }
-    Ok(distribute_impl(error, activations, safe_zone_factors, weights, plank_constant).0)
+    Ok(distribute_impl(
+        error,
+        activations,
+        safe_zone_factors,
+        weights,
+        plank_constant,
+    )
+    .0)
 }
 
 /// The checked form that also reports which secondary rule answered.

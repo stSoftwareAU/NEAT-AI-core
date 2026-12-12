@@ -27,6 +27,10 @@ use wasm_bindgen::prelude::*;
 
 use std::fmt;
 
+/// The seven per-synapse weight-accumulation deltas, in the packed order
+/// the batch entry points emit.
+pub type WeightDeltas = (f64, f64, f64, f64, f64, f64, f64);
+
 /// Why a checked batch-accumulation call was refused (Issue #930).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccumulateBatchError {
@@ -116,10 +120,18 @@ impl fmt::Display for AccumulateBatchError {
                 which,
             } => write!(f, "{which} has {found} values, the batch needs {expected}"),
             Self::NonFinite { lane, field } => {
-                write!(f, "lane {lane}: {field} is not finite", field = field.name())
+                write!(
+                    f,
+                    "lane {lane}: {field} is not finite",
+                    field = field.name()
+                )
             }
             Self::NonFiniteComputed { lane, field } => {
-                write!(f, "lane {lane}: {field} is not finite", field = field.name())
+                write!(
+                    f,
+                    "lane {lane}: {field} is not finite",
+                    field = field.name()
+                )
             }
         }
     }
@@ -318,8 +330,8 @@ pub(crate) fn accumulate_weight_single(
     learning_rate: f64,
     max_weight_adj_scale: f64,
     limit_weight_scale: f64,
-) -> (f64, f64, f64, f64, f64, f64, f64) {
-    match accumulate_weight_single_checked(
+) -> WeightDeltas {
+    accumulate_weight_single_checked(
         current_weight,
         target_value,
         activation,
@@ -327,10 +339,8 @@ pub(crate) fn accumulate_weight_single(
         learning_rate,
         max_weight_adj_scale,
         limit_weight_scale,
-    ) {
-        Ok(deltas) => deltas,
-        Err(_) => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-    }
+    )
+    .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 }
 
 /// The Issue #930 checked form of [`accumulate_weight_single`].
@@ -347,7 +357,7 @@ pub(crate) fn accumulate_weight_single_checked(
     _learning_rate: f64,
     _max_weight_adj_scale: f64,
     _limit_weight_scale: f64,
-) -> Result<(f64, f64, f64, f64, f64, f64, f64), AccumulateField> {
+) -> Result<WeightDeltas, AccumulateField> {
     if !current_weight.is_finite() {
         return Err(AccumulateField::CurrentWeight);
     }
@@ -493,11 +503,7 @@ pub fn accumulate_weight_batch_4way(
 
 /// Store one lane's seven deltas at `lane * 7` in the packed result.
 #[inline(always)]
-fn store_weight_lane(
-    result: &mut [f64],
-    lane: usize,
-    deltas: (f64, f64, f64, f64, f64, f64, f64),
-) {
+fn store_weight_lane(result: &mut [f64], lane: usize, deltas: (f64, f64, f64, f64, f64, f64, f64)) {
     let base = lane * 7;
     result[base] = deltas.0;
     result[base + 1] = deltas.1;
@@ -681,7 +687,7 @@ pub(crate) fn accumulate_bias_single(
     max_bias_adj_scale: f64,
     limit_bias_scale: f64,
 ) -> (f64, f64, f64) {
-    match accumulate_bias_single_checked(
+    accumulate_bias_single_checked(
         target_pre_activation,
         pre_activation,
         current_bias,
@@ -689,10 +695,8 @@ pub(crate) fn accumulate_bias_single(
         learning_rate,
         max_bias_adj_scale,
         limit_bias_scale,
-    ) {
-        Ok(deltas) => deltas,
-        Err(_) => (0.0, 0.0, 0.0),
-    }
+    )
+    .unwrap_or((0.0, 0.0, 0.0))
 }
 
 /// The Issue #930 checked form of [`accumulate_bias_single`].

@@ -274,7 +274,10 @@ pub enum PropagateError {
 impl fmt::Display for PropagateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnknownSynapseReference { neuron, synapse_ref } => write!(
+            Self::UnknownSynapseReference {
+                neuron,
+                synapse_ref,
+            } => write!(
                 f,
                 "neuron {neuron} references synapse {synapse_ref}, past the synapse table"
             ),
@@ -535,17 +538,18 @@ fn propagate_loop(
         }
 
         let (error, safe_zone_factors, per_link_error) = if list_length > 0 {
-            let (fused, fused_fallback) = crate::fused_error::apply_fused_error_distribution_counted(
-                squash,
-                activation,
-                target_activation,
-                n.hint_value,
-                &fused_squash_types,
-                &fused_hint_values,
-                &fused_activations,
-                &fused_weights,
-            )
-            .expect("the loop's own slices are all list_length");
+            let (fused, fused_fallback) =
+                crate::fused_error::apply_fused_error_distribution_counted(
+                    squash,
+                    activation,
+                    target_activation,
+                    n.hint_value,
+                    &fused_squash_types,
+                    &fused_hint_values,
+                    &fused_activations,
+                    &fused_weights,
+                )
+                .expect("the loop's own slices are all list_length");
             // Issue #930: the fused pass's own secondary sharing rule, when
             // one fired, is part of the run's numerical-fallback report.
             match fused_fallback {
