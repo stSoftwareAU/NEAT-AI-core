@@ -2246,6 +2246,65 @@ fn aggressive_compaction_discards_a_result_that_moves_a_role_typed_if_condition(
     assert_eq!(output_at(&report.creature, 0.0), 1.0);
 }
 
+/// Issue #895: the aggressive stage now runs after a safe no-op, but it must not
+/// take a rewrite the safe stage's exactness probe refused.
+///
+/// Fixture: the `IF` condition fixture plus `input-0 -> output-0` at `1e-6`. The
+/// tiny edge is an untyped edge into a non-`IF` output that keeps `g -> output-0`
+/// (1.0), so it is a legal prune candidate. The probe still rejects the
+/// `const-a` merge (derivation above the fixture), so the safe report is `NoOp`.
+/// At `x = 0.0` the tiny edge adds `1e-6 * 0.0 = 0`, so removing it leaves the
+/// positive-arm output `1.0`; had the refused merge been applied the output would
+/// be the negative arm, `2.0`, and `const-a` would be gone.
+#[test]
+fn aggressive_compaction_does_not_bypass_a_rejected_safe_rewrite() {
+    let mut input = if_condition_cancelling_constant_fixture();
+    input.synapses.push(edge("input-0", "output-0", 1e-6));
+    assert_eq!(output_at(&input, 0.0), 1.0, "oracle: positive arm");
+
+    let safe_report = compact(&input, &safe_options(false));
+    assert_eq!(safe_report.outcome, CompactOutcome::NoOp);
+    assert!(safe_report.steps.is_empty());
+
+    let report = compact(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]),
+    );
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(
+        report.steps.iter().map(|s| s.rule).collect::<Vec<_>>(),
+        vec![CompactRule::AggressivePrune]
+    );
+    // The tiny edge is gone and nothing else moved: the input minus that edge.
+    let mut expected = input.clone();
+    expected.synapses.pop();
+    // The continuation's canonicalisation may reorder synapses, so compare them
+    // as sets ordered by wire identity.
+    let ordered = |c: &CreatureExport| {
+        let mut synapses = c.synapses.clone();
+        synapses.sort_by(|a, b| {
+            (&a.from_uuid, &a.to_uuid, &a.synapse_type).cmp(&(
+                &b.from_uuid,
+                &b.to_uuid,
+                &b.synapse_type,
+            ))
+        });
+        synapses
+    };
+    assert_eq!(report.creature.neurons, expected.neurons);
+    assert_eq!(ordered(&report.creature), ordered(&expected));
+    // The structure the probe protected survives, and the branch did not flip.
+    assert!(report.creature.neurons.iter().any(|n| n.uuid == "const-a"));
+    assert!(
+        report
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "const-a" && s.to_uuid == "h" && s.weight == 0.3)
+    );
+    assert_eq!(output_at(&report.creature, 0.0), 1.0);
+}
+
 /// The same chain with `const-a` replaced by a hidden `IDENTITY` neuron of bias
 /// 0.7 and no inward edge. Folded into its edge to `h`, the weight would be
 /// `0.3 * f32(0.7)`, which rounds to `0.20999999344348907`; `h` would then equal

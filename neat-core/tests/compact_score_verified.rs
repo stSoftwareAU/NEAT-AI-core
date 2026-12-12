@@ -4,11 +4,13 @@
 //! derived score counts, the typed error, or the numbers the crate's real
 //! forward pass produces. Scorers are deterministic and nothing is timed.
 
-use neat_core::compact_tags::CompactionTags;
+use std::cell::Cell;
+
+use neat_core::compact_tags::{CompactTag, CompactionTags};
 use neat_core::{
     AggressivePruneError, CandidateScore, CompactError, CompactMode, CompactOptions,
     CompactOutcome, CreatureExport, NeuronExport, ScoreVerifiedError, ScoreVerifiedOptions,
-    SynapseExport, SynapseKey, SynapseType, aggressive_prune, compact_creature, compile_creature,
+    SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
     score_verified_prune,
 };
 
@@ -582,14 +584,183 @@ fn a_scorer_failure_is_passed_through_and_the_tags_stay_put() {
     assert_eq!(tags, before);
 }
 
+/// A non-empty sidecar over `plain(4)`: a tag on the weight-1.0 edge
+/// (`input-0`, which survives), on the smallest tiny edge (`input-1`, which a
+/// prune removes) and on the output neuron.
+fn tagged() -> CompactionTags {
+    let tag = |value: &str| {
+        vec![CompactTag {
+            name: "origin".to_string(),
+            value: value.to_string(),
+        }]
+    };
+    let mut tags = CompactionTags::default();
+    tags.synapses.insert(
+        ("input-0".to_string(), OUT.to_string(), None),
+        tag("survivor"),
+    );
+    tags.synapses.insert(
+        ("input-1".to_string(), OUT.to_string(), None),
+        tag("candidate"),
+    );
+    tags.neurons.insert(OUT.to_string(), tag("output"));
+    tags
+}
+
 #[test]
-fn the_nominated_candidates_match_the_structural_owner() {
-    // The driver adds no pruning rule of its own: on a plain creature its
-    // candidate count is what `aggressive_prune` removes.
-    let input = plain(8);
-    let owner = aggressive_prune(&input, 1e-3, &[])
-        .unwrap()
-        .removed_synapses;
-    let report = run(&input, &options(100), fewer_synapses);
-    assert_eq!(report.candidates, owner);
+fn an_accepted_batch_drops_the_removed_edges_tags_and_keeps_the_rest() {
+    // plain(4): edges input-1..4 (|w| 1e-6..4e-6) are all removed in one
+    // accepted batch; input-0 (1.0) and the output neuron remain.
+    let mut tags = tagged();
+    let report =
+        score_verified_prune(&plain(4), &options(10), &mut tags, fewer_synapses, || false).unwrap();
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    let mut expected = tagged();
+    expected
+        .synapses
+        .remove(&("input-1".to_string(), OUT.to_string(), None));
+    assert_eq!(expected.synapses.len(), 1);
+    assert_eq!(tags, expected);
+}
+
+/// `plain(4)` with a scorer that punishes losing `input-4`. The split tree is:
+/// root `[1,2,3,4]` rejected (score call 2), first half `[1,2]` accepted (call
+/// 3), second half `[3,4]` is the next trial (call 4 if it is reached).
+fn first_half_accepted_then_trouble(
+    calls: &Cell<usize>,
+) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> + '_ {
+    move |c| {
+        calls.set(calls.get() + 1);
+        let mut inner = harmful_scorer("input-4");
+        inner(c)
+    }
+}
+
+#[test]
+fn a_deadline_after_an_accepted_batch_leaves_the_callers_tags_untouched() {
+    let calls = Cell::new(0usize);
+    let mut tags = tagged();
+    let before = tags.clone();
+    // The deadline fires once the third score (the accepted first half) has
+    // been taken, so the second half's trial compaction is refused.
+    let result = score_verified_prune(
+        &plain(4),
+        &options(10),
+        &mut tags,
+        first_half_accepted_then_trouble(&calls),
+        || calls.get() >= 3,
+    );
+    assert!(matches!(
+        result,
+        Err(ScoreVerifiedError::Compact(
+            CompactError::DeadlineExceeded { .. }
+        ))
+    ));
+    // Guard against a vacuous pass: the first half really was scored.
+    assert_eq!(calls.get(), 3);
+    assert_eq!(tags, before);
+}
+
+#[test]
+fn a_scorer_failure_after_an_accepted_batch_leaves_the_callers_tags_untouched() {
+    let calls = Cell::new(0usize);
+    let mut tags = tagged();
+    let before = tags.clone();
+    let result = score_verified_prune(
+        &plain(4),
+        &options(10),
+        &mut tags,
+        |c| {
+            let score = first_half_accepted_then_trouble(&calls)(c)?;
+            if calls.get() >= 4 {
+                return Err("late failure".to_string());
+            }
+            Ok(score)
+        },
+        || false,
+    );
+    assert!(matches!(result, Err(ScoreVerifiedError::Scorer(ref e)) if e == "late failure"));
+    assert_eq!(calls.get(), 4);
+    assert_eq!(tags, before);
+}
+
+/// Output 0 carries every guard case; output 1 has a single tiny inbound edge.
+///
+/// - `input-1 -> if-0` condition 1.0 and `input-2 -> if-0` condition -1e-4:
+///   the condition role keeps its 1.0 edge, so the tiny one is removable;
+/// - `input-0 -> if-0` positive 1.0 and `input-3 -> if-0` positive 2e-6: the
+///   tiny positive edge is removable;
+/// - `input-4 -> if-0` negative 5e-5, the only negative edge: the last of its
+///   role, so it stays;
+/// - `input-5 -> if-0` untyped 1e-6: untyped into an IF, pinned;
+/// - `input-6 -> output-1` 3e-6, the only inbound of `output-1`: stays;
+/// - `input-7 -> output-0` 2e-6, named frozen by the caller: stays;
+/// - `input-8 -> output-0` exact `0.0`: belongs to the exact pass, stays;
+/// - `input-9 -> output-0` 4e-6 and `input-10 -> output-0` -6e-6: plain tiny
+///   edges, removable, and `output-0` also keeps `if-0 -> output-0` at 1.0.
+fn pinned_edges_creature() -> CreatureExport {
+    CreatureExport {
+        input: 11,
+        output: 2,
+        neurons: vec![
+            neuron("hidden", "if-0", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+            neuron("output", "output-1", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            syn("input-1", "if-0", 1.0, Some("condition")),
+            syn("input-2", "if-0", -1e-4, Some("condition")),
+            syn("input-0", "if-0", 1.0, Some("positive")),
+            syn("input-3", "if-0", 2e-6, Some("positive")),
+            syn("input-4", "if-0", 5e-5, Some("negative")),
+            syn("input-5", "if-0", 1e-6, None),
+            syn("input-6", "output-1", 3e-6, None),
+            syn("input-7", "output-0", 2e-6, None),
+            syn("input-8", "output-0", 0.0, None),
+            syn("input-9", "output-0", 4e-6, None),
+            syn("input-10", "output-0", -6e-6, None),
+            syn("if-0", "output-0", 1.0, None),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+#[test]
+fn only_the_unpinned_tiny_edges_are_nominated_and_accepted() {
+    let input = pinned_edges_creature();
+    let mut o = options(100);
+    o.frozen_synapses = vec![key("input-7", "output-0", SynapseType::Standard)];
+    let report = run(&input, &o, fewer_synapses);
+    // Removable edges ordered by |weight| ascending (ties in original order):
+    // 2e-6 input-3 positive, 4e-6 input-9, 6e-6 input-10, 1e-4 input-2 condition.
+    let removable = vec![
+        key("input-3", "if-0", SynapseType::Positive),
+        key("input-9", "output-0", SynapseType::Standard),
+        key("input-10", "output-0", SynapseType::Standard),
+        key("input-2", "if-0", SynapseType::Condition),
+    ];
+    assert_eq!(report.candidates, 4);
+    assert_eq!(report.accepted, removable);
+    // All four go in one accepted batch, so one trial score.
+    assert_eq!(report.candidate_scores, 1);
+    // 12 edges, 4 removed by the prune; the trial's safe compaction also drops
+    // the exact-zero `input-8` edge (the exact pass owns it): 12 - 4 - 1 = 7.
+    assert_eq!(report.creature.synapses.len(), 7);
+    for pinned in [
+        ("input-4", "if-0"),
+        ("input-5", "if-0"),
+        ("input-6", "output-1"),
+        ("input-7", "output-0"),
+    ] {
+        assert!(
+            report
+                .creature
+                .synapses
+                .iter()
+                .any(|s| (s.from_uuid.as_str(), s.to_uuid.as_str()) == pinned),
+            "{pinned:?} must stay"
+        );
+    }
 }
