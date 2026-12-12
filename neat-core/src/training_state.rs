@@ -403,6 +403,7 @@ fn get_training_state_num_neurons() -> usize {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Issue #930: these tests pin the legacy entry points until the consumers migrate
 mod tests {
     use super::*;
 

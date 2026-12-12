@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Fused error distribution tests (moved from `src/fused_error.rs`).
 
 use neat_core::{

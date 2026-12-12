@@ -230,6 +230,43 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.35.4` — the backprop fault-hiding fallbacks are deprecated (Issue #930, phase 1)
+
+No break: the legacy entry points keep their exact behaviour, but every
+fault-hiding path now has a checked alternative, and the legacy ones are
+`#[deprecated]` with a note naming the replacement. The removal (phase 3)
+follows once the registered consumers have migrated to the checked forms.
+
+- **`propagate_topological_loop`** — deprecated in favour of
+  `propagate_topological_loop_checked`, which returns
+  `Result<(PropagateOutput, PropagateFallbackCounts), PropagateError>` and
+  refuses an unknown synapse reference
+  (`PropagateError::UnknownSynapseReference { neuron, synapse_ref }`) instead
+  of answering it as a zeroed self-loop. The counts report how often each
+  numerical fallback (safe-zone collapse, weight² split, equal split, plank
+  floor) fired, for the training journal to report per run.
+  `PropagateOutput` itself is unchanged and now derives `Default`.
+- **`accumulate_weight_batch_4way` / `_8way` and
+  `accumulate_bias_batch_4way` / `_8way`** — deprecated in favour of the
+  `_checked` forms, which refuse a short slice
+  (`AccumulateBatchError::ShortSlice`) and a non-finite input or computed
+  value at a lane (`AccumulateBatchError::NonFinite` /
+  `NonFiniteComputed`, naming the lane) instead of the empty-`Vec` sentinel
+  and the silent zero contribution.
+- **`calculate_weight_batch_4way` / `calculate_bias_batch_4way`** —
+  deprecated in favour of the `_checked` forms, which refuse a short
+  `packed_state` instead of the empty-`Vec` sentinel.
+- **`apply_distribute_elastic_error` / `distribute_elastic_error`** —
+  deprecated in favour of `apply_distribute_elastic_error_checked` (typed
+  refusal naming the short slice) and `apply_distribute_elastic_error_counted`
+  (which also reports which secondary sharing rule answered).
+- **`apply_fused_error_distribution`** — deprecated in favour of
+  `apply_fused_error_distribution_checked` / `_counted`.
+
+**Migration:** a consumer that wants the faults named switches to the
+`_checked` entry points (a `match` on the new error types, or a `?` into its
+own error). The legacy forms are unchanged until phase 3 removes them.
+
 ### `0.35.0` — the sum-of-squares kernels are removed (Issue #833)
 
 One break: **removal of the public sum-of-squares SIMD and scalar kernels**,

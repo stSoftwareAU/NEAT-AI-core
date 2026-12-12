@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Throughput benchmark for the reverse-topological backprop loop (Issue #154).
 //!
 //! Builds a dense feed-forward network and runs many backward passes, timing
