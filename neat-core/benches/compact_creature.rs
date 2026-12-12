@@ -72,7 +72,6 @@ fn bench_score_verified(c: &mut Criterion) {
         weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
         frozen_synapses: vec![],
         feedback_loop: false,
-        max_candidate_scores: 8,
     };
     for (label, spec) in [("medium", MEDIUM), ("production", PRODUCTION_SCALE)] {
         let creature = build(&spec).creature;

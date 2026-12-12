@@ -44,7 +44,12 @@
 //!   the rest of this crate rather than TypeScript's `delete memetic`;
 //! - a `NaN` threshold — TypeScript would then fail every `abs(w) >= NaN` test
 //!   and prune every finite unpinned edge, so it is refused here with
-//!   [`AggressivePruneError::NanThreshold`].
+//!   [`AggressivePruneError::NanThreshold`];
+//! - role-typed `IF` edges — TypeScript pins every typed edge and every edge
+//!   into an `IF`; here `condition` / `positive` / `negative` edges into an
+//!   `IF` are candidates, each role keeping one inbound edge (Issue #895);
+//! - exact zeros — TypeScript removes a `±0.0` weight as `abs(w) < threshold`;
+//!   here it is pinned, because the exact passes own it (Issues #893, #908).
 
 use std::collections::{HashMap, HashSet};
 

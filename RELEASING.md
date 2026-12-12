@@ -258,7 +258,10 @@ signature changed.
   supplies the scorer; core tries the nominated edges as one batch, splits a
   rejected batch at its midpoint, and keeps a removal only when the score
   strictly improves on a baseline taken from the input after one Safe
-  compaction (a no-op returns the input unchanged).
+  compaction (a no-op returns the input unchanged, memetic record included; a
+  `Changed` result always drops the memetic record). There is no separate
+  scoring budget: a search costs at most `2n - 1` trial scores for `n`
+  candidates, and the caller's existing deadline bounds it in time.
 
 **Migration:**
 

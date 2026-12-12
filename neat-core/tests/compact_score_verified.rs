@@ -9,9 +9,9 @@ use std::cell::Cell;
 use neat_core::compact_tags::{CompactTag, CompactionTags};
 use neat_core::{
     AggressivePruneError, CandidateScore, CompactError, CompactMode, CompactOptions,
-    CompactOutcome, CreatureExport, NeuronExport, ScoreVerifiedError, ScoreVerifiedOptions,
-    SynapseExport, SynapseKey, SynapseType, compact_creature, compile_creature,
-    score_verified_prune,
+    CompactOutcome, CreatureExport, MemeticExport, NeuronExport, ScoreVerifiedError,
+    ScoreVerifiedOptions, SynapseExport, SynapseKey, SynapseType, compact_creature,
+    compile_creature, score_verified_prune,
 };
 
 const OUT: &str = "output-0";
@@ -84,12 +84,11 @@ fn plain(n: usize) -> CreatureExport {
     )
 }
 
-fn options(max_candidate_scores: usize) -> ScoreVerifiedOptions {
+fn options() -> ScoreVerifiedOptions {
     ScoreVerifiedOptions {
         weight_threshold: 1e-3,
         frozen_synapses: vec![],
         feedback_loop: false,
-        max_candidate_scores,
     }
 }
 
@@ -117,11 +116,10 @@ fn run(
 fn an_improving_batch_is_accepted_in_a_single_score() {
     // 4 tiny edges + 1 big edge: baseline -5; all tiny removed -> -1 at once.
     let input = plain(4);
-    let report = run(&input, &options(10), fewer_synapses);
+    let report = run(&input, &options(), fewer_synapses);
     assert_eq!(report.outcome, CompactOutcome::Changed);
     assert_eq!(report.candidates, 4);
     assert_eq!(report.candidate_scores, 1);
-    assert!(!report.budget_exhausted);
     assert_eq!(report.baseline.score, -5.0);
     assert_eq!(report.best.score, -1.0);
     // Order is |weight| ascending: 1e-6, 2e-6, 3e-6, 4e-6.
@@ -152,7 +150,7 @@ fn an_equal_score_is_rejected_and_costs_the_full_bisection_tree() {
     assert!(!before.synapses.is_empty());
     let report = score_verified_prune(
         &input,
-        &options(100),
+        &options(),
         &mut tags,
         |_| {
             Ok::<_, String>(CandidateScore {
@@ -168,7 +166,6 @@ fn an_equal_score_is_rejected_and_costs_the_full_bisection_tree() {
     assert!(report.accepted.is_empty());
     assert_eq!(report.candidates, 6);
     assert_eq!(report.candidate_scores, 11);
-    assert!(!report.budget_exhausted);
     assert_eq!(tags, before);
 }
 
@@ -208,7 +205,7 @@ fn a_gain_from_the_safe_rewrite_is_not_credited_to_a_harmful_batch() {
     // batch's, and -2.5 < -2: rejected.
     let input = zero_and_tiny();
     let n = input.synapses.len();
-    let report = run(&input, &options(10), tiny_edge_costs(1.5));
+    let report = run(&input, &options(), tiny_edge_costs(1.5));
     assert_eq!(report.candidates, 1);
     assert_eq!(report.candidate_scores, 1);
     assert_eq!(report.outcome, CompactOutcome::NoOp);
@@ -219,7 +216,7 @@ fn a_gain_from_the_safe_rewrite_is_not_credited_to_a_harmful_batch() {
     assert_eq!(report.best, report.baseline);
 
     // Positive control: penalty 0.5 gives -1 - 0.5 = -1.5 > -2, accepted.
-    let report = run(&input, &options(10), tiny_edge_costs(0.5));
+    let report = run(&input, &options(), tiny_edge_costs(0.5));
     assert_eq!(report.outcome, CompactOutcome::Changed);
     assert_eq!(report.accepted, vec![plain_key("input-2")]);
     assert!(!has_edge(&report.creature, "input-2"));
@@ -245,7 +242,7 @@ fn one_harmful_edge_among_eight_is_kept_and_the_rest_removed() {
     // accepted and the half holding the harmful edge is rejected (2 each):
     // 1 + 2 * log2(8) = 7.
     let input = plain(8);
-    let report = run(&input, &options(100), harmful_scorer("input-5"));
+    let report = run(&input, &options(), harmful_scorer("input-5"));
     assert_eq!(report.candidates, 8);
     assert_eq!(report.candidate_scores, 7);
     assert_eq!(report.outcome, CompactOutcome::Changed);
@@ -267,7 +264,7 @@ fn one_harmful_edge_among_eight_is_kept_and_the_rest_removed() {
 fn a_256_candidate_creature_costs_far_fewer_scores_than_edges() {
     // 1 + 2 * log2(256) = 17 scores, against 256 for one score per edge.
     let input = plain(256);
-    let report = run(&input, &options(1000), harmful_scorer("input-100"));
+    let report = run(&input, &options(), harmful_scorer("input-100"));
     assert_eq!(report.candidates, 256);
     assert_eq!(report.candidate_scores, 17);
     assert_eq!(report.accepted.len(), 255);
@@ -276,33 +273,11 @@ fn a_256_candidate_creature_costs_far_fewer_scores_than_edges() {
 }
 
 #[test]
-fn the_budget_stops_the_search_and_reports_it() {
-    // One score is spent on the rejected root batch; the next trial is refused.
-    let input = plain(4);
-    let report = run(&input, &options(1), |_| {
-        Ok(CandidateScore {
-            score: 0.0,
-            out_of_sample: None,
-        })
-    });
-    assert!(report.budget_exhausted);
-    assert_eq!(report.candidate_scores, 1);
-    assert_eq!(report.outcome, CompactOutcome::NoOp);
-    assert_eq!(report.creature, input);
-
-    // A budget that exactly covers an accepted root batch is not exhausted.
-    let report = run(&plain(4), &options(1), fewer_synapses);
-    assert!(!report.budget_exhausted);
-    assert_eq!(report.candidate_scores, 1);
-    assert_eq!(report.outcome, CompactOutcome::Changed);
-}
-
-#[test]
 fn a_worse_out_of_sample_score_rejects_an_in_sample_improvement() {
     // n = 2: nodes of the split tree = 2n - 1 = 3, all rejected.
     let input = plain(2);
     let full = input.synapses.len();
-    let report = run(&input, &options(100), |c| {
+    let report = run(&input, &options(), |c| {
         Ok(CandidateScore {
             score: -(c.synapses.len() as f64),
             out_of_sample: Some(if c.synapses.len() < full { -1.0 } else { 0.0 }),
@@ -313,7 +288,7 @@ fn a_worse_out_of_sample_score_rejects_an_in_sample_improvement() {
     assert_eq!(report.creature, input);
 
     // An equal out-of-sample score does not block the improvement.
-    let report = run(&plain(2), &options(100), |c| {
+    let report = run(&plain(2), &options(), |c| {
         Ok(CandidateScore {
             score: -(c.synapses.len() as f64),
             out_of_sample: Some(0.5),
@@ -330,7 +305,7 @@ fn an_out_of_sample_score_present_on_one_side_only_is_refused() {
     let mut calls = 0;
     let result = score_verified_prune(
         &input,
-        &options(100),
+        &options(),
         &mut tags,
         |c| {
             calls += 1;
@@ -404,7 +379,7 @@ fn a_tiny_condition_edge_that_flips_the_if_branch_is_kept() {
             out_of_sample: None,
         })
     };
-    let report = run(&input, &options(100), mse_scorer);
+    let report = run(&input, &options(), mse_scorer);
     // Candidates, |w| ascending: positive 1e-6 sibling, then condition 1e-4.
     // Both together flip r1 (squared error 16, mean 8): rejected. Splitting:
     // the positive sibling moves r1 by 1e-6 (mean squared error ~5e-13, below
@@ -450,7 +425,7 @@ fn frozen_edges_and_the_last_edge_of_an_if_role_are_never_removed() {
             syn("input-3", OUT, 2e-6, None),
         ],
     );
-    let mut o = options(100);
+    let mut o = options();
     o.frozen_synapses = vec![key("input-2", "if-0", SynapseType::Positive)];
     let mut seen: Vec<CreatureExport> = Vec::new();
     let report = run(&input, &o, |c| {
@@ -490,7 +465,7 @@ fn several_tiny_edges_of_one_if_role_never_all_go() {
         ],
     );
     let mut seen: Vec<CreatureExport> = Vec::new();
-    let report = run(&input, &options(100), |c| {
+    let report = run(&input, &options(), |c| {
         seen.push(c.clone());
         fewer_synapses(c)
     });
@@ -518,7 +493,7 @@ fn an_exact_zero_weight_edge_is_not_a_candidate() {
             syn("input-3", OUT, -0.0, None),
         ],
     );
-    let report = run(&input, &options(100), fewer_synapses);
+    let report = run(&input, &options(), fewer_synapses);
     // Only input-2 is nominated: +0.0 and -0.0 belong to the exact pass.
     assert_eq!(report.candidates, 1);
     assert_eq!(report.accepted, vec![plain_key("input-2")]);
@@ -541,7 +516,7 @@ fn a_prune_that_strands_a_biased_hidden_neuron_keeps_the_declared_width() {
             syn("input-0", OUT, 1.0, None),
         ],
     );
-    let report = run(&input, &options(100), fewer_synapses);
+    let report = run(&input, &options(), fewer_synapses);
     assert_eq!(report.outcome, CompactOutcome::Changed);
     assert_eq!(
         report.accepted,
@@ -571,7 +546,7 @@ fn an_expired_deadline_refuses_and_leaves_the_tags_alone() {
     let mut tags = tagged();
     let before = tags.clone();
     assert!(!before.synapses.is_empty());
-    let result = score_verified_prune(&input, &options(10), &mut tags, fewer_synapses, || true);
+    let result = score_verified_prune(&input, &options(), &mut tags, fewer_synapses, || true);
     assert!(matches!(
         result,
         Err(ScoreVerifiedError::Compact(
@@ -583,7 +558,7 @@ fn an_expired_deadline_refuses_and_leaves_the_tags_alone() {
 
 #[test]
 fn a_nan_threshold_is_refused() {
-    let mut o = options(10);
+    let mut o = options();
     o.weight_threshold = f64::NAN;
     let mut tags = CompactionTags::default();
     let result = score_verified_prune(&plain(2), &o, &mut tags, fewer_synapses, || false);
@@ -604,7 +579,7 @@ fn a_nan_score_is_refused_for_the_baseline_and_for_a_trial() {
         })
     };
     let mut tags = CompactionTags::default();
-    let result = score_verified_prune(&plain(2), &options(10), &mut tags, nan, || false);
+    let result = score_verified_prune(&plain(2), &options(), &mut tags, nan, || false);
     assert!(matches!(
         result,
         Err(ScoreVerifiedError::NonFiniteScore { .. })
@@ -613,7 +588,7 @@ fn a_nan_score_is_refused_for_the_baseline_and_for_a_trial() {
     let mut calls = 0;
     let result = score_verified_prune(
         &plain(2),
-        &options(10),
+        &options(),
         &mut tags,
         |_| {
             calls += 1;
@@ -639,7 +614,7 @@ fn a_scorer_failure_is_passed_through_and_the_tags_stay_put() {
     assert!(!before.synapses.is_empty());
     let result = score_verified_prune(
         &plain(2),
-        &options(10),
+        &options(),
         &mut tags,
         |_| Err::<CandidateScore, _>("boom".to_string()),
         || false,
@@ -677,7 +652,7 @@ fn an_accepted_batch_drops_the_removed_edges_tags_and_keeps_the_rest() {
     // accepted batch; input-0 (1.0) and the output neuron remain.
     let mut tags = tagged();
     let report =
-        score_verified_prune(&plain(4), &options(10), &mut tags, fewer_synapses, || false).unwrap();
+        score_verified_prune(&plain(4), &options(), &mut tags, fewer_synapses, || false).unwrap();
     assert_eq!(report.outcome, CompactOutcome::Changed);
     let mut expected = tagged();
     expected
@@ -709,7 +684,7 @@ fn a_deadline_after_an_accepted_batch_leaves_the_callers_tags_untouched() {
     // been taken, so the second half's trial compaction is refused.
     let result = score_verified_prune(
         &plain(4),
-        &options(10),
+        &options(),
         &mut tags,
         first_half_accepted_then_trouble(&calls),
         || calls.get() >= 3,
@@ -732,7 +707,7 @@ fn a_scorer_failure_after_an_accepted_batch_leaves_the_callers_tags_untouched() 
     let before = tags.clone();
     let result = score_verified_prune(
         &plain(4),
-        &options(10),
+        &options(),
         &mut tags,
         |c| {
             let score = first_half_accepted_then_trouble(&calls)(c)?;
@@ -794,7 +769,7 @@ fn pinned_edges_creature() -> CreatureExport {
 #[test]
 fn only_the_unpinned_tiny_edges_are_nominated_and_accepted() {
     let input = pinned_edges_creature();
-    let mut o = options(100);
+    let mut o = options();
     o.frozen_synapses = vec![key("input-7", "output-0", SynapseType::Standard)];
     let report = run(&input, &o, fewer_synapses);
     // Removable edges ordered by |weight| ascending (ties in original order):
@@ -855,7 +830,7 @@ fn recurrent_creature() -> CreatureExport {
 #[test]
 fn a_recurrent_creature_keeps_its_backward_edge_under_a_feedback_loop() {
     let input = recurrent_creature();
-    let mut o = options(10);
+    let mut o = options();
     o.feedback_loop = true;
     let report = run(&input, &o, fewer_synapses);
     assert_eq!(report.outcome, CompactOutcome::Changed);
@@ -878,7 +853,7 @@ fn without_a_feedback_loop_the_same_trial_also_sheds_the_backward_edge() {
     // false, so the backward edge goes too; only `input-1` is a *pruned*
     // candidate.
     let input = recurrent_creature();
-    let mut o = options(10);
+    let mut o = options();
     o.feedback_loop = false;
     let report = run(&input, &o, fewer_synapses);
     assert_eq!(report.outcome, CompactOutcome::Changed);
@@ -891,4 +866,210 @@ fn without_a_feedback_loop_the_same_trial_also_sheds_the_backward_edge() {
             .iter()
             .any(|s| s.from_uuid == OUT && s.to_uuid == "h")
     );
+}
+
+/// `input` with a memetic record and a semantic version, so a test can see
+/// which metadata a result keeps.
+fn with_metadata(mut input: CreatureExport) -> CreatureExport {
+    let mut memetic = MemeticExport::default();
+    memetic.biases.insert(OUT.to_string(), 0.25);
+    input.memetic = Some(memetic);
+    input.semantic_version = Some("1.2.3".to_string());
+    input
+}
+
+#[test]
+fn a_changed_result_drops_the_memetic_record_when_the_safe_stage_changes_nothing() {
+    // One output, edges 1.0, 0.5 and 1e-6: nothing for the Safe rules to do,
+    // so the trial compaction is itself a NoOp. The accepted removal still
+    // invalidates the memetic record, exactly as `CompactMode::Aggressive`
+    // drops it for the same removal.
+    let input = with_metadata(creature(
+        3,
+        vec![neuron("output", OUT, 0.0, "IDENTITY")],
+        vec![
+            syn("input-0", OUT, 1.0, None),
+            syn("input-1", OUT, 0.5, None),
+            syn("input-2", OUT, 1e-6, None),
+        ],
+    ));
+    let safe = compact_creature(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::Safe,
+            feedback_loop: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        safe.outcome,
+        CompactOutcome::NoOp,
+        "precondition: Safe-stable"
+    );
+    let aggressive = compact_creature(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::Aggressive {
+                weight_threshold: 1e-3,
+                frozen_synapses: vec![],
+            },
+            feedback_loop: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(aggressive.outcome, CompactOutcome::Changed);
+    assert_eq!(aggressive.creature.memetic, None);
+
+    let report = run(&input, &options(), fewer_synapses);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.accepted, vec![plain_key("input-2")]);
+    assert_eq!(report.creature.memetic, None);
+    assert_eq!(report.creature.memetic, aggressive.creature.memetic);
+    assert_eq!(report.creature.semantic_version.as_deref(), Some("1.2.3"));
+    assert!(report.creature.forward_only);
+}
+
+#[test]
+fn a_changed_result_drops_the_memetic_record_when_the_safe_stage_rewrites() {
+    // The Safe stage drops the exact-zero edge; the tiny edge is then accepted.
+    let input = with_metadata(zero_and_tiny());
+    let report = run(&input, &options(), fewer_synapses);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.accepted, vec![plain_key("input-2")]);
+    assert_eq!(report.creature.memetic, None);
+    assert_eq!(report.creature.semantic_version.as_deref(), Some("1.2.3"));
+    assert!(report.creature.forward_only);
+    assert_eq!(
+        report.creature.synapses,
+        vec![syn("input-0", OUT, 1.0, None)]
+    );
+}
+
+#[test]
+fn a_no_op_returns_the_memetic_record_untouched() {
+    // A constant scorer accepts nothing: the input comes back as it was,
+    // memetic record and semantic version included, for a Safe-stable input
+    // and for one the Safe stage would rewrite.
+    for input in [with_metadata(plain(2)), with_metadata(zero_and_tiny())] {
+        let report = run(&input, &options(), |_| {
+            Ok(CandidateScore {
+                score: 0.0,
+                out_of_sample: None,
+            })
+        });
+        assert_eq!(report.outcome, CompactOutcome::NoOp);
+        assert!(report.creature.memetic.is_some());
+        assert_eq!(report.creature, input);
+    }
+}
+
+/// `input-0` and `input-1` feed a hidden aggregate neuron `agg-0` (squash
+/// `squash`) at weights `1.0` and `tiny`; `agg-0` feeds the output at 1.0, and
+/// `input-2` feeds the output at the harmless tiny weight `2e-6`.
+fn aggregate_creature(squash: &str, extra_agg_inputs: &[(&str, f64)]) -> CreatureExport {
+    let mut synapses = vec![syn("input-0", "agg-0", 1.0, None)];
+    for (from, weight) in extra_agg_inputs {
+        synapses.push(syn(from, "agg-0", *weight, None));
+    }
+    synapses.push(syn("agg-0", OUT, 1.0, None));
+    synapses.push(syn("input-2", OUT, 2e-6, None));
+    creature(
+        4,
+        vec![
+            neuron("hidden", "agg-0", 0.0, squash),
+            neuron("output", OUT, 0.0, "IDENTITY"),
+        ],
+        synapses,
+    )
+}
+
+/// Negative mean squared error against `input`'s own outputs over `records`,
+/// with a `1e-9` reward per synapse removed, through the real forward pass.
+fn mse_against(
+    input: &CreatureExport,
+    records: &'static [[f32; 4]],
+) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> + use<> {
+    let targets: Vec<f32> = records.iter().map(|r| forward(input, r)).collect();
+    move |c: &CreatureExport| {
+        let mut net = compile_creature(c).map_err(|e| format!("{e:?}"))?;
+        let mse: f64 = records
+            .iter()
+            .zip(&targets)
+            .map(|(r, t)| {
+                let d = f64::from(net.activate(r, 1)[0]) - f64::from(*t);
+                d * d
+            })
+            .sum::<f64>()
+            / records.len() as f64;
+        Ok(CandidateScore {
+            score: -mse - 1e-9 * c.synapses.len() as f64,
+            out_of_sample: None,
+        })
+    }
+}
+
+/// Runs the driver and asserts the aggregate's tiny edge survives while the
+/// harmless tiny output edge goes: candidates `[agg tiny, output 2e-6]`
+/// (|w| ascending); root batch rejected, first half (the aggregate edge)
+/// rejected, second half accepted: 3 scores.
+fn assert_aggregate_edge_kept(input: &CreatureExport, tiny_from: &str, tiny: f64) {
+    const RECORDS: &[[f32; 4]] = &[[2.0, 1.0, 1.0, 1.0], [3.0, 1.0, -1.0, 1.0]];
+    let report = run(input, &options(), mse_against(input, RECORDS));
+    assert_eq!(report.candidates, 2);
+    assert_eq!(report.candidate_scores, 3);
+    assert_eq!(report.accepted, vec![plain_key("input-2")]);
+    assert!(
+        report
+            .creature
+            .synapses
+            .contains(&syn(tiny_from, "agg-0", tiny, None))
+    );
+    assert!(!has_edge(&report.creature, "input-2"));
+}
+
+#[test]
+fn a_tiny_edge_that_is_the_minimum_term_is_kept() {
+    // MINIMUM over (1.0 * i0, 1e-6 * i1): with i0 = 2 or 3 and i1 = 1 the tiny
+    // term ~1e-6 is the minimum; without it the minimum is i0 itself (2 or 3),
+    // a squared error of 4 or 9. The weight is tiny; the contribution is not.
+    let input = aggregate_creature("MINIMUM", &[("input-1", 1e-6)]);
+    let r = [2.0, 1.0, 1.0, 1.0];
+    assert!(
+        forward(&input, &r).abs() < 1e-5,
+        "min term is the tiny edge"
+    );
+    let mut without = input.clone();
+    without.synapses.retain(|s| s.from_uuid != "input-1");
+    assert!((forward(&without, &r) - 2.0).abs() < 1e-5);
+    assert_aggregate_edge_kept(&input, "input-1", 1e-6);
+}
+
+#[test]
+fn a_tiny_edge_that_counts_in_a_mean_is_kept() {
+    // MEAN over (1.0 * i0, 1.0 * i3, 1e-6 * i1) divides by 3; without the tiny
+    // edge it divides by 2. For i0 = 2, i3 = 1: (3 + 1e-6) / 3 ~ 1.0 against
+    // 3 / 2 = 1.5, a squared error of 0.25.
+    let input = aggregate_creature("MEAN", &[("input-3", 1.0), ("input-1", 1e-6)]);
+    let r = [2.0, 1.0, 1.0, 1.0];
+    assert!((forward(&input, &r) - 1.0).abs() < 1e-5);
+    let mut without = input.clone();
+    without.synapses.retain(|s| s.from_uuid != "input-1");
+    assert!((forward(&without, &r) - 1.5).abs() < 1e-5);
+    assert_aggregate_edge_kept(&input, "input-1", 1e-6);
+}
+
+#[test]
+fn a_tiny_edge_that_never_wins_a_maximum_is_removed() {
+    // Control for the two above: MAXIMUM over (1.0 * i0, 1e-6 * i1) with
+    // i0 >= 2 never selects the tiny term, so removing it moves nothing and
+    // both tiny edges go in the root batch: 1 score.
+    const RECORDS: &[[f32; 4]] = &[[2.0, 1.0, 1.0, 1.0], [3.0, 1.0, -1.0, 1.0]];
+    let input = aggregate_creature("MAXIMUM", &[("input-1", 1e-6)]);
+    let report = run(&input, &options(), mse_against(&input, RECORDS));
+    assert_eq!(report.candidates, 2);
+    assert_eq!(report.candidate_scores, 1);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.accepted.len(), 2);
+    assert!(!has_edge(&report.creature, "input-1"));
+    assert!(!has_edge(&report.creature, "input-2"));
 }

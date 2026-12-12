@@ -227,7 +227,6 @@ fn score_verified_prune_of_a_large_creature_accepts_every_tiny_edge_in_one_score
         weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
         frozen_synapses: vec![],
         feedback_loop: false,
-        max_candidate_scores: 8,
     };
     let mut tags = CompactionTags::default();
     let report = score_verified_prune::<std::convert::Infallible>(

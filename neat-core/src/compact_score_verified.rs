@@ -47,10 +47,6 @@ pub struct ScoreVerifiedOptions {
     pub frozen_synapses: Vec<SynapseKey>,
     /// The caller's training flag, passed to the canonical compaction.
     pub feedback_loop: bool,
-    /// The most candidate scores the driver may spend. The baseline score does
-    /// not count. When the next trial would exceed it, the search stops with
-    /// [`ScoreVerifiedReport::budget_exhausted`] set.
-    pub max_candidate_scores: usize,
 }
 
 /// What the caller's scorer reports for one creature. Higher is better.
@@ -76,18 +72,19 @@ pub struct ScoreVerifiedReport {
     /// consequences, so a gain the Safe rewrite alone brings is never credited
     /// to a batch.
     pub baseline: CandidateScore,
-    /// The score of the accepted creature; equals the baseline on a no-op, where
-    /// [`creature`](Self::creature) is the unchanged input.
+    /// The score of the accepted creature on a [`CompactOutcome::Changed`]
+    /// result. On a no-op it equals [`baseline`](Self::baseline): the score of
+    /// the Safe-compacted input, while [`creature`](Self::creature) is the
+    /// unchanged input itself, which is not scored separately.
     pub best: CandidateScore,
     /// The synapses the accepted batches removed, in acceptance order.
     pub accepted: Vec<SynapseKey>,
     /// How many candidate synapses the structural pass nominated; exact zero
     /// weights are never nominated by `aggressive_prune`.
     pub candidates: usize,
-    /// How many trials were scored, the baseline excluded.
+    /// How many trials were scored, the baseline excluded. Never more than
+    /// `2 * candidates - 1`, the size of the full bisection tree.
     pub candidate_scores: usize,
-    /// `true` when the search stopped because `max_candidate_scores` was spent.
-    pub budget_exhausted: bool,
 }
 
 /// Why [`score_verified_prune`] returned no creature.
@@ -174,11 +171,20 @@ fn improves<E>(
 /// says the creature got strictly better.
 ///
 /// `scorer` is called once on `creature` compacted with [`CompactMode::Safe`]
-/// (the baseline, not counted against `options.max_candidate_scores`) and then
-/// once per trial. Each trial is that same Safe-compacted creature with a batch
+/// (the baseline) and then once per trial. Each trial is that same Safe-compacted creature with a batch
 /// pruned and compacted again, so the comparison is like-for-like. When nothing
-/// is accepted the original `creature` is returned unchanged. `expired` is polled
-/// before every scorer call and inside each trial's compaction.
+/// is accepted the original `creature` is returned unchanged, memetic record
+/// included; on a [`CompactOutcome::Changed`] result the memetic record is
+/// always dropped, as every changing [`CompactMode::Safe`] or
+/// [`CompactMode::Aggressive`] compaction does, because the removals invalidate
+/// the values tuned for the old creature.
+///
+/// There is no separate scoring budget: the search is bounded by construction
+/// (at most `2n - 1` trial scores for `n` candidates, the full bisection tree)
+/// and by the caller's existing deadline. `expired` is polled before every
+/// scorer call and inside each trial's compaction; once it answers `true` the
+/// driver refuses with [`CompactError::DeadlineExceeded`], the canonical
+/// compaction's deadline contract, and the caller's tags are untouched.
 ///
 /// The candidates are exactly the synapses [`aggressive_prune`] would remove
 /// from the Safe-compacted input (it never offers exact zeros), ordered by `|weight|` ascending (ties in original order). They are
@@ -231,7 +237,6 @@ fn improves<E>(
 ///     weight_threshold: 1e-3,
 ///     frozen_synapses: vec![],
 ///     feedback_loop: false,
-///     max_candidate_scores: 8,
 /// };
 /// let mut tags = CompactionTags::default();
 /// // Prefer smaller creatures.
@@ -320,7 +325,6 @@ pub fn score_verified_prune<E>(
     let mut best = baseline;
     let mut accepted: Vec<SynapseKey> = Vec::new();
     let mut candidate_scores = 0usize;
-    let mut budget_exhausted = false;
     let mut stack: Vec<Vec<SynapseKey>> = Vec::new();
     if !candidates.is_empty() {
         stack.push(candidates);
@@ -331,10 +335,6 @@ pub fn score_verified_prune<E>(
         let group: Vec<SynapseKey> = group.into_iter().filter(|k| present.contains(k)).collect();
         if group.is_empty() {
             continue;
-        }
-        if candidate_scores >= options.max_candidate_scores {
-            budget_exhausted = true;
-            break;
         }
 
         let in_group: HashSet<&SynapseKey> = group.iter().collect();
@@ -399,9 +399,12 @@ pub fn score_verified_prune<E>(
             accepted,
             candidates: candidate_count,
             candidate_scores,
-            budget_exhausted,
         });
     }
+    // Every Changed result drops the memetic record, whether or not the Safe
+    // trial compaction recorded a step of its own: the accepted removals alone
+    // invalidate it (the same rule `CompactMode::Aggressive` applies).
+    current.memetic = None;
     current_tags.retain_for(&current);
     *tags = current_tags;
     Ok(ScoreVerifiedReport {
@@ -412,6 +415,5 @@ pub fn score_verified_prune<E>(
         accepted,
         candidates: candidate_count,
         candidate_scores,
-        budget_exhausted,
     })
 }

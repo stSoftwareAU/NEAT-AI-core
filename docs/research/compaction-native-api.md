@@ -431,10 +431,11 @@ the traces and drawing the shuffle; the clock behind a deadline.
 flowchart LR
     R["creature and options"] --> V["validate width, refuse NaN threshold"]
     V --> S["safe pass: rules 1 to 10, rule 7 only without a feedback loop"]
-    S -->|"no step recorded"| N["NoOp: input unchanged"]
-    S -->|"aggressive, safe changed"| A["aggressive prune, then cleanup"]
-    S -->|"safe changed"| C["Changed: memetic dropped"]
-    A --> C
+    S -->|"safe mode, no step recorded"| N["NoOp: input unchanged"]
+    S -->|"safe mode, step recorded"| C["Changed: memetic dropped"]
+    S -->|"aggressive mode, safe changed or not"| A["aggressive prune, then cleanup"]
+    A -->|"safe or prune changed something"| C
+    A -->|"neither safe nor prune changed anything"| N
 ```
 
 ## Score-verified pruning (Issue #895)
@@ -454,7 +455,12 @@ out_of_sample }`; higher is better.
 - A batch is pruned via `aggressive_prune`, recursively compacted with
   `CompactMode::Safe` (the Issue #894 fixed point), then scored. It is accepted
   only on a strictly higher score with no worse out-of-sample score.
-- A rejected batch is bisected depth-first within `max_candidate_scores`.
+- A rejected batch is bisected depth-first. There is no separate scoring
+  budget: the search costs at most `2n - 1` trial scores for `n` candidates
+  (the full bisection tree), and the caller's existing deadline bounds it in
+  time with the canonical `DeadlineExceeded` contract.
+- A `Changed` result always drops the memetic record, as every changing
+  compaction does; a `NoOp` returns the input with its memetic record intact.
 - A deadline or scorer error leaves the caller's tags untouched and returns no
   creature.
 - The result is approximate and never claimed exact.
