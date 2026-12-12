@@ -349,6 +349,7 @@ pub fn encode_propagate_output(output: &PropagateOutput) -> Vec<f64> {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[allow(deprecated)] // Issue #930: these tests pin the legacy entry points until the consumers migrate
 mod tests {
     use super::*;
     use crate::topological_backprop::{

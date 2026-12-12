@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Issue #658 — mismatched parallel-array lengths must not abort the WASM module.
 //!
 //! The batch entry points below take two or more slices the body walks with a

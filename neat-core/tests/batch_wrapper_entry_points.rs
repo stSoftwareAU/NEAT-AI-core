@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Behavioural coverage for the batch/wrapper public entry points whose scalar
 //! inner functions are already tested (Issue #480).
 //!

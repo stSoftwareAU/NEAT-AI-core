@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Issue #544 — the per-sample propagate surface an out-of-crate host reaches.
 //!
 //! NEAT-AI-Backpropagation owns the `trainDir` epoch loop and calls into this
