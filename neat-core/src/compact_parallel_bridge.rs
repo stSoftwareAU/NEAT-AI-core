@@ -261,7 +261,10 @@ fn merge_parallel_bridges_impl(
     }
 
     if candidates.len() < 2 {
-        return Ok(unchanged());
+        return Ok(ParallelBridgeMerge {
+            creature: creature.clone(),
+            removed_neurons: 0,
+        });
     }
 
     // Group by (target, squash, outbound synapse type), first-insertion order.
@@ -397,6 +400,15 @@ fn merge_group(
             neuron_uuid: kept_uuid,
         });
     }
+    // Issue #908: a computed weight that cancels to exactly zero must not be
+    // manufactured as a zero-weight synapse; the merge declines as a whole
+    // (the zero inputs are rule 9's to prune later).
+    if new_kept_in == 0.0 {
+        return Ok(ParallelBridgeMerge {
+            creature: creature.clone(),
+            removed_neurons: 0,
+        });
+    }
     merged.synapses[in_of(kept)].weight = new_kept_in;
     merged.synapses[out_of(kept)].weight = 1.0;
     merged.neurons[kept].bias = merged_bias;
@@ -411,6 +423,13 @@ fn merge_group(
         if !weight.is_finite() {
             return Err(ParallelBridgeMergeError::NonFiniteWeight {
                 neuron_uuid: creature.neurons[k].uuid.clone(),
+            });
+        }
+        // Issue #908: never redirect an edge onto an exact-zero weight.
+        if weight == 0.0 {
+            return Ok(ParallelBridgeMerge {
+                creature: creature.clone(),
+                removed_neurons: 0,
             });
         }
         // Holds by construction: every candidate's source precedes its own

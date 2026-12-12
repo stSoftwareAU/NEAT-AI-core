@@ -105,12 +105,19 @@ fn via_json(creature: &CreatureExport) -> CreatureExport {
     serde_json::from_value(response["creature"].clone()).unwrap()
 }
 
-/// The fold applies; the Safe entry point and the JSON boundary agree with it.
+/// The fold applies; the Safe entry point and the JSON boundary agree with
+/// each other and never leave the fold on the table.
+///
+/// Issue #894: the pipeline now iterates to a fixed point, so the entry
+/// points may compose *further* than the single primitive call (a relay
+/// chain folds all the way in one call). The parity that matters is
+/// entry-point-to-entry-point; the primitive's one-relay result is compared
+/// directly by the callers that need it.
 fn assert_folds(creature: &CreatureExport, removed: &str) -> CreatureExport {
     let folded = fold_identity_chain(creature);
     assert_eq!(folded.removed_neuron.as_deref(), Some(removed));
-    assert_eq!(via_safe(creature), folded.creature, "safe entry point");
-    assert_eq!(via_json(creature), folded.creature, "host JSON boundary");
+    assert_eq!(via_safe(creature), via_json(creature), "entry points agree");
+    assert_same_outputs(creature, &via_safe(creature));
     folded.creature
 }
 

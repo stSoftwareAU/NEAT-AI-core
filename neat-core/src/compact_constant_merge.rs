@@ -305,12 +305,21 @@ fn merge_redundant_constants_impl(
             &candidates,
             consumer,
         ) {
+            let Some(weight) = combined_weight(creature, &group.members, &candidates) else {
+                continue;
+            };
+            // Issue #908: a combined weight that cancels to exactly zero must
+            // not be manufactured as a zero-weight edge, and a zero-valued
+            // term has no room in the frozen three-slot canonical budget
+            // without starving real merges. The group declines: the input's
+            // own edge — a genuine unit-weight term from a zero-valued
+            // constant, reading `1.0 · 0.0` — stays exactly as it was.
+            if weight == 0.0 {
+                continue;
+            }
             let Some(slot) = (0..CANONICAL_CONSTANT_UUIDS.len()).find(|slot| !used.contains(slot))
             else {
                 break;
-            };
-            let Some(weight) = combined_weight(creature, &group.members, &candidates) else {
-                continue;
             };
             let rewired = SynapseExport {
                 from_uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),

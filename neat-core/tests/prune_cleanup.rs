@@ -1064,16 +1064,24 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
     });
 
     let outcome = cleaned(&creature);
+    // Issue #908: the bias-0 hidden's value is exactly zero, so it converts
+    // in place (a bias-0 constant, edges untouched — a zero-valued fold must
+    // not rescale its edges to zero); the other 49 share one support constant.
     assert_eq!(
         constants(&outcome.creature).len(),
-        1,
-        "fifty folds should share one support constant"
+        2,
+        "one zero-valued in-place constant and one shared support"
     );
     assert_eq!(
         outcome.creature.neurons.len(),
-        2,
-        "one support constant and the output"
+        3,
+        "two constants and the output"
     );
+    let zero_valued = constants(&outcome.creature)
+        .into_iter()
+        .filter(|n| n.bias == 0.0)
+        .count();
+    assert_eq!(zero_valued, 1, "the bias-0 hidden folds in place");
     assert_same_function("many_stranded", &creature, &outcome.creature);
 }
 
@@ -1924,8 +1932,10 @@ fn a_zero_inward_hidden_read_through_a_back_edge_is_not_folded() {
     let outcome = cleaned(&original);
     assert!(!outcome.folded_neurons.contains(&"h-z".to_string()));
     assert_eq!(neuron(&outcome.creature, "h-z").neuron_type, "hidden");
-    // It stays hidden, fed by exactly one zero-weight edge from a constant, so
-    // its pre-activation is still its bias.
+    // It stays hidden, fed by exactly one unit-weight edge from a
+    // zero-valued constant (Issue #908), so its pre-activation is still its
+    // bias: `1.0 · 0.0` reads exactly the zero the old zero-weight edge
+    // carried.
     let feeds: Vec<_> = outcome
         .creature
         .synapses
@@ -1933,11 +1943,10 @@ fn a_zero_inward_hidden_read_through_a_back_edge_is_not_folded() {
         .filter(|s| s.to_uuid == "h-z")
         .collect();
     assert_eq!(feeds.len(), 1);
-    assert_eq!(feeds[0].weight, 0.0);
-    assert_eq!(
-        neuron(&outcome.creature, &feeds[0].from_uuid).neuron_type,
-        "constant"
-    );
+    assert_eq!(feeds[0].weight, 1.0);
+    let support = neuron(&outcome.creature, &feeds[0].from_uuid);
+    assert_eq!(support.neuron_type, "constant");
+    assert_eq!(support.bias, 0.0);
 
     assert_eq!(
         outputs(&outcome.creature, &[0.75]).len(),
@@ -1982,7 +1991,8 @@ fn zero_inward_read_late_with(squash: &str) -> CreatureExport {
 #[test]
 fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
     // MINIMUM, MAXIMUM and MEAN read `bias` from no terms, and `bias`
-    // again from the single zero-weight term `1 · 0`, so the repair is exact.
+    // again from the single unit-weight zero-valued term `1.0 · 0.0`
+    // (Issue #908), so the repair is exact.
     // Fresh network, h-z (bias 0.5) read one tick late: 0.75 + 0, then
     // 0.75 + 0.5 once h-z has run, and so on tick for tick.
     for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
@@ -1998,7 +2008,12 @@ fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
             .filter(|s| s.to_uuid == "h-z")
             .collect();
         assert_eq!(feeds.len(), 1, "{squash}: one inward edge");
-        assert_eq!(feeds[0].weight, 0.0, "{squash}: zero weight");
+        assert_eq!(feeds[0].weight, 1.0, "{squash}: unit weight");
+        assert_eq!(
+            neuron(&outcome.creature, &feeds[0].from_uuid).bias,
+            0.0,
+            "{squash}: zero-valued support constant"
+        );
         let records = [0.75_f32, -1.5, 2.0];
         let want = stateful_outputs(&original, &records);
         let got = stateful_outputs(&outcome.creature, &records);
@@ -2204,16 +2219,29 @@ fn three_kept_constants_do_not_stop_ordinary_constants_merging() {
     for kept in ["const-k1", "const-k2", "const-k3"] {
         assert_eq!(neuron(&outcome.creature, kept).bias, 0.1, "{kept} is kept");
     }
-    // Two of the three ordinary constants merged into the first.
+    // Issue #908: const-b's edge (0.375 after normalisation) would cancel
+    // const-c's (−0.375) exactly, so it may not repoint onto the same host —
+    // that would manufacture a zero-weight edge. const-d and const-c merge,
+    // const-b survives as the surplus with a real nonzero edge.
     assert_eq!(
         outcome.merged_constants,
-        vec!["const-c".to_string(), "const-d".to_string()]
+        vec!["const-d".to_string(), "const-c".to_string()]
     );
     assert_eq!(
         constants(&outcome.creature).len(),
         MAX_SUPPORT_CONSTANTS + 1
     );
     assert_eq!(outcome.surplus_constants.len(), 1);
+    assert_eq!(outcome.surplus_constants[0], "const-b");
+    assert!(
+        outcome
+            .creature
+            .synapses
+            .iter()
+            .filter(|s| s.from_uuid == "const-b")
+            .all(|s| s.weight != 0.0),
+        "the surviving constant keeps a real nonzero edge"
+    );
 }
 
 /// The issue's chain with a kept `const-a` that also feeds a `MINIMUM` and a
