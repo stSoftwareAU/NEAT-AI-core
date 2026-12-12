@@ -59,8 +59,8 @@ use crate::squash::SquashType;
 /// Why [`remove_neuron_by_bias_fold`] refused its arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RemoveNeuronError {
-    /// The creature fails [`validate_creature_width`]; with no inputs a
-    /// reconnect would name an input that does not exist.
+    /// The creature fails [`validate_creature_width`]; with no inputs the
+    /// fold has no input to re-source an outward synapse from.
     InvalidWidth {
         /// The width rule's message.
         reason: String,
