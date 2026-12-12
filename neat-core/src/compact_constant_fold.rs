@@ -880,14 +880,18 @@ fn fold_one(
                 .iter()
                 .map(|&index| creature.synapses[index].weight * value)
                 .sum();
-            if is_observed {
+            // Every producer folded on the corpus path is held to a finite bias: an
+            // observed input, and equally a hidden neuron an observation made
+            // constant (Issue #899). Plain `fold_constants` keeps its own rules.
+            if is_observed || observed.corpus {
                 let bias = creature
                     .neurons
                     .iter()
                     .find(|neuron| neuron.uuid == *consumer_uuid)
                     .map_or(0.0, |neuron| neuron.bias);
-                // A refusal or an empty plan leaves the consumer untouched.
-                if to_fold.is_empty()
+                // A refusal or an empty observed plan leaves the consumer untouched;
+                // the declined edge stays, so the original topology is retained.
+                if (is_observed && to_fold.is_empty())
                     || !(bias + delta).is_finite()
                     || !((bias + delta) as f32).is_finite()
                 {

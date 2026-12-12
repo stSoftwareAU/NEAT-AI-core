@@ -56,6 +56,10 @@ constant, and it does none of the corpus-path rewrites. Part of #899.
 
 ### Essential Design Decisions
 
+- The finite-bias refusal applies to every producer folded on the corpus path,
+  including a hidden neuron an observation made constant and a zero-weight
+  hidden neuron, not only to observed inputs. An overflowing rewrite is declined
+  on its own and the original edge and topology are kept.
 - An observed producer always leaves its consumer one inward edge ("leaving the
   neuron with an inward edge"). It is never removed as a neuron. It refuses a
   consumer whose new bias would not be finite in f64 or f32, so no zero
@@ -107,7 +111,7 @@ constant, and it does none of the corpus-path rewrites. Part of #899.
 
 ## Evidence
 
-Backend and library only. The 19 behaviour tests in
+Backend and library only. The 20 behaviour tests in
 `neat-core/tests/observed_constant_fold.rs` and the 5 in
 `neat-core/tests/observed_constant_score.rs` use hand-derived expected values.
 Where a value comes from the forward pass, the test compares against the
@@ -184,6 +188,13 @@ flowchart LR
     consumer does fold.
   - `a_fold_that_would_overflow_f32_is_refused`: 3e38·10 is refused. As a
     control, 3·10 folds to bias 30.
+  - `a_hidden_producer_made_constant_by_an_observation_is_refused_when_its_fold_would_overflow_f32`:
+    h = IDENTITY(input-0) is 1.0 on every record. Output bias 3e38 with inward
+    edges input-1 at −3e38, h at 1e38 and input-2 at −1e38 sums to 0 on the
+    forward pass, but folding h would write bias 4e38, past `f32::MAX`. The fold
+    is declined, h and its edge stay, the bias stays 3e38 and the output stays
+    0. As a control, the same fixture scaled to 3, −3, 1, −1 folds h into bias
+    4.0 and the output stays 0.
   - `invalid_observations_and_creatures_are_refused_with_their_own_variant`:
     covers an out-of-range index, NaN, infinity, a duplicate, and an
     uncompilable creature, with a valid control.
@@ -231,6 +242,8 @@ flowchart LR
   - `observed_constant_score.rs` failed to compile (E0432) before
     `score_observed_constants` existed.
   - The zero-cancel and orphan-feeder tests failed with the two fixes reverted.
+  - The hidden-producer overflow test failed (`removed_neurons` 1, expected 0)
+    with the finite-bias guard limited to observed inputs again.
 - Mutation evidence. Each mutation was reverted before commit.
 
   | Mutation                                               | Tests that went red |
@@ -240,6 +253,7 @@ flowchart LR
   | Disable rewiring                                       | 1                   |
   | Keep the anchor's old weight on a merge                | 2                   |
   | Score gate `>=` instead of strictly higher             | 2                   |
+  | Finite-bias guard only for observed inputs (`is_observed`) | 1               |
 
 - The existing `compact_constant_fold` and `compact_if_collapse` test targets,
   and the `--lib compact_constant_fold` cache tests, still pass.

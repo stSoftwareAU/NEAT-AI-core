@@ -332,6 +332,43 @@ fn a_fold_that_would_overflow_f32_is_refused() {
 }
 
 #[test]
+fn a_hidden_producer_made_constant_by_an_observation_is_refused_when_its_fold_would_overflow_f32() {
+    // h = IDENTITY(input-0) = 1.0 on every record. Folding h into the output
+    // bias would give 3e38 + 1e38 = 4e38, past f32::MAX (about 3.4e38), even
+    // though the forward sum (3e38 - 3e38) + 1e38 - 1e38 is 0.
+    let original = creature_with(
+        3,
+        vec![
+            neuron("hidden", "h", 0.0, Some("IDENTITY")),
+            neuron("output", "output-0", 3.0e38, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("input-0", "h", 1.0, None),
+            synapse("input-1", "output-0", -3.0e38, None),
+            synapse("h", "output-0", 1.0e38, None),
+            synapse("input-2", "output-0", -1.0e38, None),
+        ],
+    );
+    let folded = fold(&original, &[obs(0, 1.0)]);
+    assert_eq!(folded.removed_neurons, 0);
+    assert_eq!(bias_of(&folded.creature, "output-0"), 3.0e38);
+    assert_eq!(run(&folded.creature, &[1.0, 1.0, 1.0]), 0.0);
+    assert_eq!(run(&original, &[1.0, 1.0, 1.0]), 0.0);
+
+    // Positive control: only the magnitudes differ (a scale of 1), and h folds.
+    let mut control = original.clone();
+    control.neurons[1].bias = 3.0;
+    control.synapses[1].weight = -3.0;
+    control.synapses[2].weight = 1.0;
+    control.synapses[3].weight = -1.0;
+    let folded = fold(&control, &[obs(0, 1.0)]);
+    assert_eq!(folded.removed_neurons, 1);
+    // 3.0 + 1.0 * 1.0 (h is 1.0) = 4.0
+    assert_eq!(bias_of(&folded.creature, "output-0"), 4.0);
+    assert_eq!(run(&folded.creature, &[1.0, 1.0, 1.0]), 0.0);
+}
+
+#[test]
 fn invalid_observations_and_creatures_are_refused_with_their_own_variant() {
     let valid = sum_fixture();
     assert!(fold_observed_constants(&valid, &[obs(1, 1.0)]).is_ok());
