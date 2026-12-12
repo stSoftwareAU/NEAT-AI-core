@@ -230,6 +230,58 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.34.0` — compaction never manufactures an exact signed-zero synapse (Issue #908)
+
+The zero-weight reconnect and every computed path that could create an exact
+signed-zero synapse are gone; several public surfaces are removed or changed
+behaviour.
+
+- **`CompactError`** loses the `ReconnectDrawsExhausted` variant (and its
+  `Display` / `source` arms). Callers matching on the enum exhaustively must
+  drop the arm.
+- **`remove_neuron`** (`compact_unity_constant.rs`) drops the reconnect-draw
+  closure parameter. A stranded hidden target converts to a constant at the
+  exact `f32` value the runtime already read (`zero_inward_activation`), moved
+  into the constants section; an output target keeps no new edge. The `draw`
+  parameters on the TypeScript ABI (`TraceDependentPass.reconnect_draws`, JSON
+  `reconnectDraws`) stay accepted but are never consumed, so frozen callers
+  keep working unchanged.
+- **Computed-zero refusals.** Every site that derives a new weight —
+  `merge_redundant_constants`, the parallel-bridge merge, the identity-chain
+  fold, the complement bypass, `merge_weights` splices and `can_repoint_onto`
+  — refuses a result that cancels or rounds to exactly zero, so no compaction
+  mode returns a creature carrying a zero edge the input did not carry.
+- **Cleanup support constants.** `restore_if_role` and `feed_with_zero_weight`
+  write a unit-weight edge from a zero-valued support constant (`1.0 · 0.0`)
+  instead of a zero-weight edge from a bias-1 constant; `normalise_constants`
+  never rescales a bias-0 constant. Recurrent tick-late reads keep their
+  semantics.
+
+**Migration:**
+
+- a caller matching `CompactError` drops the `ReconnectDrawsExhausted` arm
+  (none of the registered consumers does);
+- a caller passing reconnect draws to `remove_neuron` drops the argument;
+  the ABI still accepts the draws and ignores them.
+
+### `0.33.0` — compiled networks declaring squash codes 35 and 36 are rejected on load (Issue #831)
+
+One break: **new load-time rejection**, a documented runtime behaviour change.
+
+- **`NetworkError::RetiredSquashCode { neuron, code }`** — a new variant of the
+  public `NetworkError` enum. `CompiledNetwork::new` and
+  `CompiledNetwork::from_parts` refuse a neuron whose `squash_type` byte is 35
+  or 36 — the retired `HYPOT` / `HYPOTv2` codes — instead of silently computing
+  the `IDENTITY` fallback that `SquashType::from` maps an unknown code to. The
+  error names the offending neuron and code. Codes 34 (`IF`) and 37 (`MEAN`)
+  still load unchanged; codes 38 and above keep today's `IDENTITY` fallback.
+- `From<u8> for SquashType` is unchanged: 35 and 36 still decode to the
+  deprecated variants for callers that use the type directly.
+
+**Migration:** a consumer that stored compiled networks using squash codes 35
+or 36 can no longer load them; re-save from a creature that no longer names the
+removed squashes (their names have been rejected since `0.31.0`, Issue #830).
+
 ### `0.32.0` — `compact_creature` iterates to a fixed point and reports `passes` (Issue #894)
 
 Two breaks: a **documented runtime behaviour** change and a new public field.

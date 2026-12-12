@@ -963,15 +963,11 @@ fn the_newborn_grace_fixture_removes_the_quiet_neuron_and_folds_its_activation()
     assert_eq!(loud.activation, 0.5);
 
     // The bias fold: output-0 has IDENTITY and two inbound synapses left after the
-    // removal, so no draw is needed. Its bias becomes 0.0 + 1e-6 * 0.5 = 5e-7.
-    let removal = remove_neuron(
-        &traced,
-        &quiet.uuid,
-        quiet.activation,
-        &[],
-        || panic!("the bias fold mints no constant"),
-        || 0.0,
-    )
+    // removal, so it keeps its inbound edge and no new edge is made (Issue
+    // #908). Its bias becomes 0.0 + 1e-6 * 0.5 = 5e-7.
+    let removal = remove_neuron(&traced, &quiet.uuid, quiet.activation, &[], || {
+        panic!("the bias fold mints no constant")
+    })
     .unwrap()
     .unwrap();
 

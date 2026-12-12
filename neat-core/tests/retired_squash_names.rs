@@ -293,14 +293,9 @@ type Removal = Result<Option<(CreatureExport, Option<UnitySlot>)>, String>;
 
 fn removal_of(c: &CreatureExport) -> Removal {
     let slots: [UnitySlot; 0] = [];
-    remove_neuron(
-        c,
-        "hidden-0",
-        1.5,
-        &slots,
-        || "unity-constant-0".to_string(),
-        || 0.0,
-    )
+    remove_neuron(c, "hidden-0", 1.5, &slots, || {
+        "unity-constant-0".to_string()
+    })
     .map(|o| o.map(|r| (r.creature, r.unity_constant)))
     .map_err(|e| format!("{e:?}"))
 }
