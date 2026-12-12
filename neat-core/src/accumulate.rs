@@ -96,7 +96,7 @@ impl AccumulateField {
         )
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::CurrentWeight => "current weight",
             Self::TargetValue => "target value",
