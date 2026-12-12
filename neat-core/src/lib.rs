@@ -44,6 +44,7 @@ pub mod compact_score_verified_json;
 pub mod compact_signature_merge;
 pub mod compact_simplify;
 pub mod compact_simplify_large_weights;
+pub mod compact_smooth_deletion;
 pub mod compact_tags;
 pub mod compact_target_transforms;
 pub mod compact_traced_constants;
@@ -220,6 +221,12 @@ pub use compact_score_verified::{
     SynapseContribution, score_verified_prune, score_verified_prune_ranked,
 };
 pub use compact_score_verified_json::{score_verified_prune_json, score_verified_prune_json_until};
+// Issue #917 — one uncompensated smooth-synapse deletion per candidate.
+pub use compact_smooth_deletion::{
+    SKIPPED_WEIGHT_BAND_HIGH, SKIPPED_WEIGHT_BAND_LOW, SmoothDeletionError, SmoothDeletionReport,
+    SmoothDeletionScoreError, SmoothSynapseDeletion, SourceRange, delete_smooth_synapse,
+    propose_smooth_synapse_deletions, score_smooth_synapse_deletions,
+};
 // Issue #589 — the canonical fixed-point cleanup every prune operation reuses.
 pub use prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, MAX_NET_NEW_SYNAPSES_PER_SPLICE,

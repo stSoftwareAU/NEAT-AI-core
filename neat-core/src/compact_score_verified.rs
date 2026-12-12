@@ -143,7 +143,7 @@ impl<E: fmt::Display> fmt::Display for ScoreVerifiedError<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for ScoreVerifiedError<E> {}
 
-fn key_of(synapse: &SynapseExport) -> SynapseKey {
+pub(crate) fn key_of(synapse: &SynapseExport) -> SynapseKey {
     SynapseKey {
         from_uuid: synapse.from_uuid.clone(),
         to_uuid: synapse.to_uuid.clone(),
@@ -162,7 +162,9 @@ fn caller_frozen(creature: &CreatureExport, keys: &HashSet<SynapseKey>) -> Vec<u
         .collect()
 }
 
-fn check_finite<E>(score: CandidateScore) -> Result<CandidateScore, ScoreVerifiedError<E>> {
+pub(crate) fn check_finite<E>(
+    score: CandidateScore,
+) -> Result<CandidateScore, ScoreVerifiedError<E>> {
     if !score.score.is_finite() {
         return Err(ScoreVerifiedError::NonFiniteScore { score: score.score });
     }
@@ -176,7 +178,7 @@ fn check_finite<E>(score: CandidateScore) -> Result<CandidateScore, ScoreVerifie
 
 /// Whether `candidate` is an improvement on `best`: strictly higher in-sample
 /// and no worse out of sample.
-fn improves<E>(
+pub(crate) fn improves<E>(
     candidate: CandidateScore,
     best: CandidateScore,
 ) -> Result<bool, ScoreVerifiedError<E>> {
