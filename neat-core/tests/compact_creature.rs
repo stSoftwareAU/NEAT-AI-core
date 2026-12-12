@@ -1383,8 +1383,32 @@ fn has_tiny_edge(creature: &CreatureExport) -> bool {
 }
 
 #[test]
-fn aggressive_is_a_no_op_when_the_safe_pass_is_a_no_op() {
+fn aggressive_prunes_a_tiny_edge_when_the_safe_pass_is_a_no_op() {
+    // Issue #895: the speculative prune no longer waits for a safe change.
     let input = noop_with_tiny_edge();
+    let safe = compact(&input, &safe_options(true));
+    assert_eq!(safe.outcome, CompactOutcome::NoOp, "precondition");
+    assert!(has_tiny_edge(&input), "precondition");
+
+    let report = compact(
+        &input,
+        &aggressive(AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, vec![]),
+    );
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert!(
+        report
+            .steps
+            .iter()
+            .any(|step| step.rule == CompactRule::AggressivePrune),
+        "an aggressive step is recorded"
+    );
+    assert!(!has_tiny_edge(&report.creature));
+    assert_eq!(report.provenance.mode, "aggressive");
+}
+
+#[test]
+fn aggressive_is_a_no_op_when_neither_safe_nor_the_prune_change_anything() {
+    let input = case("nonlinear_noop").before;
     let safe = compact(&input, &safe_options(true));
     assert_eq!(safe.outcome, CompactOutcome::NoOp, "precondition");
 

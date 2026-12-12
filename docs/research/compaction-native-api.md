@@ -12,7 +12,7 @@ layer: `neat-core/src/compact_creature_json.rs`.
 | Mode | TypeScript | Behaviour |
 |---|---|---|
 | `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup, repeated until a pass changes nothing |
-| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup, then the safe sequence again to stability. Nothing at all when the safe pass is a no-op |
+| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup, then the safe sequence again to stability. The prune also runs when the safe pass is a no-op (Issue #895, a deliberate departure from TypeScript); the result is a `NoOp` only when it removes nothing either |
 | `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone, repeated to stability |
 | `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below). A single pass (`passes` is 1) |
 
@@ -436,6 +436,27 @@ flowchart LR
     S -->|"safe changed"| C["Changed: memetic dropped"]
     A --> C
 ```
+
+## Score-verified pruning (Issue #895)
+
+`score_verified_prune` (`neat-core/src/compact_score_verified.rs`) searches for
+the largest set of speculative edge removals the caller's own score accepts. The
+scorer is a caller-owned closure returning `CandidateScore { score,
+out_of_sample }`; higher is better.
+
+- Candidates are exactly what `aggressive_prune` would remove, ordered by
+  `|weight|`. `aggressive_prune` pins (never offers) frozen edges, non-finite weights and exact `0.0`/`-0.0` weights (those belong to the exact passes), untyped edges into an `IF`, and role-typed edges into a non-`IF` neuron. A `condition`/`positive`/`negative` edge into an `IF` is a candidate, but each `IF` role and each output keeps at least one inbound edge.
+- A batch is pruned via `aggressive_prune`, recursively compacted with
+  `CompactMode::Safe` (the Issue #894 fixed point), then scored. It is accepted
+  only on a strictly higher score with no worse out-of-sample score.
+- A rejected batch is bisected depth-first within `max_candidate_scores`.
+- A deadline or scorer error leaves the caller's tags untouched and returns no
+  creature.
+- The result is approximate and never claimed exact.
+
+This is a native Rust API with a caller closure. It has no JSON or WASM ABI
+entry point: WASM-side callers keep using the `aggressive` and `variants` modes
+and score the variant themselves.
 
 ## Constant-fold cache validation
 

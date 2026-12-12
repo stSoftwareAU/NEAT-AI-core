@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use neat_core::creature::{MemeticExport, MemeticWeightRowExport, MemeticWeights};
 use neat_core::{
     AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, AggressivePruneError, CreatureExport, NeuronExport,
-    SynapseExport, aggressive_prune,
+    SynapseExport, aggressive_prune, validate_creature_topology,
 };
 
 const T: f64 = AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD;
@@ -137,7 +137,9 @@ fn frozen_captures_replay_with_the_same_survivors() {
 }
 
 #[test]
-fn an_if_output_keeps_every_typed_tiny_edge() {
+fn an_if_output_keeps_the_only_tiny_edge_of_each_role() {
+    // Issue #895: role-typed IF edges are candidates, but each role is the
+    // sole inbound of its kind here, so every one is retained as required.
     let original = creature(
         vec![neuron("output", "output-0", "IF")],
         vec![
@@ -425,4 +427,210 @@ fn the_result_is_a_pruned_copy_that_leaves_the_input_alone() {
     );
     assert_eq!(pruned.creature.neurons, original.neurons);
     assert_eq!(original, snapshot, "the input must not be modified");
+}
+
+// ---- Issue #895: eligible role-typed IF edges --------------------------------
+
+/// Six inputs feeding hidden IF neuron `hidden-if` which feeds `output-0`.
+fn if_creature(role_edges: Vec<SynapseExport>) -> CreatureExport {
+    let mut synapses = role_edges;
+    synapses.push(edge("hidden-if", "output-0", 1.0));
+    let mut c = creature(
+        vec![
+            neuron("hidden", "hidden-if", "IF"),
+            neuron("output", "output-0", "IDENTITY"),
+        ],
+        synapses,
+    );
+    c.input = 6;
+    c
+}
+
+fn full_roles() -> Vec<SynapseExport> {
+    vec![
+        typed("input-0", "hidden-if", 1.0, "condition"),
+        typed("input-1", "hidden-if", 1.0, "positive"),
+        typed("input-2", "hidden-if", 1.0, "negative"),
+    ]
+}
+
+fn froms(c: &CreatureExport) -> Vec<&str> {
+    c.synapses.iter().map(|s| s.from_uuid.as_str()).collect()
+}
+
+#[test]
+fn a_tiny_positive_role_edge_with_a_sibling_is_removed() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", 1e-6, "positive"));
+    let pruned = aggressive_prune(&if_creature(edges), T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    assert_eq!(
+        froms(&pruned.creature),
+        vec!["input-0", "input-1", "input-2", "hidden-if"]
+    );
+}
+
+#[test]
+fn a_tiny_negative_weight_negative_role_edge_with_a_sibling_is_removed() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", -1e-6, "negative"));
+    let pruned = aggressive_prune(&if_creature(edges), T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    assert_eq!(
+        froms(&pruned.creature),
+        vec!["input-0", "input-1", "input-2", "hidden-if"]
+    );
+}
+
+#[test]
+fn a_tiny_condition_role_edge_with_a_sibling_is_removed() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", 1e-6, "condition"));
+    let pruned = aggressive_prune(&if_creature(edges), T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    assert_eq!(
+        froms(&pruned.creature),
+        vec!["input-0", "input-1", "input-2", "hidden-if"]
+    );
+}
+
+#[test]
+fn the_last_edge_of_each_role_is_kept_even_when_tiny() {
+    for (role, index) in [("condition", 0usize), ("positive", 1), ("negative", 2)] {
+        let mut edges = full_roles();
+        edges[index] = typed(&format!("input-{index}"), "hidden-if", 1e-6, role);
+        let original = if_creature(edges);
+        let pruned = aggressive_prune(&original, T, &[]).unwrap();
+        assert_eq!(pruned.removed_synapses, 0, "{role}");
+        assert_eq!(pruned.creature, original, "{role}");
+    }
+}
+
+#[test]
+fn of_two_tiny_same_role_edges_only_the_first_survives() {
+    for role in ["condition", "positive", "negative"] {
+        let mut edges: Vec<SynapseExport> = full_roles()
+            .into_iter()
+            .filter(|e| e.synapse_type.as_deref() != Some(role))
+            .collect();
+        edges.push(typed("input-3", "hidden-if", 1e-6, role));
+        edges.push(typed("input-4", "hidden-if", 2e-6, role));
+        let pruned = aggressive_prune(&if_creature(edges), T, &[]).unwrap();
+        assert_eq!(pruned.removed_synapses, 1, "{role}");
+        let from: Vec<&str> = froms(&pruned.creature);
+        assert!(from.contains(&"input-3"), "{role}: first survives");
+        assert!(!from.contains(&"input-4"), "{role}: second removed");
+    }
+}
+
+#[test]
+fn a_frozen_tiny_role_edge_is_kept() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", 1e-6, "positive"));
+    let original = if_creature(edges);
+    let pruned = aggressive_prune(&original, T, &[3]).unwrap();
+    assert_eq!(pruned.removed_synapses, 0);
+    assert_eq!(pruned.creature, original);
+}
+
+#[test]
+fn a_tiny_untyped_edge_into_if_and_a_tiny_typed_edge_into_non_if_are_kept() {
+    let mut edges = full_roles();
+    edges.push(edge("input-3", "hidden-if", 1e-6));
+    edges.push(typed("input-4", "hidden-plain", 1e-6, "positive"));
+    let mut original = if_creature(edges);
+    original
+        .neurons
+        .insert(0, neuron("hidden", "hidden-plain", "TANH"));
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 0);
+    assert_eq!(pruned.creature, original);
+}
+
+#[test]
+fn an_unknown_or_empty_role_into_an_if_is_still_pinned() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", 1e-6, ""));
+    edges.push(typed("input-4", "hidden-if", 1e-6, "bogus"));
+    let original = if_creature(edges);
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 0);
+    assert_eq!(pruned.creature, original);
+}
+
+#[test]
+fn a_role_edge_at_or_above_the_threshold_is_kept() {
+    let mut edges = full_roles();
+    edges.push(typed("input-3", "hidden-if", 1e-3, "positive"));
+    edges.push(typed("input-4", "hidden-if", -2e-3, "negative"));
+    let original = if_creature(edges);
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 0);
+    assert_eq!(pruned.creature, original);
+}
+
+#[test]
+fn a_pruned_if_creature_still_passes_topology_validation() {
+    let mut edges = full_roles();
+    edges[0].weight = 1e-6; // sole condition edge, kept as required
+    edges.push(typed("input-3", "hidden-if", 1e-6, "positive"));
+    edges.push(typed("input-4", "hidden-if", -1e-6, "negative"));
+    edges.push(typed("input-5", "hidden-if", 1e-6, "condition"));
+    let original = if_creature(edges);
+    validate_creature_topology(&original).expect("fixture is valid");
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    // condition: input-0 (first tiny) kept, input-5 has a surviving sibling in
+    // input-0 so goes. positive: input-1 is 1.0 so input-3 goes. negative:
+    // input-2 is 1.0 so input-4 goes.
+    assert_eq!(pruned.removed_synapses, 3);
+    assert_eq!(
+        froms(&pruned.creature),
+        vec!["input-0", "input-1", "input-2", "hidden-if"]
+    );
+    validate_creature_topology(&pruned.creature).expect("required roles retained");
+}
+
+#[test]
+fn exact_zero_weights_of_either_sign_are_never_removed() {
+    // Issue #895: exact zeros belong to the exact passes (#893/#908), not to
+    // this speculative one. The 1e-6 sibling is the control that is removed.
+    let original = output_with(vec![
+        edge("input-0", "output-0", 1.0),
+        edge("input-1", "output-0", 0.0),
+        edge("input-2", "output-0", -0.0),
+        edge("input-0", "output-0", 1e-6),
+    ]);
+    let pruned = aggressive_prune(&original, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    let kept = weights(&pruned.creature);
+    assert_eq!(kept.len(), 3);
+    assert_eq!(kept[0], 1.0);
+    assert!(kept[1] == 0.0 && kept[1].is_sign_positive());
+    assert!(kept[2] == 0.0 && kept[2].is_sign_negative());
+}
+
+#[test]
+fn a_zero_edge_counts_as_the_kept_inbound_for_outputs_and_if_roles() {
+    // The zero edge stays, so it already is the surviving inbound: the tiny
+    // sibling of the same output / IF role is not rescued.
+    let output_only_zero = output_with(vec![
+        edge("input-0", "output-0", 0.0),
+        edge("input-1", "output-0", 1e-6),
+    ]);
+    let pruned = aggressive_prune(&output_only_zero, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    assert_eq!(weights(&pruned.creature), vec![0.0]);
+
+    let if_roles = creature(
+        vec![neuron("output", "output-0", "IF")],
+        vec![
+            typed("input-0", "output-0", 0.0, "condition"),
+            typed("input-1", "output-0", 1e-6, "condition"),
+            typed("input-2", "output-0", 1.0, "positive"),
+            typed("input-0", "output-0", 1.0, "negative"),
+        ],
+    );
+    let pruned = aggressive_prune(&if_roles, T, &[]).unwrap();
+    assert_eq!(pruned.removed_synapses, 1);
+    assert_eq!(weights(&pruned.creature), vec![0.0, 1.0, 1.0]);
 }

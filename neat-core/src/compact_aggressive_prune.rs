@@ -12,11 +12,22 @@
 //! kept, by scoring it against the safe variant, stays with the caller; this
 //! pass does no scoring.
 //!
-//! A synapse is never a candidate when it is frozen, carries any role
-//! (`type`, including an empty string, which TypeScript tests with
-//! `!== undefined`), or targets an `IF` neuron. Every output keeps at least one
-//! inbound synapse: when an output would otherwise have none, the first tiny
-//! inbound edge in order survives. Non-finite weights are never removed.
+//! A synapse is never a candidate when it is frozen, its weight is not finite,
+//! or its weight is exactly zero (either sign). Exact zeros belong to the exact
+//! passes (Issues #893 and #908), so this speculative pass never duplicates
+//! them; a zero edge is a real inbound that stays, so it counts towards the
+//! output and `IF`-role guards below. It is also pinned when it carries a role (`type`, including an empty
+//! string, which TypeScript tests with `!== undefined`) into a target that is
+//! not an `IF` neuron, or when it is untyped or carries an unrecognised role
+//! into an `IF` neuron. Since Issue #895 a synapse into an `IF` neuron whose
+//! role is `condition`, `positive` or `negative` **is** a candidate under the
+//! same `|weight| < threshold` rule, but each `IF` neuron keeps at least one
+//! inbound synapse of each such role: when every inbound edge of a role would
+//! otherwise go, the first tiny one in order survives. The `IF` activation sums
+//! each role's inputs, so dropping one of several same-role edges is
+//! approximate, whereas dropping the last would break the role contract.
+//! Every output likewise keeps at least one inbound synapse: when an output
+//! would otherwise have none, the first tiny inbound edge in order survives.
 //!
 //! Neurons are never removed. Hidden neurons stranded by the pruning are left to
 //! [`crate::prune_cleanup::cleanup_creature`], the only rewrite owner for that
@@ -37,7 +48,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::creature::{CreatureExport, SynapseExport};
+use crate::creature::{CreatureExport, SynapseExport, parse_synapse_type};
+use crate::synapse_type::SynapseType;
 
 /// Default structural threshold below which a weight is judged low-impact.
 ///
@@ -98,10 +110,15 @@ impl std::error::Error for AggressivePruneError {}
 /// caller knows are frozen; duplicates are fine. An index at or past the
 /// synapse count is [`AggressivePruneError::FrozenIndexOutOfRange`].
 ///
-/// A synapse is pinned (never removed) when it is frozen, has any role, or
-/// targets an `IF` neuron. Of the rest, a finite weight with
-/// `|weight| < weight_threshold` is removed, except that the first such edge
-/// into an output stays when the output would otherwise keep no inbound.
+/// A synapse is pinned (never removed) when it is frozen, when its weight is
+/// exactly `0.0` or `-0.0` (the exact passes own those; a pinned zero counts as
+/// a kept inbound), or when it carries a role into a non-`IF` target, or when it is untyped (or has an unrecognised
+/// or empty role) into an `IF` target. A synapse into an `IF` neuron with role
+/// `condition`, `positive` or `negative` is a candidate (Issue #895). Of the
+/// candidates, a finite weight with `|weight| < weight_threshold` is removed,
+/// except that the first such edge stays when it would otherwise leave an `IF`
+/// neuron with no inbound edge of that role, or an output with no inbound
+/// edge at all.
 /// Thresholds other than `NaN` (negative, zero, infinite) follow the plain
 /// comparisons.
 ///
@@ -185,30 +202,61 @@ pub fn aggressive_prune(
         .map(|neuron| neuron.uuid.as_str())
         .collect();
 
+    // The IF role of an eligible edge, or `None` when the edge is not an
+    // eligible role-typed edge into an IF neuron (Issue #895).
+    let if_role = |synapse: &SynapseExport| -> Option<SynapseType> {
+        if !if_targets.contains(synapse.to_uuid.as_str()) {
+            return None;
+        }
+        let role = synapse.synapse_type.as_deref()?;
+        match parse_synapse_type(Some(role)) {
+            SynapseType::Standard => None,
+            other => Some(other),
+        }
+    };
+
     let pinned = |index: usize, synapse: &SynapseExport| {
         frozen.contains(&index)
-            || synapse.synapse_type.is_some()
-            || if_targets.contains(synapse.to_uuid.as_str())
+            || synapse.weight == 0.0
+            || (if_role(synapse).is_none()
+                && (synapse.synapse_type.is_some()
+                    || if_targets.contains(synapse.to_uuid.as_str())))
+    };
+    let would_stay = |index: usize, synapse: &SynapseExport| {
+        pinned(index, synapse)
+            || !synapse.weight.is_finite()
+            || synapse.weight.abs() >= weight_threshold
     };
 
     let mut kept_inbound: HashMap<&str, usize> = HashMap::new();
+    let mut kept_role: HashMap<(&str, SynapseType), usize> = HashMap::new();
     for (index, synapse) in creature.synapses.iter().enumerate() {
-        if !outputs.contains(synapse.to_uuid.as_str()) {
+        // A NaN weight is kept, but it does not stand in for a required edge.
+        if !(pinned(index, synapse) || synapse.weight.abs() >= weight_threshold) {
             continue;
         }
-        if pinned(index, synapse) || synapse.weight.abs() >= weight_threshold {
+        if outputs.contains(synapse.to_uuid.as_str()) {
             *kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0) += 1;
+        }
+        if let Some(role) = if_role(synapse) {
+            *kept_role
+                .entry((synapse.to_uuid.as_str(), role))
+                .or_insert(0) += 1;
         }
     }
 
     let mut kept = Vec::with_capacity(synapse_count);
     let mut removed_synapses = 0usize;
     for (index, synapse) in creature.synapses.iter().enumerate() {
-        let keep = pinned(index, synapse)
-            || !synapse.weight.is_finite()
-            || synapse.weight.abs() >= weight_threshold
-            || (outputs.contains(synapse.to_uuid.as_str()) && {
-                let count = kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0);
+        let keep = if would_stay(index, synapse) {
+            true
+        } else {
+            // A tiny edge is removed unless a guard rescues it; both guards
+            // are evaluated so each claims its own first survivor.
+            let role_rescue = if_role(synapse).is_some_and(|role| {
+                let count = kept_role
+                    .entry((synapse.to_uuid.as_str(), role))
+                    .or_insert(0);
                 if *count == 0 {
                     *count = 1;
                     true
@@ -216,6 +264,17 @@ pub fn aggressive_prune(
                     false
                 }
             });
+            let output_rescue = outputs.contains(synapse.to_uuid.as_str()) && {
+                let count = kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0);
+                if *count == 0 {
+                    *count = 1;
+                    true
+                } else {
+                    false
+                }
+            };
+            role_rescue || output_rescue
+        };
         if keep {
             kept.push(synapse.clone());
         } else {
