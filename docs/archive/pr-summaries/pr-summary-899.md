@@ -72,10 +72,10 @@ constant, and it does none of the corpus-path rewrites. Part of #899.
   (`creature.rs:988`).
   - **Merge:** the anchor's weight becomes `w + t / c`. This re-associates the
     role sum, so it is approximate. It is exact only when the anchor and the
-    producer are the role's first two terms and
-    `0 + t' == (0 + t_k) + t` holds bit for bit. That exactness is required on
-    the condition role and into an `IF` that reaches a decision, which keeps the
-    owner's "refuse an ulp that would change an IF branch" guard.
+    producer are the role's first two terms and `0 + t' == (0 + t_k) + t` holds
+    bit for bit. That exactness is required on the condition role and into an
+    `IF` that reaches a decision, which keeps the owner's "refuse an ulp that
+    would change an IF branch" guard.
   - **Rewire:** this applies to a listed producer only. It moves the edge, in
     place, onto a `constant` neuron listed before the `IF`, and is taken only
     when `f32(t / c) · f32(c) == t`, so every role sum is unchanged.
@@ -173,8 +173,8 @@ flowchart LR
     are bit-identical to the original.
   - `an_if_with_exactly_three_edges_keeps_them_all` and
     `a_nonzero_observation_with_no_constant_anchor_keeps_its_if_edge`. The
-    second was renamed from `a_nonzero_observation_never_leaves_an_if_edge`.
-    Its fixture and its assertion are unchanged; it has no `constant` neuron, so
+    second was renamed from `a_nonzero_observation_never_leaves_an_if_edge`. Its
+    fixture and its assertion are unchanged; it has no `constant` neuron, so
     nothing can be routed.
   - `a_consumer_keeps_its_last_inbound_edge`
   - `a_neuron_made_constant_by_an_observation_folds_onward`: the output bias is
@@ -187,8 +187,9 @@ flowchart LR
   - `invalid_observations_and_creatures_are_refused_with_their_own_variant`:
     covers an out-of-range index, NaN, infinity, a duplicate, and an
     uncompilable creature, with a valid control.
-  - **Criterion 1:** `a_nonzero_observation_merges_into_a_constant_edge_of_the_same_if_role`.
-    k has c = 2 and w = 0.5; input-0 has w = 3 and is observed at 1.5. The k
+  - **Criterion 1:**
+    `a_nonzero_observation_merges_into_a_constant_edge_of_the_same_if_role`. k
+    has c = 2 and w = 0.5; input-0 has w = 3 and is observed at 1.5. The k
     weight becomes 0.5 + 4.5 / 2 = 2.75, one edge is dropped, and both branches
     give 5.5 or x2.
   - **Criterion 1 (guard):** `a_condition_merge_is_refused_unless_it_is_exact`.
@@ -199,12 +200,14 @@ flowchart LR
     switch point x1 = -4 ± 1 ulp.
   - `a_merge_that_cancels_to_zero_is_declined`: 0.5 + (−1·1) / 2 = 0, so the
     merge is declined and no zero-weight edge is created.
-  - **Criterion 2:** `a_constant_smooth_neuron_feeding_an_if_condition_is_rewired_to_a_constant_neuron`.
+  - **Criterion 2:**
+    `a_constant_smooth_neuron_feeding_an_if_condition_is_rewired_to_a_constant_neuron`.
     h = TANH(0.25 + 2·0.3) feeds the condition. The edge now comes from k, in
     the same place, with weight 1.5·tanh(0.85). h and input-0→h are removed, and
     the outputs are bit-identical to the original, including at the switch
     point.
-  - **Criterion 3:** `a_hidden_neuron_whose_every_inbound_weight_is_zero_is_folded_and_removed`.
+  - **Criterion 3:**
+    `a_hidden_neuron_whose_every_inbound_weight_is_zero_is_folded_and_removed`.
     GELU(0) = 0 and LOGISTIC(1) = 0.7310585786. The output bias is 0.1 + 2g, and
     the neuron and its three edges are removed. The control
     `a_hidden_neuron_with_one_nonzero_weight_stays` checks a neuron with one
@@ -212,8 +215,8 @@ flowchart LR
   - `a_feeder_left_with_no_outward_edge_is_removed_with_the_neuron`: a varying
     TANH feeder that only fed the zero-weight neuron is removed with it (2
     neurons, 4 synapses), so no hidden neuron is left without an outward edge.
-- **Criterion 4:** `neat-core/tests/observed_constant_score.rs`, against a scorer
-  closure:
+- **Criterion 4:** `neat-core/tests/observed_constant_score.rs`, against a
+  scorer closure:
   - A strictly higher candidate score is kept, scored baseline first, then the
     candidate.
   - An equal or lower score keeps the original.
@@ -230,23 +233,25 @@ flowchart LR
   - The zero-cancel and orphan-feeder tests failed with the two fixes reverted.
 - Mutation evidence. Each mutation was reverted before commit.
 
-  | Mutation | Tests that went red |
-  | --- | --- |
-  | Drop the exactness requirement (`needs_exact = false`) | 1 |
-  | Disable the zero-weight rule | 1 |
-  | Disable rewiring | 1 |
-  | Keep the anchor's old weight on a merge | 2 |
-  | Score gate `>=` instead of strictly higher | 2 |
+  | Mutation                                               | Tests that went red |
+  | ------------------------------------------------------ | ------------------- |
+  | Drop the exactness requirement (`needs_exact = false`) | 1                   |
+  | Disable the zero-weight rule                           | 1                   |
+  | Disable rewiring                                       | 1                   |
+  | Keep the anchor's old weight on a merge                | 2                   |
+  | Score gate `>=` instead of strictly higher             | 2                   |
 
 - The existing `compact_constant_fold` and `compact_if_collapse` test targets,
   and the `--lib compact_constant_fold` cache tests, still pass.
-- Checks run on the final tree with stdin from `/dev/null`: `cargo test
-  --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and
+- Checks run on the final tree with stdin from `/dev/null`:
+  `cargo test
+  --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
   `RUSTDOCFLAGS="-D warnings" cargo doc -p neat-core`. The worker re-runs
   `./quality.sh`.
 - Not run:
   - The `wasm32` check, because no wasm-specific code changed.
   - `scripts/check-downstream-consumers.sh`, because the change is an additive
     public API.
-  - A paired `rust_scorer --gpu=off` run on the production corpus. No corpus
-    was available here, so that authoritative run remains with the caller.
+  - A paired `rust_scorer --gpu=off` run on the production corpus. No corpus was
+    available here, so that authoritative run remains with the caller.
