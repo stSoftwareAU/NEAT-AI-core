@@ -1,7 +1,7 @@
 //! The JSON ABI over [`crate::score_verified_prune()`] (Issue #895).
 //!
 //! This module is a **translation layer and nothing else**, the same shape as
-//! [`crate::compact_creature_json`]: it parses a request, calls the native
+//! [`mod@crate::compact_creature_json`]: it parses a request, calls the native
 //! driver, and writes the result down. No pruning rule, threshold or search
 //! decision lives here.
 //!
@@ -22,7 +22,7 @@
 //! Only `creature` is required. `feedbackLoop` defaults to `false`,
 //! `weightThreshold` to [`AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`] and
 //! `frozenSynapses` to none. Every key is `deny_unknown_fields`. Synapse and
-//! neuron `tags` survive as they do through [`crate::compact_creature_json`].
+//! neuron `tags` survive as they do through [`mod@crate::compact_creature_json`].
 //! There is no deadline over the wire.
 //!
 //! # The scorer's answer
@@ -55,7 +55,7 @@
 //!
 //! - `INVALID_CREATURE`, `NON_FINITE_MERGE`, `INVALID_THRESHOLD`,
 //!   `CLEANUP_REFUSED` and the other compaction reasons of
-//!   [`crate::compact_creature_json`], with the same meaning.
+//!   [`mod@crate::compact_creature_json`], with the same meaning.
 //! - `SCORER_FAILED`: the caller's scorer returned an error; the message
 //!   carries its text.
 //! - `MALFORMED_SCORE`: the scorer's answer did not parse as a score. It is a
