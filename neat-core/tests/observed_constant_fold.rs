@@ -208,7 +208,7 @@ fn an_if_with_exactly_three_edges_keeps_them_all() {
 }
 
 #[test]
-fn a_nonzero_observation_never_leaves_an_if_edge() {
+fn a_nonzero_observation_with_no_constant_anchor_keeps_its_if_edge() {
     let original = if_fixture(&[
         ("input-0", "positive"),
         ("input-1", "condition"),
@@ -357,4 +357,287 @@ fn invalid_observations_and_creatures_are_refused_with_their_own_variant() {
         fold_observed_constants(&broken, &[obs(0, 1.0)]),
         Err(ObservedConstantError::InvalidCreature(_))
     ));
+}
+
+fn weight_of(creature: &CreatureExport, from: &str, to: &str, role: Option<&str>) -> f64 {
+    creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == from && s.to_uuid == to && s.synapse_type.as_deref() == role)
+        .unwrap_or_else(|| panic!("missing {from} -> {to} {role:?}"))
+        .weight
+}
+
+/// `k` is a constant neuron (bias `c`); the output is an `IF` whose inward
+/// edges are `roles`, each `(from, weight, role)`.
+fn anchored_if(input: usize, c: f64, roles: &[(&str, f64, &str)]) -> CreatureExport {
+    creature_with(
+        input,
+        vec![
+            neuron("constant", "k", c, None),
+            neuron("output", "output-0", 0.0, Some("IF")),
+        ],
+        roles
+            .iter()
+            .map(|(from, weight, role)| synapse(from, "output-0", *weight, Some(role)))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_nonzero_observation_merges_into_a_constant_edge_of_the_same_if_role() {
+    // Positive role: k (c = 2.0, w = 0.5) then input-0 (w = 3.0, observed 1.5).
+    let original = anchored_if(
+        3,
+        2.0,
+        &[
+            ("k", 0.5, "positive"),
+            ("input-0", 3.0, "positive"),
+            ("input-1", 1.0, "condition"),
+            ("input-2", 1.0, "negative"),
+        ],
+    );
+    let folded = fold(&original, &[obs(0, 1.5)]);
+    // 0.5 + (3.0 * 1.5) / 2.0 = 2.75, so the k term is 2.75 * 2 = 5.5 = 1.0 + 4.5.
+    assert_eq!(
+        weight_of(&folded.creature, "k", "output-0", Some("positive")),
+        2.75
+    );
+    assert_eq!(
+        edges(&folded.creature),
+        vec![
+            ("k", "output-0"),
+            ("input-1", "output-0"),
+            ("input-2", "output-0")
+        ]
+    );
+    assert_eq!(folded.removed_synapses, 1);
+    assert_eq!(folded.removed_neurons, 0);
+    // Both branches: the positive sum is 5.5 + 0 bias, the negative sum is x2.
+    for (x1, x2) in [(1.0_f32, 7.0_f32), (-1.0, 7.0), (0.0, -3.0)] {
+        let probe = [1.5, x1, x2];
+        let expected = if x1 > 0.0 { 5.5 } else { x2 };
+        assert_eq!(run(&folded.creature, &probe), expected);
+        assert_eq!(run(&original, &probe), expected);
+    }
+}
+
+#[test]
+fn a_condition_merge_is_refused_unless_it_is_exact() {
+    // A varying condition term sits between the anchor and the observed edge, so
+    // merging would re-associate the condition sum: an ulp can flip the branch.
+    let condition = anchored_if(
+        3,
+        3.0,
+        &[
+            ("k", 0.1, "condition"),
+            ("input-1", 1.0, "condition"),
+            ("input-0", 0.7, "condition"),
+            ("input-2", 1.0, "positive"),
+            ("input-2", 1.0, "negative"),
+        ],
+    );
+    let refused = fold(&condition, &[obs(0, 0.3)]);
+    assert_eq!(refused.creature.synapses, condition.synapses);
+    assert!(!refused.changed());
+
+    // Control: the same layout on the positive role (not a decision) merges.
+    let positive = anchored_if(
+        3,
+        3.0,
+        &[
+            ("k", 0.1, "positive"),
+            ("input-1", 1.0, "positive"),
+            ("input-0", 0.7, "positive"),
+            ("input-2", 1.0, "condition"),
+            ("input-2", 1.0, "negative"),
+        ],
+    );
+    let merged = fold(&positive, &[obs(0, 0.3)]);
+    assert_eq!(merged.removed_synapses, 1);
+    // 0.1 + (0.7 * 0.3) / 3.0 = 0.17, at f32 term precision.
+    let weight = weight_of(&merged.creature, "k", "output-0", Some("positive"));
+    assert!((weight - 0.17).abs() < 1e-7, "{weight}");
+
+    // Control: adjacent at the head of the condition role, an exact merge folds.
+    // k: 1.0 * 2.0 = 2, input-0: 0.5 * 4.0 = 2, merged 2.0 * 2.0 = 4 = 0 + 2 + 2.
+    let exact = anchored_if(
+        3,
+        2.0,
+        &[
+            ("k", 1.0, "condition"),
+            ("input-0", 0.5, "condition"),
+            ("input-1", 1.0, "condition"),
+            ("input-2", 1.0, "positive"),
+            ("input-2", 1.0, "negative"),
+        ],
+    );
+    let folded = fold(&exact, &[obs(0, 4.0)]);
+    assert_eq!(
+        weight_of(&folded.creature, "k", "output-0", Some("condition")),
+        2.0
+    );
+    assert_eq!(folded.removed_synapses, 1);
+    for x1 in [-4.0_f32, -4.000001, -3.999999, 0.0, 9.0] {
+        let probe = [4.0, x1, 1.0];
+        assert_eq!(run(&folded.creature, &probe), run(&exact, &probe), "{x1}");
+    }
+}
+
+#[test]
+fn a_constant_smooth_neuron_feeding_an_if_condition_is_rewired_to_a_constant_neuron() {
+    // h = TANH(0.25 + 2.0 * input-0); input-0 is observed 0.3, so h = tanh(0.85).
+    let original = creature_with(
+        4,
+        vec![
+            neuron("constant", "k", 1.0, None),
+            neuron("hidden", "h", 0.25, Some("TANH")),
+            neuron("output", "output-0", 0.0, Some("IF")),
+        ],
+        vec![
+            synapse("input-0", "h", 2.0, None),
+            synapse("k", "output-0", 0.5, Some("positive")),
+            synapse("input-1", "output-0", 1.0, Some("positive")),
+            synapse("h", "output-0", 1.5, Some("condition")),
+            synapse("input-3", "output-0", 1.0, Some("condition")),
+            synapse("input-2", "output-0", 1.0, Some("negative")),
+        ],
+    );
+    let folded = fold(&original, &[obs(0, 0.3)]);
+    // The neuron and the edge that only fed it are gone; its condition edge now
+    // comes from k, in the same place, carrying 1.5 * tanh(0.85) / 1.0.
+    assert_eq!(folded.removed_neurons, 1);
+    assert_eq!(folded.removed_synapses, 1);
+    assert!(folded.creature.neurons.iter().all(|n| n.uuid != "h"));
+    assert_eq!(
+        edges(&folded.creature),
+        vec![
+            ("k", "output-0"),
+            ("input-1", "output-0"),
+            ("k", "output-0"),
+            ("input-3", "output-0"),
+            ("input-2", "output-0"),
+        ]
+    );
+    let weight = weight_of(&folded.creature, "k", "output-0", Some("condition"));
+    assert!((weight - 1.5 * 0.691_069_469_8).abs() < 1e-6, "{weight}");
+    // The rewired term is bit-identical, so both branches agree on every record,
+    // including a condition that sits right at the switch (x3 = -weight).
+    for x3 in [-(weight as f32), -1.036_604_2, -2.0, 0.0, 5.0] {
+        let probe = [0.3, 7.0, -9.0, x3];
+        assert_eq!(
+            run(&folded.creature, &probe),
+            run(&original, &probe),
+            "{x3}"
+        );
+    }
+}
+
+#[test]
+fn a_hidden_neuron_whose_every_inbound_weight_is_zero_is_folded_and_removed() {
+    // g = squash(bias) whatever its inputs; output = 0.1 + 2 * g + input-0.
+    for (squash, bias, g) in [("GELU", 0.0, 0.0), ("LOGISTIC", 1.0, 0.731_058_578_6)] {
+        let original = creature_with(
+            2,
+            vec![
+                neuron("hidden", "g", bias, Some(squash)),
+                neuron("output", "output-0", 0.1, Some("IDENTITY")),
+            ],
+            vec![
+                synapse("input-0", "g", 0.0, None),
+                synapse("input-1", "g", 0.0, None),
+                synapse("g", "output-0", 2.0, None),
+                synapse("input-0", "output-0", 1.0, None),
+            ],
+        );
+        let folded = fold(&original, &[]);
+        assert_eq!(folded.removed_neurons, 1, "{squash}");
+        assert_eq!(folded.removed_synapses, 3, "{squash}");
+        assert_eq!(edges(&folded.creature), vec![("input-0", "output-0")]);
+        let out_bias = bias_of(&folded.creature, "output-0");
+        assert!(
+            (out_bias - (0.1 + 2.0 * g)).abs() < 1e-6,
+            "{squash} {out_bias}"
+        );
+        for probe in [[0.0_f32, 0.0], [3.0, -5.0], [-1.5, 8.0]] {
+            let expected = run(&original, &probe);
+            assert!((run(&folded.creature, &probe) - expected).abs() <= 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_hidden_neuron_with_one_nonzero_weight_stays() {
+    let original = creature_with(
+        2,
+        vec![
+            neuron("hidden", "g", 0.0, Some("GELU")),
+            neuron("output", "output-0", 0.1, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("input-0", "g", 0.0, None),
+            synapse("input-1", "g", 0.5, None),
+            synapse("g", "output-0", 2.0, None),
+        ],
+    );
+    let folded = fold(&original, &[]);
+    assert!(!folded.changed());
+    assert_eq!(folded.creature, original);
+}
+
+#[test]
+fn a_merge_that_cancels_to_zero_is_declined() {
+    // 0.5 + (-1.0 * 1.0) / 2.0 = 0: the merge would leave a zero-weight k edge.
+    let original = anchored_if(
+        3,
+        2.0,
+        &[
+            ("k", 0.5, "positive"),
+            ("input-0", -1.0, "positive"),
+            ("input-1", 1.0, "condition"),
+            ("input-2", 1.0, "negative"),
+        ],
+    );
+    let folded = fold(&original, &[obs(0, 1.0)]);
+    assert_eq!(folded.creature.synapses, original.synapses);
+    assert!(!folded.changed());
+    assert!(folded.creature.synapses.iter().all(|s| s.weight != 0.0));
+}
+
+#[test]
+fn a_feeder_left_with_no_outward_edge_is_removed_with_the_neuron() {
+    // v = TANH(input-0) only feeds g through a zero weight; g = GELU(0) = 0.
+    let original = creature_with(
+        2,
+        vec![
+            neuron("hidden", "v", 0.0, Some("TANH")),
+            neuron("hidden", "g", 0.0, Some("GELU")),
+            neuron("output", "output-0", 0.1, Some("IDENTITY")),
+        ],
+        vec![
+            synapse("input-0", "v", 1.0, None),
+            synapse("v", "g", 0.0, None),
+            synapse("input-1", "g", 0.0, None),
+            synapse("g", "output-0", 2.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    let folded = fold(&original, &[]);
+    // g and its now-dead feeder v go, with all four edges that only fed them.
+    assert_eq!(folded.removed_neurons, 2);
+    assert_eq!(folded.removed_synapses, 4);
+    assert_eq!(
+        folded
+            .creature
+            .neurons
+            .iter()
+            .map(|n| n.uuid.as_str())
+            .collect::<Vec<_>>(),
+        vec!["output-0"]
+    );
+    assert_eq!(edges(&folded.creature), vec![("input-0", "output-0")]);
+    assert_eq!(bias_of(&folded.creature, "output-0"), 0.1);
+    for probe in [[0.0_f32, 0.0], [3.0, -5.0], [-1.5, 8.0]] {
+        assert_eq!(run(&folded.creature, &probe), run(&original, &probe));
+    }
 }

@@ -204,7 +204,8 @@ pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.
 pub use compact_constant_fold::{ConstantFold, fold_constants};
 pub use compact_observed_constants::{
-    ObservedConstant, ObservedConstantError, fold_observed_constants,
+    ObservedConstant, ObservedConstantError, ObservedFoldReport, ObservedFoldScoreError,
+    fold_observed_constants, score_observed_constants,
 };
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
