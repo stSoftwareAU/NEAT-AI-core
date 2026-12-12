@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Bounded retired-source acceptance check for #780. No network or mutations.
+# Bounded retired-source and retired-definition check for #780. No network or mutations.
 # Usage: check-compaction-ownership.sh --workspace DIR
-# Exit 0: listed paths absent; 1: blocked; 2: usage/dependency error.
-# --list-checkouts / --list-retired print policy, not acceptance evidence.
+# Exit 0: listed paths and definitions absent; 1: blocked; 2: usage/dependency error.
+# --list-checkouts / --list-retired / --list-retired-symbols print policy, not
+# acceptance evidence.
 # Scope and release procedure: docs/research/compaction-ownership-gate.md.
 set -euo pipefail
 
@@ -24,16 +25,23 @@ RETIRED_PATHS=(
   src/compact/ConstantFold.ts
   src/compact/DeadSubgraphPruning.ts
 )
+# Functions the eight retired files exported (read from NEAT-AI 7c9b2bc, the parent of the deletion commit).
+RETIRED_SYMBOLS=(
+  aggressivePrune mergeParallelBridges collapseConstantIf simplifyLargeWeights
+  calculateWeightBiasPenalty mergeRedundantConstants removeBackwardSynapses
+  foldConstants computeConstantValues pruneDeadSubgraphs pruneDeadSubgraphsInCreature
+)
 
 usage() {
   echo 'Usage: check-compaction-ownership.sh --workspace DIR'
-  echo '       check-compaction-ownership.sh --list-checkouts | --list-retired'
+  echo '       check-compaction-ownership.sh --list-checkouts | --list-retired | --list-retired-symbols'
 }
 
 if [[ $# -eq 1 ]]; then
   case "$1" in
     --list-checkouts) printf '%s\n' "${CHECKOUTS[@]}"; exit 0 ;;
     --list-retired) printf '%s\n' "${RETIRED_PATHS[@]}"; exit 0 ;;
+    --list-retired-symbols) printf '%s\n' "${RETIRED_SYMBOLS[@]}"; exit 0 ;;
     -h | --help) usage; exit 0 ;;
   esac
 fi
@@ -44,6 +52,15 @@ fi
 command -v git >/dev/null || { echo 'git is required' >&2; exit 2; }
 workspace="$(cd "$2" && pwd -P)"
 blocked=0
+
+# One ERE for a definition (function declaration or const/let/var binding) of a
+# retired name at line start, in any file. Imports, calls, comments and longer
+# names do not match.
+names="$(IFS='|'; echo "${RETIRED_SYMBOLS[*]}")"
+tail='([^A-Za-z0-9_$]|$)'
+pattern="^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]*\\*?[[:space:]]*($names)$tail"
+pattern+="|^[[:space:]]*(export[[:space:]]+)?(const|let|var)[[:space:]]+($names)$tail"
+globs=('*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.mjs' '*.cjs' '*.jsx')
 
 for repo in "${CHECKOUTS[@]}"; do
   checkout="$workspace/$repo"
@@ -81,11 +98,40 @@ for repo in "${CHECKOUTS[@]}"; do
       blocked=1
     fi
   done
+  # A retired algorithm moved to a new file keeps its name: scan the committed
+  # tree and the working tree (including untracked files) for its definition.
+  found=''
+  scan_ok=1
+  for mode in head tree; do
+    status=0
+    if [[ "$mode" == head ]]; then
+      out="$(git -C "$checkout" grep -n -I -E -e "$pattern" HEAD -- "${globs[@]}")" || status=$?
+      out="${out//$'\n'HEAD:/$'\n'}"
+      out="${out#HEAD:}"
+    else
+      out="$(git -C "$checkout" grep -n -I -E --untracked -e "$pattern" -- "${globs[@]}")" || status=$?
+    fi
+    if [[ "$status" -gt 1 ]]; then
+      scan_ok=0
+    elif [[ -n "$out" ]]; then
+      found+="$out"$'\n'
+    fi
+  done
+  if [[ "$scan_ok" -eq 0 ]]; then
+    echo "BLOCKED $repo: cannot scan for retired definitions"
+    blocked=1
+  fi
+  if [[ -n "$found" ]]; then
+    while IFS=: read -r path line _; do
+      echo "BLOCKED retired definition $repo/$path:$line"
+    done < <(printf '%s' "$found" | sort -u)
+    blocked=1
+  fi
 done
 
 if [[ "$blocked" -ne 0 ]]; then
-  echo 'BLOCKED: retired-path ownership evidence is incomplete; migration acceptance remains open.'
+  echo 'BLOCKED: retired-path or retired-definition ownership evidence is incomplete; migration acceptance remains open.'
   exit 1
 fi
-echo 'PASS: bounded retired-path check passed; this is not family acceptance.'
+echo 'PASS: bounded retired-path and retired-definition check passed; this is not family acceptance.'
 echo 'Review other source paths, thin adapters, releases, parity, scoring and performance separately.'
