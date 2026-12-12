@@ -6,7 +6,7 @@ Removes `SquashType::Hypotenuse` (35) and `SquashType::HypotenuseV2` (36) and
 every rule that read them. This is phase 3 of their removal under #817:
 deprecation in #829, name rejection in #830, load rejection in #831.
 
-Closes #832.
+Part of #832.
 
 **The source change is already on `Develop`.** This branch's PR (#940) was
 closed after #941 (Issue #833), which was stacked on it. #941's squash merge
@@ -140,48 +140,24 @@ variant or rule.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-The Spec reviewer was a sub-agent. Its inputs were the #832 diff
-(`git diff 692f1c5 cb887b9`), the issue body, the raw run logs listed under
-Evidence (command output, not conclusions), and, for criterion 5 only, the
-mentions table above, which it checked against its own grep.
-
-- **met** — A `compile_fail` doctest naming `SquashType::Hypotenuse` and one naming `SquashType::HypotenuseV2` each sit beside a passing doctest of the same shape naming `SquashType::Mean`, and both are seen red before deletion — evidence: `neat-core/src/squash.rs:46-68`; RUN A at `692f1c5`: both `compile_fail` tests FAILED with "Test compiled successfully, but it's marked `compile_fail`" while the `Mean` companions pass; RUN C at HEAD all ok — reviewer: met — reason: the reviewer's nit is that the shapes are not byte-identical (the `compile_fail` halves add `#![allow(deprecated)]` and drop the `assert_eq!`) and the two `Mean` doctests duplicate each other.
-- **met** — Written first and seen red: the packed-validation name for codes 35 and 36 is the unknown name, not `IDENTITY` — evidence: `neat-core/src/creature_validate_packed.rs:642`, `creature_validate_packed::tests::retired_squash_codes_read_back_as_the_unknown_name`; RUN A red with `left: "HYPOT"`; RUN B (guard reverted at HEAD) red with `left: "IDENTITY"`; RUN C ok — reviewer: met
-- **met** — The loader rejection from #831 still holds for codes 35 and 36 — evidence: `neat-core/tests/compiled_network_encapsulation.rs::the_loaders_refuse_retired_squash_codes_35_and_36` (both `CompiledNetwork::new` and `from_parts`), ok in RUN C — reviewer: met
-- **met** — Every existing `MEAN`, `MINIMUM`, `MAXIMUM` and `IF` test passes with unchanged expected values — evidence: `prune_rewrite` `TABLE` Min/Max/Mean→`Identity` and If→`None` unchanged; sweep counts `6-2`→`4` and `(38-len)*7`→`(38-2)*7` are the same numbers; `prune_synapse` bound literals unchanged; `./quality.sh` shows 145 `test result: ok` and no `FAILED` — reviewer: met
-- **met** — The PR summary lists every remaining mention of `Hypotenuse` or `HYPOT` under `neat-core/src` and why it stays — evidence: the "Remaining mentions" table above, which covers all 18 grep hits at HEAD — reviewer: met
-- **met** — `scripts/check-downstream-consumers.sh` passes, `cargo check -p neat-core --target wasm32-unknown-unknown` passes, `./quality.sh` exits 0, and the version takes a minor bump — evidence: downstream "✅ all 7 registered consumers compile", exit 0; `./quality.sh` exit 0; `0.34.0`→`0.35.0` in `1b554db`; wasm32: CI run 48922895459 "Build wasm32 wasm_activation bundle" passed on `fa4021f`, whose tree `34ca722` is identical to HEAD — reviewer: met — reason: the reviewer accepted the wasm32 check **by proxy**. The literal local `cargo check --target wasm32-unknown-unknown` failed with E0463 because this host's toolchain has no wasm32 std, so it never ran here.
-
-The reviewer also reported these gaps against the issue's "What Needs to Be Done" list. None is an acceptance criterion, and all are left for follow-up:
-
-- **partial** — "Remove … the `#[allow(deprecated)]` lines added by #829" — evidence: `neat-core/src/unsquash.rs:624` still carries `#[allow(deprecated)] // #832: aggregate_squash_patterns! contains the deprecated pair` — reviewer: partial — reason: one stale allow survives; delete the line.
-- **partial** — "Delete any helper or enum variant this leaves without a caller" — evidence: `neat-core/src/prune_neuron.rs:1012` `TargetOutcome::Folded(BiasFold, Option<SquashConversion>)` is always `None` (`:1087`), yet its readers at `prune_neuron.rs:697` and `prune_synapse.rs:257` remain — reviewer: partial — reason: drop the dead field and the branches that read it.
-- **partial** — Leftover data and docs — evidence: the `prune_rewrite` test `TABLE` keeps an unused `bias: f64` column; `neat-core/benches/BASELINE.md:191` still lists `Hypotenuse/HypotenuseV2` — reviewer: partial — reason: harmless but stale.
-- **unrequested** — none — reviewer: unrequested — reason: the reviewer traced every hunk to the issue.
+- **met** — A compile_fail doctest naming SquashType::Hypotenuse , and one naming SquashType::HypotenuseV2 , each sit beside a passing doctest of the same shape naming SquashType::Mean . Both compile_fail tests are seen red before the variants are deleted. — evidence: `neat-core/src/squash.rs:46-68 (doctests at lines 46/52/58/64: two compile_fail ok and two Mean ok at HEAD); /tmp/q832-redruns.log:99,101 shows both compile_fail doctests red at 692f1c5 with "Test compiled successfully, but it's marked compile_fail "` — reviewer: met
+- **met** — Written first and seen red: the packed-validation name for codes 35 and 36 is the unknown name, not IDENTITY . — evidence: `neat-core/src/creature_validate_packed.rs::tests::retired_squash_codes_read_back_as_the_unknown_name (ok at HEAD); /tmp/q832-redruns.log:123 red with left: "HYPOT" before the change, and :161 red with left: "IDENTITY" when the guard is reverted` — reviewer: met
+- **met** — The loader rejection from #831 still holds for codes 35 and 36. — evidence: `neat-core/tests/compiled_network_encapsulation.rs::the_loaders_refuse_retired_squash_codes_35_and_36 (ok at HEAD, 8/8 passed in that file)` — reviewer: met
+- **met** — Every existing MEAN , MINIMUM , MAXIMUM and IF test passes with unchanged expected values. — evidence: `neat-core/src/prune_rewrite.rs TABLE (Min/Max/Mean→Identity, If→None unchanged); neat-core/tests/prune_cleanup.rs:1231 count is the same number; /tmp/q832-quality.log shows ./quality.sh green with no FAILED` — reviewer: met
+- **met** — The PR summary lists every remaining mention of Hypotenuse or HYPOT under neat-core/src and why it stays (the retired-code comment and the rejection paths). — evidence: `docs/archive/pr-summaries/pr-summary-832.md "Remaining Hypotenuse / HYPOT mentions" table covers all 19 grep hits at HEAD ( grep -rnE 'Hypotenuse|HYPOT' neat-core/src )` — reviewer: met
+- **partial** — scripts/check-downstream-consumers.sh passes, cargo check -p neat-core --target wasm32-unknown-unknown passes, ./quality.sh exits 0, and the version takes a minor bump. — evidence: `/tmp/q832-gates.log (all 7 consumers compile, exit 0); /tmp/q832-quality.log ("All quality checks passed", exit 0); version 0.34.0→0.35.0 in 1b554db; CI run 48922895459 "Build wasm32 wasm_activation bundle" passed on the identical tree fa4021f` — reviewer: partial — reason: the literal local cargo check --target wasm32-unknown-unknown fails with E0463 because this host's toolchain has no wasm32 std, so wasm32 is shown only through the CI build of the same tree
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-This repository has no `CODING-STANDARDS.md`. The Standards reviewer was a
-sub-agent that judged the #832 diff against `AGENTS.md` and NEAT-AI
-`docs/ENGINEERING_PRINCIPLES.md`, which are this repository's coding
-standards. This pass was limited to closing the summary, so none of the
-violations below is fixed in this diff. They are outstanding for the
-reviewer.
-
-- **violation** — dead code (delete anything left without a caller) — evidence: `neat-core/src/prune_neuron.rs:1012`, `:1087`, `:699`; `neat-core/src/prune_synapse.rs:259` — reason: not fixed in this diff; `Folded`'s `Option<SquashConversion>` can only be `None` once `zero_edge_rewrite` was deleted.
-- **violation** — dead code (leftover locals) — evidence: `neat-core/src/prune_neuron.rs:1076-1077` — reason: not fixed in this diff; `bias_delta` / `residual_variance` locals are leftovers of the removed `folds_a_magnitude` branch.
-- **violation** — dead code in a test oracle — evidence: `neat-core/src/prune_rewrite.rs:194`, `:203-204` — reason: not fixed in this diff; the `f64` bias column only feeds the failure message.
-- **violation** — one owner per rule (principle 10) — evidence: `neat-core/src/creature_validate_packed.rs:642` duplicates `neat-core/src/network.rs:436` (`35 | 36`) — reason: not fixed in this diff; the retired-code set has two production copies and no shared predicate.
-- **violation** — oracle rule 3 (derive magic numbers) — evidence: `neat-core/tests/prune_cleanup.rs:1231` `(38 - 2) * 7` — reason: not fixed in this diff; the derivation from the retired-code count and the bias array length was replaced by bare literals.
-- **violation** — stale doc — evidence: `neat-core/src/prune_neuron.rs:968` — reason: not fixed in this diff; it still lists "the root of the sum of squares" (the `HYPOT` reduction) among the aggregates.
-- **violation** — stale doc (count) — evidence: `neat-core/tests/compact_remove_neuron.rs:384` — reason: not fixed in this diff; it says "A seventh aggregate" where every other site says fifth.
-- **violation** — doctest gate hygiene — evidence: `neat-core/src/squash.rs:46-61`, `:53`, `:65` — reason: not fixed in this diff; the two passing `Mean` doctests are byte-identical, and `#![allow(deprecated)]` names a lint that can no longer fire. `squash.rs:147` (pre-existing, outside the diff) still calls `Mean` "Deprecated".
-- **clean** — every removed-variant arm, both `process_hypotenuse_*_4way` helpers and the unused `*_unchecked` imports are gone, and no new `unsafe` block is added.
-- **clean** — `aggregate_squash_patterns!` / `is_aggregate` remain the single aggregate membership list.
-- **clean** — `clamps_identically` tightens to exact range equality, and the `MEAN → LOGISTIC` refusal test still kills a mismatch.
-- **clean** — `squash_profile_parity.rs` stays an independent verbatim differential oracle, and `prune_synapse` bound checks still use documented literals.
-- **clean** — `retired_squash_codes_read_back_as_the_unknown_name` and `retired_squash_names_are_rejected` are "what" tests that fail without the change.
-- **clean** — breaking-change signalling: the minor bump and the `RELEASING.md` entry with a migration note; the stale #833 forward reference was corrected on Develop by #942.
-- **clean** — AGENTS.md, README and module docs were updated consistently; the remaining `HYPOT` prose outside `neat-core/src` is in `docs/archive` / `docs/research` only.
+- **violation** — dead code (delete anything left without a caller): TargetOutcome::Folded 's Option<SquashConversion> is always None once zero_edge_rewrite was deleted, yet its readers remain — evidence: `neat-core/src/prune_neuron.rs:1012` — reason: pre-existing, filed #943
+- **violation** — dead code (leftover locals): bias_delta / residual_variance locals left over from the removed folds_a_magnitude branch — evidence: `neat-core/src/prune_neuron.rs:1076` — reason: pre-existing, filed #943
+- **violation** — dead code in a test oracle: the f64 bias column of the prune_rewrite TABLE only feeds the failure message — evidence: `neat-core/src/prune_rewrite.rs:194` — reason: pre-existing, filed #943
+- **violation** — stale doc: the aggregate list still includes "the root of the sum of squares" (the HYPOT reduction) — evidence: `neat-core/src/prune_neuron.rs:968` — reason: pre-existing, filed #943
+- **violation** — dead [allow(deprecated)] // #832 that can no longer fire — evidence: `neat-core/src/unsquash.rs:624` — reason: pre-existing, filed #943
+- **violation** — one owner per rule (principle 10): the retired-code set 35 36 has two production copies and no shared predicate — evidence: `neat-core/src/creature_validate_packed.rs:642` — reason: pre-existing, filed #944
+- **violation** — oracle rule 3 (derive magic numbers): sweep count (38 - 2) 7 is bare literals instead of a derivation — evidence: `neat-core/tests/prune_cleanup.rs:1231` — reason: pre-existing, filed #945
+- **violation** — stale doc (count): "A seventh aggregate" where every other site says fifth — evidence: `neat-core/tests/compact_remove_neuron.rs:384` — reason: pre-existing, filed #945
+- **violation** — doctest gate hygiene: the two passing Mean doctests are byte-identical, ![allow(deprecated)] names a lint that can no longer fire, and Mean is still documented as "Deprecated" — evidence: `neat-core/src/squash.rs:53` — reason: pre-existing, filed #945
+- **clean** — this branch's diff against Develop adds only docs/archive/pr-summaries/pr-summary-832.md: no new code, no unsafe, no public-API change. Breaking-change signalling (minor bump plus RELEASING.md entry), the single aggregate membership list ( is_aggregate / aggregate_squash_patterns! ), the independent
