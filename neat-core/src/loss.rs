@@ -411,6 +411,23 @@ fn packed_record_scan(
     sum_error
 }
 
+/// [`packed_record_scan`] for loss modules outside this file, such as
+/// [`crate::cost_fx`], so every loss shares one per-record scan.
+pub(crate) fn scan_packed_records(
+    network: &mut CompiledNetwork,
+    records: &[f32],
+    input_size: usize,
+    num_outputs: usize,
+    forward_only: bool,
+    reduce: impl Fn(&[f32], &[f32]) -> f64,
+) -> f64 {
+    packed_record_scan(
+        network,
+        RecordScanConfig::new(records, input_size, num_outputs, forward_only),
+        reduce,
+    )
+}
+
 /// Per-record MSE: the mean over a record's outputs of `(target - output)^2`.
 ///
 /// Accumulates in `f64` from the `f32` inputs, then scales by `1/outputs.len()`
