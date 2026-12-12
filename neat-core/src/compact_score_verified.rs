@@ -162,9 +162,7 @@ fn caller_frozen(creature: &CreatureExport, keys: &HashSet<SynapseKey>) -> Vec<u
         .collect()
 }
 
-pub(crate) fn check_finite<E>(
-    score: CandidateScore,
-) -> Result<CandidateScore, ScoreVerifiedError<E>> {
+fn check_finite<E>(score: CandidateScore) -> Result<CandidateScore, ScoreVerifiedError<E>> {
     if !score.score.is_finite() {
         return Err(ScoreVerifiedError::NonFiniteScore { score: score.score });
     }
@@ -174,6 +172,23 @@ pub(crate) fn check_finite<E>(
         return Err(ScoreVerifiedError::NonFiniteScore { score: oos });
     }
     Ok(score)
+}
+
+/// Score one creature through the caller's scorer: poll `expired` first
+/// ([`CompactError::DeadlineExceeded`] carrying `steps_completed`), then
+/// refuse a non-finite result. The one scoring step both drivers share.
+pub(crate) fn score_trial<E>(
+    creature: &CreatureExport,
+    steps_completed: usize,
+    scorer: &mut impl FnMut(&CreatureExport) -> Result<CandidateScore, E>,
+    expired: &mut impl FnMut() -> bool,
+) -> Result<CandidateScore, ScoreVerifiedError<E>> {
+    if expired() {
+        return Err(ScoreVerifiedError::Compact(
+            CompactError::DeadlineExceeded { steps_completed },
+        ));
+    }
+    check_finite(scorer(creature).map_err(ScoreVerifiedError::Scorer)?)
 }
 
 /// Whether `candidate` is an improvement on `best`: strictly higher in-sample
@@ -327,19 +342,6 @@ pub fn score_verified_prune_ranked<E>(
     let threshold = options.weight_threshold;
     let caller_keys: HashSet<SynapseKey> = options.frozen_synapses.iter().cloned().collect();
 
-    macro_rules! score {
-        ($creature:expr, $done:expr) => {{
-            if expired() {
-                return Err(ScoreVerifiedError::Compact(
-                    CompactError::DeadlineExceeded {
-                        steps_completed: $done,
-                    },
-                ));
-            }
-            check_finite(scorer($creature).map_err(ScoreVerifiedError::Scorer)?)?
-        }};
-    }
-
     // Compact the input once so the baseline and every trial share the same
     // Safe rewrite. The caller's tags are only touched through a clone.
     let mut start_tags = tags.clone();
@@ -356,7 +358,7 @@ pub fn score_verified_prune_ranked<E>(
     .map_err(compact_err)?
     .creature;
 
-    let baseline = score!(&start, 0);
+    let baseline = score_trial(&start, 0, &mut scorer, &mut expired)?;
 
     // The nominated candidates: what the one structural owner would remove.
     let measured: HashMap<&SynapseKey, f64> = contributions
@@ -456,7 +458,7 @@ pub fn score_verified_prune_ranked<E>(
         .map_err(compact_err)?;
         let compacted = report.creature;
 
-        let score = score!(&compacted, candidate_scores);
+        let score = score_trial(&compacted, candidate_scores, &mut scorer, &mut expired)?;
         candidate_scores += 1;
         if improves(score, best)? {
             trial_tags.retain_for(&compacted);

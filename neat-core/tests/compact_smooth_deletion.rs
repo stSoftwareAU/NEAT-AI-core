@@ -152,8 +152,29 @@ fn a_typed_edge_is_left_alone_while_the_same_edge_untyped_is_proposed() {
 }
 
 #[test]
+fn an_empty_type_string_counts_as_untyped() {
+    let mut c = fan_in("LOGISTIC", &[0.2, 0.3]);
+    c.synapses[0].synapse_type = Some(String::new());
+    assert_eq!(propose(&c, &ranges(2, 1.0)).len(), 2);
+    // Control: a real type is left alone.
+    c.synapses[0].synapse_type = Some("negative".to_string());
+    assert_eq!(propose(&c, &ranges(2, 1.0)).len(), 1);
+}
+
+#[test]
 fn only_continuous_weighted_sum_destinations_are_candidates() {
-    for squash in ["STEP", "BIPOLAR", "MINIMUM", "MAXIMUM", "IF", "MEAN", "TAN"] {
+    for squash in [
+        "STEP",
+        "BIPOLAR",
+        "MINIMUM",
+        "MAXIMUM",
+        "IF",
+        "MEAN",
+        "TAN",
+        "StdInverse",
+        "Exponential",
+        "LogSigmoid",
+    ] {
         let c = fan_in(squash, &[0.2, 0.3]);
         assert!(propose(&c, &ranges(2, 1.0)).is_empty(), "{squash}");
     }
@@ -181,39 +202,49 @@ fn the_last_inbound_edge_of_a_destination_is_not_proposed() {
     );
 }
 
-/// input-0 -> hidden-0 (w) -> output; `extra` adds a second outward edge from
-/// hidden-0 straight to the output... so the output has two inbound edges.
+/// Two outputs. `hidden-0` feeds `output-0`; with `extra_outward` it also
+/// feeds `output-1` (untyped), which `input-1` feeds either way. Both variants
+/// are valid creatures, and `extra_outward` is the only difference.
 fn through_hidden(extra_outward: bool) -> CreatureExport {
     let mut synapses = vec![
         syn("input-0", "hidden-0", 0.4, None),
         syn("input-1", "hidden-0", 0.4, None),
         syn("hidden-0", OUT, 0.3, None),
         syn("input-0", OUT, 0.2, None),
+        syn("input-1", "output-1", 0.25, None),
     ];
     if extra_outward {
-        synapses.push(syn("hidden-0", OUT, 0.1, Some("positive")));
+        synapses.push(syn("hidden-0", "output-1", 0.1, None));
     }
-    creature(
+    let mut c = creature(
         2,
         vec![
             neuron("hidden", "hidden-0", 0.1, "TANH"),
             neuron("output", OUT, 0.5, "LOGISTIC"),
+            neuron("output", "output-1", 0.5, "LOGISTIC"),
         ],
         synapses,
-    )
+    );
+    c.output = 2;
+    c
 }
 
 #[test]
 fn a_hidden_source_keeps_its_last_outward_edge_while_an_input_does_not_need_one() {
     let mut r = ranges(2, 1.0);
     r.push(range("hidden-0", 1.0));
-    let p = propose(&through_hidden(false), &r);
-    // hidden-0 -> output is its only outward edge: not proposed. The input
-    // edges (input-0 -> hidden-0, input-1 -> hidden-0, input-0 -> output) are.
+    let alone = through_hidden(false);
+    assert!(neat_core::validate_creature_topology(&alone).is_ok());
+    let p = propose(&alone, &r);
+    // hidden-0 -> output-0 is its only outward edge: not proposed. The other
+    // edges are inputs' (no outward need) into destinations with 2 inward
+    // edges: input-0 -> hidden-0, input-1 -> hidden-0, input-0 -> output-0.
     assert!(!sources(&p).contains(&"hidden-0"));
     assert_eq!(p.len(), 3);
-    // Control: a second outward edge makes hidden-0 -> output proposable.
-    let p = propose(&through_hidden(true), &r);
+    // Control: a second outward edge makes hidden-0 -> output-0 proposable.
+    let two = through_hidden(true);
+    assert!(neat_core::validate_creature_topology(&two).is_ok());
+    let p = propose(&two, &r);
     assert!(sources(&p).contains(&"hidden-0"));
 }
 
@@ -324,7 +355,10 @@ fn deleting_removes_exactly_one_synapse_and_nothing_else() {
     let mut r = ranges(2, 1.0);
     r.push(range("hidden-0", 1.0));
     let p = propose(&c, &r);
-    let d = p.iter().find(|d| d.key.from_uuid == "input-1").unwrap();
+    let d = p
+        .iter()
+        .find(|d| d.key.from_uuid == "input-1" && d.key.to_uuid == "hidden-0")
+        .unwrap();
     let out = delete_smooth_synapse(&c, d, &CompactionTags::default()).unwrap();
     // input-1 -> hidden-0 was at index 1; the rest keep their order.
     let mut expected = c.synapses.clone();

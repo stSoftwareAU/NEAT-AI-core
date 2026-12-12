@@ -17,9 +17,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::compact_creature::{CompactError, CompactOutcome};
+use crate::compact_constant_fold::untyped;
+use crate::compact_creature::CompactOutcome;
 use crate::compact_score_verified::{
-    CandidateScore, ScoreVerifiedError, check_finite, improves, key_of,
+    CandidateScore, ScoreVerifiedError, improves, key_of, score_trial,
 };
 use crate::compact_tags::CompactionTags;
 use crate::creature::{
@@ -140,7 +141,7 @@ fn build_index(creature: &CreatureExport) -> Index<'_> {
 
 /// The one eligibility rule shared by proposal and deletion.
 fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags) -> bool {
-    if synapse.synapse_type.is_some() {
+    if !untyped(synapse) {
         return false;
     }
     let magnitude = synapse.weight.abs();
@@ -296,9 +297,7 @@ pub fn delete_smooth_synapse(
     tags: &CompactionTags,
 ) -> Option<CreatureExport> {
     let mut matches = creature.synapses.iter().enumerate().filter(|(_, s)| {
-        s.synapse_type.is_none()
-            && s.from_uuid == deletion.key.from_uuid
-            && s.to_uuid == deletion.key.to_uuid
+        untyped(s) && s.from_uuid == deletion.key.from_uuid && s.to_uuid == deletion.key.to_uuid
     });
     let (index, synapse) = matches.next()?;
     if matches.next().is_some() {
@@ -361,7 +360,7 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for SmoothDeletionScoreErro
 /// eligibility an earlier acceptance removed (for example its destination is
 /// left with one inward synapse) is skipped without a score. `expired` is
 /// polled before every scorer call; once `true` the driver refuses with
-/// [`CompactError::DeadlineExceeded`]. The memetic record is dropped on a
+/// [`CompactError::DeadlineExceeded`](crate::compact_creature::CompactError::DeadlineExceeded). The memetic record is dropped on a
 /// [`CompactOutcome::Changed`] result and kept on a no-op.
 ///
 /// On any error the caller's `tags` are untouched; on a change they are
@@ -384,21 +383,7 @@ pub fn score_smooth_synapse_deletions<E>(
     let proposals =
         propose_smooth_synapse_deletions(creature, source_ranges, tags).map_err(Proposal)?;
 
-    macro_rules! score {
-        ($creature:expr, $done:expr) => {{
-            if expired() {
-                return Err(Score(ScoreVerifiedError::Compact(
-                    CompactError::DeadlineExceeded {
-                        steps_completed: $done,
-                    },
-                )));
-            }
-            check_finite(scorer($creature).map_err(|e| Score(ScoreVerifiedError::Scorer(e)))?)
-                .map_err(Score)?
-        }};
-    }
-
-    let baseline = score!(creature, 0);
+    let baseline = score_trial(creature, 0, &mut scorer, &mut expired).map_err(Score)?;
     let mut current = creature.clone();
     let mut best = baseline;
     let mut accepted: Vec<SynapseKey> = Vec::new();
@@ -408,7 +393,8 @@ pub fn score_smooth_synapse_deletions<E>(
         let Some(trial) = delete_smooth_synapse(&current, proposal, tags) else {
             continue;
         };
-        let score = score!(&trial, candidate_scores);
+        let score =
+            score_trial(&trial, candidate_scores, &mut scorer, &mut expired).map_err(Score)?;
         candidate_scores += 1;
         if improves(score, best).map_err(Score)? {
             current = trial;

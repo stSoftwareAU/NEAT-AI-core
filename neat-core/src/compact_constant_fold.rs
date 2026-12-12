@@ -471,7 +471,7 @@ fn is_aggregate_target(neuron: &NeuronExport) -> bool {
         .is_some_and(|squash| squash.is_aggregate())
 }
 
-fn untyped(synapse: &SynapseExport) -> bool {
+pub(crate) fn untyped(synapse: &SynapseExport) -> bool {
     match synapse.synapse_type.as_deref() {
         None | Some("") => true,
         Some(_) => false,
