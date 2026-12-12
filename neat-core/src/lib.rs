@@ -213,8 +213,8 @@ pub use compact_observed_constants::{
 // and the caller range evidence other corpus-dependent rewrites can reuse.
 pub use compact_aggregate_dominance::{
     AggregateDominanceDrop, AggregateDominanceError, AggregateDominanceReport,
-    AggregateDominanceScoreError, DroppedAggregateInput, drop_dominated_aggregate_inputs,
-    score_dominated_aggregate_inputs,
+    AggregateDominanceScoreError, AggregateTrace, DroppedAggregateInput,
+    drop_dominated_aggregate_inputs, score_dominated_aggregate_inputs,
 };
 pub use compact_observed_range::{ObservedRange, ObservedRangeError, validate_observed_ranges};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.

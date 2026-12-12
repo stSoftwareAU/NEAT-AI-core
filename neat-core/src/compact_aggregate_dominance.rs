@@ -18,13 +18,28 @@
 //!
 //! Bounds come from the squash profile and constant neurons (exact for every
 //! input) and from caller [`ObservedRange`]s (true only on the caller's corpus).
-//! A candidate that used any caller range is [`corpus_dependent`] and must go
+//! A candidate that used any caller range or trace is [`corpus_dependent`] and must go
 //! through [`score_dominated_aggregate_inputs`]; a drop proven by profile and
 //! constant bounds alone is exact but is still not part of the Safe pipeline.
 //!
+//! # Trace route
+//!
+//! The caller may instead prove a drop with a full pass: an [`AggregateTrace`]
+//! lists, for one MINIMUM or MAXIMUM neuron, the value each inbound source read
+//! on every record of the caller's corpus. Core simulates the forward pass in
+//! `f32` (`value * (weight as f32)`, the first strictly smaller or larger
+//! product wins, the empty sentinel leaves the bias alone) and removes an input
+//! only when, on every record, the aggregate of the remaining inputs is
+//! bit-identical to the aggregate of the full original set. Ties, signed zero
+//! and NaN are decided by the real comparison, not by a rule. The last input is
+//! never removed. A trace drop is always corpus-dependent: it is exact only on
+//! the records traced, so the trace must cover every record the scorer uses.
+//! Core never scans a corpus. The bounds route runs first on each neuron, then
+//! the trace route over the inputs that remain.
+//!
 //! [`corpus_dependent`]: AggregateDominanceDrop::corpus_dependent
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::compact_creature::{
@@ -44,10 +59,21 @@ pub struct DroppedAggregateInput {
     pub from_uuid: String,
     /// The MINIMUM or MAXIMUM neuron it fed.
     pub to_uuid: String,
-    /// `from_uuid` of the kept input that proves the drop.
-    pub dominated_by: String,
-    /// Whether the dropped or dominating input's bound used caller evidence.
-    pub uses_observed_range: bool,
+    /// `from_uuid` of the kept input that proves a bounds drop; `None` for a trace drop.
+    pub dominated_by: Option<String>,
+    /// Whether the drop rests on caller evidence (a trace, or a caller range in the bound).
+    pub corpus_dependent: bool,
+}
+
+/// The source activations one MINIMUM or MAXIMUM neuron read on every record of the caller's corpus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AggregateTrace {
+    /// The MINIMUM or MAXIMUM neuron.
+    pub target: String,
+    /// The `from_uuid` of every inbound synapse of `target`, each exactly once, in any order.
+    pub sources: Vec<String>,
+    /// One row per record: the value read from each source, in `sources` order.
+    pub records: Vec<Vec<f32>>,
 }
 
 /// A candidate with the aggregate inputs removed.
@@ -65,9 +91,9 @@ impl AggregateDominanceDrop {
         !self.dropped.is_empty()
     }
 
-    /// Whether any drop used a caller range, so only the caller's corpus vouches for it.
+    /// Whether any drop used a caller range or trace, so only the caller's corpus vouches for it.
     pub fn corpus_dependent(&self) -> bool {
-        self.dropped.iter().any(|d| d.uses_observed_range)
+        self.dropped.iter().any(|d| d.corpus_dependent)
     }
 }
 
@@ -78,6 +104,8 @@ pub enum AggregateDominanceError {
     InvalidCreature(String),
     /// A range was refused.
     Range(ObservedRangeError),
+    /// A trace was refused; the message names the target uuid.
+    Trace(String),
     /// Safe compaction of the candidate failed.
     Compact(CompactError),
 }
@@ -87,6 +115,7 @@ impl fmt::Display for AggregateDominanceError {
         match self {
             Self::InvalidCreature(message) => write!(f, "invalid creature: {message}"),
             Self::Range(e) => write!(f, "{e}"),
+            Self::Trace(message) => write!(f, "invalid trace: {message}"),
             Self::Compact(e) => write!(f, "compaction failed: {e}"),
         }
     }
@@ -130,13 +159,149 @@ fn product_bound(
     }
 }
 
+/// The selected product of a MINIMUM (`is_min`) or MAXIMUM, or `None` when the
+/// forward pass would still hold its sentinel and return the bias alone.
+fn aggregate(is_min: bool, products: impl Iterator<Item = f32>) -> Option<f32> {
+    let sentinel = if is_min {
+        f32::INFINITY
+    } else {
+        f32::NEG_INFINITY
+    };
+    let mut best = sentinel;
+    for p in products {
+        if (is_min && p < best) || (!is_min && p > best) {
+            best = p;
+        }
+    }
+    (best != sentinel).then_some(best)
+}
+
+fn same_aggregate(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.to_bits() == y.to_bits(),
+        _ => false,
+    }
+}
+
+/// Refuse any trace that does not describe a listed MINIMUM or MAXIMUM neuron
+/// completely; returns the trace for each target.
+fn validate_traces<'a>(
+    creature: &CreatureExport,
+    traces: &'a [AggregateTrace],
+) -> Result<HashMap<&'a str, &'a AggregateTrace>, AggregateDominanceError> {
+    let refuse =
+        |target: &str, why: &str| Err(AggregateDominanceError::Trace(format!("{target}: {why}")));
+    let mut by_target: HashMap<&str, &AggregateTrace> = HashMap::new();
+    for trace in traces {
+        let target = trace.target.as_str();
+        let is_aggregate = creature.neurons.iter().any(|n| {
+            n.uuid == target
+                && n.neuron_type != "constant"
+                && matches!(
+                    n.squash.as_deref().map(parse_squash_name),
+                    Some(Ok(SquashType::Minimum | SquashType::Maximum))
+                )
+        });
+        if !is_aggregate {
+            return refuse(
+                target,
+                "not a listed non-constant MINIMUM or MAXIMUM neuron",
+            );
+        }
+        if by_target.insert(target, trace).is_some() {
+            return refuse(target, "traced more than once");
+        }
+        let mut seen: HashSet<&str> = HashSet::new();
+        for source in &trace.sources {
+            if !seen.insert(source.as_str()) {
+                return refuse(target, &format!("source {source} listed more than once"));
+            }
+        }
+        let inbound: HashSet<&str> = creature
+            .synapses
+            .iter()
+            .filter(|s| s.to_uuid == target)
+            .map(|s| s.from_uuid.as_str())
+            .collect();
+        if seen != inbound {
+            return refuse(
+                target,
+                "sources are not exactly the inbound synapse sources",
+            );
+        }
+        if trace.records.is_empty() {
+            return refuse(target, "no records");
+        }
+        if let Some(n) = trace
+            .records
+            .iter()
+            .position(|r| r.len() != trace.sources.len())
+        {
+            return refuse(
+                target,
+                &format!("record {n} does not have one value per source"),
+            );
+        }
+    }
+    Ok(by_target)
+}
+
+/// Positions in `inputs` that a trace proves removable, in synapse order.
+/// `remaining` holds the positions the bounds route left.
+fn trace_drops(
+    creature: &CreatureExport,
+    inputs: &[(usize, Product)],
+    remaining: &[usize],
+    is_min: bool,
+    trace: &AggregateTrace,
+) -> Vec<usize> {
+    let column = |index: usize| {
+        let from = creature.synapses[index].from_uuid.as_str();
+        trace.sources.iter().position(|s| s == from).unwrap_or(0)
+    };
+    // products[r][n] is input n's f32 product on record r.
+    let products: Vec<Vec<f32>> = trace
+        .records
+        .iter()
+        .map(|row| {
+            inputs
+                .iter()
+                .map(|(index, _)| row[column(*index)] * (creature.synapses[*index].weight as f32))
+                .collect()
+        })
+        .collect();
+    let full: Vec<Option<f32>> = products
+        .iter()
+        .map(|row| aggregate(is_min, row.iter().copied()))
+        .collect();
+    let mut kept: Vec<usize> = remaining.to_vec();
+    let mut dropped = Vec::new();
+    for &candidate in remaining {
+        if kept.len() < 2 {
+            break;
+        }
+        let holds = products.iter().zip(&full).all(|(row, original)| {
+            let without = kept.iter().filter(|&&n| n != candidate).map(|&n| row[n]);
+            same_aggregate(aggregate(is_min, without), *original)
+        });
+        if holds {
+            kept.retain(|&n| n != candidate);
+            dropped.push(candidate);
+        }
+    }
+    dropped
+}
+
 fn build_drop(
     creature: &CreatureExport,
     ranges: &[ObservedRange],
+    traces: &[AggregateTrace],
 ) -> Result<(CreatureExport, Vec<DroppedAggregateInput>), AggregateDominanceError> {
     validate_observed_ranges(creature, ranges).map_err(AggregateDominanceError::Range)?;
     compile_creature(creature)
         .map_err(|error| AggregateDominanceError::InvalidCreature(error.to_string()))?;
+    let traced = validate_traces(creature, traces)?;
 
     let positions = listed_positions(creature);
     let mut removed: HashSet<usize> = HashSet::new();
@@ -187,8 +352,10 @@ fn build_drop(
         }
         let (keeper_index, kp) = inputs[keeper];
         let edge = if is_min { kp.hi } else { kp.lo };
+        let mut remaining: Vec<usize> = Vec::new();
         for (n, (index, p)) in inputs.iter().enumerate() {
             if n == keeper {
+                remaining.push(n);
                 continue;
             }
             let drops = if is_min {
@@ -203,8 +370,25 @@ fn build_drop(
                     DroppedAggregateInput {
                         from_uuid: creature.synapses[*index].from_uuid.clone(),
                         to_uuid: neuron.uuid.clone(),
-                        dominated_by: creature.synapses[keeper_index].from_uuid.clone(),
-                        uses_observed_range: p.observed || kp.observed,
+                        dominated_by: Some(creature.synapses[keeper_index].from_uuid.clone()),
+                        corpus_dependent: p.observed || kp.observed,
+                    },
+                ));
+            } else {
+                remaining.push(n);
+            }
+        }
+        if let Some(trace) = traced.get(neuron.uuid.as_str()) {
+            for n in trace_drops(creature, &inputs, &remaining, is_min, trace) {
+                let index = inputs[n].0;
+                removed.insert(index);
+                dropped.push((
+                    index,
+                    DroppedAggregateInput {
+                        from_uuid: creature.synapses[index].from_uuid.clone(),
+                        to_uuid: neuron.uuid.clone(),
+                        dominated_by: None,
+                        corpus_dependent: true,
                     },
                 ));
             }
@@ -231,10 +415,11 @@ fn build_drop(
 fn drop_until(
     creature: &CreatureExport,
     ranges: &[ObservedRange],
+    traces: &[AggregateTrace],
     feedback_loop: bool,
     expired: impl FnMut() -> bool,
 ) -> Result<AggregateDominanceDrop, AggregateDominanceError> {
-    let (candidate, dropped) = build_drop(creature, ranges)?;
+    let (candidate, dropped) = build_drop(creature, ranges, traces)?;
     if dropped.is_empty() {
         return Ok(AggregateDominanceDrop {
             creature: candidate,
@@ -253,8 +438,15 @@ fn drop_until(
     })
 }
 
-/// Drop every MINIMUM or MAXIMUM input whose product bound proves it can never
-/// set the aggregate, then run Safe compaction to remove what the drop orphans.
+/// Drop every MINIMUM or MAXIMUM input that a product bound or an
+/// [`AggregateTrace`] proves can never set the aggregate, then run Safe
+/// compaction to remove what the drop orphans.
+///
+/// Per neuron the bounds route runs first, then the trace route over the inputs
+/// that remain: an input goes only if, on every traced record, the aggregate of
+/// the other kept inputs is bit-identical to the original aggregate. A refused
+/// trace is [`AggregateDominanceError::Trace`]. The trace must list every
+/// inbound source and every record of the scorer's corpus.
 ///
 /// With no drop the creature is returned unchanged and compaction is not run.
 /// The result is corpus-dependent when [`AggregateDominanceDrop::corpus_dependent`]
@@ -262,9 +454,10 @@ fn drop_until(
 pub fn drop_dominated_aggregate_inputs(
     creature: &CreatureExport,
     ranges: &[ObservedRange],
+    traces: &[AggregateTrace],
     feedback_loop: bool,
 ) -> Result<AggregateDominanceDrop, AggregateDominanceError> {
-    drop_until(creature, ranges, feedback_loop, || false)
+    drop_until(creature, ranges, traces, feedback_loop, || false)
 }
 
 /// What [`score_dominated_aggregate_inputs`] decided.
@@ -285,7 +478,7 @@ pub struct AggregateDominanceReport {
 /// Why [`score_dominated_aggregate_inputs`] returned no creature.
 #[derive(Debug)]
 pub enum AggregateDominanceScoreError<E> {
-    /// The ranges, the creature or the compaction were refused.
+    /// The ranges, traces, creature or compaction were refused.
     Dominance(AggregateDominanceError),
     /// The deadline, the scorer or a score was refused.
     Score(ScoreVerifiedError<E>),
@@ -313,13 +506,15 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for AggregateDominanceScore
 pub fn score_dominated_aggregate_inputs<E>(
     creature: &CreatureExport,
     ranges: &[ObservedRange],
+    traces: &[AggregateTrace],
     feedback_loop: bool,
     mut scorer: impl FnMut(&CreatureExport) -> Result<CandidateScore, E>,
     mut expired: impl FnMut() -> bool,
 ) -> Result<AggregateDominanceReport, AggregateDominanceScoreError<E>> {
     use AggregateDominanceScoreError::{Dominance, Score};
 
-    let drop = drop_until(creature, ranges, feedback_loop, &mut expired).map_err(Dominance)?;
+    let drop =
+        drop_until(creature, ranges, traces, feedback_loop, &mut expired).map_err(Dominance)?;
     let baseline = score_trial(creature, 0, &mut scorer, &mut expired).map_err(Score)?;
     if !drop.changed() {
         return Ok(AggregateDominanceReport {
