@@ -56,7 +56,8 @@ blocked=0
 # One ERE for a definition (function declaration or const/let/var binding) of a
 # retired name at line start, in any file. Imports, calls, comments and longer
 # names do not match.
-names="$(IFS='|'; echo "${RETIRED_SYMBOLS[*]}")"
+names="$(printf '%s|' "${RETIRED_SYMBOLS[@]}")"
+names="${names%|}"
 tail='([^A-Za-z0-9_$]|$)'
 pattern="^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]*\\*?[[:space:]]*($names)$tail"
 pattern+="|^[[:space:]]*(export[[:space:]]+)?(const|let|var)[[:space:]]+($names)$tail"
