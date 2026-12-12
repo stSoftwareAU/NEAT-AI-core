@@ -26,6 +26,7 @@ use crate::accumulate::{
     AccumulateField, accumulate_bias_single_checked, accumulate_weight_single_checked,
 };
 use crate::squash::SquashType;
+use crate::synapse_type::SynapseType;
 use crate::unsquash::apply_unsquash;
 use std::fmt;
 
@@ -344,6 +345,15 @@ pub enum PropagateError {
         /// The inward synapse the target would cross.
         synapse: usize,
     },
+    /// The synapse-role table handed to
+    /// [`propagate_topological_loop_with_roles`] is not one role per synapse
+    /// (Issue #929).
+    SynapseRolesLengthMismatch {
+        /// The length of the role table.
+        roles: usize,
+        /// The length of the synapse table.
+        synapses: usize,
+    },
 }
 
 impl fmt::Display for PropagateError {
@@ -414,6 +424,10 @@ impl fmt::Display for PropagateError {
                 f,
                 "the upstream target through synapse {synapse} into neuron {neuron} is not finite"
             ),
+            Self::SynapseRolesLengthMismatch { roles, synapses } => write!(
+                f,
+                "{roles} synapse roles were given for {synapses} synapses"
+            ),
         }
     }
 }
@@ -473,7 +487,7 @@ impl FaultHandling {
     note = "Issue #930: an unknown synapse reference is answered as a zeroed self-loop, and a bad index or non-finite value is skipped or contributes nothing. Use `propagate_topological_loop_checked` for a typed refusal naming the neuron and the synapse."
 )]
 pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput {
-    propagate_loop(input, FaultHandling::Legacy)
+    propagate_loop(input, FaultHandling::Legacy, None)
         .expect("the legacy fault handling never returns an error")
         .0
 }
@@ -496,19 +510,168 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
 ///   weight), instead of a silent drop.
 ///
 /// IF / MAXIMUM / MINIMUM neurons still come back as
-/// [`PropagateOutcome::Special`]; handling them in the loop is Issue #929.
+/// [`PropagateOutcome::Special`]; [`propagate_topological_loop_with_roles`]
+/// trains them in the loop instead (Issue #929).
 ///
 /// The returned [`PropagateFallbackCounts`] report how often each numerical
 /// fallback fired, for the training journal.
 pub fn propagate_topological_loop_checked(
     input: &PropagateInput<'_>,
 ) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
-    propagate_loop(input, FaultHandling::FailLoud)
+    propagate_loop(input, FaultHandling::FailLoud, None)
+}
+
+/// The Issue #929 form of [`propagate_topological_loop_checked`]: aggregate
+/// neurons are trained in the loop and never come back as
+/// [`PropagateOutcome::Special`].
+///
+/// `synapse_roles` holds one [`SynapseType`] per entry of `input.synapses`.
+/// For every aggregate neuron ([`SquashType::is_aggregate`]) the loop keeps
+/// only the inward links that carried this record's activation, then
+/// backpropagates through them as an `IDENTITY` sum — the presentation
+/// NEAT-AI-Backpropagation's `PropagateLayout::linearise_aggregates` used to
+/// build outside the core, which is the reference behaviour:
+///
+/// - `MINIMUM` / `MAXIMUM` keep the single winning link, judged by
+///   `adjusted_weight × adjusted_activation`; the first link in the inward
+///   list wins a tie.
+/// - `IF` keeps the taken branch: positive and standard links when the
+///   condition links sum above zero, negative links otherwise. Condition links
+///   gate the branch and never carry its error.
+/// - `MEAN` keeps every inward link.
+///
+/// Self-loops never carry an aggregate's error. An aggregate left with no
+/// carrying link still accumulates its bias; nothing propagates upstream from
+/// it. An aggregate upstream of another neuron is presented to the fused
+/// error distribution as `IDENTITY` too.
+///
+/// Faults are refused exactly as [`propagate_topological_loop_checked`]
+/// refuses them, and a non-finite link value an aggregate would compare is
+/// refused too, as is a role table that is not one role per synapse
+/// ([`PropagateError::SynapseRolesLengthMismatch`]).
+///
+/// A neuron whose error is below `plank_constant` is
+/// [`PropagateOutcome::NoChange`] and propagates nothing upstream; the loop
+/// does no further no-change recursion.
+pub fn propagate_topological_loop_with_roles(
+    input: &PropagateInput<'_>,
+    synapse_roles: &[SynapseType],
+) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
+    if synapse_roles.len() != input.synapses.len() {
+        return Err(PropagateError::SynapseRolesLengthMismatch {
+            roles: synapse_roles.len(),
+            synapses: input.synapses.len(),
+        });
+    }
+    propagate_loop(input, FaultHandling::FailLoud, Some(synapse_roles))
+}
+
+/// `adjusted_weight × adjusted_activation` for one inward link of an
+/// aggregate, refused when it is not finite.
+fn aggregate_link_value(
+    input: &PropagateInput<'_>,
+    neuron: usize,
+    syn_idx: usize,
+) -> Result<f64, PropagateError> {
+    let syn = &input.synapses[syn_idx];
+    let activation = input.neurons[syn.from as usize].adjusted_activation;
+    let field = if !activation.is_finite() {
+        Some(AccumulateField::Activation)
+    } else if !syn.adjusted_weight.is_finite() {
+        Some(AccumulateField::CurrentWeight)
+    } else {
+        None
+    };
+    match field {
+        Some(field) => Err(PropagateError::NonFiniteValue {
+            neuron,
+            synapse: Some(syn_idx),
+            field,
+        }),
+        None => Ok(f64::from(syn.adjusted_weight) * f64::from(activation)),
+    }
+}
+
+/// Narrow an aggregate's inward references to the links that carried this
+/// record's activation (Issue #929). See
+/// [`propagate_topological_loop_with_roles`] for the rules.
+fn select_carrying_links(
+    input: &PropagateInput<'_>,
+    roles: &[SynapseType],
+    squash: SquashType,
+    neuron: usize,
+    refs: &mut Vec<u32>,
+) -> Result<(), PropagateError> {
+    for &raw in refs.iter() {
+        let syn_idx = raw as usize;
+        let Some(syn) = input.synapses.get(syn_idx) else {
+            return Err(PropagateError::UnknownSynapseReference {
+                neuron,
+                synapse_ref: raw,
+            });
+        };
+        if syn.from as usize >= input.neurons.len() {
+            return Err(PropagateError::SynapseSourceOutOfRange {
+                neuron,
+                synapse: syn_idx,
+                from: syn.from,
+            });
+        }
+    }
+    refs.retain(|&raw| !input.synapses[raw as usize].is_self_loop);
+
+    match squash {
+        SquashType::Minimum | SquashType::Maximum => {
+            let mut best: Option<(u32, f64)> = None;
+            for &raw in refs.iter() {
+                let value = aggregate_link_value(input, neuron, raw as usize)?;
+                let better = match best {
+                    None => true,
+                    Some((_, b)) if squash == SquashType::Minimum => value < b,
+                    Some((_, b)) => value > b,
+                };
+                if better {
+                    best = Some((raw, value));
+                }
+            }
+            refs.clear();
+            refs.extend(best.map(|(raw, _)| raw));
+        }
+        SquashType::If => {
+            let mut condition = 0.0f64;
+            for &raw in refs.iter() {
+                if roles[raw as usize] == SynapseType::Condition {
+                    condition += aggregate_link_value(input, neuron, raw as usize)?;
+                }
+            }
+            let take_positive = condition > 0.0;
+            refs.retain(|&raw| match roles[raw as usize] {
+                SynapseType::Condition => false,
+                SynapseType::Negative => !take_positive,
+                SynapseType::Positive | SynapseType::Standard => take_positive,
+            });
+        }
+        // MEAN reduces the whole set, so every link carries.
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The squash an aggregate is presented as once its carrying links are
+/// selected (Issue #929); every other squash is itself.
+#[inline]
+fn presented_squash(squash: SquashType, roles: Option<&[SynapseType]>) -> SquashType {
+    if roles.is_some() && squash.is_aggregate() {
+        SquashType::Identity
+    } else {
+        squash
+    }
 }
 
 fn propagate_loop(
     input: &PropagateInput<'_>,
     handling: FaultHandling,
+    roles: Option<&[SynapseType]>,
 ) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
     let neuron_count = input.neurons.len();
     let synapse_count = input.synapses.len();
@@ -574,6 +737,8 @@ fn propagate_loop(
     let mut from_value_cache: Vec<f32> = Vec::new();
     let mut synapse_idx_cache: Vec<usize> = Vec::new();
     let mut is_self_loop_cache: Vec<bool> = Vec::new();
+    // The neuron's inward references, narrowed for an aggregate (Issue #929).
+    let mut inward_refs: Vec<u32> = Vec::new();
 
     // Process each neuron exactly once in reverse topological order.
     for (position, &neuron_index_u32) in input.reverse_topo_order.iter().enumerate() {
@@ -624,16 +789,20 @@ fn propagate_loop(
         let update_needed = n.update_needed;
         let no_change_flag = !update_needed;
 
-        // Special neurons (IF / MAXIMUM / MINIMUM) — defer to the TS
-        // custom propagate path.
-        let squash = SquashType::from(n.squash_type);
-        if matches!(
-            squash,
-            SquashType::If | SquashType::Maximum | SquashType::Minimum
-        ) {
+        let neuron_squash = SquashType::from(n.squash_type);
+        // Without synapse roles, IF / MAXIMUM / MINIMUM neurons are handed
+        // back to the caller (Issue #929 removes this with the legacy entry
+        // points).
+        if roles.is_none()
+            && matches!(
+                neuron_squash,
+                SquashType::If | SquashType::Maximum | SquashType::Minimum
+            )
+        {
             neurons_out[neuron_index] = PropagateOutcome::Special { target_activation };
             continue;
         }
+        let squash = presented_squash(neuron_squash, roles);
 
         let current_bias = n.adjusted_bias;
         if !current_bias.is_finite() {
@@ -675,6 +844,7 @@ fn propagate_loop(
         synapse_idx_cache.clear();
         is_self_loop_cache.clear();
 
+        inward_refs.clear();
         for index in 0..list_length {
             let raw_syn_idx = match input.inward_synapse_indices.get(start + index) {
                 Some(&raw) => raw,
@@ -686,6 +856,24 @@ fn propagate_loop(
                     u32::MAX
                 }
             };
+            // Refused here so faults are named in inward-list order; the
+            // legacy shape is answered in the loop below.
+            if raw_syn_idx as usize >= synapse_count {
+                handling.refuse(PropagateError::UnknownSynapseReference {
+                    neuron: neuron_index,
+                    synapse_ref: raw_syn_idx,
+                })?;
+            }
+            inward_refs.push(raw_syn_idx);
+        }
+        if let Some(roles) = roles
+            && neuron_squash.is_aggregate()
+        {
+            select_carrying_links(input, roles, neuron_squash, neuron_index, &mut inward_refs)?;
+        }
+        let list_length = inward_refs.len();
+
+        for &raw_syn_idx in &inward_refs {
             let syn_idx = raw_syn_idx as usize;
             synapse_idx_cache.push(syn_idx);
 
@@ -759,7 +947,16 @@ fn propagate_loop(
                 fused_squash_types.push(SquashType::Identity as u8);
                 fused_hint_values.push(0.0);
             } else {
-                fused_squash_types.push(from_neuron.squash_type);
+                // An aggregate upstream is presented as IDENTITY (Issue #929);
+                // every other code passes through as the caller sent it.
+                let from_code = if roles.is_some()
+                    && SquashType::from(from_neuron.squash_type).is_aggregate()
+                {
+                    SquashType::Identity as u8
+                } else {
+                    from_neuron.squash_type
+                };
+                fused_squash_types.push(from_code);
                 fused_hint_values.push(from_neuron.hint_value);
             }
         }

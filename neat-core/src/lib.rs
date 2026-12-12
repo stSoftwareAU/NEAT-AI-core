@@ -305,6 +305,7 @@ pub use topological_backprop::{
 };
 pub use topological_backprop::{
     PropagateError, PropagateFallbackCounts, propagate_topological_loop_checked,
+    propagate_topological_loop_with_roles,
 };
 pub use topology_export::{NodeKind, squash_name, synapse_type_name, to_dot, to_topology_json};
 pub use topology_ops::{
