@@ -821,9 +821,12 @@ jobs:
         # actions/checkout@v6.0.2
         # `persist-credentials: false` — this job builds PR-authored code and
         # never pushes back, so the workflow token stays out of .git/config.
+        # No `ref:` — the default pull_request checkout IS the merge candidate
+        # this job qualifies, and checking out `github.head_ref` ahead of
+        # `actions/cache` is the CodeQL "cache poisoning via untrusted checkout"
+        # pattern (the cache is shared with the default branch).
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.head_ref }}
           persist-credentials: false
 
       - name: Install Rust toolchain (with wasm32 target)
