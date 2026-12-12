@@ -273,9 +273,9 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   - negative fixtures for a removed step, a reordered step and each dropped
     arch line;
   - the wiring in `ci.yml` and `quality.sh`, each with a commented-out negative.
-- `./quality.sh < /dev/null` passed on the code head (`d13ae0a`'s parent
-  checkpoint plus these fixes): fmt, clippy `-D warnings`, rustdoc, every
-  `cargo test`, the Deno and bats suites and the release build.
+- `./quality.sh < /dev/null` passed on the final head (`93b3305`, exit 0):
+  fmt, clippy `-D warnings`, rustdoc, every `cargo test`, the Deno and bats
+  suites, markdownlint and the release build.
 - After the review fixes, these passed: `cargo fmt --all -- --check`, rustdoc
   with `-D warnings`, `cargo test -p neat-core --doc compact_score_verified_json`
   (2 passed) and `bats tests/scripts/wasm_bundle_score_verified_parity.bats`
