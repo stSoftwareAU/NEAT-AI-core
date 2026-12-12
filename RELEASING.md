@@ -230,6 +230,48 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.36.0` — speculative pruning reaches IF roles, runs on safe no-ops and keeps exact zeros (Issue #895)
+
+Three breaks of **documented behaviour**, and one additive surface. No
+signature changed.
+
+- **`aggressive_prune` removes role-typed edges into an `IF`.** An edge whose
+  role is `condition`, `positive` or `negative` into an `IF` neuron is now a
+  candidate under the same `|weight| < threshold` rule, provided each role keeps
+  at least one inbound edge (the first tiny one in order survives when every
+  edge of a role would otherwise go). Previously every typed edge and every
+  edge into an `IF` target was pinned. Still pinned: frozen edges, non-finite
+  weights, untyped or unrecognised-role edges into an `IF`, and role-typed
+  edges into a non-`IF` target.
+- **`aggressive_prune` no longer removes exact `±0.0` edges.** They belong to
+  the exact pass (Issues #893 and #908), so the speculative pass never
+  duplicates it. A pinned zero counts as a kept inbound edge for the
+  output-keeps-one-inbound and `IF`-role guards.
+- **The aggressive prune runs even when the safe stage changed nothing.**
+  `CompactMode::Aggressive`, `compact_creature_variants_until` and the JSON
+  `aggressive` / `variants` modes used to return `NoOp` when the safe stage
+  recorded no step; they now still prune, and report `NoOp` only when neither
+  stage changes anything. This is a deliberate departure from the frozen
+  TypeScript `compactCreatureVariants`.
+- **Additive: `score_verified_prune`** with `ScoreVerifiedOptions`,
+  `CandidateScore`, `ScoreVerifiedReport` and `ScoreVerifiedError`. The caller
+  supplies the scorer; core tries the nominated edges as one batch, splits a
+  rejected batch at its midpoint, and keeps a removal only when the score
+  strictly improves on a baseline taken from the input after one Safe
+  compaction (a no-op returns the input unchanged, memetic record included; a
+  `Changed` result always drops the memetic record). There is no separate
+  scoring budget: a search costs at most `2n - 1` trial scores for `n`
+  candidates, and the caller's existing deadline bounds it in time.
+
+**Migration:**
+
+- nothing stops compiling;
+- a caller relying on the old `NoOp` from an aggressive run over a creature the
+  safe stage left alone, or on exact zeros being pruned by the aggressive
+  stage, scores the aggressive variant as before and sees the new result;
+- a caller comparing against the TypeScript `compactCreatureVariants` capture
+  sees the extra prune on safe no-ops as a new divergence.
+
 ### `0.35.4` — the backprop fault-hiding fallbacks are deprecated (Issue #930, phase 1)
 
 No break: the legacy entry points keep their exact behaviour, but every

@@ -170,3 +170,35 @@ fn noop_variants_preserve_the_callers_unmatched_sidecar_entries() {
     );
     assert_eq!(both.aggressive_tags, tags);
 }
+
+#[test]
+fn variants_prune_a_tiny_edge_when_the_safe_report_is_a_no_op() {
+    // Issue #895: the aggressive report no longer waits for a safe change.
+    let creature: neat_core::CreatureExport = serde_json::from_value(json!({
+        "input":2,"output":1,
+        "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0},{"fromUUID":"input-1","toUUID":"output-0","weight":1e-6}]
+    }))
+    .unwrap();
+    let both = neat_core::compact_creature_variants_until(
+        &creature,
+        false,
+        0.001,
+        &[],
+        None,
+        &neat_core::compact_tags::CompactionTags::default(),
+        || false,
+    )
+    .unwrap();
+    assert_eq!(both.safe.outcome, neat_core::CompactOutcome::NoOp);
+    assert_eq!(both.safe.creature, creature);
+    let aggressive = both.aggressive.unwrap();
+    assert_eq!(aggressive.outcome, neat_core::CompactOutcome::Changed);
+    assert!(
+        aggressive
+            .steps
+            .iter()
+            .any(|step| step.rule == neat_core::CompactRule::AggressivePrune)
+    );
+    assert_eq!(aggressive.creature.synapses.len(), 1);
+}
