@@ -110,7 +110,6 @@ Deno.test("the fixture exercises both inline-squash tiers and the aggregate set"
     const aggregate of [
       SQUASH.MINIMUM,
       SQUASH.MAXIMUM,
-      SQUASH.HYPOTENUSE,
       SQUASH.MEAN,
     ]
   ) {

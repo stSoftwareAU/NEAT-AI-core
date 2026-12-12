@@ -125,6 +125,134 @@ fn from_parts_refuses_a_span_running_past_the_synapse_table() {
     );
 }
 
+/// Wire-format buffer for a one-input network with two non-input neurons:
+/// neuron 0 is an IDENTITY passthrough, neuron 1 declares `code` and reads the
+/// input twice with the given synapse types and weights. Format: u32 counts,
+/// then per neuron f64 bias / u8 squash / u8 is_constant / u16 num_synapses,
+/// then per synapse u16 from_index / u8 synapse_type / u8 padding / f64 weight.
+fn boundary_buffer(code: u8, types: [u8; 2], weights: [f64; 2]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&3u32.to_le_bytes()); // num_neurons = 1 input + 2
+    bytes.extend_from_slice(&1u32.to_le_bytes()); // num_inputs
+    // Neuron 0: IDENTITY passthrough, weight 1.0, bias 0.0.
+    bytes.extend_from_slice(&0.0f64.to_le_bytes());
+    bytes.push(0);
+    bytes.push(0);
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+    bytes.push(0);
+    bytes.push(0);
+    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    // Neuron 1: the squash under test, bias 0.25.
+    bytes.extend_from_slice(&0.25f64.to_le_bytes());
+    bytes.push(code);
+    bytes.push(0);
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    for (ty, weight) in types.into_iter().zip(weights) {
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(ty);
+        bytes.push(0);
+        bytes.extend_from_slice(&weight.to_le_bytes());
+    }
+    bytes
+}
+
+/// The parts form of [`boundary_buffer`], for `CompiledNetwork::from_parts`.
+fn boundary_parts(
+    code: u8,
+    types: [u8; 2],
+    weights: [f32; 2],
+) -> (usize, Vec<NeuronData>, Vec<SynapseData>) {
+    let synapses = vec![
+        SynapseData {
+            weight: 1.0,
+            from_index: 0,
+            synapse_type: 0,
+        },
+        SynapseData {
+            weight: weights[0],
+            from_index: 0,
+            synapse_type: types[0],
+        },
+        SynapseData {
+            weight: weights[1],
+            from_index: 0,
+            synapse_type: types[1],
+        },
+    ];
+    let neurons = vec![
+        NeuronData {
+            bias: 0.0,
+            start_synapse: 0,
+            num_synapses: 1,
+            squash_type: 0, // IDENTITY
+            is_constant: false,
+        },
+        NeuronData {
+            bias: 0.25,
+            start_synapse: 1,
+            num_synapses: 2,
+            squash_type: code,
+            is_constant: false,
+        },
+    ];
+    (1, neurons, synapses)
+}
+
+#[test]
+fn the_loaders_refuse_retired_squash_codes_35_and_36() {
+    // Issue #831 - a stored HYPOT / HYPOTv2 network must fail loudly at load
+    // rather than silently computing the `IDENTITY` fallback.
+    for code in [35u8, 36] {
+        let Err(err) = CompiledNetwork::new(&boundary_buffer(code, [0, 0], [0.5, 0.5])) else {
+            panic!("code {code} must be refused by the deserialiser");
+        };
+        assert_eq!(err, NetworkError::RetiredSquashCode { neuron: 1, code });
+        assert!(
+            err.to_string().contains(&code.to_string()),
+            "Display must name the code: {err}"
+        );
+
+        let (num_inputs, neurons, synapses) = boundary_parts(code, [0, 0], [0.5, 0.5]);
+        let Err(err) = CompiledNetwork::from_parts(num_inputs, neurons, synapses) else {
+            panic!("code {code} must be refused by from_parts");
+        };
+        assert_eq!(err, NetworkError::RetiredSquashCode { neuron: 1, code });
+    }
+}
+
+#[test]
+fn codes_34_and_37_still_load_and_activate_to_the_forward_formula() {
+    // Boundary: IF (34) and MEAN (37) remain loadable, and the activation is
+    // the value the forward formula derives. Input a = 0.5, bias 0.25.
+    //
+    // IF: synapse 1 is the condition (0.5 · 2.0 = 1.0 > 0), synapse 2 is
+    // positive (0.5 · 0.5 = 0.25), so the positive branch plus bias is
+    // 0.25 + 0.25 = 0.5.
+    // MEAN: (0.5 · 2.0 + 0.5 · 1.0) / 2 + 0.25 = 0.75 + 0.25 = 1.0.
+    // Both squashes have an UNBOUNDED output range, so the limit clamp is a
+    // no-op at these values.
+    let cases: [(u8, [u8; 2], [f32; 2], f32); 2] = [
+        (34, [1, 3], [2.0, 0.5], 0.5), // IF: Condition then Positive
+        (37, [0, 0], [2.0, 1.0], 1.0), // MEAN: two Standard edges
+    ];
+    for (code, types, weights, expected) in cases {
+        let mut net = CompiledNetwork::new(&boundary_buffer(
+            code,
+            types,
+            [weights[0] as f64, weights[1] as f64],
+        ))
+        .unwrap_or_else(|e| panic!("code {code} must remain loadable, got {e}"));
+        let out = net.activate(&[0.5], 1);
+        assert_eq!(out.len(), 1);
+        assert!(
+            (out[0] - expected).abs() < 1e-6,
+            "code {code}: activation {} diverged from the derived {expected}",
+            out[0]
+        );
+    }
+}
+
 #[test]
 fn the_deserialiser_exposes_the_loaded_values_through_the_accessors() {
     // The accessors replaced the public fields, so they have to carry the same
