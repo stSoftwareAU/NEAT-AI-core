@@ -193,7 +193,7 @@ criteria this diff does not touch.
 - **met** — Avoid an expensive full scoring pass per edge; batch or bisect
   candidates within existing budgets, respecting deadline/rollback contracts —
   evidence:
-  `neat-core/tests/score_verified_wasm_parity.rs::the_bisection_case_matches_hand_derived_counts`,
+  `neat-core/tests/score_verified_wasm_parity.rs::the_bisection_case_keeps_exactly_the_protected_edge_with_hand_derived_counts`,
   golden cases `failure/deadline_*` — reviewer: met
 - **met** — Include exact and near-zero positive/negative weights, boundary
   flips, frozen and last-role edges, no safe changes, and scorer
