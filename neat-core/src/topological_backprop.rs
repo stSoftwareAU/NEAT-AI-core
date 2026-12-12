@@ -23,10 +23,9 @@
 //! - NEAT-AI #2366 / #2369 — parent epic and source audit.
 
 use crate::accumulate::{accumulate_bias_single, accumulate_weight_single};
-use crate::elastic_distribution::apply_distribute_elastic_error;
-use crate::fused_error::apply_fused_error_distribution;
 use crate::squash::SquashType;
 use crate::unsquash::apply_unsquash;
+use std::fmt;
 
 // ---------------------------------------------------------------------------
 // Shared neuron-type codes.
@@ -227,12 +226,76 @@ pub struct SynapseDelta {
 }
 
 /// Result of [`propagate_topological_loop`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PropagateOutput {
     /// Per-neuron outcome — indexed by neuron id.
     pub neurons: Vec<PropagateOutcome>,
     /// Per-synapse accumulator deltas — indexed by synapse id.
     pub synapses: Vec<SynapseDelta>,
+    /// How often each Issue #930 numerical fallback fired during the loop.
+    /// The training journal reports these per run.
+    pub fallback_counts: PropagateFallbackCounts,
+}
+
+/// Counts of the Issue #930 numerical fallbacks, per loop run.
+///
+/// These are intended maths, not faults — the safe-zone collapse, the
+/// weight² and equal sharing rules, and the plank-floor effective weight —
+/// kept and counted so a training run can report how often each fired
+/// instead of keeping it hidden.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PropagateFallbackCounts {
+    /// No inward link had a usable safe zone, so the error was shared over
+    /// weights (safeZoneFactor := 1 per link).
+    pub safe_zone_collapses: u32,
+    /// Shares fell back to weight² because the score denominator collapsed.
+    pub weight_square_splits: u32,
+    /// Shares were split equally — the last resort when weight² has no mass.
+    pub equal_splits: u32,
+    /// A below-plank weight was raised to the plank-floor effective weight
+    /// so a dead path stays recoverable.
+    pub plank_floors: u32,
+}
+
+/// Why [`propagate_topological_loop_checked`] refused the run (Issue #930).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropagateError {
+    /// A neuron's inward list references a synapse index past the synapse
+    /// table. The legacy entry point answers this as a zeroed self-loop;
+    /// the checked entry point refuses it, naming both halves.
+    UnknownSynapseReference {
+        /// The neuron whose inward list holds the bad reference.
+        neuron: usize,
+        /// The out-of-range synapse index.
+        synapse_ref: u32,
+    },
+}
+
+impl fmt::Display for PropagateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownSynapseReference { neuron, synapse_ref } => write!(
+                f,
+                "neuron {neuron} references synapse {synapse_ref}, past the synapse table"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PropagateError {}
+
+/// How the loop answers an inward-synapse reference past the synapse table.
+///
+/// The legacy entry point keeps the pre-Issue #930 zeroed-self-loop shape
+/// until the registered consumers have migrated; the checked entry point
+/// refuses the reference. One loop body, two behaviours — this enum is the
+/// phase-1 dual and goes when the legacy entry point does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnknownSynapseHandling {
+    /// Treat the reference as a zeroed self-loop (the legacy behaviour).
+    ZeroedSelfLoop,
+    /// Return [`PropagateError::UnknownSynapseReference`].
+    FailLoud,
 }
 
 // ---------------------------------------------------------------------------
@@ -255,10 +318,36 @@ pub struct PropagateOutput {
 /// state changes mid-iteration. This matches the WASM-path invariant (the
 /// caller must use `batchSize > 1` — the TS fallback handles the in-loop
 /// recomputation case).
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: an unknown synapse reference is answered as a zeroed self-loop. Use `propagate_topological_loop_checked` for a typed refusal naming the neuron and the reference."
+)]
 pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput {
+    propagate_loop(input, UnknownSynapseHandling::ZeroedSelfLoop)
+        .expect("the zeroed-self-loop handling never returns an error")
+}
+
+/// The Issue #930 checked form of [`propagate_topological_loop`].
+///
+/// Same loop, same numbers, but an inward-synapse reference past the synapse
+/// table is a typed [`PropagateError::UnknownSynapseReference`] naming the
+/// neuron and the reference instead of a zeroed self-loop. The
+/// [`PropagateOutput::fallback_counts`] field reports how often each
+/// numerical fallback fired.
+pub fn propagate_topological_loop_checked(
+    input: &PropagateInput<'_>,
+) -> Result<PropagateOutput, PropagateError> {
+    propagate_loop(input, UnknownSynapseHandling::FailLoud)
+}
+
+fn propagate_loop(
+    input: &PropagateInput<'_>,
+    unknown_synapse: UnknownSynapseHandling,
+) -> Result<PropagateOutput, PropagateError> {
     let neuron_count = input.neurons.len();
     let synapse_count = input.synapses.len();
     let input_count = input.input_count as usize;
+    let mut fallback_counts = PropagateFallbackCounts::default();
 
     let mut neurons_out: Vec<PropagateOutcome> = vec![PropagateOutcome::Skipped; neuron_count];
     let mut synapses_out: Vec<SynapseDelta> = vec![SynapseDelta::default(); synapse_count];
@@ -376,24 +465,36 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
         is_self_loop_cache.clear();
 
         for index in 0..list_length {
-            let syn_idx = input
+            let raw_syn_idx = input
                 .inward_synapse_indices
                 .get(start + index)
                 .copied()
-                .unwrap_or(u32::MAX) as usize;
+                .unwrap_or(u32::MAX);
+            let syn_idx = raw_syn_idx as usize;
             synapse_idx_cache.push(syn_idx);
 
             if syn_idx >= synapse_count {
-                // Unknown synapse reference — treat as zeroed self-loop.
-                from_activation_cache.push(0.0f32);
-                from_weight_cache.push(0.0f32);
-                from_value_cache.push(0.0f32);
-                fused_squash_types.push(SquashType::Identity as u8);
-                fused_hint_values.push(0.0f32);
-                fused_activations.push(0.0f32);
-                fused_weights.push(0.0f32);
-                is_self_loop_cache.push(true);
-                continue;
+                match unknown_synapse {
+                    UnknownSynapseHandling::ZeroedSelfLoop => {
+                        // Issue #930: the legacy shape until the consumers
+                        // have migrated — a zeroed self-loop.
+                        from_activation_cache.push(0.0f32);
+                        from_weight_cache.push(0.0f32);
+                        from_value_cache.push(0.0f32);
+                        fused_squash_types.push(SquashType::Identity as u8);
+                        fused_hint_values.push(0.0f32);
+                        fused_activations.push(0.0f32);
+                        fused_weights.push(0.0f32);
+                        is_self_loop_cache.push(true);
+                        continue;
+                    }
+                    UnknownSynapseHandling::FailLoud => {
+                        return Err(PropagateError::UnknownSynapseReference {
+                            neuron: neuron_index,
+                            synapse_ref: raw_syn_idx,
+                        });
+                    }
+                }
             }
 
             let syn = input.synapses[syn_idx];
@@ -433,7 +534,7 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
         }
 
         let (error, safe_zone_factors, per_link_error) = if list_length > 0 {
-            let fused = apply_fused_error_distribution(
+            let (fused, fused_fallback) = crate::fused_error::apply_fused_error_distribution_counted(
                 squash,
                 activation,
                 target_activation,
@@ -442,7 +543,19 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
                 &fused_hint_values,
                 &fused_activations,
                 &fused_weights,
-            );
+            )
+            .expect("the loop's own slices are all list_length");
+            // Issue #930: the fused pass's own secondary sharing rule, when
+            // one fired, is part of the run's numerical-fallback report.
+            match fused_fallback {
+                Some(crate::elastic_distribution::ElasticFallback::WeightSquare) => {
+                    fallback_counts.weight_square_splits += 1;
+                }
+                Some(crate::elastic_distribution::ElasticFallback::EqualSplit) => {
+                    fallback_counts.equal_splits += 1;
+                }
+                None => {}
+            }
             // Layout: [error, safeZone_0..safeZone_N, perLinkError_0..perLinkError_N]
             let err = fused[0];
             let mut safe_zones: Vec<f32> = fused[1..1 + list_length].to_vec();
@@ -469,14 +582,27 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
             let final_per_link = if has_usable {
                 per_link
             } else {
+                fallback_counts.safe_zone_collapses += 1;
                 let fallback_safe = vec![1.0f32; list_length];
-                apply_distribute_elastic_error(
-                    err,
-                    &fused_activations,
-                    &fallback_safe,
-                    &from_weight_cache,
-                    plank,
-                )
+                let (shares, fallback) =
+                    crate::elastic_distribution::apply_distribute_elastic_error_counted(
+                        err,
+                        &fused_activations,
+                        &fallback_safe,
+                        &from_weight_cache,
+                        plank,
+                    )
+                    .expect("the loop's own slices are all list_length");
+                match fallback {
+                    Some(crate::elastic_distribution::ElasticFallback::WeightSquare) => {
+                        fallback_counts.weight_square_splits += 1;
+                    }
+                    Some(crate::elastic_distribution::ElasticFallback::EqualSplit) => {
+                        fallback_counts.equal_splits += 1;
+                    }
+                    None => {}
+                }
+                shares
             };
 
             (err, safe_zones, final_per_link)
@@ -515,10 +641,11 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
                 && (target_from_value - from_value).abs() > plank
             {
                 // Issue #1654: minimum effective weight to keep dead-zero-weight
-                // paths recoverable.
+                // paths recoverable. Issue #930: counted, not hidden.
                 let effective_weight = if from_weight.abs() > plank {
                     from_weight
                 } else {
+                    fallback_counts.plank_floors += 1;
                     let sign = if from_weight > 0.0 {
                         1.0
                     } else if from_weight < 0.0 {
@@ -612,10 +739,11 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
         neurons_out[neuron_index] = PropagateOutcome::Standard(outcome);
     }
 
-    PropagateOutput {
+    Ok(PropagateOutput {
         neurons: neurons_out,
         synapses: synapses_out,
-    }
+        fallback_counts,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +751,7 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[allow(deprecated)] // Issue #930: these tests pin the legacy entry points until the consumers migrate
 mod tests {
     use super::*;
 

@@ -9,6 +9,50 @@
 /// Planck constant for floating-point comparisons (matches TypeScript default).
 const PLANK_CONSTANT: f32 = 1e-12;
 
+use std::fmt;
+
+/// Why a checked elastic-distribution call was refused (Issue #930).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElasticDistributionError {
+    /// A slice was shorter than the `activations` count, which is the count
+    /// the three slices are walked by. The legacy entry point answers an
+    /// empty `Vec` for this shape; the checked entry point names the slice.
+    ShortSlice {
+        /// The width `activations` declares.
+        expected: usize,
+        /// The length of the short slice.
+        found: usize,
+        /// Which slice is short: `"safe_zone_factors"` or `"weights"`.
+        which: &'static str,
+    },
+}
+
+impl fmt::Display for ElasticDistributionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShortSlice {
+                expected,
+                found,
+                which,
+            } => write!(
+                f,
+                "{which} has {found} values, the batch needs {expected}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ElasticDistributionError {}
+
+/// Which secondary sharing rule answered when the score denominator collapsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElasticFallback {
+    /// Shares are proportional to weight².
+    WeightSquare,
+    /// Shares are equal — the last resort.
+    EqualSplit,
+}
+
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
@@ -156,6 +200,10 @@ fn score_pass_simd(activations: &[f32], safe_zone_factors: &[f32], scores: &mut 
 /// module instance. Such a call returns an empty `Vec` instead, the sentinel a
 /// successful call over non-empty `activations` can never produce.
 #[inline(always)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel. Use `apply_distribute_elastic_error_checked` for a typed refusal naming the short slice."
+)]
 pub fn apply_distribute_elastic_error(
     error: f32,
     activations: &[f32],
@@ -172,6 +220,95 @@ pub fn apply_distribute_elastic_error(
     if !error.is_finite() || count == 0 {
         return vec![0.0; count];
     }
+
+    distribute_impl(error, activations, safe_zone_factors, weights, plank_constant).0
+}
+
+/// The Issue #930 checked form of [`apply_distribute_elastic_error`].
+///
+/// Same distribution, but a slice shorter than the `activations` count is a
+/// typed [`ElasticDistributionError::ShortSlice`] naming the slice and both
+/// lengths instead of an empty `Vec` sentinel. The `!error.is_finite()` and
+/// empty-activations guards are intended maths and still answer all-zero
+/// shares.
+pub fn apply_distribute_elastic_error_checked(
+    error: f32,
+    activations: &[f32],
+    safe_zone_factors: &[f32],
+    weights: &[f32],
+    plank_constant: f32,
+) -> Result<Vec<f32>, ElasticDistributionError> {
+    let count = activations.len();
+    if safe_zone_factors.len() < count {
+        return Err(ElasticDistributionError::ShortSlice {
+            expected: count,
+            found: safe_zone_factors.len(),
+            which: "safe_zone_factors",
+        });
+    }
+    if weights.len() < count {
+        return Err(ElasticDistributionError::ShortSlice {
+            expected: count,
+            found: weights.len(),
+            which: "weights",
+        });
+    }
+    if !error.is_finite() || count == 0 {
+        return Ok(vec![0.0; count]);
+    }
+    Ok(distribute_impl(error, activations, safe_zone_factors, weights, plank_constant).0)
+}
+
+/// The checked form that also reports which secondary rule answered.
+///
+/// The caller of the topological loop uses the [`ElasticFallback`] marker to
+/// keep the Issue #930 numerical-fallback counts, which the training journal
+/// reports per run.
+pub fn apply_distribute_elastic_error_counted(
+    error: f32,
+    activations: &[f32],
+    safe_zone_factors: &[f32],
+    weights: &[f32],
+    plank_constant: f32,
+) -> Result<(Vec<f32>, Option<ElasticFallback>), ElasticDistributionError> {
+    let count = activations.len();
+    if safe_zone_factors.len() < count {
+        return Err(ElasticDistributionError::ShortSlice {
+            expected: count,
+            found: safe_zone_factors.len(),
+            which: "safe_zone_factors",
+        });
+    }
+    if weights.len() < count {
+        return Err(ElasticDistributionError::ShortSlice {
+            expected: count,
+            found: weights.len(),
+            which: "weights",
+        });
+    }
+    if !error.is_finite() || count == 0 {
+        return Ok((vec![0.0; count], None));
+    }
+    Ok(distribute_impl(
+        error,
+        activations,
+        safe_zone_factors,
+        weights,
+        plank_constant,
+    ))
+}
+
+/// The shared three-pass distribution. The two guards above (slice lengths,
+/// non-finite error) are the callers' own; this runs the passes and reports
+/// which secondary rule answered.
+fn distribute_impl(
+    error: f32,
+    activations: &[f32],
+    safe_zone_factors: &[f32],
+    weights: &[f32],
+    plank_constant: f32,
+) -> (Vec<f32>, Option<ElasticFallback>) {
+    let count = activations.len();
 
     // Pass 1: Score calculation with SIMD
     let mut scores = vec![0.0f32; count];
@@ -211,12 +348,12 @@ pub fn apply_distribute_elastic_error(
                 shares[best_idx] += residue;
             }
 
-            return shares;
+            return (shares, Some(ElasticFallback::WeightSquare));
         }
 
         // Pass 3: Equal split (last resort)
         let per = error / (count as f32);
-        return vec![per; count];
+        return (vec![per; count], Some(ElasticFallback::EqualSplit));
     }
 
     // Distribute proportionally to scores
@@ -241,7 +378,7 @@ pub fn apply_distribute_elastic_error(
         shares[best_idx] += residue;
     }
 
-    shares
+    (shares, None)
 }
 
 /// Issue #1519 - WASM-exported standalone elastic error distribution.
@@ -260,6 +397,11 @@ pub fn apply_distribute_elastic_error(
 /// # Returns
 /// `Vec<f32>` of error shares, one per link. Sum equals `error`.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel. Use `apply_distribute_elastic_error_checked` for a typed refusal naming the short slice."
+)]
+#[allow(deprecated)] // the wrapper keeps delegating to the legacy entry point until the consumers migrate
 pub fn distribute_elastic_error(
     error: f32,
     activations: &[f32],

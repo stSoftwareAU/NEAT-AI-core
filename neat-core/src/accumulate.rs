@@ -25,6 +25,108 @@
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
 
+use std::fmt;
+
+/// Why a checked batch-accumulation call was refused (Issue #930).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccumulateBatchError {
+    /// A slice was shorter than the batch width. The legacy entry points
+    /// answer an empty `Vec` for this shape; the checked ones name the slice.
+    ShortSlice {
+        /// The batch width the entry point walks.
+        expected: usize,
+        /// The length of the short slice.
+        found: usize,
+        /// Which slice is short — the entry point's parameter name.
+        which: &'static str,
+    },
+    /// A non-finite input value at a lane. The legacy entry points silently
+    /// contribute nothing for the lane; the checked ones name the lane and
+    /// the field.
+    NonFinite {
+        /// The lane (0-based) whose value is not finite.
+        lane: usize,
+        /// Which input field is not finite.
+        field: AccumulateField,
+    },
+    /// A computed value was not finite at a lane — the same silent skip,
+    /// now named.
+    NonFiniteComputed {
+        /// The lane (0-based) whose computed value is not finite.
+        lane: usize,
+        /// Which computed field is not finite.
+        field: AccumulateField,
+    },
+}
+
+/// Which accumulation field a fault names (Issue #930).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccumulateField {
+    /// The lane's current weight.
+    CurrentWeight,
+    /// The lane's target value.
+    TargetValue,
+    /// The lane's source activation.
+    Activation,
+    /// The lane's target pre-activation.
+    TargetPreActivation,
+    /// The lane's pre-activation.
+    PreActivation,
+    /// The lane's current bias.
+    CurrentBias,
+    /// The computed adjusted weight.
+    ComputedWeight,
+    /// The computed bias delta.
+    BiasDelta,
+    /// The computed target bias.
+    TargetBias,
+}
+
+impl AccumulateField {
+    /// A field produced by the accumulation itself, rather than read from
+    /// the caller's slices.
+    pub fn is_computed(self) -> bool {
+        matches!(
+            self,
+            Self::ComputedWeight | Self::BiasDelta | Self::TargetBias
+        )
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::CurrentWeight => "current weight",
+            Self::TargetValue => "target value",
+            Self::Activation => "activation",
+            Self::TargetPreActivation => "target pre-activation",
+            Self::PreActivation => "pre-activation",
+            Self::CurrentBias => "current bias",
+            Self::ComputedWeight => "computed weight",
+            Self::BiasDelta => "bias delta",
+            Self::TargetBias => "target bias",
+        }
+    }
+}
+
+impl fmt::Display for AccumulateBatchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ShortSlice {
+                expected,
+                found,
+                which,
+            } => write!(f, "{which} has {found} values, the batch needs {expected}"),
+            Self::NonFinite { lane, field } => {
+                write!(f, "lane {lane}: {field} is not finite", field = field.name())
+            }
+            Self::NonFiniteComputed { lane, field } => {
+                write!(f, "lane {lane}: {field} is not finite", field = field.name())
+            }
+        }
+    }
+}
+
+impl std::error::Error for AccumulateBatchError {}
+
 /// Apply L1/L2 weight regularisation (weight decay).
 ///
 /// Issue #1859/#1953: Mirrors the TypeScript `applyWeightRegularisation()`.
@@ -204,9 +306,40 @@ fn limit_bias(
 
 /// Process a single weight accumulation item.
 ///
-/// Returns the 7 delta values to add to the SynapseState fields.
+/// Returns the 7 delta values to add to the SynapseState fields. The legacy
+/// pre-Issue #930 shape: a non-finite input or computed weight contributes
+/// nothing, silently.
 #[inline(always)]
 pub(crate) fn accumulate_weight_single(
+    current_weight: f64,
+    target_value: f64,
+    activation: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_weight_adj_scale: f64,
+    limit_weight_scale: f64,
+) -> (f64, f64, f64, f64, f64, f64, f64) {
+    match accumulate_weight_single_checked(
+        current_weight,
+        target_value,
+        activation,
+        plank_constant,
+        learning_rate,
+        max_weight_adj_scale,
+        limit_weight_scale,
+    ) {
+        Ok(deltas) => deltas,
+        Err(_) => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// The Issue #930 checked form of [`accumulate_weight_single`].
+///
+/// Same maths, but a non-finite input or computed weight is a typed
+/// [`AccumulateField`] naming which value failed instead of a silent
+/// all-zero contribution.
+#[inline(always)]
+pub(crate) fn accumulate_weight_single_checked(
     current_weight: f64,
     target_value: f64,
     activation: f64,
@@ -214,10 +347,15 @@ pub(crate) fn accumulate_weight_single(
     _learning_rate: f64,
     _max_weight_adj_scale: f64,
     _limit_weight_scale: f64,
-) -> (f64, f64, f64, f64, f64, f64, f64) {
-    // Skip non-finite values
-    if !current_weight.is_finite() || !target_value.is_finite() || !activation.is_finite() {
-        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+) -> Result<(f64, f64, f64, f64, f64, f64, f64), AccumulateField> {
+    if !current_weight.is_finite() {
+        return Err(AccumulateField::CurrentWeight);
+    }
+    if !target_value.is_finite() {
+        return Err(AccumulateField::TargetValue);
+    }
+    if !activation.is_finite() {
+        return Err(AccumulateField::Activation);
     }
 
     let sign = if activation > 0.0 {
@@ -250,9 +388,9 @@ pub(crate) fn accumulate_weight_single(
 
     let tmp_weight = tmp_value / tmp_activation;
 
-    // Skip if calculated weight is non-finite
+    // Refuse a computed weight that is not finite.
     if !tmp_weight.is_finite() {
-        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        return Err(AccumulateField::ComputedWeight);
     }
 
     // Issue #1653: Accumulate raw target weight; limit_weight applied in calculate_weight.
@@ -277,9 +415,9 @@ pub(crate) fn accumulate_weight_single(
         }
     }
 
-    (
+    Ok((
         1.0, d_pos_act, d_neg_act, d_cnt_pos, d_cnt_neg, d_pos_adj, d_neg_adj,
-    )
+    ))
 }
 
 /// Issue #1518 - Batch weight accumulation for 4 synapses.
@@ -309,6 +447,10 @@ pub(crate) fn accumulate_weight_single(
 /// aborts the whole module instance. Such a call returns an empty `Vec` instead,
 /// the sentinel a successful call (always 28 values) can never produce.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel and a non-finite value silently contributes nothing. Use `accumulate_weight_batch_4way_checked` for a typed refusal naming the lane or the slice."
+)]
 pub fn accumulate_weight_batch_4way(
     current_weights: &[f64],
     target_values: &[f64],
@@ -349,6 +491,75 @@ pub fn accumulate_weight_batch_4way(
     result
 }
 
+/// Store one lane's seven deltas at `lane * 7` in the packed result.
+#[inline(always)]
+fn store_weight_lane(
+    result: &mut [f64],
+    lane: usize,
+    deltas: (f64, f64, f64, f64, f64, f64, f64),
+) {
+    let base = lane * 7;
+    result[base] = deltas.0;
+    result[base + 1] = deltas.1;
+    result[base + 2] = deltas.2;
+    result[base + 3] = deltas.3;
+    result[base + 4] = deltas.4;
+    result[base + 5] = deltas.5;
+    result[base + 6] = deltas.6;
+}
+
+/// The Issue #930 checked form of [`accumulate_weight_batch_4way`].
+///
+/// Same maths, but a short slice is a typed [`AccumulateBatchError::ShortSlice`]
+/// naming the slice, and a non-finite input or computed weight at a lane is a
+/// typed [`AccumulateBatchError::NonFinite`] / [`AccumulateBatchError::NonFiniteComputed`]
+/// naming the lane instead of a silent zero contribution.
+pub fn accumulate_weight_batch_4way_checked(
+    current_weights: &[f64],
+    target_values: &[f64],
+    activations: &[f64],
+    plank_constant: f64,
+    learning_rate: f64,
+    max_weight_adj_scale: f64,
+    limit_weight_scale: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    for (which, len) in [
+        ("current_weights", current_weights.len()),
+        ("target_values", target_values.len()),
+        ("activations", activations.len()),
+    ] {
+        if len < 4 {
+            return Err(AccumulateBatchError::ShortSlice {
+                expected: 4,
+                found: len,
+                which,
+            });
+        }
+    }
+
+    let mut result = vec![0.0_f64; 28];
+    for lane in 0..4 {
+        let deltas = accumulate_weight_single_checked(
+            current_weights[lane],
+            target_values[lane],
+            activations[lane],
+            plank_constant,
+            learning_rate,
+            max_weight_adj_scale,
+            limit_weight_scale,
+        )
+        .map_err(|field| {
+            if field.is_computed() {
+                AccumulateBatchError::NonFiniteComputed { lane, field }
+            } else {
+                AccumulateBatchError::NonFinite { lane, field }
+            }
+        })?;
+        store_weight_lane(&mut result, lane, deltas);
+    }
+    Ok(result)
+}
+
 /// Issue #1518 - Batch weight accumulation for 8 synapses.
 ///
 /// Same as 4-way but processes 8 synapses. Returns 56 f64 values.
@@ -359,6 +570,10 @@ pub fn accumulate_weight_batch_4way(
 /// aborts the whole module instance. Such a call returns an empty `Vec` instead,
 /// the sentinel a successful call (always 56 values) can never produce.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel and a non-finite value silently contributes nothing. Use `accumulate_weight_batch_8way_checked` for a typed refusal naming the lane or the slice."
+)]
 pub fn accumulate_weight_batch_8way(
     current_weights: &[f64],
     target_values: &[f64],
@@ -399,11 +614,94 @@ pub fn accumulate_weight_batch_8way(
     result
 }
 
+/// The Issue #930 checked form of [`accumulate_weight_batch_8way`].
+///
+/// Same maths, but a short slice is a typed [`AccumulateBatchError::ShortSlice`]
+/// naming the slice, and a non-finite input or computed weight at a lane is a
+/// typed [`AccumulateBatchError::NonFinite`] / [`AccumulateBatchError::NonFiniteComputed`]
+/// naming the lane instead of a silent zero contribution.
+pub fn accumulate_weight_batch_8way_checked(
+    current_weights: &[f64],
+    target_values: &[f64],
+    activations: &[f64],
+    plank_constant: f64,
+    learning_rate: f64,
+    max_weight_adj_scale: f64,
+    limit_weight_scale: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    for (which, len) in [
+        ("current_weights", current_weights.len()),
+        ("target_values", target_values.len()),
+        ("activations", activations.len()),
+    ] {
+        if len < 8 {
+            return Err(AccumulateBatchError::ShortSlice {
+                expected: 8,
+                found: len,
+                which,
+            });
+        }
+    }
+
+    let mut result = vec![0.0_f64; 56];
+    for lane in 0..8 {
+        let deltas = accumulate_weight_single_checked(
+            current_weights[lane],
+            target_values[lane],
+            activations[lane],
+            plank_constant,
+            learning_rate,
+            max_weight_adj_scale,
+            limit_weight_scale,
+        )
+        .map_err(|field| {
+            if field.is_computed() {
+                AccumulateBatchError::NonFiniteComputed { lane, field }
+            } else {
+                AccumulateBatchError::NonFinite { lane, field }
+            }
+        })?;
+        store_weight_lane(&mut result, lane, deltas);
+    }
+    Ok(result)
+}
+
 /// Process a single bias accumulation item.
 ///
-/// Returns (count_delta, total_bias_delta, total_adjusted_bias_delta).
+/// Returns (count_delta, total_bias_delta, total_adjusted_bias_delta). The
+/// legacy pre-Issue #930 shape: a non-finite input or computed bias
+/// contributes nothing, silently.
 #[inline(always)]
 pub(crate) fn accumulate_bias_single(
+    target_pre_activation: f64,
+    pre_activation: f64,
+    current_bias: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_bias_adj_scale: f64,
+    limit_bias_scale: f64,
+) -> (f64, f64, f64) {
+    match accumulate_bias_single_checked(
+        target_pre_activation,
+        pre_activation,
+        current_bias,
+        plank_constant,
+        learning_rate,
+        max_bias_adj_scale,
+        limit_bias_scale,
+    ) {
+        Ok(deltas) => deltas,
+        Err(_) => (0.0, 0.0, 0.0),
+    }
+}
+
+/// The Issue #930 checked form of [`accumulate_bias_single`].
+///
+/// Same maths, but a non-finite input or computed bias is a typed
+/// [`AccumulateField`] naming which value failed instead of a silent
+/// all-zero contribution.
+#[inline(always)]
+pub(crate) fn accumulate_bias_single_checked(
     target_pre_activation: f64,
     pre_activation: f64,
     current_bias: f64,
@@ -411,27 +709,29 @@ pub(crate) fn accumulate_bias_single(
     _learning_rate: f64,
     _max_bias_adj_scale: f64,
     _limit_bias_scale: f64,
-) -> (f64, f64, f64) {
-    // Skip non-finite values
-    if !target_pre_activation.is_finite()
-        || !pre_activation.is_finite()
-        || !current_bias.is_finite()
-    {
-        return (0.0, 0.0, 0.0);
+) -> Result<(f64, f64, f64), AccumulateField> {
+    if !target_pre_activation.is_finite() {
+        return Err(AccumulateField::TargetPreActivation);
+    }
+    if !pre_activation.is_finite() {
+        return Err(AccumulateField::PreActivation);
+    }
+    if !current_bias.is_finite() {
+        return Err(AccumulateField::CurrentBias);
     }
 
     let bias_delta = target_pre_activation - pre_activation;
     if !bias_delta.is_finite() {
-        return (0.0, 0.0, 0.0);
+        return Err(AccumulateField::BiasDelta);
     }
 
     let target_bias = current_bias + bias_delta;
     if !target_bias.is_finite() {
-        return (0.0, 0.0, 0.0);
+        return Err(AccumulateField::TargetBias);
     }
 
     // Issue #1653: Accumulate raw target bias; limit_bias applied in calculate_bias.
-    (1.0, target_bias, target_bias)
+    Ok((1.0, target_bias, target_bias))
 }
 
 /// Issue #1518 - Batch bias accumulation for 4 neurons.
@@ -459,6 +759,10 @@ pub(crate) fn accumulate_bias_single(
 /// aborts the whole module instance. Such a call returns an empty `Vec` instead,
 /// the sentinel a successful call (always 12 values) can never produce.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel and a non-finite value silently contributes nothing. Use `accumulate_bias_batch_4way_checked` for a typed refusal naming the lane or the slice."
+)]
 pub fn accumulate_bias_batch_4way(
     target_pre_activations: &[f64],
     pre_activations: &[f64],
@@ -494,6 +798,67 @@ pub fn accumulate_bias_batch_4way(
     result
 }
 
+/// Store one lane's three deltas at `lane * 3` in the packed result.
+#[inline(always)]
+fn store_bias_lane(result: &mut [f64], lane: usize, deltas: (f64, f64, f64)) {
+    let base = lane * 3;
+    result[base] = deltas.0;
+    result[base + 1] = deltas.1;
+    result[base + 2] = deltas.2;
+}
+
+/// The Issue #930 checked form of [`accumulate_bias_batch_4way`].
+///
+/// Same maths, but a short slice is a typed [`AccumulateBatchError::ShortSlice`]
+/// naming the slice, and a non-finite input or computed bias at a lane is a
+/// typed [`AccumulateBatchError::NonFinite`] / [`AccumulateBatchError::NonFiniteComputed`]
+/// naming the lane instead of a silent zero contribution.
+pub fn accumulate_bias_batch_4way_checked(
+    target_pre_activations: &[f64],
+    pre_activations: &[f64],
+    current_biases: &[f64],
+    plank_constant: f64,
+    learning_rate: f64,
+    max_bias_adj_scale: f64,
+    limit_bias_scale: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    for (which, len) in [
+        ("target_pre_activations", target_pre_activations.len()),
+        ("pre_activations", pre_activations.len()),
+        ("current_biases", current_biases.len()),
+    ] {
+        if len < 4 {
+            return Err(AccumulateBatchError::ShortSlice {
+                expected: 4,
+                found: len,
+                which,
+            });
+        }
+    }
+
+    let mut result = vec![0.0_f64; 12];
+    for lane in 0..4 {
+        let deltas = accumulate_bias_single_checked(
+            target_pre_activations[lane],
+            pre_activations[lane],
+            current_biases[lane],
+            plank_constant,
+            learning_rate,
+            max_bias_adj_scale,
+            limit_bias_scale,
+        )
+        .map_err(|field| {
+            if field.is_computed() {
+                AccumulateBatchError::NonFiniteComputed { lane, field }
+            } else {
+                AccumulateBatchError::NonFinite { lane, field }
+            }
+        })?;
+        store_bias_lane(&mut result, lane, deltas);
+    }
+    Ok(result)
+}
+
 /// Issue #1518 - Batch bias accumulation for 8 neurons.
 ///
 /// Same as 4-way but processes 8 neurons. Returns 24 f64 values.
@@ -504,6 +869,10 @@ pub fn accumulate_bias_batch_4way(
 /// aborts the whole module instance. Such a call returns an empty `Vec` instead,
 /// the sentinel a successful call (always 24 values) can never produce.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short slice is answered with an empty `Vec` sentinel and a non-finite value silently contributes nothing. Use `accumulate_bias_batch_8way_checked` for a typed refusal naming the lane or the slice."
+)]
 pub fn accumulate_bias_batch_8way(
     target_pre_activations: &[f64],
     pre_activations: &[f64],
@@ -718,6 +1087,10 @@ pub fn calculate_bias(
 /// instance. Such a call returns an empty `Vec` instead, the sentinel a
 /// successful call (always 4 weights) can never produce.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short packed_state is answered with an empty `Vec` sentinel. Use `calculate_weight_batch_4way_checked` for a typed refusal naming the short slice."
+)]
 pub fn calculate_weight_batch_4way(
     packed_state: &[f64],
     generations: f64,
@@ -732,6 +1105,64 @@ pub fn calculate_weight_batch_4way(
         return Vec::new();
     }
 
+    calculate_weight_batch_4way_impl(
+        packed_state,
+        generations,
+        plank_constant,
+        learning_rate,
+        max_weight_adj_scale,
+        limit_weight_scale,
+        l1_weight_decay,
+        l2_weight_decay,
+    )
+}
+
+/// The Issue #930 checked form of [`calculate_weight_batch_4way`].
+///
+/// Same maths, but a `packed_state` shorter than 32 values is a typed
+/// [`AccumulateBatchError::ShortSlice`] naming the slice instead of an empty
+/// `Vec` sentinel.
+pub fn calculate_weight_batch_4way_checked(
+    packed_state: &[f64],
+    generations: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_weight_adj_scale: f64,
+    limit_weight_scale: f64,
+    l1_weight_decay: f64,
+    l2_weight_decay: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    if packed_state.len() < 32 {
+        return Err(AccumulateBatchError::ShortSlice {
+            expected: 32,
+            found: packed_state.len(),
+            which: "packed_state",
+        });
+    }
+    Ok(calculate_weight_batch_4way_impl(
+        packed_state,
+        generations,
+        plank_constant,
+        learning_rate,
+        max_weight_adj_scale,
+        limit_weight_scale,
+        l1_weight_decay,
+        l2_weight_decay,
+    ))
+}
+
+/// The shared 4-way weight calculation; the length guard above is the
+/// callers' own.
+fn calculate_weight_batch_4way_impl(
+    packed_state: &[f64],
+    generations: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_weight_adj_scale: f64,
+    limit_weight_scale: f64,
+    l1_weight_decay: f64,
+    l2_weight_decay: f64,
+) -> Vec<f64> {
     let mut result = vec![0.0_f64; 4];
 
     for i in 0..4 {
@@ -756,6 +1187,58 @@ pub fn calculate_weight_batch_4way(
     }
 
     result
+}
+
+/// The Issue #930 checked form of [`accumulate_bias_batch_8way`].
+///
+/// Same maths, but a short slice is a typed [`AccumulateBatchError::ShortSlice`]
+/// naming the slice, and a non-finite input or computed bias at a lane is a
+/// typed [`AccumulateBatchError::NonFinite`] / [`AccumulateBatchError::NonFiniteComputed`]
+/// naming the lane instead of a silent zero contribution.
+pub fn accumulate_bias_batch_8way_checked(
+    target_pre_activations: &[f64],
+    pre_activations: &[f64],
+    current_biases: &[f64],
+    plank_constant: f64,
+    learning_rate: f64,
+    max_bias_adj_scale: f64,
+    limit_bias_scale: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    for (which, len) in [
+        ("target_pre_activations", target_pre_activations.len()),
+        ("pre_activations", pre_activations.len()),
+        ("current_biases", current_biases.len()),
+    ] {
+        if len < 8 {
+            return Err(AccumulateBatchError::ShortSlice {
+                expected: 8,
+                found: len,
+                which,
+            });
+        }
+    }
+
+    let mut result = vec![0.0_f64; 24];
+    for lane in 0..8 {
+        let deltas = accumulate_bias_single_checked(
+            target_pre_activations[lane],
+            pre_activations[lane],
+            current_biases[lane],
+            plank_constant,
+            learning_rate,
+            max_bias_adj_scale,
+            limit_bias_scale,
+        )
+        .map_err(|field| {
+            if field.is_computed() {
+                AccumulateBatchError::NonFiniteComputed { lane, field }
+            } else {
+                AccumulateBatchError::NonFinite { lane, field }
+            }
+        })?;
+        store_bias_lane(&mut result, lane, deltas);
+    }
+    Ok(result)
 }
 
 /// Issue #1960 - Batch calculate_bias for 4 neurons in a single WASM call.
@@ -787,6 +1270,10 @@ pub fn calculate_weight_batch_4way(
 /// successful call (always 4 biases) can never produce. `no_change_flags` is
 /// already read defensively and a short one keeps defaulting to `false`.
 #[cfg_attr(target_family = "wasm", wasm_bindgen)]
+#[deprecated(
+    since = "0.35.0",
+    note = "Issue #930: a short packed_state is answered with an empty `Vec` sentinel. Use `calculate_bias_batch_4way_checked` for a typed refusal naming the short slice."
+)]
 pub fn calculate_bias_batch_4way(
     packed_state: &[f64],
     no_change_flags: &[u8],
@@ -802,6 +1289,69 @@ pub fn calculate_bias_batch_4way(
         return Vec::new();
     }
 
+    calculate_bias_batch_4way_impl(
+        packed_state,
+        no_change_flags,
+        generations,
+        plank_constant,
+        learning_rate,
+        max_bias_adj_scale,
+        limit_bias_scale,
+        l1_bias_decay,
+        l2_bias_decay,
+    )
+}
+
+/// The Issue #930 checked form of [`calculate_bias_batch_4way`].
+///
+/// Same maths, but a `packed_state` shorter than 12 values is a typed
+/// [`AccumulateBatchError::ShortSlice`] naming the slice instead of an empty
+/// `Vec` sentinel. `no_change_flags` is read defensively, as in the legacy
+/// entry point.
+pub fn calculate_bias_batch_4way_checked(
+    packed_state: &[f64],
+    no_change_flags: &[u8],
+    generations: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_bias_adj_scale: f64,
+    limit_bias_scale: f64,
+    l1_bias_decay: f64,
+    l2_bias_decay: f64,
+) -> Result<Vec<f64>, AccumulateBatchError> {
+    if packed_state.len() < 12 {
+        return Err(AccumulateBatchError::ShortSlice {
+            expected: 12,
+            found: packed_state.len(),
+            which: "packed_state",
+        });
+    }
+    Ok(calculate_bias_batch_4way_impl(
+        packed_state,
+        no_change_flags,
+        generations,
+        plank_constant,
+        learning_rate,
+        max_bias_adj_scale,
+        limit_bias_scale,
+        l1_bias_decay,
+        l2_bias_decay,
+    ))
+}
+
+/// The shared 4-way bias calculation; the length guard above is the
+/// callers' own.
+fn calculate_bias_batch_4way_impl(
+    packed_state: &[f64],
+    no_change_flags: &[u8],
+    generations: f64,
+    plank_constant: f64,
+    learning_rate: f64,
+    max_bias_adj_scale: f64,
+    limit_bias_scale: f64,
+    l1_bias_decay: f64,
+    l2_bias_decay: f64,
+) -> Vec<f64> {
     let mut result = vec![0.0_f64; 4];
 
     for i in 0..4 {
