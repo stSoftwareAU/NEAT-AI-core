@@ -103,4 +103,3 @@ pub unsafe fn tail_sum(
     }
     sum
 }
-

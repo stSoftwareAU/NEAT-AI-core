@@ -443,9 +443,6 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
-        SquashType::If
-            | SquashType::Minimum
-            | SquashType::Maximum
-            | SquashType::Mean
+        SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
     )
 }

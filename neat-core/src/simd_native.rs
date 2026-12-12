@@ -353,7 +353,6 @@ mod x86 {
         // `tail_sum`'s contract — load-time validation in `CompiledNetwork::new`.
         unsafe { scalar::tail_sum(synapses, activations, i, end, sum) }
     }
-
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -561,7 +560,6 @@ mod aarch64 {
         // `tail_sum`'s contract — load-time validation in `CompiledNetwork::new`.
         unsafe { scalar::tail_sum(synapses, activations, i, end, sum) }
     }
-
 }
 
 /// 8-record weighted sum: AVX2+FMA on x86_64, NEON on aarch64, else scalar.
@@ -1163,4 +1161,3 @@ mod tests {
         close(n, s);
     }
 }
-

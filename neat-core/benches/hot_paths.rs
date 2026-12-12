@@ -18,9 +18,8 @@ use std::hint::black_box;
 use neat_core::loss::mse_sum_batch_packed;
 use neat_core::network::SynapseData;
 use neat_core::simd::{
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd,
-    weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records_unchecked,
-    weighted_sum_simd_unchecked,
+    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records_unchecked,
+    weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
 };
 use neat_core::squash::{SquashType, apply_squash};
 use neat_core::squash_simd::squash_x4;
