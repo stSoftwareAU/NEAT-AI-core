@@ -1893,20 +1893,18 @@ fn unusable_statistics_still_refuse_an_aggregate_prune() {
 }
 
 #[test]
-#[allow(deprecated)] // #832: the bound table names the deprecated Hypotenuse and HypotenuseV2 variants
 fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     // The guard inside `prune_rewrite` reads `apply_get_range`, so asserting one
     // range against the other would move both sides of the comparison when that
     // table changes. The independent oracle is the documented bound *literals*:
     // `F32_LARGE` either side for the unbounded squashes, and a `0` floor for
-    // `ABSOLUTE` and `HYPOTv2`.
+    // `ABSOLUTE`.
     const LARGE: f32 = 3.4028235e38;
     for squash in [
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::Mean,
         SquashType::Identity,
-        SquashType::Hypotenuse,
     ] {
         assert_eq!(
             apply_get_range(squash),
@@ -1914,17 +1912,14 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
             "{squash:?} is documented as unbounded either side"
         );
     }
-    for squash in [SquashType::Absolute, SquashType::HypotenuseV2] {
-        assert_eq!(
-            apply_get_range(squash),
-            (0.0, LARGE),
-            "{squash:?} is documented as floored at zero"
-        );
-    }
+    assert_eq!(
+        apply_get_range(SquashType::Absolute),
+        (0.0, LARGE),
+        "ABSOLUTE is documented as floored at zero"
+    );
 }
 
 #[test]
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
 fn the_replacement_clamps_every_converted_activation_the_same_way() {
     // A conversion is only exact if the forward pass's own output clamp treats
     // the replacement as it treated the aggregate, so the rule table is only
@@ -1942,7 +1937,6 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
         (SquashType::Minimum, SquashType::Identity),
         (SquashType::Maximum, SquashType::Identity),
         (SquashType::Mean, SquashType::Identity),
-        (SquashType::HypotenuseV2, SquashType::Absolute),
     ] {
         for value in probes {
             assert_eq!(
@@ -1952,22 +1946,6 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
             );
         }
     }
-
-    // `HYPOT → ABSOLUTE` is the one rule whose replacement clamps more tightly
-    // — `ABSOLUTE` floors at `0` — which is exactly why it is taken only at
-    // bias `0`, where the activation is `|w·a|` and the floor cannot bite.
-    for value in [0.0_f32, 2.5, 3.3e38, f32::INFINITY, f32::NAN] {
-        assert_eq!(
-            apply_limit_range(SquashType::Hypotenuse, value).to_bits(),
-            apply_limit_range(SquashType::Absolute, value).to_bits(),
-            "HYPOT -> ABSOLUTE clamps the non-negative {value} differently"
-        );
-    }
-    assert_ne!(
-        apply_limit_range(SquashType::Hypotenuse, -2.5).to_bits(),
-        apply_limit_range(SquashType::Absolute, -2.5).to_bits(),
-        "the ABSOLUTE floor is what the bias-0 condition protects"
-    );
 }
 
 // --- a target left with no inward edge takes the fold (Ockham #196) ----------

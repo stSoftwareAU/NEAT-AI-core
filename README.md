@@ -579,34 +579,26 @@ let outputs = net.score_records_flat(&inputs, stride, num_outputs);
 let outputs = net.score_records_parallel_flat(&inputs, stride, num_outputs);
 ```
 
-### `HYPOT` and `HYPOTv2` squashes are deprecated and rejected by name (Issues #829, #830)
+### `HYPOT` and `HYPOTv2` squashes are removed (Issues #829, #830, #831, #832)
 
-`SquashType::Hypotenuse` (`HYPOT`) and `SquashType::HypotenuseV2` (`HYPOTv2`)
-are `#[deprecated]` in `neat-core/src/squash.rs` and scheduled for removal under
-Issue #817; issue #832 deletes them. Issue #829 was phase 1 of the
-[three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow):
-behaviour was unchanged (the `0.28.0` entry in the breaking-change log).
+The `SquashType::Hypotenuse` (`HYPOT`) and `SquashType::HypotenuseV2`
+(`HYPOTv2`) variants are gone from `neat-core/src/squash.rs`, completing the
+removal planned under Issue #817: deprecated in `0.28.0` (Issue #829, phase 1
+of the [three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow)),
+their names rejected on JSON load in `0.31.0` (Issue #830), their compiled
+networks rejected at load in `0.33.0` (Issue #831), and the variants themselves
+deleted here.
 
-Since Issue #830 core **rejects creature JSON naming either squash on load**:
-`parse_squash_name` answers `CreatureError::UnknownSquash`, so `compile_creature`,
-`validate_creature_topology`, `prune_neuron`, `prune_synapse` and
-`cleanup_creature` refuse such a creature, and every compaction pass treats
-either name exactly like an unknown squash. Core does not migrate: the migration
-for a stored creature is NEAT-AI's `upgradeTwo`, which rewrites it into
-`SQUARE`, `SQRT` and `IDENTITY` neurons, because core has no exact
-single-neuron stand-in for a `HYPOT` over two or more edges. See the `0.31.0` entry in the
-[breaking-change log](RELEASING.md#breaking-change-log).
-
-- A compiled `.bin` network carrying squash code 35 or 36 still loads until
-  Issue #831.
-- In-repo uses of the variants carry `#[allow(deprecated)]` naming #832;
-  downstream consumers compile without `-D warnings`, so they see a warning
-  rather than a break.
-- To migrate, stop naming either squash in creature JSON and fixtures, and run a
-  stored creature through `upgradeTwo` first. Where a `match` lists the variants
-  to classify aggregates, call `SquashType::is_aggregate()` instead; a bare
-  wildcard arm would route them down the weighted-sum path without warning.
-- `SquashType::Mean` is **not** deprecated.
+- `parse_squash_name` answers `CreatureError::UnknownSquash` for `"HYPOT"` /
+  `"HYPOTv2"`, and a compiled `.bin` network declaring squash code 35 or 36 is
+  refused with `NetworkError::RetiredSquashCode`. Codes 35 and 36 are retired
+  and never reused.
+- Core does not migrate: the migration for a stored creature is NEAT-AI's
+  `upgradeTwo`, which rewrites it into `SQUARE`, `SQRT` and `IDENTITY` neurons,
+  because core has no exact single-neuron stand-in for a `HYPOT` over two or
+  more edges.
+- `SquashType::Mean` stays; the aggregate set is the four —
+  `MINIMUM`, `MAXIMUM`, `IF`, `MEAN`.
 
 ### Flat record input (Issue #386)
 

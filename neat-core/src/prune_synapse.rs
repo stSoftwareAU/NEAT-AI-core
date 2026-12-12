@@ -229,8 +229,8 @@ pub fn prune_synapse(
     let mut bias_folds = Vec::new();
     let mut weight_shares = Vec::new();
     let mut uncompensated = Vec::new();
-    // Both rewrites a request can perform land here: the zero-edge fold's
-    // `HYPOTv2 → ABSOLUTE` and the single-edge conversion below.
+    // The single-edge conversion lands here — one list, so a caller reads
+    // every squash that moved in one place.
     let mut converted_neurons: Vec<SquashConversion> = Vec::new();
 
     if !fold_policy(squash, inward_edge_count(&cut, &key.to_uuid)) {

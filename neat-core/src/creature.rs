@@ -31,8 +31,7 @@
 //! "optional field" convention (absent key rather than explicit `null`).
 //!
 //! The inverse helpers [`squash_name_from`] and [`synapse_type_name_from`]
-//! provide a 1:1 inverse of [`parse_squash_name`] (except `Hypotenuse` and
-//! `HypotenuseV2`, whose names it rejects since Issue #830) and [`parse_synapse_type`]
+//! provide a 1:1 inverse of [`parse_squash_name`] and [`parse_synapse_type`]
 //! respectively, for callers constructing `NeuronExport` / `SynapseExport`
 //! values in Rust from enum variants.
 //!
@@ -616,14 +615,11 @@ pub fn parse_synapse_type(type_str: Option<&str>) -> SynapseType {
 
 /// Canonical activation name for a [`SquashType`].
 ///
-/// This is the 1:1 inverse of [`parse_squash_name`] for every variant except
-/// `Hypotenuse` and `HypotenuseV2`: `parse_squash_name(squash_name_from(v)) ==
-/// Ok(v)` holds for the rest. Those two still emit `"HYPOT"` / `"HYPOTv2"`, but
-/// `parse_squash_name` rejects both names since Issue #830 (the variants remain
-/// until #832 removes them). Where
-/// [`parse_squash_name`] accepts aliases (e.g. `"ReLU"` and `"RELU"` both map
-/// to [`SquashType::Relu`]), this function returns the canonical variant used
-/// by the TypeScript emitter.
+/// This is the 1:1 inverse of [`parse_squash_name`]:
+/// `parse_squash_name(squash_name_from(v)) == Ok(v)` holds for every variant.
+/// Where [`parse_squash_name`] accepts aliases (e.g. `"ReLU"` and `"RELU"`
+/// both map to [`SquashType::Relu`]), this function returns the canonical
+/// variant used by the TypeScript emitter.
 ///
 /// Use this when populating [`NeuronExport::squash`] from a Rust
 /// [`SquashType`] before serialising back to JSON.
@@ -664,10 +660,6 @@ pub fn squash_name_from(ty: SquashType) -> &'static str {
         SquashType::Minimum => "MINIMUM",
         SquashType::Maximum => "MAXIMUM",
         SquashType::If => "IF",
-        #[allow(deprecated)] // #832: JSON name for the deprecated variant
-        SquashType::Hypotenuse => "HYPOT",
-        #[allow(deprecated)] // #832: JSON name for the deprecated variant
-        SquashType::HypotenuseV2 => "HYPOTv2",
         SquashType::Mean => "MEAN",
     }
 }
