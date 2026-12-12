@@ -124,7 +124,7 @@ pub struct NeuronRemoval {
 pub enum NeuronRemovalError {
     /// A refusal from the validation [`remove_neuron_by_bias_fold`] shares with
     /// the constant branch: width, unknown neuron, not removable, dangling
-    /// target, or a draw out of range.
+    /// target.
     Remove(RemoveNeuronError),
     /// A `unity_slots` entry names no neuron in `creature.neurons`.
     UnknownUnitySlotNeuron {
@@ -205,7 +205,7 @@ impl std::error::Error for NeuronRemovalError {}
 /// name a listed neuron and hold a slot in `0..=2`. An entry on a non-constant
 /// neuron is accepted and ignored, as TypeScript ignores tags on non-constants.
 /// `mint_uuid` is called once, and only when the constant branch runs and
-/// passes its checks. `draw` is used only by the bias fold.
+/// passes its checks.
 ///
 /// The synapses are expected in TypeScript's `(from, to, role)` order, as
 /// [`remove_neuron_by_bias_fold`] expects. The input is never modified.
@@ -214,8 +214,7 @@ impl std::error::Error for NeuronRemovalError {}
 ///
 /// [`NeuronRemovalError::UnknownUnitySlotNeuron`] and
 /// [`NeuronRemovalError::InvalidUnitySlot`] for a bad `unity_slots` entry;
-/// [`NeuronRemovalError::Remove`] for any refusal of the shared validation,
-/// including a draw outside `[0, 1)`;
+/// [`NeuronRemovalError::Remove`] for any refusal of the shared validation;
 /// [`NeuronRemovalError::UnitySlotReuseNotPorted`] when a held unity slot cannot be
 /// reused (see the module docs for the one reuse that is taken);
 /// [`NeuronRemovalError::ConstantUuidTaken`] when `mint_uuid` returns a listed
@@ -268,7 +267,6 @@ impl std::error::Error for NeuronRemovalError {}
 ///     1.5,
 ///     &[],
 ///     || "unity-constant-0".to_string(),
-///     || 0.0,
 /// )
 /// .unwrap()
 /// .unwrap();
@@ -284,7 +282,6 @@ pub fn remove_neuron(
     activation: f64,
     unity_slots: &[UnitySlot],
     mint_uuid: impl FnOnce() -> String,
-    draw: impl FnMut() -> f64,
 ) -> Result<Option<NeuronRemoval>, NeuronRemovalError> {
     for slot in unity_slots {
         if !creature
@@ -304,7 +301,7 @@ pub fn remove_neuron(
         }
     }
 
-    match remove_neuron_by_bias_fold(creature, uuid, activation, draw) {
+    match remove_neuron_by_bias_fold(creature, uuid, activation) {
         Ok(Some(folded)) => Ok(Some(NeuronRemoval {
             creature: folded,
             unity_constant: None,

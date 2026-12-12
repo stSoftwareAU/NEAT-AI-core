@@ -1016,7 +1016,10 @@ fn a_restored_branch_role_reuses_the_support_constant_already_there() {
     let before = creature(IF_WITH_SUPPORT_CONSTANT_JSON);
     let result = pruned(&before, &key("h-a", "if-1", SynapseType::Positive), None);
 
-    // Constants are support nodes, not something a repair may proliferate.
+    // Issue #908: the restored role reads `1.0 · 0.0`, so it needs a
+    // zero-valued support constant — the existing `c-1` is bias 1 and cannot
+    // serve without a zero weight. The repair mints one zero-valued support;
+    // constants are still support nodes, not something a repair proliferates.
     let constants: Vec<&str> = result
         .creature
         .neurons
@@ -1026,11 +1029,18 @@ fn a_restored_branch_role_reuses_the_support_constant_already_there() {
         .collect();
     assert_eq!(
         constants,
-        vec!["c-1"],
-        "the restored role minted a constant instead of reusing c-1"
+        vec!["c-1", "prune-support-0"],
+        "the restored role mints one zero-valued support constant"
     );
     assert_eq!(result.restored_if_roles.len(), 1);
-    assert_eq!(result.restored_if_roles[0].from_uuid, "c-1");
+    assert_eq!(result.restored_if_roles[0].from_uuid, "prune-support-0");
+    let restored_edge = result
+        .creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "prune-support-0" && s.to_uuid == "if-1")
+        .expect("the restored role edge exists");
+    assert_eq!(restored_edge.weight, 1.0);
 
     let twin = with_edge_zeroed(&before, "h-a", "if-1", Some("positive"));
     assert_same_function("restored_role_reuses_support", &twin, &result.creature);
@@ -1212,6 +1222,8 @@ fn the_result_names_every_if_neuron_the_rewrite_touched() {
     let edge = &restored.restored_if_roles[0];
     assert_eq!(edge.to_uuid, "if-1");
     assert_eq!(edge.role, SynapseType::Positive);
+    // Issue #908: the restored role carries nothing via a unit-weight edge
+    // from a zero-valued constant — `1.0 · 0.0` — never a zero-weight edge.
     assert_close(
         "the restored role carries nothing",
         role_weight(
@@ -1220,13 +1232,18 @@ fn the_result_names_every_if_neuron_the_rewrite_touched() {
             "if-1",
             Some("positive"),
         ),
-        0.0,
+        1.0,
     );
     // The creature named no constant, so the rewrite had to add one — and the
     // result says so rather than leaving it to be discovered.
     assert_eq!(
         neuron(&restored.creature, &edge.from_uuid).neuron_type,
         "constant"
+    );
+    assert_close(
+        "the restored role's support reads zero",
+        neuron(&restored.creature, &edge.from_uuid).bias,
+        0.0,
     );
     assert!(
         !has_neuron(&before, &edge.from_uuid),

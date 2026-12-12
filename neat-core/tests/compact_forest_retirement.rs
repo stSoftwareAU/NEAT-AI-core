@@ -7,6 +7,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+fn edge_row(s: &neat_core::SynapseExport) -> (String, String, String, u64) {
+    (
+        s.from_uuid.clone(),
+        s.to_uuid.clone(),
+        s.synapse_type.clone().unwrap_or_default(),
+        s.weight.to_bits(),
+    )
+}
+
 use neat_core::creature_validate::{ValidateOptions, creature_validate};
 use neat_core::{
     CANONICAL_CONSTANT_UUIDS, CreatureExport, compile_creature, merge_redundant_constants,
@@ -39,10 +48,37 @@ fn original_forest_merges_277_constants_without_duplicate_edges_or_changed_outpu
         .iter()
         .filter(|n| n.neuron_type == "constant")
         .collect();
-    assert!(constants.len() <= CANONICAL_CONSTANT_UUIDS.len());
-    for neuron in &constants {
+    // Issue #908: every mergeable constant still merges onto the canonical
+    // slots, and no zero-weight edge is manufactured. The fixture's own
+    // zero-valued constants survive unmerged — their unit-weight edges read
+    // `1.0 · 0.0`, a genuine semantic term, and a zero-valued merge has no
+    // room in the frozen three-slot budget.
+    let canonical: Vec<_> = constants
+        .iter()
+        .filter(|n| CANONICAL_CONSTANT_UUIDS.contains(&n.uuid.as_str()))
+        .collect();
+    assert!(canonical.len() <= CANONICAL_CONSTANT_UUIDS.len());
+    for neuron in &canonical {
         assert_eq!(neuron.bias, 1.0);
-        assert!(CANONICAL_CONSTANT_UUIDS.contains(&neuron.uuid.as_str()));
+    }
+    // Every unmerged group keeps its original edges byte-for-byte — either a
+    // unit-weight term from a zero-valued constant (`1.0 · 0.0`) or the
+    // fixture's own zero-weight edge, which is a kept input, never a
+    // manufactured one.
+    let before_rows: Vec<_> = before.synapses.iter().map(edge_row).collect();
+    for neuron in constants
+        .iter()
+        .filter(|n| !CANONICAL_CONSTANT_UUIDS.contains(&n.uuid.as_str()))
+    {
+        for edge in after.synapses.iter().filter(|s| s.from_uuid == neuron.uuid) {
+            assert!(
+                before_rows.contains(&edge_row(edge)),
+                "{}: edge {}→{} changed without merging",
+                neuron.uuid,
+                edge.from_uuid,
+                edge.to_uuid
+            );
+        }
     }
     assert_eq!(
         after.neurons.len(),
