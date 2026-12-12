@@ -40,6 +40,7 @@ pub mod compact_parallel_bridge;
 pub mod compact_recorded_f32;
 pub mod compact_remove_neuron;
 pub mod compact_score_verified;
+pub mod compact_score_verified_json;
 pub mod compact_signature_merge;
 pub mod compact_simplify;
 pub mod compact_simplify_large_weights;
@@ -218,6 +219,7 @@ pub use compact_score_verified::{
     CandidateScore, ScoreVerifiedError, ScoreVerifiedOptions, ScoreVerifiedReport,
     score_verified_prune,
 };
+pub use compact_score_verified_json::score_verified_prune_json;
 // Issue #589 — the canonical fixed-point cleanup every prune operation reuses.
 pub use prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, MAX_NET_NEW_SYNAPSES_PER_SPLICE,

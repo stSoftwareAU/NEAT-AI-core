@@ -310,7 +310,7 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
 }
 
 /// Read each frozen key's role, refusing a spelling this crate does not carry.
-fn frozen_keys(keys: &[SynapseKeyJson]) -> Result<Vec<SynapseKey>, String> {
+pub(crate) fn frozen_keys(keys: &[SynapseKeyJson]) -> Result<Vec<SynapseKey>, String> {
     keys.iter()
         .map(|key| -> Result<SynapseKey, String> {
             Ok(SynapseKey {
@@ -320,6 +320,20 @@ fn frozen_keys(keys: &[SynapseKeyJson]) -> Result<Vec<SynapseKey>, String> {
             })
         })
         .collect()
+}
+
+/// The wire reason for a refused compaction: the one owner of the mapping, so
+/// every JSON ABI over a compaction reports the same code for the same refusal.
+pub(crate) fn compact_error_reason(error: &CompactError) -> &'static str {
+    match error {
+        CompactError::Creature(_) => REASON_INVALID_CREATURE,
+        CompactError::ParallelBridge(_) => REASON_NON_FINITE_MERGE,
+        CompactError::Aggressive(_) => REASON_INVALID_THRESHOLD,
+        CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
+        CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
+        CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
+        CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,
+    }
 }
 
 /// A step on the wire.
@@ -428,16 +442,7 @@ impl CompactResponse {
 
     /// The answer for a request the compaction refused.
     fn from_error(error: &CompactError) -> Self {
-        let reason = match error {
-            CompactError::Creature(_) => REASON_INVALID_CREATURE,
-            CompactError::ParallelBridge(_) => REASON_NON_FINITE_MERGE,
-            CompactError::Aggressive(_) => REASON_INVALID_THRESHOLD,
-            CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
-            CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
-            CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
-
-            CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,
-        };
+        let reason = compact_error_reason(error);
         Self::failed(reason, error.to_string(), false)
     }
 }
@@ -482,7 +487,7 @@ impl CompactResponse {
 }
 
 /// Serialise an answer, never panicking on the way out.
-fn write(response: &CompactResponse) -> String {
+pub(crate) fn write<T: Serialize>(response: &T) -> String {
     // The response is derived `Serialize` over owned strings, options and plain
     // numbers, so this cannot fail. The fallback says so rather than `unwrap`ping
     // into a module abort if it ever did.
