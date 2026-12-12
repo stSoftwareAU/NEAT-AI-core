@@ -10,7 +10,8 @@ use std::cell::Cell;
 use neat_core::compact_tags::CompactionTags;
 use neat_core::{
     CandidateScore, CompactOutcome, CreatureExport, NeuronExport, ScoreVerifiedOptions,
-    SynapseExport, score_verified_prune, score_verified_prune_json,
+    SynapseContribution, SynapseExport, SynapseKey, SynapseType, score_verified_prune,
+    score_verified_prune_json, score_verified_prune_json_until, score_verified_prune_ranked,
 };
 use serde_json::{Value, json};
 
@@ -412,4 +413,127 @@ fn synapse_tags_on_a_kept_edge_survive_in_the_answer() {
         synapses[0]["tags"],
         json!([{"name": "source", "value": "keep"}])
     );
+}
+
+// ---- Contributions and the deadline over the wire -------------------------
+
+#[test]
+fn a_contribution_over_the_wire_keeps_a_tiny_weight_and_matches_the_native_driver() {
+    // plain(4) with input-1 measured at 0.5 (not below 1e-3): 4 - 1 = 3
+    // candidates, all accepted in one batch; input-0 and input-1 remain.
+    let input = plain(4);
+    let doc = request(
+        &input,
+        json!({ "contributions": [
+            { "fromUUID": "input-1", "toUUID": OUT, "contribution": 0.5 }
+        ] }),
+    );
+    let answer = call(&doc, fewer_synapses);
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["candidates"], json!(3));
+    assert_eq!(answer["candidateScores"], json!(1));
+    let kept: Vec<String> = answer_creature(&answer)
+        .synapses
+        .iter()
+        .map(|s| s.from_uuid.clone())
+        .collect();
+    assert_eq!(kept, vec!["input-0", "input-1"]);
+
+    let mut tags = CompactionTags::default();
+    let native = score_verified_prune_ranked(
+        &input,
+        &ScoreVerifiedOptions {
+            weight_threshold: 1e-3,
+            frozen_synapses: vec![],
+            feedback_loop: false,
+        },
+        &[SynapseContribution {
+            key: SynapseKey {
+                from_uuid: "input-1".to_string(),
+                to_uuid: OUT.to_string(),
+                role: SynapseType::Standard,
+            },
+            contribution: 0.5,
+        }],
+        &mut tags,
+        |c: &CreatureExport| -> Result<CandidateScore, String> {
+            Ok(CandidateScore {
+                score: -(c.synapses.len() as f64),
+                out_of_sample: None,
+            })
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(answer_creature(&answer), native.creature);
+}
+
+#[test]
+fn a_contribution_with_an_unknown_role_is_a_malformed_request() {
+    let doc = request(
+        &plain(2),
+        json!({ "contributions": [
+            { "fromUUID": "input-1", "toUUID": OUT, "type": "sideways", "contribution": 0.0 }
+        ] }),
+    );
+    let calls = Cell::new(0);
+    let answer = call(&doc, |c| {
+        calls.set(calls.get() + 1);
+        fewer_synapses(c)
+    });
+    let (reason, _, malformed) = failure(&answer);
+    assert_eq!(reason, "MALFORMED_REQUEST");
+    assert!(malformed);
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn an_expired_deadline_over_the_wire_refuses_before_any_score() {
+    let doc = request(&plain(4), json!({}));
+    let calls = Cell::new(0);
+    let answer = score_verified_prune_json_until(
+        &doc.to_string(),
+        |c: &str| {
+            calls.set(calls.get() + 1);
+            fewer_synapses(c)
+        },
+        || true,
+    );
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let (reason, _, malformed) = failure(&answer);
+    assert_eq!(reason, "DEADLINE_EXCEEDED");
+    assert!(!malformed);
+    assert_eq!(calls.get(), 0);
+    assert!(answer.get("creature").is_none());
+}
+
+#[test]
+fn a_deadline_that_expires_after_the_baseline_returns_no_creature() {
+    // The deadline is polled before every scorer call: the baseline is scored
+    // (1 call), then the first trial finds it expired. The caller keeps the
+    // creature it sent: the answer carries none.
+    let doc = request(&plain(4), json!({}));
+    let calls = Cell::new(0);
+    let answer = score_verified_prune_json_until(
+        &doc.to_string(),
+        |c: &str| {
+            calls.set(calls.get() + 1);
+            fewer_synapses(c)
+        },
+        || calls.get() >= 1,
+    );
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let (reason, _, _) = failure(&answer);
+    assert_eq!(reason, "DEADLINE_EXCEEDED");
+    assert_eq!(calls.get(), 1);
+    assert!(answer.get("creature").is_none());
+}
+
+#[test]
+fn a_deadline_that_never_expires_answers_as_the_plain_entry_point() {
+    let doc = request(&plain(4), json!({}));
+    let plain_answer = score_verified_prune_json(&doc.to_string(), fewer_synapses);
+    let until = score_verified_prune_json_until(&doc.to_string(), fewer_synapses, || false);
+    assert_eq!(until, plain_answer);
+    assert!(until.contains(r#""outcome":"changed""#));
 }

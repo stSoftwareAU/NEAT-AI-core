@@ -22,8 +22,24 @@ safe-no-op gate change. This PR adds:
   timing, each scale asserts that the outcome is `Changed`, that the harmful
   edge survives, and that the trial count stays within `2·ceil(log2 n) + 1`.
 
+- **Contribution and IF decision-boundary ranking.**
+  `score_verified_prune_ranked` takes caller-measured `SynapseContribution`s.
+  An edge with a contribution is nominated only when that contribution is also
+  below `weight_threshold` (a `NaN` keeps it out), and candidates are ordered by
+  contribution where given, `|weight|` otherwise. Every `IF` `condition` edge is
+  ordered after all other candidates, because the condition compares with zero
+  and a tiny change can flip the branch, so they form one contiguous trailing
+  run of the batch order. This is ordering only: core does not test the
+  boundary, the caller's score does. `score_verified_prune` now delegates
+  to it with no contributions; its signature is unchanged.
+- **The deadline over JSON.** `score_verified_prune_json_until` takes the
+  caller's `expired` callback, polled exactly as the native driver polls it.
+  An expired deadline answers `DEADLINE_EXCEEDED` with no creature, so the
+  caller keeps the creature it sent. The JSON request also accepts an optional
+  `contributions` array.
+
 There is still no `wasm_bindgen` export, so native/WASM parity for the driver is
-not done. Candidates are still chosen by `|weight|` only. Part of #895.
+not done. Part of #895.
 
 ## Spec
 
@@ -43,9 +59,17 @@ not done. Candidates are still chosen by `|weight|` only. Part of #895.
   (`rustup` is absent and the sysroot holds only `aarch64-unknown-linux-gnu`).
   No PR gate compiles `wasm_exports.rs` either, so an export added here would
   ship unchecked and could break the post-merge bundle build.
-- **No deadline over the wire**, the same as `compact_creature_json`
-  (`|| false`). Over JSON the search is bounded only by the `2n − 1` trial-score
-  ceiling, and the README says so.
+- **The deadline is a callback, not a wire field.** The clock is the caller's,
+  and `std::time::Instant` is not available on `wasm32-unknown-unknown`. So
+  `score_verified_prune_json_until` takes `expired` the way the native driver
+  does, and `score_verified_prune_json` keeps `|| false`.
+- **Contributions reuse the threshold.** No new knob: a contribution is compared
+  with the same `weight_threshold`. Core cannot measure a contribution (it holds
+  no dataset), so the caller supplies it, and every nominated edge is still
+  scored before it goes.
+- **A new function, not a new field.** `ScoreVerifiedOptions` has public fields,
+  so adding one would break every literal a consumer builds (AGENTS.md
+  three-phase rule). `score_verified_prune_ranked` is additive.
 - **`MALFORMED_SCORE` has `malformed: false`.** A score that does not parse is a
   verdict on the scorer, not on the request. `SCORER_FAILED` carries the
   scorer's own error text. `NON_FINITE_SCORE` is documented as unreachable over
@@ -59,6 +83,9 @@ not done. Candidates are still chosen by `|weight|` only. Part of #895.
   2026-12-03T08:55:31Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**. The first slice
   (#948) had merged when this run started, and #895 is still open.
+- The contribution/deadline slice was re-reviewed by the Spec reviewer over
+  the new diff; its three verdicts are recorded below, and its note that the
+  doc overstated the first-split effect of the condition ordering was fixed.
 - The Spec and Standards reviewers' configured model returned HTTP 429 (rate
   limit). Both reviews were re-run on another model, and the verdicts below come
   from that re-run.
@@ -124,10 +151,14 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   — reviewer: met
 - **partial** — Use magnitude/contribution and IF decision-boundary tests as
   appropriate — evidence:
-  `neat-core/tests/compact_score_verified.rs::a_tiny_condition_edge_that_flips_the_if_branch_is_kept`
-  — reviewer: met — reason: departing from the reviewer, because candidates are
-  still chosen and ordered by `|weight|` only. Contribution counts only through
-  the caller's score; no contribution term selects candidates.
+  `neat-core/tests/compact_score_verified.rs::a_tiny_weight_with_a_large_measured_contribution_is_never_offered`,
+  `::a_nan_contribution_keeps_the_edge_out_of_the_candidates`,
+  `::measured_contributions_order_the_candidates_ahead_of_weight`,
+  `::an_if_condition_edge_is_batched_after_every_other_candidate`,
+  `::a_tiny_condition_edge_that_flips_the_if_branch_is_kept` — reviewer:
+  partial — reason: contribution selection and ordering are done; for the IF
+  decision boundary core only orders `condition` edges last, and a branch flip
+  is caught by the caller's score, not by a boundary test in core
 - **met** — Recursively compact each candidate using the canonical engine,
   preserve metadata — evidence:
   `neat-core/tests/compact_score_verified.rs::a_prune_that_strands_a_biased_hidden_neuron_keeps_the_declared_width`,
@@ -146,14 +177,14 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   — evidence:
   `neat-core/tests/compact_score_verified_json.rs::a_scorer_that_never_prefers_a_trial_leaves_the_creature_unchanged`
   — reviewer: met
-- **partial** — Avoid an expensive full scoring pass per edge; batch or bisect
+- **met** — Avoid an expensive full scoring pass per edge; batch or bisect
   candidates within existing budgets, respecting deadline/rollback contracts —
   evidence:
   `neat-core/tests/compact_score_verified.rs::a_256_candidate_creature_costs_far_fewer_scores_than_edges`,
-  the `score_verified_prune_one_harmful` bench check — reviewer: partial —
-  reason: the JSON entry point takes no deadline (the same as
-  `compact_creature_json`), so over JSON only the `2n − 1` ceiling bounds the
-  search
+  `neat-core/tests/compact_score_verified_json.rs::an_expired_deadline_over_the_wire_refuses_before_any_score`,
+  `::a_deadline_that_expires_after_the_baseline_returns_no_creature`,
+  `::a_deadline_that_never_expires_answers_as_the_plain_entry_point` —
+  reviewer: met
 - **met** — Include exact and near-zero positive/negative weights, boundary
   flips, frozen and last-role edges, no safe changes, and scorer
   rejection/acceptance tests — evidence:
@@ -165,10 +196,12 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   medium and production, both timed) — reviewer: partial — reason: the reviewer
   saw the doc line saying the production case was not timed; it was timed after
   the review (about 16.5 s, indicative) and the doc now says so
-- **missing** — ensure native/WASM parity and all existing tests — reviewer:
-  missing — reason: no `wasm_bindgen` export over `score_verified_prune_json`
-  yet, and no `wasm32` target in this checkout to compile one. All existing
-  tests pass (`./quality.sh`).
+- **partial** — ensure native/WASM parity and all existing tests — evidence:
+  `neat-core/tests/compact_score_verified_json.rs::a_contribution_over_the_wire_keeps_a_tiny_weight_and_matches_the_native_driver`,
+  `cargo test --workspace` (2,016 passed, 0 failed) — reviewer: partial —
+  reason: JSON-to-native parity is tested and all existing tests pass, but
+  there is no `wasm_bindgen` export over `score_verified_prune_json_until` and
+  no `wasm32` target in this checkout to compile one
 - **met** — Shared Rust implementation only; callers own authoritative
   scoring/promotion through existing interfaces. Public synthetic fixtures only.
   — evidence: `neat-core/src/compact_score_verified_json.rs` (caller-owned
@@ -241,5 +274,17 @@ and `RELEASING.md`, which are its standards.
 - `neat-core/tests/compact_creature_json.rs` (27 tests) still passes after the
   `compact_error_reason` extraction; none of its expectations changed.
 - Both scales of the bench assert their own path before timing.
+- Contribution, IF-ordering and JSON-deadline slice: 11 new tests (6 in
+  `compact_score_verified.rs`, 5 in `compact_score_verified_json.rs`); the two
+  files pass 34 + 15. Six mutations, each reverted, each turned the suite red:
+  - condition edges not ordered last → 2 IF-ordering tests red;
+  - contributions never freeze an edge → 2 selection tests red;
+  - a `NaN` contribution not frozen → the `NaN` test red;
+  - order by `|weight|` only → the contribution-order test red;
+  - the JSON layer ignores `expired` → 2 deadline tests red;
+  - the JSON layer drops `contributions` → the wire contribution test red.
+- After this slice: `cargo test --workspace < /dev/null` passed (2,016
+  passed, 0 failed); `cargo fmt`, `cargo clippy -p neat-core --all-targets -- -D
+  warnings`, rustdoc `-D warnings` and the new doc tests passed.
 - Not run: a `wasm32` build (no target installed), the downstream-consumers
   check (CI runs it), and the authoritative NEAT-AI scorer.

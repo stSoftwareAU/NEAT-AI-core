@@ -16,14 +16,23 @@
 //! { "creature": <CreatureExport>,
 //!   "feedbackLoop": false,
 //!   "weightThreshold": 0.001,
-//!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }] }
+//!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }],
+//!   "contributions": [{ "fromUUID": "a", "toUUID": "c", "contribution": 0.4 }] }
 //! ```
 //!
 //! Only `creature` is required. `feedbackLoop` defaults to `false`,
 //! `weightThreshold` to [`AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD`] and
 //! `frozenSynapses` to none. Every key is `deny_unknown_fields`. Synapse and
 //! neuron `tags` survive as they do through [`mod@crate::compact_creature_json`].
-//! There is no deadline over the wire.
+//! `contributions` (default none) carries caller-measured per-synapse
+//! contributions to [`crate::score_verified_prune_ranked`]; the JSON numbers
+//! must be finite, so a contribution here cannot be `NaN`.
+//!
+//! The deadline is not a wire field: a clock is the caller's, so
+//! [`score_verified_prune_json_until`] takes it as an `expired` callback, polled
+//! exactly as the native driver polls it. An expired deadline answers
+//! `DEADLINE_EXCEEDED` and returns no creature, so the caller keeps the one it
+//! sent (the rollback contract). [`score_verified_prune_json`] never expires.
 //!
 //! # The scorer's answer
 //!
@@ -81,7 +90,7 @@ use crate::compact_creature::CompactOutcome;
 use crate::compact_creature_json::{compact_error_reason, frozen_keys, write};
 use crate::compact_score_verified::{
     CandidateScore, ScoreVerifiedError, ScoreVerifiedOptions, ScoreVerifiedReport,
-    score_verified_prune,
+    SynapseContribution, score_verified_prune_ranked,
 };
 use crate::compact_tags::{CompactionTags, creature_value, parse_request_tags};
 use crate::creature::{CreatureExport, declared_node_count};
@@ -105,6 +114,21 @@ struct Request {
     weight_threshold: Option<f64>,
     #[serde(default)]
     frozen_synapses: Option<Vec<SynapseKeyJson>>,
+    #[serde(default)]
+    contributions: Option<Vec<ContributionJson>>,
+}
+
+/// One caller-measured contribution on the wire.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContributionJson {
+    #[serde(rename = "fromUUID")]
+    from_uuid: String,
+    #[serde(rename = "toUUID")]
+    to_uuid: String,
+    #[serde(rename = "type", default)]
+    synapse_type: Option<String>,
+    contribution: f64,
 }
 
 /// A score on the wire, in both directions.
@@ -244,6 +268,7 @@ impl Display for ClosureError {
 fn respond<E: Display>(
     request_text: &str,
     mut scorer: impl FnMut(&str) -> Result<String, E>,
+    expired: impl FnMut() -> bool,
 ) -> Response {
     let request: Request = match serde_json::from_str(request_text) {
         Ok(request) => request,
@@ -258,6 +283,26 @@ fn respond<E: Display>(
     };
     let frozen_synapses = match frozen_keys(request.frozen_synapses.as_deref().unwrap_or(&[])) {
         Ok(keys) => keys,
+        Err(detail) => return Response::malformed(detail),
+    };
+    let contribution_list = request.contributions.as_deref().unwrap_or(&[]);
+    let contribution_keys: Vec<SynapseKeyJson> = contribution_list
+        .iter()
+        .map(|c| SynapseKeyJson {
+            from_uuid: c.from_uuid.clone(),
+            to_uuid: c.to_uuid.clone(),
+            synapse_type: c.synapse_type.clone(),
+        })
+        .collect();
+    let contributions: Vec<SynapseContribution> = match frozen_keys(&contribution_keys) {
+        Ok(keys) => keys
+            .into_iter()
+            .zip(contribution_list)
+            .map(|(key, c)| SynapseContribution {
+                key,
+                contribution: c.contribution,
+            })
+            .collect(),
         Err(detail) => return Response::malformed(detail),
     };
     let options = ScoreVerifiedOptions {
@@ -279,7 +324,14 @@ fn respond<E: Display>(
             out_of_sample: parsed.out_of_sample,
         })
     };
-    match score_verified_prune(&request.creature, &options, &mut tags, closure, || false) {
+    match score_verified_prune_ranked(
+        &request.creature,
+        &options,
+        &contributions,
+        &mut tags,
+        closure,
+        expired,
+    ) {
         Ok(report) => Response::from_report(&report, &tags),
         Err(error) => Response::from_error(&error),
     }
@@ -320,5 +372,36 @@ pub fn score_verified_prune_json<E: Display>(
     request: &str,
     scorer: impl FnMut(&str) -> Result<String, E>,
 ) -> String {
-    write(&respond(request, scorer))
+    write(&respond(request, scorer, || false))
+}
+
+/// [`score_verified_prune_json`] under the caller's deadline.
+///
+/// `expired` is the native driver's deadline poll: it is asked before every
+/// scorer call and inside each trial's compaction, and once it answers `true`
+/// the response is `DEADLINE_EXCEEDED` with no creature, so the caller keeps
+/// the creature it sent. Everything else is [`score_verified_prune_json`].
+///
+/// ```
+/// use neat_core::score_verified_prune_json_until;
+///
+/// let request = r#"{ "creature": {
+///     "input": 1, "output": 1, "forwardOnly": true,
+///     "neurons": [{ "type": "output", "uuid": "output-0", "bias": 0.0,
+///                   "squash": "IDENTITY" }],
+///     "synapses": [{ "fromUUID": "input-0", "toUUID": "output-0", "weight": 1.0 }] } }"#;
+/// let answer = score_verified_prune_json_until(
+///     request,
+///     |_: &str| Ok::<_, String>(r#"{"score": 0}"#.to_string()),
+///     || true,
+/// );
+/// assert!(answer.contains(r#""reason":"DEADLINE_EXCEEDED""#));
+/// ```
+#[must_use]
+pub fn score_verified_prune_json_until<E: Display>(
+    request: &str,
+    scorer: impl FnMut(&str) -> Result<String, E>,
+    expired: impl FnMut() -> bool,
+) -> String {
+    write(&respond(request, scorer, expired))
 }

@@ -459,6 +459,17 @@ out_of_sample }`; higher is better.
   budget: the search costs at most `2n - 1` trial scores for `n` candidates
   (the full bisection tree), and the caller's existing deadline bounds it in
   time with the canonical `DeadlineExceeded` contract.
+- `score_verified_prune_ranked` takes caller-measured per-synapse
+  contributions (`SynapseContribution`, for example mean `|weight * source
+  activation|` over the caller's sample). An edge with a contribution is
+  nominated only when that contribution is also below `weight_threshold` (a
+  `NaN` keeps it out), and candidates are ordered by contribution where given,
+  `|weight|` otherwise. Every `IF` `condition` edge is ordered after all other
+  candidates, because the condition compares with zero and a tiny change can
+  flip the branch; they form one contiguous trailing run, so no bisection split
+  interleaves them with other candidates. Core does not test the boundary
+  itself; only the caller's score can. `score_verified_prune` is the ranked
+  driver with no contributions.
 - A `Changed` result always drops the memetic record, as every changing
   compaction does; a `NoOp` returns the input with its memetic record intact.
 - A deadline or scorer error leaves the caller's tags untouched and returns no
@@ -474,10 +485,16 @@ JSON entry point below.
 
 `score_verified_prune_json(request: &str, scorer: impl FnMut(&str) ->
 Result<String, E>) -> String` (`neat-core/src/compact_score_verified_json.rs`,
-re-exported from the crate root) wraps the same driver. Unknown request keys
-are denied, creature tags are carried, and there is no deadline over the wire
-(as in `compact_creature_json`). The scorer receives each trial creature as JSON
-and answers `{"score": number, "outOfSample": number|null}`.
+re-exported from the crate root) wraps the ranked driver. Unknown request keys
+are denied, creature tags are carried, and an optional `contributions` array
+(`{fromUUID, toUUID, type?, contribution}`) feeds `score_verified_prune_ranked`.
+The deadline is not a wire field, because the clock is the caller's:
+`score_verified_prune_json_until(request, scorer, expired)` takes it as a
+callback polled exactly as the native driver polls it, and an expired deadline
+answers `DEADLINE_EXCEEDED` with no creature, so the caller keeps the creature
+it sent. `score_verified_prune_json` never expires. The scorer receives each
+trial creature as JSON and answers `{"score": number, "outOfSample":
+number|null}`.
 
 ```json
 { "creature": { "...": "CreatureExport" },
