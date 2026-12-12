@@ -138,7 +138,7 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// Issue #908: the TypeScript zero-weight reconnect is gone. A *hidden*
 /// target left with no inbound edge is converted to a constant carrying the
 /// exact `f32` activation the runtime already read for it
-/// ([`zero_inward_activation`], which mirrors `CompiledNetwork::activate`
+/// (`zero_inward_activation`, which mirrors `CompiledNetwork::activate`
 /// for a neuron with no synapses), so the rewrite stays bit-exact for every
 /// squash; an output target needs no inbound edge and is left alone. When a
 /// target's squash does not parse or its folded value is non-finite, nothing
