@@ -1,96 +1,99 @@
 ## Summary
 
-The compaction ownership guard now catches a retired TypeScript rewrite that was
-moved to a new file, not just one left at its old path. This PR also adds a 12
-December 2026 family evidence snapshot for the migration acceptance gate. Pins
-and controlled-hardware performance are still open, so this PR does not close
-the gate. Part of #780.
+This refreshes the 12 December family evidence snapshot for the #780 acceptance
+gate. Every repository now has a recorded green verification of its current
+`Develop` tree. The compaction entry-point inventory covers all fourteen
+repositories, the pins table is current, and the rollback table names every Rust
+consumer. That includes NEAT-AI-Predict's `neat-core` tag pin, which is not in
+the `downstream-consumers` registry. The doc-only change is
+`docs/research/compaction-family-evidence-2026-12-12.md`. Pins,
+controlled-hardware performance and three owner rulings are still open, so the
+gate stays open. Part of #780.
 
-- `scripts/check-compaction-ownership.sh` gains `RETIRED_SYMBOLS`, the 11
-  functions the eight retired files exported, read from NEAT-AI `7c9b2bc`, the
-  parent of the deletion commit.
-  - It rejects a line-start `function` declaration or a `const`/`let`/`var`
-    binding of any of those names in JS/TS files. The scan covers the committed
-    `HEAD` and the working tree, untracked files included.
-  - Comments, including multi-line `/* … */` blocks, are stripped before the
-    match (`git grep` only nominates candidate files), so a retired name quoted
-    in a block comment is not a definition. Line numbers are preserved.
-  - A `git grep` error fails closed.
-  - `--list-retired-symbols` prints the policy.
-- `docs/research/compaction-ownership-gate.md` describes the new scan, its
-  detection boundary, and the procedure for adding future retirements: the path
-  and its exported names, each with a rejection test.
-- `docs/research/compaction-family-evidence-2026-12-12.md` records:
-  - the guard run over fresh `Develop` clones of all fourteen repositories;
-  - the corpus and positive-control results;
-  - each consumer's resolved core pin;
-  - default-branch CI status, including NEAT-AI-Predict's PR-only CI: its
-    `Develop` tree is identical to PR #71's head, where all eleven workflows
-    passed;
-  - the release path and rollback lever for each of six stages;
-  - what is still outstanding.
+- **Ownership guard:** re-run over fresh `Develop` clones of all fourteen
+  repositories (core at `d32db5f`). It exited 0.
+- **Default-branch CI:** a per-repository table. For each repository it gives
+  the PR that produced the `Develop` head, whether the trees match, the number
+  of workflows on that PR's head (every one concluded `success`), and the push
+  runs at the head.
+- **Entry-point dispatch:** a second table covers Discovery, Lamarck, Rebase,
+  scorer and Examples, with the native callee each one hands its rewrite to.
+  - Examples now folds constants through NEAT-AI's `foldTracedConstantsIndexed`
+    adapter.
+  - Backpropagation, Explore, Predict, Refinery and Snapshot have no compaction
+    entry point.
+  - Every local graph edit the scan found outside test code is accounted for.
+- **Resolved pins:** core is now v0.37.5 and NEAT-AI v8.0.0. Backpropagation and
+  Rebase have moved to v0.37.4.
+- **Rollback:** at these heads no Rust consumer uses a path dependency, scorer
+  included (`rust_scorer/Cargo.toml:89` pins tag v0.31.10). Stage 2 is now
+  empty. Stage 3 lists all eight tag-pinned Rust consumers: the seven registered
+  ones plus NEAT-AI-Predict (tag v0.30.2, with `version = "0.30"`).
+  - Predict is not in `scripts/downstream-consumers.txt`, so the stage 1
+    downstream gate never compiles it, and its own CI is its only re-verify.
+    `family-pins.sh` rewrites only the tag, so Predict's `version` requirement
+    has to be moved by hand in the same PR. Registering Predict is left out of
+    this snapshot.
+  - The stage 3 `cargo update --package` now names the pinned crate, which is
+    `neat-compact-f32` for Discovery.
+  - Core's README, AGENTS.md and RELEASING.md still call scorer a path
+    dependency. That drift is filed as idle-task #960.
+- **Owner rulings:** three items are recorded for an owner ruling, each with
+  both readings: NEAT-AI `removeSyntheticSynapses`, NEAT-AI `compactModuleGraft`
+  and Rebase `require_cleanup_replayable`.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The 2026-12-07 snapshot noted that a renamed or moved copy was outside the
-  guard's boundary. A moved copy usually keeps its exported name, so a
-  definition scan by name closes the most likely reintroduction route cheaply.
-  This needs no algorithm detector.
-- #780 asks for evidence rather than closure on merge, so the current family
-  state is recorded with exact revisions instead of being asserted.
+- After PR #958, the remaining doable gaps were evidence gaps: green CI cited
+  only by example, an inventory of just three repositories, and a rollback stage
+  3 that named examples only. This run fills them from fresh clones and the
+  Actions API.
+- The evidence doc is updated in place because it is today's snapshot. Earlier
+  snapshots are left untouched.
 
 ### Essential Design Decisions
 
-- Only definitions match. Imports and calls must keep passing, because NEAT-AI's
-  thin adapters and tests may still reference the names. Comments (line and block),
-  longer names, Rust and Markdown are not matched either.
-- The scan reads `HEAD` and the working tree, matching the path check's rule
-  that a local deletion does not prove a release retired the file. Files ignored
-  by `.gitignore` are not scanned, and the gate doc says so.
-- The guard is still a local, hand-run acceptance command over a fourteen-repo
-  workspace. No PR job clones the family: an unconditional core PR gate would go
-  red on other repositories' state. CI runs the hermetic self-tests.
-- Consumer pin moves happen in those repositories, by family sync. None of them
-  is a dependency in core's manifest, so this run pushed nothing there.
+- I wrote a ruling on the NEAT-AI items first. Both reviewers found it
+  unsupported by the issue text, so the items stay open for the owner with both
+  readings. A near-zero threshold in TypeScript is arguably "signed/near-zero
+  handling", which the issue reserves for core.
+- Rebase's scratch cascade walk is listed with them. It rewrites no live
+  creature, but it repeats core's cascade order locally.
+- No change was pushed to other repositories. None of them is declared in core's
+  manifests, so pin moves stay with each repository's family sync.
+- The stale scorer path-dependency prose in README, AGENTS.md and RELEASING.md
+  is separate docs work (#960), not part of this snapshot.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed Develop@4e152aa8352a — since
+- Intent revalidation: clear — reviewed Develop@d32db5fd545e — since
   2026-11-26T07:33:40Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**. In its triage comment
-  the owner noted that every dependency is closed, and that #893, #894 and #908
-  shipped, so only parity, cutover and deletion verification remain.
-- The owner closed NEAT-AI-Forests #153 on 2026-12-12, after Forests PRs #172
-  and #173 merged. PR #173 itself says its ten shared-VM pairs are not
-  no-regression or speedup acceptance.
-- Positive control: the eight retired files were fetched from NEAT-AI `7c9b2bc`
-  and placed untracked at `src/moved/` in one clone. They produced exactly 11
-  blockers, one per `export function` line in them. The copies were removed
-  afterwards.
+  delivered by this issue. Classification: **actionable**. PR #958 (`d32db5f`)
+  already merged an earlier part of this issue as `Part of #780`; this run works
+  the remainder.
+- Ockham's `Develop` head `a337e2a` is a merge commit whose tree differs from
+  its PR #325 head. Only CodeQL and SBOM ran on the merged tree.
+- Snapshot has no PR for its head. Its push runs are its verification.
 
 ## Evidence
 
 ```mermaid
 flowchart LR
-    W["family workspace<br/>14 checkouts"] --> P{"retired path<br/>on disk or in HEAD?"}
-    W --> D{"retired name defined<br/>in HEAD or working tree?"}
-    P -- yes --> B["BLOCKED, exit 1"]
-    D -- yes --> B
-    D -- "git grep error" --> B
-    P -- no --> OK
-    D -- no --> OK["PASS: bounded check,<br/>not family acceptance"]
+    C["14 fresh Develop clones"] --> G["ownership guard: exit 0"]
+    C --> I["entry-point and local-edit grep"]
+    C --> P["pins from Cargo.toml / deno.json"]
+    A["Actions API: merging PR head runs"] --> T["per-repo CI table"]
+    I --> D["dispatch tables + 3 owner-ruling items"]
+    P --> R["rollback stages 2-3 corrected"]
 ```
 
-- Real family run on 12 December:
-  `scripts/check-compaction-ownership.sh
-  --workspace /tmp/fam780` exited 0
-  over all fourteen `Develop` heads, with the revisions listed in the snapshot.
-  The definition scan produced 0 false positives.
-- Positive corpus: 11 of 11 real legacy definitions were rejected at a new path,
-  as described under Undiscoverable Facts.
-- Backend/CLI-only change: no UI surface.
+- Backend/docs-only change: no UI surface.
+- Guard output, CI table and pin table are in the evidence doc, with full commit
+  SHAs for the guard run.
+- Issue numbers this diff adds: #960 "Docs: NEAT-AI-scorer pins a neat-core
+  release tag, not a path dependency" (filed in this run).
 
 ## Acceptance Criteria
 
@@ -98,52 +101,54 @@ flowchart LR
 
 - **missing** — Verify every active family repository uses the latest compatible
   merged/released dependency versions through standard family sync — reviewer:
-  missing — reason: the pin table shows v0.30.2 to v0.37.2 against core v0.37.4,
-  and JSR pins behind NEAT-AI v7.1.73; pins move by family sync in each consumer
-  repository.
+  partial — reason: the pins are now listed for every repository, but they are
+  not uniform: NEAT-AI is on v0.30.2 and Ockham, Forests and scorer on v0.31.x
+  against core v0.37.5. Each pin moves by family sync in that consumer's own
+  repository, so `missing` is kept rather than the reviewer's `partial`.
 - **partial** — enumerate any additional engine, FFI or packaging repos
   discovered in phase 1 and require their green verification before closing —
   evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Default-branch CI, Predict PR #71 identical tree with eleven green workflows)
-  — reviewer: partial — reason: the other repositories' green runs are cited by
-  example, with no per-repository run list.
+  (Default-branch CI table) — reviewer: partial — reason: every listed workflow
+  is green, but Ockham's merged tree had only CodeQL and SBOM. Its quality
+  workflows ran on PR #325's head, whose tree differs. The snapshot also does
+  not enumerate, or rule out, additional engine, FFI or packaging repositories
+  beyond the fourteen.
 - **partial** — Confirm one Rust compaction algorithm implementation, all
   existing tests still pass across native/WASM/TS/downstream, no duplicate
   TS/Ockham implementation or fallback, no unmerged refs, API/serialization
   compatibility — evidence:
-  `docs/research/compaction-family-evidence-2026-12-12.md` (entry-point
-  dispatch), `scripts/check-compaction-ownership.sh` — reviewer: partial —
-  reason: no cross-repository test runs or API/serialisation checks are
-  recorded, and two NEAT-AI TypeScript items await an owner ruling.
+  `docs/research/compaction-family-evidence-2026-12-12.md` (dispatch tables, CI
+  table) — reviewer: partial — reason: nothing records "no unmerged refs" or
+  API/serialisation compatibility at the current heads, and three items await an
+  owner ruling.
 - **missing** — score non-regression and benchmark speedup on realistic large
-  public/synthetic creatures — reviewer: missing — reason: needs an owner-run
-  quiet-machine benchmark; Forests PR #173's shared-VM pairs are explicitly not
-  acceptance.
+  public/synthetic creatures — reviewer: missing — reason: external: a
+  quiet-machine benchmark run by the owner. Forests PR #173's shared-VM pairs
+  are explicitly not acceptance.
 - **partial** — Add enforceable ownership/architecture test to prevent
   reintroduction; preserve thin adapters and independent scoring strategy —
-  evidence:
-  `tests/scripts/compaction_ownership.bats::every live retired symbol is rejected when defined at a new path`,
-  `::thin adapters, comments, longer names, Rust and Markdown are allowed` —
-  reviewer: partial — reason: matches retired names only, the family scan runs
-  by hand, and the independent scoring strategy is not addressed.
-- **partial** — Check normal release/deployment paths and document per-stage
+  evidence: `scripts/check-compaction-ownership.sh`,
+  `tests/scripts/compaction_ownership.bats` — reviewer: partial — reason: CI
+  runs only the self-tests and the family run is manual. Detection is limited to
+  retired paths and names, so it misses Rust and renamed copies.
+- **met** — Check normal release/deployment paths and document per-stage
   rollback — evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Release paths and per-stage rollback) — reviewer: partial — reason: the
-  reviewer found the stage 2/3 consumer assignment contradicted the
-  Ockham/Forests tag pins. That is fixed after the review, but stage 3 still
-  names only examples and the fix has not been re-reviewed.
+  (Release paths and per-stage rollback; stage 3 now includes NEAT-AI-Predict
+  v0.30.2, unregistered) — reviewer: met (re-reviewed after the Predict fix:
+  every consumer in the pin table sits in a stage with a rollback lever)
 - **partial** — Inventory all active family compaction entry points and
   demonstrate they dispatch to the same canonical Rust implementation in
   NEAT-AI-core; no TS, Ockham, Forests or other local implementation/fallback
   survives — evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Active compaction entry-point dispatch) — reviewer: partial — reason: only
-  NEAT-AI, Ockham and Forests were surveyed, by reading not running, and two
-  NEAT-AI TypeScript items remain unresolved.
+  (Active compaction entry-point dispatch, Items left for an owner ruling) —
+  reviewer: partial — reason: three items need an owner ruling, and NEAT-AI's
+  first table was read at `e6f571e`. Only two of its items were re-checked at
+  `65b1766`.
 - **partial** — Add enforceable architecture/CI guard against reintroducing
   duplicate graph rewrites; document ownership and the procedure for adding
   future rules in core — evidence: `docs/research/compaction-ownership-gate.md`
-  — reviewer: partial — reason: CI runs only the self-tests, and the guard
-  catches known retired paths and names rather than duplicate rewrites in
+  — reviewer: partial — reason: the procedure is documented, but the guard is a
+  path-and-name list run by hand, not a detector of duplicate rewrites in
   general.
 
 ## Standards Review
@@ -151,55 +156,41 @@ flowchart LR
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 This repository has no `CODING-STANDARDS.md`, so the reviewer was given
-`AGENTS.md` as the standards document.
+`AGENTS.md` and the documentation rules.
 
-- **clean** — Oracle rules 3 and 4 (review-enforced):
-  - the tests run the live script and read the live list through
-    `--list-retired-symbols`;
-  - every rejection asserts exit 1 and the exact `repo/path:line`;
-  - an independent `aggressivePrune` sentinel catches an emptied list.
+- **violation** — an outstanding owner question was marked resolved by a ruling
+  the cited issue text does not support — evidence:
+  `docs/research/compaction-family-evidence-2026-12-12.md:192` — reason: fixed
+  in this diff. The ruling is gone; the items are back on the outstanding list
+  with both readings.
+- **clean** — Checked and clean:
+  - the registry claim of seven consumers;
+  - the `[patch]` injection claim, now scoped to clone mode (a reviewer note
+    fixed in this diff);
+  - the core version;
+  - the #960 drift note;
+  - the inventory block and the positive-control disclosure;
+  - the rollback table against AGENTS.md principle 8;
+  - Australian English.
 
-  Also checked and clean:
-  - fail-loud on a `git grep` error;
-  - bash 3.2 portability, using POSIX `[[:space:]]`;
-  - the docs match the regex and the PASS text;
-  - Australian English;
-  - the edited expectation (`compaction_ownership.bats:23`) fails against the
-    old script.
+  No review-enforced code rule applies to a docs-only diff. The reviewer could
+  not check claims about the external repositories here.
 
-  The reviewer's optional note that the docs omitted the `.gitignore` exclusion
-  was fixed in this diff.
+  The reviewer's optional notes were also fixed in this diff: the epsilon
+  wording, which hits were test code, and the spliced line.
 
 ## Test Plan
 
-- Added eight bats tests to `tests/scripts/compaction_ownership.bats`. Each runs
-  the real guard on synthetic committed git checkouts:
-  - each live symbol is rejected at a new path, with a sentinel;
-  - a const arrow definition is rejected;
-  - indented async and generator definitions are rejected;
-  - a committed definition deleted from the working tree is rejected;
-  - look-alikes are allowed;
-  - a definition blocker does not hide a missing checkout elsewhere;
-  - a retired declaration inside a block comment (committed and untracked) is
-    allowed at a new path (review round: false rejection of multi-line
-    comments);
-  - a real definition after a closed block comment, after a `/* … */` on its
-    own line, after a string containing `/*`, and in an untracked file is still
-    rejected, while the commented copy in the same file is not reported.
-    Replacing `strip_comments` with `cat` turns both new tests red.
-- Edited test "complete committed family without retired paths passes only the
-  bounded guard":
-  - the PASS phrase changed to `retired-definition check passed`, because the
-    script's wording now names the new check;
-  - the `not family acceptance` assertion is kept;
-  - the old script's output does not contain the new phrase, so the test still
-    fails without the change.
-- `./quality.sh < /dev/null` passed (exit 0) on head `6e8c443` plus the later
-  gitignore wording change. That wording change is docs only, and markdownlint
-  reports 0 issues for it. The run included all 18 ownership bats tests.
-- Not run: `scripts/check-downstream-consumers.sh` (no Rust change), and no
-  consumer test suites.
-- The entry-point inventory was taken by reading shallow `Develop` clones of
-  NEAT-AI `e6f571e`, Ockham `a337e2a` and Forests `1f542e5`; no code was run.
-  Two claims were spot-checked by grep. Predict's CI was read through the GitHub
-  API. markdownlint reports 0 issues on the edited evidence doc.
+- No code or test changed. The evidence is a re-run of the existing guard,
+  `scripts/check-compaction-ownership.sh --workspace <14 fresh clones>`, which
+  exited 0.
+- `npx --no-install markdownlint-cli2` reported 0 issues, and
+  `scripts/check_mermaid.ts .` passed.
+- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") on
+  `2a4b28a`. A first attempt bounded at 300 s timed out mid cold build. The
+  Predict rollback fix is doc-only. After it, `markdownlint-cli2` on the
+  evidence doc reported 0 issues, and the worker re-runs the quality gate.
+- Not run: the consumers' own test suites and
+  `scripts/check-downstream-consumers.sh`, since no Rust changed.
+- Not checked: NEAT-AI's first dispatch table was not re-read at `65b1766`. The
+  external SHAs and CI counts came from `git` and the Actions API.
