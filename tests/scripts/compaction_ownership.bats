@@ -199,3 +199,32 @@ commit_all() {
   [[ "$output" == *"retired definition NEAT-AI/moved.ts:1"* ]]
   [[ "$output" == *"NEAT-AI-Forests: missing checkout"* ]]
 }
+
+@test "a retired declaration inside a block comment is allowed at a new path" {
+  make_family
+  mkdir -p "$FAMILY/NEAT-AI/lib"
+  printf '/*\nexport function aggressivePrune(creature) {}\n*/\n' > "$FAMILY/NEAT-AI/lib/note.ts"
+  printf '/**\n * Retired:\nfunction foldConstants(c) {}\n */\nexport const x = 1;\n' > "$FAMILY/NEAT-AI/lib/doc.ts"
+  commit_all NEAT-AI commented
+  printf '/* a */ /* b\nconst mergeRedundantConstants = 1;\n*/\n' > "$FAMILY/NEAT-AI/lib/untracked.ts"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+}
+
+@test "a real definition after a closed block comment is still rejected" {
+  make_family
+  mkdir -p "$FAMILY/NEAT-AI/lib"
+  printf '/*\nfunction aggressivePrune(c) {}\n*/\nexport function aggressivePrune(c) {}\n' \
+    > "$FAMILY/NEAT-AI/lib/real.ts"
+  printf '/* note */\nfunction foldConstants(c) {}\n' > "$FAMILY/NEAT-AI/lib/later.ts"
+  printf 'const glob = "src/**/*.ts";\nfunction pruneDeadSubgraphs(c) {}\n' > "$FAMILY/NEAT-AI/lib/str.ts"
+  commit_all NEAT-AI real
+  printf '/* x */ \nconst computeConstantValues = 1;\n' > "$FAMILY/NEAT-AI/lib/new.ts"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"retired definition NEAT-AI/lib/real.ts:4"* ]]
+  [[ "$output" != *"retired definition NEAT-AI/lib/real.ts:2"* ]]
+  [[ "$output" == *"retired definition NEAT-AI/lib/later.ts:2"* ]]
+  [[ "$output" == *"retired definition NEAT-AI/lib/str.ts:2"* ]]
+  [[ "$output" == *"retired definition NEAT-AI/lib/new.ts:2"* ]]
+}

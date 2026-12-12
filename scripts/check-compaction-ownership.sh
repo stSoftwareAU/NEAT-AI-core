@@ -54,14 +54,49 @@ workspace="$(cd "$2" && pwd -P)"
 blocked=0
 
 # One ERE for a definition (function declaration or const/let/var binding) of a
-# retired name at line start, in any file. Imports, calls, comments and longer
-# names do not match.
+# retired name at line start, in any file. Imports, calls, comments (line and
+# block; see strip_comments) and longer names do not match.
 names="$(printf '%s|' "${RETIRED_SYMBOLS[@]}")"
 names="${names%|}"
 tail='([^A-Za-z0-9_$]|$)'
 pattern="^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?(async[[:space:]]+)?function[[:space:]]*\\*?[[:space:]]*($names)$tail"
 pattern+="|^[[:space:]]*(export[[:space:]]+)?(const|let|var)[[:space:]]+($names)$tail"
 globs=('*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.mjs' '*.cjs' '*.jsx')
+
+# Blank // and /* */ comment text (keeping line numbers) so only code is matched.
+# Quoted strings and template literals are copied through verbatim.
+strip_comments() {
+  awk '
+    {
+      line = $0; n = length(line); out = ""; i = 1
+      while (i <= n) {
+        c = substr(line, i, 1); d = substr(line, i, 2)
+        if (st == "block") {
+          if (d == "*/") { st = ""; i += 2 } else { i++ }
+          out = out " "; continue
+        }
+        if (st == "tmpl") {
+          out = out c
+          if (c == "\\") { out = out substr(line, i + 1, 1); i += 2; continue }
+          if (c == "`") st = ""
+          i++; continue
+        }
+        if (d == "//") break
+        if (d == "/*") { st = "block"; out = out " "; i += 2; continue }
+        if (c == "\"" || c == "\047") {
+          q = c; out = out c; i++
+          while (i <= n) {
+            c = substr(line, i, 1); out = out c; i++
+            if (c == "\\") { out = out substr(line, i, 1); i++ } else if (c == q) break
+          }
+          continue
+        }
+        if (c == "`") st = "tmpl"
+        out = out c; i++
+      }
+      print out
+    }'
+}
 
 for repo in "${CHECKOUTS[@]}"; do
   checkout="$workspace/$repo"
@@ -101,22 +136,38 @@ for repo in "${CHECKOUTS[@]}"; do
   done
   # A retired algorithm moved to a new file keeps its name: scan the committed
   # tree and the working tree (including untracked files) for its definition.
+  # git grep only nominates candidate files; each is then stripped of comments
+  # (block comments included, line numbers preserved) and matched again, so a
+  # retired name inside a comment is not reported.
   found=''
   scan_ok=1
   for mode in head tree; do
     status=0
     if [[ "$mode" == head ]]; then
-      out="$(git -C "$checkout" grep -n -I -E -e "$pattern" HEAD -- "${globs[@]}")" || status=$?
-      out="${out//$'\n'HEAD:/$'\n'}"
-      out="${out#HEAD:}"
+      files="$(git -C "$checkout" grep -l -z -I -E -e "$pattern" HEAD -- "${globs[@]}" | tr '\0' '\n')" || status=$?
     else
-      out="$(git -C "$checkout" grep -n -I -E --untracked -e "$pattern" -- "${globs[@]}")" || status=$?
+      files="$(git -C "$checkout" grep -l -z -I -E --untracked -e "$pattern" -- "${globs[@]}" | tr '\0' '\n')" || status=$?
     fi
     if [[ "$status" -gt 1 ]]; then
       scan_ok=0
-    elif [[ -n "$out" ]]; then
-      found+="$out"$'\n'
+      continue
     fi
+    while IFS= read -r file; do
+      [[ -n "$file" ]] || continue
+      status=0
+      if [[ "$mode" == head ]]; then
+        file="${file#HEAD:}"
+        code="$(git -C "$checkout" show "HEAD:$file" | strip_comments)" || status=$?
+      else
+        code="$(strip_comments < "$checkout/$file")" || status=$?
+      fi
+      if [[ "$status" -ne 0 ]]; then
+        scan_ok=0
+        continue
+      fi
+      out="$(printf '%s\n' "$code" | grep -n -E -e "$pattern" || true)"
+      [[ -z "$out" ]] || found+="$(printf '%s\n' "$out" | sed "s|^|$file:|")"$'\n'
+    done <<<"$files"
   done
   if [[ "$scan_ok" -eq 0 ]]; then
     echo "BLOCKED $repo: cannot scan for retired definitions"

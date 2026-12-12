@@ -12,6 +12,9 @@ the gate. Part of #780.
   - It rejects a line-start `function` declaration or a `const`/`let`/`var`
     binding of any of those names in JS/TS files. The scan covers the committed
     `HEAD` and the working tree, untracked files included.
+  - Comments, including multi-line `/* … */` blocks, are stripped before the
+    match (`git grep` only nominates candidate files), so a retired name quoted
+    in a block comment is not a definition. Line numbers are preserved.
   - A `git grep` error fails closed.
   - `--list-retired-symbols` prints the policy.
 - `docs/research/compaction-ownership-gate.md` describes the new scan, its
@@ -41,8 +44,8 @@ the gate. Part of #780.
 ### Essential Design Decisions
 
 - Only definitions match. Imports and calls must keep passing, because NEAT-AI's
-  thin adapters and tests may still reference the names. Comments, longer names,
-  Rust and Markdown are not matched either.
+  thin adapters and tests may still reference the names. Comments (line and block),
+  longer names, Rust and Markdown are not matched either.
 - The scan reads `HEAD` and the working tree, matching the path check's rule
   that a local deletion does not prove a release retired the file. Files ignored
   by `.gitignore` are not scanned, and the gate doc says so.
@@ -169,14 +172,21 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
 
 ## Test Plan
 
-- Added six bats tests to `tests/scripts/compaction_ownership.bats`. Each runs
+- Added eight bats tests to `tests/scripts/compaction_ownership.bats`. Each runs
   the real guard on synthetic committed git checkouts:
   - each live symbol is rejected at a new path, with a sentinel;
   - a const arrow definition is rejected;
   - indented async and generator definitions are rejected;
   - a committed definition deleted from the working tree is rejected;
   - look-alikes are allowed;
-  - a definition blocker does not hide a missing checkout elsewhere.
+  - a definition blocker does not hide a missing checkout elsewhere;
+  - a retired declaration inside a block comment (committed and untracked) is
+    allowed at a new path (review round: false rejection of multi-line
+    comments);
+  - a real definition after a closed block comment, after a `/* … */` on its
+    own line, after a string containing `/*`, and in an untracked file is still
+    rejected, while the commented copy in the same file is not reported.
+    Replacing `strip_comments` with `cat` turns both new tests red.
 - Edited test "complete committed family without retired paths passes only the
   bounded guard":
   - the PASS phrase changed to `retired-definition check passed`, because the
@@ -186,7 +196,7 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
     fails without the change.
 - `./quality.sh < /dev/null` passed (exit 0) on head `6e8c443` plus the later
   gitignore wording change. That wording change is docs only, and markdownlint
-  reports 0 issues for it. The run included all 16 ownership bats tests.
+  reports 0 issues for it. The run included all 18 ownership bats tests.
 - Not run: `scripts/check-downstream-consumers.sh` (no Rust change), and no
   consumer test suites.
 - The entry-point inventory was taken by reading shallow `Develop` clones of

@@ -35,7 +35,13 @@ excluded — unlike the path check, which tests the disk directly), anywhere in
 each of the fourteen checkouts. A definition is a line-start `function`
 declaration (optionally `export`, `default`, `async`, or a generator) or a
 `const`, `let` or `var` binding of that exact name. Imports, calls, comments,
-longer names, Rust and Markdown are not matched. If the underlying `git grep`
+longer names, Rust and Markdown are not matched. Comments include `//` line
+comments and `/* … */` block comments spanning several lines: `git grep` only
+nominates candidate files, and each is then stripped of comment text (quoted
+strings and template literals kept, line numbers preserved) before the match, so
+a retired declaration quoted in a block comment is not a definition. A
+regular-expression literal containing `/*` or a quote is not parsed and could
+misjudge the rest of its line. If the underlying `git grep`
 errors, the check fails closed with `cannot scan for retired definitions`
 rather than passing. The PASS line reads "bounded retired-path and
 retired-definition check passed; this is not family acceptance."
