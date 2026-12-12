@@ -20,9 +20,6 @@
 //! rather than the value in its bias — the parity assertion is on the numbers
 //! the two creatures produce, which is the property that actually matters.
 
-#[path = "common/retired_squash.rs"]
-mod retired_squash;
-
 use neat_core::prune_fixtures::{
     CASCADE_ORPHAN_FEEDERS, CONSTANT_MOVES_INTO_PREFIX, EDGE_ROLE_IDENTITY,
     EDGE_TARGET_BECOMES_CONSTANT, IF_REPAIR_COALESCES_ROLES, MEMETIC_DROPPED_ON_REMOVAL,
@@ -1199,12 +1196,13 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     // neuron of every squash at several biases and demand the same outputs.
     let mut checked = 0;
     for code in 0u8..=37 {
-        let squash = SquashType::from(code);
-        let name = neat_core::squash_name_from(squash);
-        // Core rejects the retired names on load since #830.
-        if retired_squash::RETIRED_SQUASH_NAMES.contains(&name) {
+        // Codes 35 and 36 are retired (Issue #832): `From<u8>` now maps them
+        // to `Identity`, so they must be skipped by number rather than name.
+        if code == 35 || code == 36 {
             continue;
         }
+        let squash = SquashType::from(code);
+        let name = neat_core::squash_name_from(squash);
         // The extremes matter: they are where a raw activation leaves the
         // squash's own output range and the forward pass clamps it.
         for bias in [-1.0e6f64, -1.5, -0.5, 0.0, 0.7, 3.0, 1.0e6] {
@@ -1220,11 +1218,7 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
             checked += 1;
         }
     }
-    assert_eq!(
-        checked,
-        (38 - retired_squash::RETIRED_SQUASH_NAMES.len()) * 7,
-        "every squash and bias must be exercised"
-    );
+    assert_eq!(checked, (38 - 2) * 7, "every squash and bias must be exercised");
 }
 
 // --- constant support invariants -------------------------------------------

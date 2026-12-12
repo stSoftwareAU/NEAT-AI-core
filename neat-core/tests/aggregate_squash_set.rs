@@ -1,7 +1,7 @@
 //! Behavioural coverage for the aggregate-squash set (Issue #446).
 //!
 //! One rule decides *which squash types are aggregates* — `Minimum`,
-//! `Maximum`, `If`, `Hypotenuse`, `HypotenuseV2` and `Mean`: the six that
+//! `Maximum`, `If` and `Mean`: the four that
 //! cannot be lane-vectorised and must take the exact single-record kernel.
 //! That one rule drives both dispatch (scalar kernel vs SIMD lane path) and
 //! hint semantics, and every consumer must agree with it — a site that
@@ -18,21 +18,8 @@ use neat_core::squash::{SquashType, apply_squash};
 use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
-/// The six aggregate squashes.
-#[allow(deprecated)] // #832: exercises the deprecated Hypotenuse/HypotenuseV2 variants
-const AGGREGATES: [SquashType; 6] = [
-    SquashType::Minimum,
-    SquashType::Maximum,
-    SquashType::If,
-    SquashType::Hypotenuse,
-    SquashType::HypotenuseV2,
-    SquashType::Mean,
-];
-
-/// The aggregate squashes a compiled network may still declare. Issue #831
-/// rejects squash codes 35 and 36 (`HYPOT` / `HYPOTv2`) at load, so the
-/// network-building tests below cover the four loadable aggregates.
-const LOADABLE_AGGREGATES: [SquashType; 4] = [
+/// The four aggregate squashes.
+const AGGREGATES: [SquashType; 4] = [
     SquashType::Minimum,
     SquashType::Maximum,
     SquashType::If,
@@ -121,7 +108,7 @@ fn build_inputs(num_records: usize) -> Vec<f32> {
 }
 
 #[test]
-fn is_aggregate_holds_for_exactly_the_six_aggregate_squashes() {
+fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
     for squash in all_squash_types() {
         let expected = AGGREGATES.contains(&squash);
         assert_eq!(
@@ -162,7 +149,7 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
-    for squash in LOADABLE_AGGREGATES {
+    for squash in AGGREGATES {
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].

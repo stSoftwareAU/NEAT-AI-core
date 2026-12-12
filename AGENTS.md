@@ -575,7 +575,7 @@ removing the feature turns all five of its tests red.
 
 `neuron_activation_scalar` (`neat-core/src/batch_scoring.rs`) is the single home
 of the rule that turns a neuron's synapse range into an activation — constants,
-the six aggregate squashes (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean),
+the four aggregate squashes (Minimum/Maximum/If/Mean),
 the standard weighted-sum fall-through, then `apply_limit_range`. **Every**
 batched kernel that drops to one record at a time (the per-lane aggregate loops
 and the scalar tails in `loss.rs`) calls it, so a record's activation never
@@ -609,12 +609,12 @@ only their scalar fallback goes through `inline_squash`.
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
 rule that says *which squash types are aggregates* — Minimum, Maximum, If,
-Hypotenuse, HypotenuseV2, Mean: the six that cannot be lane-vectorised and must
+Mean: the four that cannot be lane-vectorised and must
 take the exact single-record kernel. That one predicate drives both dispatch
 (`has_aggregate_squash`, the 8-record and 4-record group loops in
 `batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
 hint semantics (`activate_and_trace` reports the activation itself as the hint;
-`apply_unsquash` prefers the caller's hint). Adding a seventh aggregate type is
+`apply_unsquash` prefers the caller's hint). Adding a fifth aggregate type is
 an edit **there and nowhere else** — do not restate the membership list at a
 call site, because a missed site fails **silently**: the new type would be
 routed down the lane-vectorised weighted-sum path and produce numbers that

@@ -7,7 +7,6 @@
 //! Callers validate that the bias is finite before entering this primitive.
 use crate::squash::{SquashType, aggregate_squash_patterns};
 
-#[allow(deprecated)] // The frozen aggregate fallback includes the retired HYPOT pair.
 pub(crate) fn orphan_bias_activation(squash: SquashType, bias: f64) -> f64 {
     const MAX: f64 = 9_007_199_254_740_991.0;
     let x = bias;

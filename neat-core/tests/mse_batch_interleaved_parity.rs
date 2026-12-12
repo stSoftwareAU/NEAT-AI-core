@@ -140,7 +140,7 @@ fn interleaved_path_matches_scalar_reference() {
     }
 }
 
-// Aggregate-squash networks (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean)
+// Aggregate-squash networks (Minimum/Maximum/If/Mean)
 // keep the exact per-lane scattered path — the dispatch routes them away from
 // the interleaved gather, leaving their result bit-identical to the pre-#384
 // code. That bit-identity is proven directly against the scattered kernel in

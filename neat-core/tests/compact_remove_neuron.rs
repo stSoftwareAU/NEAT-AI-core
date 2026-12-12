@@ -449,11 +449,6 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
         if ty as u8 != code {
             continue;
         }
-        // Core no longer recognises these names (Issue #830), so they would
-        // load as unknown rather than as the aggregates they once were.
-        if retired_squash::RETIRED_SQUASH_NAMES.contains(&squash_name_from(ty)) {
-            continue;
-        }
         let base = creature(
             2,
             vec![
@@ -489,9 +484,9 @@ fn every_aggregate_squash_target_is_refused_and_every_other_folds() {
             folded += 1;
         }
     }
-    // The six aggregates SquashType::is_aggregate names less the two retired,
+    // The four aggregates SquashType::is_aggregate names,
     // and a guard against a vacuous sweep that reached none of the others.
-    assert_eq!(refused, 6 - 2, "the sweep did not reach four aggregates");
+    assert_eq!(refused, 4, "the sweep did not reach four aggregates");
     assert!(
         folded > 20,
         "the sweep reached only {folded} point-wise squashes"

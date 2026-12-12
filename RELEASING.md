@@ -230,6 +230,38 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.34.0` — the `Hypotenuse` and `HypotenuseV2` variants are removed (Issue #832)
+
+One break: **removal of the two deprecated `SquashType` variants**, the last
+phase of their removal under #817 (deprecation `0.28.0` #829, name rejection
+`0.31.0` #830, load rejection `0.33.0` #831).
+
+- `SquashType::Hypotenuse` (35) and `SquashType::HypotenuseV2` (36) no longer
+  exist. Every `match` arm, `From<u8>` arm, name mapping (`squash_name_from`,
+  `squash_name`), derivative/error/profile row, forward-pass arm (including the
+  4-way `process_hypotenuse_*` helpers) and pruning rule that named them is
+  deleted. Codes 35 and 36 are retired and never reused; `SquashType::from`
+  maps them to `Identity` as it maps every unassigned code, but a compiled
+  network declaring either is rejected at load before that mapping runs
+  (#831), and `squash_name_for` in the packed validator reads them back as
+  `UNKNOWN_SQUASH`.
+- `SquashType::is_aggregate` now names **four** aggregates: `Minimum`,
+  `Maximum`, `If`, `Mean`. Dispatch, hint semantics and the pruning rules that
+  read the set follow it.
+- `prune_cleanup`'s `merge_rule` answers `MergeRule::Never` for `MEAN` only;
+  the `HYPOT` / `HYPOTv2` exceptions are gone, as are the
+  `zero_edge_rewrite` (`HYPOTv2 → ABSOLUTE`) and the `HYPOT` magnitude-fold
+  special case in `prune_neuron`, and the `HYPOT → ABSOLUTE` rules in
+  `prune_rewrite`'s single-edge conversion table.
+- The public sum-of-squares kernels in `simd.rs`, `simd_native.rs` and
+  `simd/scalar.rs` remain for now — they are removed in the next release
+  (Issue #833).
+
+**Migration:** a consumer that names either variant stops compiling — remove
+the arms or classify through `SquashType::is_aggregate()`. Stored creatures and
+compiled networks were already refused by #830 / #831, so no data change rides
+with this release.
+
 ### `0.33.0` — compiled networks declaring squash codes 35 and 36 are rejected on load (Issue #831)
 
 One break: **new load-time rejection**, a documented runtime behaviour change.
