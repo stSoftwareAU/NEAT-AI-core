@@ -45,7 +45,8 @@
 //! IDENTITY splice and `compact_if_collapse` apply, and a deliberate departure
 //! from the frozen `ConstantFold.ts`, which ignores listing order.
 //!
-//! Caller-observed constants (Issue #899): [`fold_observed`] folds observation
+//! Caller-observed constants (Issue #899):
+//! [`fold_observed_constants`](crate::fold_observed_constants) folds observation
 //! inputs a caller measured as constant on its corpus, through the same fold.
 //! Each hidden neuron's value is read from the forward pass activated on the
 //! observed input vector, so a neuron fed only by observed inputs and constants
