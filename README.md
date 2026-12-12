@@ -1308,7 +1308,7 @@ key, as every other cap merge is. The rescale multiplies **every** inward weight
 of that `MEAN`, including the edge of a constant kept at its own bias under
 Issue #819, so that edge is no longer bit-identical to what it was; the owner
 accepted that float-level drift. Where the input carries a role-typed `IF` or a
-discontinuous squash, `Safe` compaction's probe still discards a result that
+discontinuous squash, `Safe` compaction's probe still discards a pass that
 moves an output past `max(1e-5, 1e-4 * scale)`.
 
 That is a **deliberate divergence** from the TypeScript captures in
@@ -1747,8 +1747,16 @@ rule, and once it answers `true` the pass returns
 `simplify_large_weights`, `prune_zero_weight_synapses`, `aggressive_prune`,
 `cleanup_creature`) in the
 order the frozen TypeScript `buildSafeCompact` runs them, and adds no rule of
-its own beyond the recorded deviations. The report carries `outcome`
-(`Changed` or `NoOp`), the per-rule `steps`, `old_neurons` and `provenance`. NEAT-AI reaches it over WASM as
+its own beyond the recorded deviations. The sequence repeats until a pass
+changes nothing (Issue #894). Each loop's pass cap is derived from the creature
+entering it (`8 + 4 · (neurons + synapses)`), so steady progress — a long
+cascade settling one pass at a time — always completes, and only a rewrite cycle
+fails, as `CleanupError::NotStable`. COMPLEMENT bypass and the identity-chain
+fold each rewrite one neuron per call and repeat within a pass until neither
+changes, so K independent bypasses or relays settle in one changing pass. Only the first pass of a call draws MCMC
+acceptances, so a call still makes one proposal round. The report carries `outcome`
+(`Changed` or `NoOp`), the per-rule `steps`, `old_neurons`, `passes` (the
+pipeline passes the fixed point took) and `provenance`. NEAT-AI reaches it over WASM as
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
@@ -1770,7 +1778,7 @@ COMPLEMENT bypass and by that removal. The role-typed `IF` exactness probe is po
 (Issue #814). When the input has a role-typed `IF`
 structure, or a discontinuous-squash (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`) neuron (a deliberate
 departure from TypeScript, Issue #820), `Safe`, and the safe stage of
-`Aggressive`, discard the whole safe result if its probe outputs move, and report it as `NoOp`. `fold_constants`
+`Aggressive`, judge every safe pass against the input, and a pass whose probe outputs move is discarded and ends the loop; the last accepted pass's result is kept with its steps. A rejected first pass is a `NoOp` (`passes == 1`); a rejected later pass leaves a `Changed` result, and `passes` counts it too. The `Aggressive` continuation after the speculative prune judges each pass against the post-prune creature it starts from, armed when either the call's input or that creature carries such a structure, and `PostPrune` does not probe. Arming is decided per call, so when the accepted passes removed every role-typed `IF` and discontinuous neuron, a further call on the result is unarmed and applies the rewrite the first call rejected. `fold_constants`
 also refuses a fold that would change the f32 activation of a neuron feeding an
 `IF` condition or a discontinuous-squash neuron, directly or through other
 neurons, and refuses any fold into such a neuron whose value depends on the

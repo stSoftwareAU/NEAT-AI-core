@@ -87,6 +87,14 @@ fn assert_safe_contract(spec: &ScaleSpec) {
 
     let report = run(input, &safe());
     assert_eq!(report.outcome, CompactOutcome::Changed);
+    // Issue #894: the fixed-point iteration must stabilise quickly — the
+    // planted structure removes in a handful of passes, nowhere near the cap.
+    assert!(
+        report.passes <= 8,
+        "safe compaction of a large creature must stabilise quickly, got {} passes",
+        report.passes
+    );
+
     assert_eq!(report.old_neurons, spec.hidden + spec.dead);
     assert_eq!(report.creature.neurons.len(), scale.live_neurons);
     assert_eq!(report.creature.synapses.len(), scale.live_synapses);

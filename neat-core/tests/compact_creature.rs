@@ -377,9 +377,15 @@ fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant
     assert_eq!(report.outcome, CompactOutcome::Changed);
 
     let rules: Vec<CompactRule> = report.steps.iter().map(|step| step.rule).collect();
+    // Issue #894: the fixed-point second pass folds the identity chain the
+    // collapse exposed — the single-pass parity pin gains one deliberate step.
     assert_eq!(
         rules,
-        vec![CompactRule::ConstantIfCollapse, CompactRule::Cleanup]
+        vec![
+            CompactRule::ConstantIfCollapse,
+            CompactRule::Cleanup,
+            CompactRule::IdentityChainFold
+        ]
     );
 
     // The collapse drops the condition edge and the untaken negative edge: 4 -> 2.
@@ -390,17 +396,9 @@ fn a_constant_condition_if_collapses_in_safe_mode_and_cleanup_drops_its_constant
 
     // Cleanup then removes the constant the collapse stranded.
     assert_eq!(report.steps[1].removed_neurons, vec!["const-c".to_string()]);
-    assert_eq!(
-        sorted_uuids(&report.creature),
-        vec!["if-0".to_string(), "output-0".to_string()]
-    );
-    let if_neuron = report
-        .creature
-        .neurons
-        .iter()
-        .find(|neuron| neuron.uuid == "if-0")
-        .expect("the collapsed neuron survives");
-    assert_eq!(if_neuron.squash.as_deref(), Some("IDENTITY"));
+    // Issue #894: the fixed-point second pass folds the identity chain the
+    // collapse exposed, so the collapsed neuron no longer survives.
+    assert_eq!(sorted_uuids(&report.creature), vec!["output-0".to_string()]);
     assert_eq!(report.creature.memetic, None);
 }
 
@@ -1305,17 +1303,20 @@ fn the_backward_repair_capture_loses_its_back_edge_when_not_in_a_feedback_loop()
     let input = backward_repair_input();
     let report = compact(&input, &safe_options(false));
     assert_eq!(report.outcome, CompactOutcome::Changed);
-    assert_eq!(step_names(&report), vec!["backwardSynapseRemoval"]);
+    // Issue #894: removing the back edge exposes an identity chain, which the
+    // fixed-point second pass folds — a deliberate post-migration step.
+    assert_eq!(
+        step_names(&report),
+        vec!["backwardSynapseRemoval", "identityChainFold"]
+    );
     assert_eq!(report.steps[0].synapses_before, 4);
     assert_eq!(report.steps[0].synapses_after, 3);
     let rows: Vec<_> = report.creature.synapses.iter().map(row).collect();
+    // Issue #894: the identity chain fold of the second pass spliced hidden-0
+    // away, folding its 0.5 weight into hidden-1's inbound edge.
     assert_eq!(
         rows,
-        vec![
-            ("input-0", "hidden-0", 1.0),
-            ("hidden-0", "hidden-1", 0.5),
-            ("hidden-1", "output-0", 1.0),
-        ]
+        vec![("input-0", "hidden-1", 0.5), ("hidden-1", "output-0", 1.0),]
     );
     assert!(
         !rows.contains(&("hidden-1", "hidden-0", 0.25)),
@@ -1905,7 +1906,15 @@ fn safe_compaction_keeps_a_step_neuron_closed_after_folding_its_constant_chain()
 
 /// Expiring before the k-th rule must stop the pass with exactly the steps the
 /// rules ahead of it recorded. The expected count is derived from the full
-/// report and the documented rule order, not from the deadline code.
+/// report and the documented rule order (`SAFE_RULE_ORDER`), not from the
+/// deadline code.
+///
+/// Issue #894: the pipeline now iterates to stability, so the full report's
+/// steps span several passes. The deadline is consulted before every rule, so
+/// expiry before rule k of the *first* pass reports exactly the first-pass
+/// steps whose rule precedes k. A pass records at most one step per rule, in
+/// `SAFE_RULE_ORDER` order, so the first-pass steps are the longest prefix of
+/// the full report's steps whose rule positions strictly increase.
 #[test]
 fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
     let mut armed = 0;
@@ -1917,9 +1926,29 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
         }
         armed += 1;
 
+        // The first-pass prefix, derived independently of the deadline code.
+        // A pass records at most one step per rule, in `SAFE_RULE_ORDER` order,
+        // so the first pass is the longest prefix whose rule positions strictly
+        // increase. If a capture's second pass began at a rule later than the
+        // first pass's last, the prefix would run on into pass 2 and the
+        // expectations below would be wrong; the per-k assertions then fail
+        // loudly rather than pass silently.
+        let position = |step: &CompactStep| {
+            SAFE_RULE_ORDER
+                .iter()
+                .position(|rule| *rule == step.rule)
+                .unwrap()
+        };
+        let mut first_pass_steps = 1;
+        while first_pass_steps < full.steps.len()
+            && position(&full.steps[first_pass_steps]) > position(&full.steps[first_pass_steps - 1])
+        {
+            first_pass_steps += 1;
+        }
+        let pass_one = &full.steps[..first_pass_steps];
+
         for k in 0..SAFE_RULE_ORDER.len() {
-            let expected = full
-                .steps
+            let expected = pass_one
                 .iter()
                 .filter(|step| {
                     SAFE_RULE_ORDER
@@ -1942,14 +1971,30 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
             );
         }
 
-        // Expiring only after the last rule has run leaves nothing to stop.
-        let mut seen = 0;
-        let late = compact_creature_until(&case.before, &options, || {
-            seen += 1;
-            seen > SAFE_RULE_ORDER.len()
-        })
-        .expect("a deadline that expires after the last rule returns the report");
-        assert_eq!(late, full, "{}: late expiry changes nothing", case.name);
+        // Expiring only after the last consult of the final pass leaves
+        // nothing to stop: the report equals a run with no deadline.
+        let mut late = None;
+        for budget in 0.. {
+            let mut seen = 0;
+            let answer = compact_creature_until(&case.before, &options, || {
+                seen += 1;
+                seen > budget
+            });
+            match answer {
+                Ok(report) => {
+                    late = Some(report);
+                    break;
+                }
+                Err(CompactError::DeadlineExceeded { .. }) => continue,
+                Err(other) => panic!("{}: unexpected error {other:?}", case.name),
+            }
+        }
+        assert_eq!(
+            late.unwrap_or_else(|| panic!("{}: no budget completed the pass", case.name)),
+            full,
+            "{}: late expiry changes nothing",
+            case.name
+        );
     }
     assert!(
         armed > 0,
@@ -2088,6 +2133,9 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
+    // Issue #894: the probe runs after every pass, so the rejected first pass
+    // ends the loop and is the only pass run.
+    assert_eq!(report.passes, 1);
     for x in [-1.0_f32, 0.0, 0.1, 0.5] {
         assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
     }
@@ -2159,7 +2207,7 @@ fn safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition() {
     assert_eq!(output_at(&report.creature, 0.0), 1.0);
 }
 
-/// Aggressive mode runs its own `exactness_probe` over the Safe result. The same
+/// Aggressive's safe stage probes each of its passes against the input. The same
 /// candidate that moves the `IF` condition (output 1 -> 2) must be discarded
 /// there too, leaving the original creature rather than a branch-flipped one.
 #[test]
@@ -2333,4 +2381,116 @@ fn a_zero_edge_into_a_mean_keeps_its_output_in_safe_mode() {
     assert_eq!(first_output(&original, &[2.0, 5.0]), 1.0);
     let report = compact(&original, &safe_options(false));
     assert_eq!(first_output(&report.creature, &[2.0, 5.0]), 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Fixed-point compaction (Issue #894): a single safe pass can leave newly
+// exposed simplifications on the table; the pipeline must iterate to
+// stability.
+// ---------------------------------------------------------------------------
+
+/// A hidden neuron whose only inward edge is exact zero folds to a constant
+/// during pass-1 cleanup — *after* the constant-IF collapse rule already ran.
+/// The IF's condition is now a constant, so only a second pass collapses it.
+/// Pass 1 alone strands the static IF in place.
+fn if_condition_exposed_by_zero_prune() -> CreatureExport {
+    CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "cond-1", 1.0, "IDENTITY"),
+            neuron("hidden", "if-1", 0.0, "IF"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "cond-1", 0.0),
+            {
+                let mut e = edge("cond-1", "if-1", 1.0);
+                e.synapse_type = Some("condition".to_string());
+                e
+            },
+            {
+                let mut e = edge("input-0", "if-1", 1.0);
+                e.synapse_type = Some("positive".to_string());
+                e
+            },
+            {
+                let mut e = edge("input-0", "if-1", 2.0);
+                e.synapse_type = Some("negative".to_string());
+                e
+            },
+            edge("if-1", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+#[test]
+fn a_single_pass_reaches_the_fixed_point() {
+    let creature = if_condition_exposed_by_zero_prune();
+    // The original reads input through the positive branch (condition 1.0).
+    assert_eq!(first_output(&creature, &[0.5]), 0.5);
+    let report = compact(&creature, &safe_options(false));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    // The collapse only becomes possible in a later pass, so the report must
+    // record more than one (Issue #894's pass count).
+    assert!(
+        report.passes >= 2,
+        "one pass cannot expose the collapse, got {} passes",
+        report.passes
+    );
+    // The static IF must be gone after one call — not stranded for a second.
+    let ifs: Vec<&NeuronExport> = report
+        .creature
+        .neurons
+        .iter()
+        .filter(|n| n.squash.as_deref() == Some("IF"))
+        .collect();
+    assert_eq!(
+        ifs.len(),
+        0,
+        "the zero-prune-exposed constant condition must collapse the IF"
+    );
+    assert_eq!(first_output(&report.creature, &[0.5]), 0.5);
+    // A second call over the result is a no-op.
+    let second = compact(&report.creature, &safe_options(false));
+    assert_eq!(second.outcome, CompactOutcome::NoOp);
+}
+
+#[test]
+fn a_signed_zero_edge_stranding_a_hidden_neuron_cascades_away() {
+    // h-1's only outward edge is the exact signed zero into h-2. Pruning the
+    // edge strands h-1, and the orphan cascade must remove h-1 together with
+    // its inward edge. (An output target would keep one structural inbound,
+    // so the strand goes through a hidden neuron.)
+    let creature = CreatureExport {
+        input: 1,
+        output: 1,
+        neurons: vec![
+            neuron("hidden", "h-1", 0.0, "IDENTITY"),
+            neuron("hidden", "h-2", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses: vec![
+            edge("input-0", "h-1", 1.0),
+            edge("h-1", "h-2", -0.0),
+            edge("input-0", "h-2", 1.0),
+            edge("h-2", "output-0", 1.0),
+        ],
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    };
+    // h-2 = x + (-0.0)·x = x, so the output reads x either way.
+    assert_eq!(first_output(&creature, &[0.5]), 0.5);
+    let report = compact(&creature, &safe_options(false));
+    // The signed-zero edge is redundant, and its removal strands h-1, which
+    // the orphan cascade must then remove entirely.
+    assert!(
+        report.creature.neurons.iter().all(|n| n.uuid != "h-1"),
+        "the stranded hidden neuron must cascade away"
+    );
+    assert_eq!(first_output(&report.creature, &[0.5]), 0.5);
 }

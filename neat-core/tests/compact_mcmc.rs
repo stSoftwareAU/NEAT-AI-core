@@ -125,3 +125,98 @@ fn malformed_mcmc_is_refused_before_compaction() {
     let result = answer("postPrune", json!({"temperature": 1.0, "draws": []}));
     assert_eq!(result["failure"]["reason"], "MALFORMED_REQUEST");
 }
+
+/// Issue #894: the fixed point repeats the safe sequence, but a call still
+/// makes exactly **one** MCMC proposal round — only the first pass draws. The
+/// frozen case has one worsening proposal, so a rejecting draw is consumed
+/// once; a later pass must not re-propose and re-draw the rescale it rejected,
+/// which would both raise the chance a worsening rescale is accepted and
+/// exhaust a host's finite draw list.
+#[test]
+fn a_multi_pass_call_draws_once_for_a_rejected_worsening_rescale() {
+    use neat_core::{
+        CompactMode, CompactOptions, McmcAcceptance, compact_creature_with_mcmc_until,
+    };
+    let creature: neat_core::CreatureExport = serde_json::from_value(multi_pass_fixture()).unwrap();
+    for mode in [
+        CompactMode::Safe,
+        CompactMode::Aggressive {
+            weight_threshold: neat_core::AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+            frozen_synapses: Vec::new(),
+        },
+    ] {
+        let mut calls = 0;
+        let mut uniform = || {
+            calls += 1;
+            0.999_999
+        };
+        let report = compact_creature_with_mcmc_until(
+            &creature,
+            &CompactOptions {
+                mode: mode.clone(),
+                feedback_loop: false,
+            },
+            Some(McmcAcceptance {
+                temperature: 1.0,
+                uniform: &mut uniform,
+            }),
+            || false,
+        )
+        .unwrap();
+        // Guard against a vacuous pass: the fixture must need more than one
+        // pass, or a per-pass draw could not show up as a second call.
+        assert!(report.passes >= 2, "{mode:?}: passes = {}", report.passes);
+        assert_eq!(calls, 1, "{mode:?}: one proposal round per call");
+        assert!(
+            !report
+                .steps
+                .iter()
+                .any(|s| s.rule == neat_core::CompactRule::SimplifyLargeWeights),
+            "{mode:?}: the rejected rescale is not applied by a later pass"
+        );
+    }
+
+    // Over JSON a single rejecting draw is therefore enough: a per-pass
+    // re-draw would run the list dry and refuse the whole candidate.
+    for mode in ["safe", "aggressive"] {
+        let result: Value = serde_json::from_str(&compact_creature_json(
+            &json!({
+                "creature": multi_pass_fixture(), "mode": mode,
+                "mcmc": {"temperature": 1.0, "draws": [0.999999]},
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(result["ok"], true, "{mode}: {result}");
+        assert!(result["passes"].as_u64().unwrap() >= 2, "{result}");
+    }
+}
+
+/// The frozen MCMC case plus the exposed-`IF` gadget of
+/// `compact_creature_json.rs::json_reports_the_passes_a_fixed_point_needed`
+/// feeding `output-4`: a signed-zero edge makes `cond-1` a constant only after
+/// pass 1's cleanup, so the constant `IF` collapses in a later pass. The
+/// worsening rescale of `hidden-0` is untouched by the gadget.
+fn multi_pass_fixture() -> Value {
+    let mut creature = fixture();
+    let neurons = creature["neurons"].as_array_mut().unwrap();
+    neurons.insert(
+        1,
+        json!({"uuid": "cond-1", "type": "hidden", "squash": "IDENTITY", "bias": 1.0}),
+    );
+    neurons.insert(
+        2,
+        json!({"uuid": "if-1", "type": "hidden", "squash": "IF", "bias": 0.0}),
+    );
+    let synapses = creature["synapses"].as_array_mut().unwrap();
+    for edge in [
+        json!({"fromUUID": "input-0", "toUUID": "cond-1", "weight": 0.0}),
+        json!({"fromUUID": "cond-1", "toUUID": "if-1", "weight": 1.0, "type": "condition"}),
+        json!({"fromUUID": "input-0", "toUUID": "if-1", "weight": 1.0, "type": "positive"}),
+        json!({"fromUUID": "input-0", "toUUID": "if-1", "weight": 2.0, "type": "negative"}),
+        json!({"fromUUID": "if-1", "toUUID": "output-4", "weight": 1.0}),
+    ] {
+        synapses.push(edge);
+    }
+    creature
+}

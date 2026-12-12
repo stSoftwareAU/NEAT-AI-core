@@ -230,6 +230,51 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.32.0` — `compact_creature` iterates to a fixed point and reports `passes` (Issue #894)
+
+Two breaks: a **documented runtime behaviour** change and a new public field.
+
+- **Fixed point.** `compact_creature` (and `compact_creature_with_tags_until`,
+  `compact_creature_with_mcmc_until`, `compact_creature_variants_until` and the
+  JSON/WASM `compact_creature` export) used to run the safe sequence once. It now
+  repeats it — and `PostPrune`'s cleanup stage — until a pass records no content
+  change, and `Aggressive` revisits the safe sequence after its prune. A creature
+  with a simplification exposed late in a pass (a constant `IF` condition created
+  by cleanup, a relay chain) now comes back smaller, with more `steps`, in one
+  call. A second call on that result is a `NoOp`, with one exception: when a
+  later pass was rejected by the exactness probe (below) and the accepted
+  passes had removed every role-typed `IF` and discontinuous neuron, the result
+  no longer arms the probe, so a further call applies the rewrite the first
+  call rejected — as it would for any creature without those structures.
+- **`CompactReport::passes: usize`** (JSON `"passes"`) counts the passes run: `1`
+  when the first pass changes nothing; a pass the Issue #814 exactness probe
+  rejects ends the loop and is counted too, so a rejected first pass is a `NoOp`
+  with `passes == 1` and a rejected later pass leaves a `Changed` result.
+- **The exactness probe judges each pass.** Where the input carries a role-typed
+  `IF` or a discontinuous squash, a pass whose probe outputs move is discarded
+  and the last accepted pass's result is kept with its steps, so an exact
+  earlier pass survives a later rejected one. The `Aggressive` continuation is
+  probed against its post-prune entry state, armed when either the call's
+  input or that state carries such a structure — so it never re-applies a
+  rewrite the safe stage rejected after removing the structure that armed the
+  probe. `PostPrune` does not probe.
+- **`CleanupError::NotStable`** (as `CompactError::Cleanup`) is a new failure of
+  these entry points, reached only by a rewrite cycle: each loop's pass cap is
+  `8 + 4 · (neurons + synapses)` of the creature entering it, so steady progress
+  never reaches it.
+- **MCMC draws are unchanged in count:** only the first pass of a call receives
+  the caller's `McmcAcceptance`, so a call still makes one proposal round and a
+  rejected worsening rescale is not re-drawn by a later pass.
+
+**Migration:**
+
+- a caller building a `CompactReport` struct literal adds `passes` (none of the
+  registered consumers does — NEAT-AI-scorer only receives one);
+- a caller that called `compact_creature` repeatedly to reach a fixed point can
+  call it once;
+- a caller comparing against the single-pass TypeScript `buildSafeCompact`
+  capture sees the extra folds as new divergences.
+
 ### `0.31.0` — core rejects the squash names `HYPOT` and `HYPOTv2` (Issue #830)
 
 No public item's signature changed: this is a **documented runtime behaviour**
@@ -438,7 +483,7 @@ Two breaking counts, both consequences of the same port:
    memetic record is dropped when the creature changes, and outputs are
    unchanged to `f32` rounding. The contribution guard below keeps the branch of
    the one consumer it judges, and the `IF` exactness probe (Issue #814), which
-   runs after the safe pass, discards a result that moves a role-typed `IF`
+   runs after each safe pass, discards a pass that moves a role-typed `IF`
    creature's output further downstream. Called on its own,
    `merge_redundant_constants` is exact to that one hop only.
 
@@ -451,7 +496,7 @@ Two breaking counts, both consequences of the same port:
    **Second deviation: a contribution guard.** TypeScript merges every group
    unconditionally, and discards a result that moves a role-typed `IF`
    creature's output through `verifyExactBehaviour`, which `compact_creature`
-   ports as the #814 probe and runs after the safe pass. Here a group is merged
+   ports as the #814 probe and runs after each safe pass. Here a group is merged
    only when the value the forward pass forms at its consumer survives the
    merge. That value is read in `f32` from the consumer's
    constant-sourced terms and its own bias, including terms from existing
