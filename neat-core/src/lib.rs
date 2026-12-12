@@ -99,6 +99,7 @@ pub mod training_bin_stream;
 pub mod training_data;
 pub mod training_state;
 pub mod unsquash;
+pub mod weighted_mse;
 
 // Issue #36 — WASM-only `#[wasm_bindgen]` shims that wrap apply_* helpers,
 // tuple returns, and the byte-packed `propagate_topological` ABI. Native
@@ -336,3 +337,6 @@ pub use training_state::{
     read_synapse_state, reset_training_state,
 };
 pub use unsquash::apply_unsquash;
+pub use weighted_mse::{
+    OutputWeightsError, validate_output_weights, weighted_mse_record, weighted_mse_sum_batch_packed,
+};
