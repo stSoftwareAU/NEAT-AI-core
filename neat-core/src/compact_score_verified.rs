@@ -70,9 +70,14 @@ pub struct ScoreVerifiedReport {
     pub creature: CreatureExport,
     /// [`CompactOutcome::Changed`] when at least one batch was accepted.
     pub outcome: CompactOutcome,
-    /// The score of the input creature.
+    /// The score of the input after one [`CompactMode::Safe`] compaction (the
+    /// input itself when it is already Safe-stable). Every trial is compared
+    /// with a creature that differs from it only by the pruned batch and its
+    /// consequences, so a gain the Safe rewrite alone brings is never credited
+    /// to a batch.
     pub baseline: CandidateScore,
-    /// The score of [`creature`](Self::creature); equals the baseline on a no-op.
+    /// The score of the accepted creature; equals the baseline on a no-op, where
+    /// [`creature`](Self::creature) is the unchanged input.
     pub best: CandidateScore,
     /// The synapses the accepted batches removed, in acceptance order.
     pub accepted: Vec<SynapseKey>,
@@ -168,12 +173,15 @@ fn improves<E>(
 /// Prune low-weight synapses, keeping a removal only when the caller's scorer
 /// says the creature got strictly better.
 ///
-/// `scorer` is called once on `creature` (the baseline, not counted against
-/// `options.max_candidate_scores`) and then once per trial. `expired` is polled
+/// `scorer` is called once on `creature` compacted with [`CompactMode::Safe`]
+/// (the baseline, not counted against `options.max_candidate_scores`) and then
+/// once per trial. Each trial is that same Safe-compacted creature with a batch
+/// pruned and compacted again, so the comparison is like-for-like. When nothing
+/// is accepted the original `creature` is returned unchanged. `expired` is polled
 /// before every scorer call and inside each trial's compaction.
 ///
 /// The candidates are exactly the synapses [`aggressive_prune`] would remove
-/// (it never offers exact zeros), ordered by `|weight|` ascending (ties in original order). They are
+/// from the Safe-compacted input (it never offers exact zeros), ordered by `|weight|` ascending (ties in original order). They are
 /// tried as one batch; a rejected batch is split at the midpoint and the first
 /// half is tried next. A rejected single edge is dropped.
 ///
@@ -270,13 +278,29 @@ pub fn score_verified_prune<E>(
         }};
     }
 
-    let baseline = score!(creature, 0);
+    // Compact the input once so the baseline and every trial share the same
+    // Safe rewrite. The caller's tags are only touched through a clone.
+    let mut start_tags = tags.clone();
+    let start = compact_creature_with_tags_until(
+        creature,
+        &CompactOptions {
+            mode: CompactMode::Safe,
+            feedback_loop: options.feedback_loop,
+        },
+        None,
+        &mut start_tags,
+        &mut expired,
+    )
+    .map_err(compact_err)?
+    .creature;
+
+    let baseline = score!(&start, 0);
 
     // The nominated candidates: what the one structural owner would remove.
-    let nominated = aggressive_prune(creature, threshold, &caller_frozen(creature, &caller_keys))
+    let nominated = aggressive_prune(&start, threshold, &caller_frozen(&start, &caller_keys))
         .map_err(|e| compact_err(CompactError::Aggressive(e)))?;
     let surviving: HashSet<SynapseKey> = nominated.creature.synapses.iter().map(key_of).collect();
-    let mut ordered: Vec<(usize, &SynapseExport)> = creature
+    let mut ordered: Vec<(usize, &SynapseExport)> = start
         .synapses
         .iter()
         .enumerate()
@@ -291,8 +315,8 @@ pub fn score_verified_prune<E>(
     let candidates: Vec<SynapseKey> = ordered.iter().map(|(_, s)| key_of(s)).collect();
     let candidate_count = candidates.len();
 
-    let mut current = creature.clone();
-    let mut current_tags = tags.clone();
+    let mut current = start;
+    let mut current_tags = start_tags;
     let mut best = baseline;
     let mut accepted: Vec<SynapseKey> = Vec::new();
     let mut candidate_scores = 0usize;

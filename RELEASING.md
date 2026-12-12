@@ -257,7 +257,8 @@ signature changed.
   `CandidateScore`, `ScoreVerifiedReport` and `ScoreVerifiedError`. The caller
   supplies the scorer; core tries the nominated edges as one batch, splits a
   rejected batch at its midpoint, and keeps a removal only when the score
-  strictly improves.
+  strictly improves on a baseline taken from the input after one Safe
+  compaction (a no-op returns the input unchanged).
 
 **Migration:**
 

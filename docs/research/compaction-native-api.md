@@ -446,6 +446,11 @@ out_of_sample }`; higher is better.
 
 - Candidates are exactly what `aggressive_prune` would remove, ordered by
   `|weight|`. `aggressive_prune` pins (never offers) frozen edges, non-finite weights and exact `0.0`/`-0.0` weights (those belong to the exact passes), untyped edges into an `IF`, and role-typed edges into a non-`IF` neuron. A `condition`/`positive`/`negative` edge into an `IF` is a candidate, but each `IF` role and each output keeps at least one inbound edge.
+- The input is compacted once with `CompactMode::Safe` (on a clone of the
+  caller's tags); that creature is the baseline and the source of the
+  candidates, so a gain the Safe rewrite alone brings is never credited to a
+  pruned batch and every trial is compared like-for-like. When nothing is
+  accepted the original input is returned unchanged as a `NoOp`.
 - A batch is pruned via `aggressive_prune`, recursively compacted with
   `CompactMode::Safe` (the Issue #894 fixed point), then scored. It is accepted
   only on a strictly higher score with no worse out-of-sample score.

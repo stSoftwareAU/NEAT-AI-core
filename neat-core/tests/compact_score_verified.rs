@@ -145,8 +145,11 @@ fn an_equal_score_is_rejected_and_costs_the_full_bisection_tree() {
     // A constant scorer never beats the baseline strictly. Every node of the
     // binary split tree over n = 6 candidates is scored once: 2n - 1 = 11.
     let input = plain(6);
-    let mut tags = CompactionTags::default();
+    // Non-empty, and holding the tag of `input-1`, which a pruned creature
+    // would drop: a wrongful write-back would be visible.
+    let mut tags = tagged();
     let before = tags.clone();
+    assert!(!before.synapses.is_empty());
     let report = score_verified_prune(
         &input,
         &options(100),
@@ -184,9 +187,7 @@ fn zero_and_tiny() -> CreatureExport {
 }
 
 /// Prefers fewer synapses and charges `penalty` when the tiny edge is gone.
-fn tiny_edge_costs(
-    penalty: f64,
-) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> {
+fn tiny_edge_costs(penalty: f64) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> {
     move |c| {
         let loss = if has_edge(c, "input-2") { 0.0 } else { penalty };
         Ok(CandidateScore {
@@ -565,8 +566,11 @@ fn a_prune_that_strands_a_biased_hidden_neuron_keeps_the_declared_width() {
 #[test]
 fn an_expired_deadline_refuses_and_leaves_the_tags_alone() {
     let input = plain(3);
-    let mut tags = CompactionTags::default();
+    // Non-empty, and holding the tag of `input-1`, which a pruned creature
+    // would drop: a wrongful write-back would be visible.
+    let mut tags = tagged();
     let before = tags.clone();
+    assert!(!before.synapses.is_empty());
     let result = score_verified_prune(&input, &options(10), &mut tags, fewer_synapses, || true);
     assert!(matches!(
         result,
@@ -628,8 +632,11 @@ fn a_nan_score_is_refused_for_the_baseline_and_for_a_trial() {
 
 #[test]
 fn a_scorer_failure_is_passed_through_and_the_tags_stay_put() {
-    let mut tags = CompactionTags::default();
+    // Non-empty, and holding the tag of `input-1`, which a pruned creature
+    // would drop: a wrongful write-back would be visible.
+    let mut tags = tagged();
     let before = tags.clone();
+    assert!(!before.synapses.is_empty());
     let result = score_verified_prune(
         &plain(2),
         &options(10),
