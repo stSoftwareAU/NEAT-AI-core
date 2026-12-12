@@ -158,7 +158,11 @@ fn boundary_buffer(code: u8, types: [u8; 2], weights: [f64; 2]) -> Vec<u8> {
 }
 
 /// The parts form of [`boundary_buffer`], for `CompiledNetwork::from_parts`.
-fn boundary_parts(code: u8, types: [u8; 2], weights: [f32; 2]) -> (usize, Vec<NeuronData>, Vec<SynapseData>) {
+fn boundary_parts(
+    code: u8,
+    types: [u8; 2],
+    weights: [f32; 2],
+) -> (usize, Vec<NeuronData>, Vec<SynapseData>) {
     let synapses = vec![
         SynapseData {
             weight: 1.0,
@@ -229,13 +233,16 @@ fn codes_34_and_37_still_load_and_activate_to_the_forward_formula() {
     // Both squashes have an UNBOUNDED output range, so the limit clamp is a
     // no-op at these values.
     let cases: [(u8, [u8; 2], [f32; 2], f32); 2] = [
-        (34, [1, 3], [2.0, 0.5], 0.5),  // IF: Condition then Positive
-        (37, [0, 0], [2.0, 1.0], 1.0),  // MEAN: two Standard edges
+        (34, [1, 3], [2.0, 0.5], 0.5), // IF: Condition then Positive
+        (37, [0, 0], [2.0, 1.0], 1.0), // MEAN: two Standard edges
     ];
     for (code, types, weights, expected) in cases {
-        let mut net =
-            CompiledNetwork::new(&boundary_buffer(code, types, [weights[0] as f64, weights[1] as f64]))
-                .unwrap_or_else(|e| panic!("code {code} must remain loadable, got {e}"));
+        let mut net = CompiledNetwork::new(&boundary_buffer(
+            code,
+            types,
+            [weights[0] as f64, weights[1] as f64],
+        ))
+        .unwrap_or_else(|e| panic!("code {code} must remain loadable, got {e}"));
         let out = net.activate(&[0.5], 1);
         assert_eq!(out.len(), 1);
         assert!(

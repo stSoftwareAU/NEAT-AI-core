@@ -137,7 +137,10 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
     // Codes 35 and 36 are retired (Issue #831) and cannot be loaded.
-    for squash in all_squash_types().into_iter().filter(|s| !matches!(*s as u8, 35 | 36)) {
+    for squash in all_squash_types()
+        .into_iter()
+        .filter(|s| !matches!(*s as u8, 35 | 36))
+    {
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
