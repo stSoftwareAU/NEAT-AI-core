@@ -188,10 +188,6 @@ fn fresh_uuid() -> String {
     "unity-constant-0".to_string()
 }
 
-fn never_draw() -> f64 {
-    panic!("the constant branch takes no reconnect draw")
-}
-
 /// `hidden-0` (IDENTITY) feeds one `IF` output, so removing it takes the
 /// constant branch. Output `output-0` has two inbound synapses from inputs.
 fn if_target_fixture() -> CreatureExport {
@@ -232,7 +228,6 @@ fn frozen_unity_captures_replay_exactly() {
                 mints.set(mints.get() + 1);
                 fresh_uuid()
             },
-            never_draw,
         )
         .expect("a frozen capture is accepted")
         .expect("a frozen capture removes its neuron");
@@ -349,17 +344,10 @@ fn a_constant_weight_that_overflows_is_refused_before_any_change() {
     let creature = aggregate_target_fixture("MINIMUM", 10.0);
 
     let mints = Cell::new(0_u64);
-    let refused = remove_neuron(
-        &creature,
-        "hidden-0",
-        activation,
-        &[],
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let refused = remove_neuron(&creature, "hidden-0", activation, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(
         refused,
         Err(NeuronRemovalError::NonFiniteConstantWeight {
@@ -370,7 +358,7 @@ fn a_constant_weight_that_overflows_is_refused_before_any_change() {
 
     // Control: the same creature with activation 1.5 gives 10 * 1.5 = 15, which
     // is finite, so it is accepted.
-    let accepted = remove_neuron(&creature, "hidden-0", 1.5, &[], fresh_uuid, never_draw)
+    let accepted = remove_neuron(&creature, "hidden-0", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -420,7 +408,7 @@ fn reusing_a_tagged_slot_is_refused_and_the_capture_shows_why() {
         "the capture rewires through hidden-0 at weight 4.5"
     );
 
-    let refused = remove_neuron(&creature, "hidden-1", 1.5, &slots, fresh_uuid, never_draw);
+    let refused = remove_neuron(&creature, "hidden-1", 1.5, &slots, fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -431,7 +419,7 @@ fn reusing_a_tagged_slot_is_refused_and_the_capture_shows_why() {
     // Control: without the slot tag the same creature takes the fresh path and
     // adds the new constant in slot 0. `k0` feeds only the removed `hidden-1`, so
     // the orphan cascade takes it too, as TypeScript's `removeHiddenNeuron` does.
-    let accepted = remove_neuron(&creature, "hidden-1", 1.5, &[], fresh_uuid, never_draw)
+    let accepted = remove_neuron(&creature, "hidden-1", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     assert!(!accepted.creature.neurons.iter().any(|n| n.uuid == "k0"));
@@ -474,14 +462,7 @@ fn a_legacy_slot_zero_id_is_refused_like_a_tagged_one() {
         ],
         edges.clone(),
     );
-    let refused = remove_neuron(
-        &with_legacy_id,
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    );
+    let refused = remove_neuron(&with_legacy_id, "hidden-0", 1.5, &[], fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -500,7 +481,7 @@ fn a_legacy_slot_zero_id_is_refused_like_a_tagged_one() {
         ],
         edges,
     );
-    let accepted = remove_neuron(&untagged, "hidden-0", 1.5, &[], fresh_uuid, never_draw)
+    let accepted = remove_neuron(&untagged, "hidden-0", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     assert!(
@@ -598,17 +579,10 @@ fn a_tagged_slot_zero_constant_ahead_of_the_removed_neuron_is_reused_as_slot_one
     // `k0` carries bias 0.7, so the reset to 1.0 is visible.
     let fixture = held_slot_zero_fixture(neuron("constant", "k0", None, 0.7));
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slot_zero_held_by_k0(),
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slot_zero_held_by_k0(), || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .expect("the sound reuse is accepted")
     .expect("the removal is applied");
     assert_sound_reuse(&removal, mints.get());
@@ -622,17 +596,10 @@ fn a_legacy_slot_zero_id_ahead_of_the_removed_neuron_is_reused_as_slot_one() {
     };
     let fixture = held_slot_zero_fixture(legacy);
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &[],
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .expect("the sound reuse is accepted")
     .expect("the removal is applied");
     assert_sound_reuse(&removal, mints.get());
@@ -658,7 +625,6 @@ fn a_held_slot_zero_behind_the_removed_neuron_is_refused() {
         1.5,
         &slot_zero_held_by_k0(),
         fresh_uuid,
-        never_draw,
     );
     assert_eq!(
         refused,
@@ -669,16 +635,9 @@ fn a_held_slot_zero_behind_the_removed_neuron_is_refused() {
 
     // Control: the same constant moved ahead of `hidden-0` takes the sound reuse.
     let ahead = held_slot_zero_fixture(neuron("constant", "k0", None, 0.7));
-    let accepted = remove_neuron(
-        &ahead,
-        "hidden-0",
-        1.5,
-        &slot_zero_held_by_k0(),
-        fresh_uuid,
-        never_draw,
-    )
-    .unwrap()
-    .unwrap();
+    let accepted = remove_neuron(&ahead, "hidden-0", 1.5, &slot_zero_held_by_k0(), fresh_uuid)
+        .unwrap()
+        .unwrap();
     assert_eq!(accepted.unity_constant, survivor_in_slot_one());
 }
 
@@ -719,17 +678,10 @@ fn a_second_tagged_slot_zero_constant_is_refused_and_named() {
         ]
     };
     let mints = Cell::new(0_u64);
-    let refused = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slots(0),
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slots(0), || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -740,7 +692,7 @@ fn a_second_tagged_slot_zero_constant_is_refused_and_named() {
 
     // Control: the same creature with `k2` tagged slot 2 holds one slot-0 constant
     // only, so the sound reuse runs and `k2` is left alone.
-    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &slots(2), fresh_uuid, never_draw)
+    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &slots(2), fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(accepted.unity_constant, survivor_in_slot_one());
@@ -763,14 +715,7 @@ fn a_legacy_slot_zero_id_followed_by_a_tagged_slot_zero_constant_is_refused() {
             slot,
         }]
     };
-    let refused = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slot_zero(0),
-        fresh_uuid,
-        never_draw,
-    );
+    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slot_zero(0), fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -779,16 +724,9 @@ fn a_legacy_slot_zero_id_followed_by_a_tagged_slot_zero_constant_is_refused() {
     );
 
     // Control: `k2` tagged slot 2 leaves the legacy-id constant as the only holder.
-    let accepted = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slot_zero(2),
-        fresh_uuid,
-        never_draw,
-    )
-    .unwrap()
-    .unwrap();
+    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &slot_zero(2), fresh_uuid)
+        .unwrap()
+        .unwrap();
     assert_eq!(accepted.unity_constant, survivor_in_slot_one());
 }
 
@@ -875,7 +813,6 @@ fn a_tagged_slot_one_constant_ahead_of_the_removed_neuron_moves_the_survivor_to_
             mints.set(mints.get() + 1);
             fresh_uuid()
         },
-        never_draw,
     )
     .expect("the slot-2 reuse is accepted")
     .expect("the removal is applied");
@@ -889,7 +826,6 @@ fn a_tagged_slot_one_constant_ahead_of_the_removed_neuron_moves_the_survivor_to_
         1.5,
         &slots_zero_and_one_held()[..1],
         fresh_uuid,
-        never_draw,
     )
     .unwrap()
     .unwrap();
@@ -908,17 +844,10 @@ fn a_legacy_slot_one_id_ahead_of_the_removed_neuron_moves_the_survivor_to_slot_t
     };
     let fixture = slot_one_fixture(legacy);
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slot_zero_held_by_k0(),
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slot_zero_held_by_k0(), || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .expect("the slot-2 reuse is accepted")
     .expect("the removal is applied");
     assert_slot_two_reuse(&removal, mints.get());
@@ -1003,7 +932,6 @@ fn the_frozen_slot_one_held_capture_replays_exactly() {
             mints.set(mints.get() + 1);
             "unity-constant-2".to_string()
         },
-        never_draw,
     )
     .expect("the capture is accepted")
     .expect("the capture removes its neuron");
@@ -1048,17 +976,10 @@ fn a_held_slot_two_is_refused_and_the_capture_shows_why() {
 
     let creature = record_creature(&record["input"]);
     let mints = Cell::new(0_u64);
-    let refused = remove_neuron(
-        &creature,
-        "hidden-0",
-        1.5,
-        &record_slots(&record),
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let refused = remove_neuron(&creature, "hidden-0", 1.5, &record_slots(&record), || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -1070,16 +991,9 @@ fn a_held_slot_two_is_refused_and_the_capture_shows_why() {
     // Control: without the slot-2 tag the survivor takes slot 2.
     let slots = record_slots(&record);
     let without_two: Vec<UnitySlot> = slots.into_iter().filter(|s| s.slot != 2).collect();
-    let accepted = remove_neuron(
-        &creature,
-        "hidden-0",
-        1.5,
-        &without_two,
-        fresh_uuid,
-        never_draw,
-    )
-    .unwrap()
-    .unwrap();
+    let accepted = remove_neuron(&creature, "hidden-0", 1.5, &without_two, fresh_uuid)
+        .unwrap()
+        .unwrap();
     assert_eq!(accepted.unity_constant.map(|s| s.slot), Some(2));
 }
 
@@ -1108,7 +1022,6 @@ fn a_legacy_slot_two_id_is_refused_like_a_tagged_one() {
         1.5,
         &slots_zero_and_one_held(),
         fresh_uuid,
-        never_draw,
     );
     assert_eq!(
         refused,
@@ -1140,7 +1053,6 @@ fn a_slot_one_holder_behind_the_removed_neuron_is_refused_and_named() {
         1.5,
         &slots_zero_and_one_held(),
         fresh_uuid,
-        never_draw,
     );
     assert_eq!(
         refused,
@@ -1163,7 +1075,7 @@ fn one_constant_holding_slots_zero_and_one_is_refused() {
             slot: 1,
         },
     ];
-    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw);
+    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -1195,7 +1107,7 @@ fn a_second_slot_one_holder_with_a_duplicate_synapse_is_refused_and_named() {
         uuid: "k1b".to_string(),
         slot: 1,
     });
-    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw);
+    let refused = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -1224,7 +1136,7 @@ fn a_slot_one_tag_does_not_block_the_fresh_slot_zero_path() {
         uuid: "k1".to_string(),
         slot: 1,
     }];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1261,7 +1173,7 @@ fn a_unity_slot_on_a_non_constant_neuron_is_ignored() {
         uuid: "hidden-1".to_string(),
         slot: 0,
     }];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1310,7 +1222,7 @@ fn a_constant_branch_removal_clears_the_memetic_record_and_a_refusal_keeps_it() 
     let mut base = if_target_fixture();
     base.memetic = Some(memetic_record());
 
-    let removal = remove_neuron(&base, "hidden-0", 1.5, &[], fresh_uuid, never_draw)
+    let removal = remove_neuron(&base, "hidden-0", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     // The constant branch ran (a constant was minted), and it cleared the record.
@@ -1324,7 +1236,7 @@ fn a_constant_branch_removal_clears_the_memetic_record_and_a_refusal_keeps_it() 
     assert_eq!(removal.creature.memetic, None);
 
     // f64::MAX * 2.0 overflows the constant's weight, so the branch refuses.
-    let refused = remove_neuron(&base, "hidden-0", f64::MAX, &[], fresh_uuid, never_draw);
+    let refused = remove_neuron(&base, "hidden-0", f64::MAX, &[], fresh_uuid);
     assert_eq!(
         refused,
         Err(NeuronRemovalError::NonFiniteConstantWeight {
@@ -1359,17 +1271,10 @@ fn a_constant_the_cascade_removes_again_is_not_returned_as_a_slot() {
     fixture.forward_only = false;
 
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &[],
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .unwrap()
     .unwrap();
     assert_eq!(mints.get(), 1, "the constant branch minted a constant");
@@ -1399,15 +1304,8 @@ fn a_unity_slot_outside_zero_to_two_is_refused_before_removal() {
         uuid: "hidden-0".to_string(),
         slot: 3,
     }];
-    let error = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &slots,
-        fresh_uuid,
-        never_draw,
-    )
-    .expect_err("slot 3 is refused");
+    let error = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &slots, fresh_uuid)
+        .expect_err("slot 3 is refused");
     assert_eq!(
         error,
         NeuronRemovalError::InvalidUnitySlot {
@@ -1420,14 +1318,7 @@ fn a_unity_slot_outside_zero_to_two_is_refused_before_removal() {
         "Unity slot 3 for neuron hidden-0 is outside 0..=2"
     );
 
-    let accepted = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    );
+    let accepted = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &[], fresh_uuid);
     assert!(accepted.unwrap().is_some(), "control without the bad slot");
 }
 
@@ -1454,7 +1345,7 @@ fn a_unity_slot_two_tag_is_accepted_and_does_not_block_a_fresh_slot_zero() {
         uuid: "constant-2".to_string(),
         slot: 2,
     }];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid)
         .expect("slot 2 is in range")
         .expect("the removal is applied");
 
@@ -1487,15 +1378,8 @@ fn a_unity_slot_naming_no_neuron_is_refused_before_removal() {
         uuid: "ghost-0".to_string(),
         slot: 0,
     }];
-    let error = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &slots,
-        fresh_uuid,
-        never_draw,
-    )
-    .expect_err("an unknown slot neuron is refused");
+    let error = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &slots, fresh_uuid)
+        .expect_err("an unknown slot neuron is refused");
     assert_eq!(
         error,
         NeuronRemovalError::UnknownUnitySlotNeuron {
@@ -1507,28 +1391,16 @@ fn a_unity_slot_naming_no_neuron_is_refused_before_removal() {
         "Unity slot names neuron ghost-0, which is not in the creature"
     );
 
-    let accepted = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    );
+    let accepted = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &[], fresh_uuid);
     assert!(accepted.unwrap().is_some(), "control without the bad slot");
 }
 
 #[test]
 fn a_minted_uuid_naming_a_neuron_or_an_input_is_refused() {
     for taken in ["output-0", "input-1"] {
-        let error = remove_neuron(
-            &if_target_fixture(),
-            "hidden-0",
-            1.5,
-            &[],
-            || taken.to_string(),
-            never_draw,
-        )
+        let error = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &[], || {
+            taken.to_string()
+        })
         .expect_err("a taken UUID is refused");
         assert_eq!(
             error,
@@ -1542,28 +1414,14 @@ fn a_minted_uuid_naming_a_neuron_or_an_input_is_refused() {
         );
     }
 
-    let accepted = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    );
+    let accepted = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &[], fresh_uuid);
     assert!(accepted.unwrap().is_some(), "control with a free UUID");
 }
 
 #[test]
 fn an_unknown_neuron_is_refused_by_the_shared_bias_fold_validation() {
-    let error = remove_neuron(
-        &if_target_fixture(),
-        "ghost",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    )
-    .expect_err("an unknown neuron is refused");
+    let error = remove_neuron(&if_target_fixture(), "ghost", 1.5, &[], fresh_uuid)
+        .expect_err("an unknown neuron is refused");
     assert_eq!(
         error,
         NeuronRemovalError::Remove(RemoveNeuronError::UnknownNeuron {
@@ -1572,14 +1430,7 @@ fn an_unknown_neuron_is_refused_by_the_shared_bias_fold_validation() {
     );
     assert_eq!(error.to_string(), "No neuron with UUID ghost");
 
-    let accepted = remove_neuron(
-        &if_target_fixture(),
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        never_draw,
-    );
+    let accepted = remove_neuron(&if_target_fixture(), "hidden-0", 1.5, &[], fresh_uuid);
     assert!(accepted.unwrap().is_some(), "control with a known neuron");
 }
 
@@ -1602,21 +1453,14 @@ fn a_target_without_an_aggregate_squash_delegates_to_the_bias_fold() {
         ],
     );
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &[],
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .unwrap()
     .unwrap();
 
-    let delegated = remove_neuron_by_bias_fold(&fixture, "hidden-0", 1.5, never_draw)
+    let delegated = remove_neuron_by_bias_fold(&fixture, "hidden-0", 1.5)
         .unwrap()
         .unwrap();
     assert_eq!(removal.creature, delegated);
@@ -1632,93 +1476,6 @@ fn a_target_without_an_aggregate_squash_delegates_to_the_bias_fold() {
 }
 
 /// `hidden-0` is the only synapse into `output-0` (IDENTITY), so the fold
-/// leaves that target short of two inbound synapses and takes one reconnect
-/// draw. Two inputs make a draw `u` pick input `floor(u * 2)`.
-fn reconnect_fixture() -> CreatureExport {
-    creature(
-        2,
-        vec![
-            neuron("hidden", "hidden-0", Some("IDENTITY"), 0.0),
-            neuron("output", "output-0", Some("IDENTITY"), 0.25),
-        ],
-        vec![
-            edge("input-0", "hidden-0", 1.0),
-            edge("hidden-0", "output-0", 2.0),
-        ],
-    )
-}
-
-#[test]
-fn the_callers_reconnect_draw_picks_the_input_of_the_delegated_bias_fold() {
-    // A draw of 0.75 over two inputs is floor(0.75 * 2) = 1, so the zero-weight
-    // reconnect edge comes from input-1; a draw of 0.25 is floor(0.5) = 0 and
-    // gives input-0. The two differ, so a fixed draw inside `remove_neuron`
-    // could not satisfy both.
-    for (draw, source) in [(0.75, "input-1"), (0.25, "input-0")] {
-        let calls = Cell::new(0_u32);
-        let removal = remove_neuron(
-            &reconnect_fixture(),
-            "hidden-0",
-            1.5,
-            &[],
-            fresh_uuid,
-            || {
-                calls.set(calls.get() + 1);
-                draw
-            },
-        )
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(calls.get(), 1, "one reconnect draw for draw {draw}");
-        assert_eq!(removal.unity_constant, None);
-        assert_eq!(
-            removal.creature.synapses,
-            vec![edge(source, "output-0", 0.0)],
-            "draw {draw} reconnects from {source}"
-        );
-        let output = removal
-            .creature
-            .neurons
-            .iter()
-            .find(|n| n.uuid == "output-0")
-            .unwrap();
-        assert_eq!(output.bias, 3.25, "0.25 + 2.0 * 1.5");
-    }
-}
-
-#[test]
-fn a_reconnect_draw_outside_zero_to_one_is_refused_with_its_message() {
-    for draw in [1.0, -0.5] {
-        let error = remove_neuron(
-            &reconnect_fixture(),
-            "hidden-0",
-            1.5,
-            &[],
-            fresh_uuid,
-            || draw,
-        )
-        .expect_err("a draw outside [0, 1) is refused");
-        assert_eq!(
-            error,
-            NeuronRemovalError::Remove(RemoveNeuronError::DrawOutOfRange { draw })
-        );
-        assert_eq!(
-            error.to_string(),
-            format!("Reconnect draw {draw} is outside [0, 1)")
-        );
-    }
-
-    let accepted = remove_neuron(
-        &reconnect_fixture(),
-        "hidden-0",
-        1.5,
-        &[],
-        fresh_uuid,
-        || 0.0,
-    );
-    assert!(accepted.unwrap().is_some(), "control with an in-range draw");
-}
 
 #[test]
 fn a_non_finite_fold_on_a_bias_fold_target_returns_none_and_mints_nothing() {
@@ -1738,17 +1495,10 @@ fn a_non_finite_fold_on_a_bias_fold_target_returns_none_and_mints_nothing() {
         ],
     );
     let mints = Cell::new(0_u64);
-    let result = remove_neuron(
-        &fixture,
-        "hidden-0",
-        f64::MAX,
-        &[],
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let result = remove_neuron(&fixture, "hidden-0", f64::MAX, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(result, Ok(None));
     assert_eq!(mints.get(), 0);
 }
@@ -1787,7 +1537,6 @@ fn the_constant_edges_follow_typescript_order_whatever_order_they_are_listed_in(
         2.0,
         &[],
         fresh_uuid,
-        never_draw,
     )
     .unwrap()
     .unwrap();
@@ -1797,7 +1546,6 @@ fn the_constant_edges_follow_typescript_order_whatever_order_they_are_listed_in(
         2.0,
         &[],
         fresh_uuid,
-        never_draw,
     )
     .unwrap()
     .unwrap();
@@ -1832,16 +1580,9 @@ fn the_constant_edges_follow_typescript_order_whatever_order_they_are_listed_in(
 
 /// Removes `hidden-3` by the constant branch at the saturated activation.
 fn remove_saturated_hidden_3(before: &CreatureExport) -> NeuronRemoval {
-    let removal = remove_neuron(
-        before,
-        "hidden-3",
-        SATURATED_ACTIVATION,
-        &[],
-        fresh_uuid,
-        never_draw,
-    )
-    .expect("the fixture is accepted")
-    .expect("the fixture removes hidden-3");
+    let removal = remove_neuron(before, "hidden-3", SATURATED_ACTIVATION, &[], fresh_uuid)
+        .expect("the fixture is accepted")
+        .expect("the fixture removes hidden-3");
     assert!(
         removal.unity_constant.is_some(),
         "the constant branch ran, so the test cannot pass vacuously"
@@ -2021,7 +1762,6 @@ fn a_minimum_target_takes_the_constant_branch() {
             mints.set(mints.get() + 1);
             fresh_uuid()
         },
-        never_draw,
     )
     .unwrap_or_else(|error| panic!("{squash}: refused with {error}"))
     .unwrap_or_else(|| panic!("{squash}: the removal was not applied"));
@@ -2082,7 +1822,6 @@ fn an_identity_target_on_the_same_fixture_takes_the_bias_fold() {
             mints.set(mints.get() + 1);
             fresh_uuid()
         },
-        never_draw,
     )
     .unwrap()
     .unwrap();
@@ -2126,17 +1865,10 @@ fn a_non_finite_activation_through_the_constant_branch_is_refused_naming_the_tar
     let fixture = aggregate_target_fixture("IF", 2.0);
     for activation in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mints = Cell::new(0_u64);
-        let refused = remove_neuron(
-            &fixture,
-            "hidden-0",
-            activation,
-            &[],
-            || {
-                mints.set(mints.get() + 1);
-                fresh_uuid()
-            },
-            never_draw,
-        );
+        let refused = remove_neuron(&fixture, "hidden-0", activation, &[], || {
+            mints.set(mints.get() + 1);
+            fresh_uuid()
+        });
         assert_eq!(
             refused,
             Err(NeuronRemovalError::NonFiniteConstantWeight {
@@ -2152,7 +1884,7 @@ fn a_non_finite_activation_through_the_constant_branch_is_refused_naming_the_tar
     }
 
     // Control: a finite activation on the same fixture is accepted.
-    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &[], fresh_uuid, never_draw)
+    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -2172,17 +1904,10 @@ fn a_zero_outward_weight_with_an_infinite_activation_is_refused() {
     let fixture = aggregate_target_fixture("IF", 0.0);
     for activation in [f64::INFINITY, f64::NEG_INFINITY] {
         let mints = Cell::new(0_u64);
-        let refused = remove_neuron(
-            &fixture,
-            "hidden-0",
-            activation,
-            &[],
-            || {
-                mints.set(mints.get() + 1);
-                fresh_uuid()
-            },
-            never_draw,
-        );
+        let refused = remove_neuron(&fixture, "hidden-0", activation, &[], || {
+            mints.set(mints.get() + 1);
+            fresh_uuid()
+        });
         assert_eq!(
             refused,
             Err(NeuronRemovalError::NonFiniteConstantWeight {
@@ -2199,7 +1924,7 @@ fn a_zero_outward_weight_with_an_infinite_activation_is_refused() {
 
     // Control: a finite activation gives 0.0 * 1.5 = 0.0, which is finite, so the
     // constant is accepted with a +0.0 edge weight.
-    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &[], fresh_uuid, never_draw)
+    let accepted = remove_neuron(&fixture, "hidden-0", 1.5, &[], fresh_uuid)
         .unwrap()
         .unwrap();
     let constant_edge = accepted
@@ -2219,17 +1944,10 @@ fn a_second_tagged_slot_zero_holder_is_merged_into_the_first_as_captured() {
     assert_eq!(record["minted"], 1, "the temporary constant survives");
     let creature = record_creature(&record["input"]);
     let mints = Cell::new(0_u64);
-    let removal = remove_neuron(
-        &creature,
-        "hidden-0",
-        1.5,
-        &record_slots(&record),
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    )
+    let removal = remove_neuron(&creature, "hidden-0", 1.5, &record_slots(&record), || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
     .expect("the merge is accepted")
     .expect("the removal is applied");
     assert_eq!(mints.get(), 1);
@@ -2283,7 +2001,6 @@ fn replay_merge_capture(name: &str, survivor: &str, slot: u8) -> NeuronRemoval {
             mints.set(mints.get() + 1);
             survivor.to_string()
         },
-        never_draw,
     )
     .expect("the merge is accepted")
     .expect("the removal is applied");
@@ -2373,7 +2090,7 @@ fn a_second_holder_matched_by_its_legacy_id_alone_is_left_as_it_is() {
         uuid: "k0".to_string(),
         slot: 0,
     }];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &only_k0, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &only_k0, fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(removal.unity_constant, survivor_in_slot_one());
@@ -2430,7 +2147,7 @@ fn a_holder_behind_the_removed_neuron_is_never_handed_over_by_typescripts_loader
     let as_listed = record_creature(&record["input"]);
     let slots = record_slots(&record);
     assert_eq!(
-        remove_neuron(&as_listed, "hidden-0", 1.5, &slots, fresh_uuid, never_draw),
+        remove_neuron(&as_listed, "hidden-0", 1.5, &slots, fresh_uuid),
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
             constant: "k0".to_string(),
         })
@@ -2442,14 +2159,9 @@ fn a_holder_behind_the_removed_neuron_is_never_handed_over_by_typescripts_loader
     let mut loaded = as_listed.clone();
     loaded.neurons.swap(0, 1);
     let loaded = in_typescript_order(loaded);
-    let removal = remove_neuron(
-        &loaded,
-        "hidden-0",
-        1.5,
-        &slots,
-        || "unity-constant-1".to_string(),
-        never_draw,
-    )
+    let removal = remove_neuron(&loaded, "hidden-0", 1.5, &slots, || {
+        "unity-constant-1".to_string()
+    })
     .unwrap()
     .unwrap();
     assert_matches_capture(&record, &removal);
@@ -2471,7 +2183,6 @@ fn a_second_holder_with_an_inward_synapse_is_refused() {
             1.5,
             &record_slots(&record),
             fresh_uuid,
-            never_draw
         ),
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
             constant: "k0b".to_string(),
@@ -2512,7 +2223,7 @@ fn a_merged_survivor_lands_right_after_the_remaining_leading_constants() {
             slot: 0,
         },
     ];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid)
         .unwrap()
         .unwrap();
     let uuids: Vec<&str> = removal
@@ -2567,7 +2278,7 @@ fn a_tagged_holder_behind_the_insertion_point_is_not_merged() {
             slot: 0,
         },
     ];
-    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid, never_draw)
+    let removal = remove_neuron(&fixture, "hidden-0", 1.5, &slots, fresh_uuid)
         .unwrap()
         .unwrap();
     assert_eq!(removal.unity_constant, survivor_in_slot_one());
@@ -2638,7 +2349,6 @@ fn removing_either_of_two_slot_zero_holders_is_refused_and_mints_nothing() {
                 mints.set(mints.get() + 1);
                 fresh_uuid()
             },
-            never_draw,
         );
         assert_eq!(
             result,
@@ -2703,7 +2413,6 @@ fn two_tagged_slot_two_holders_are_merged_as_captured() {
             mints.set(mints.get() + 1);
             "survivor".to_string()
         },
-        never_draw,
     )
     .expect("the merge is accepted")
     .expect("the removal is applied");
@@ -2751,7 +2460,6 @@ fn a_second_slot_two_holder_with_a_duplicate_synapse_is_refused_and_named() {
             mints.set(mints.get() + 1);
             fresh_uuid()
         },
-        never_draw,
     );
     assert_eq!(
         result,
@@ -2840,17 +2548,10 @@ fn one_constant_holding_slot_one_by_id_and_slot_two_by_tag_is_refused_before_a_s
         })
         .collect();
     let mints = Cell::new(0_u64);
-    let result = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slots,
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let result = remove_neuron(&fixture, "hidden-0", 1.5, &slots, || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(
         result,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
@@ -2897,17 +2598,10 @@ fn one_constant_holding_slot_zero_by_id_and_slot_two_by_tag_is_refused_before_a_
         })
         .collect();
     let mints = Cell::new(0_u64);
-    let result = remove_neuron(
-        &fixture,
-        "hidden-0",
-        1.5,
-        &slots,
-        || {
-            mints.set(mints.get() + 1);
-            fresh_uuid()
-        },
-        never_draw,
-    );
+    let result = remove_neuron(&fixture, "hidden-0", 1.5, &slots, || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    });
     assert_eq!(
         result,
         Err(NeuronRemovalError::UnitySlotReuseNotPorted {
