@@ -502,10 +502,10 @@ fn a_nonzero_tie_in_a_trace_still_drops() {
 fn a_signed_zero_tie_keeps_the_input_that_selects_the_negative_zero() {
     // [-0.0, +0.0] with input-0 first: the original selects -0.0 (0.0 < -0.0 is false).
     // Dropping input-0 would select +0.0, different bits, so input-0 stays; input-1
-    // is the redundant one (alone, the aggregate is still -0.0). The output adds the
+    // is the redundant one (alone, input-0 gives -0.0 and 1, matching the original). The output adds the
     // bias (-0.0 + 0.0 = +0.0), which hides the sign, so only the decision is asserted.
     let original = min_fixture();
-    let records: [&[f32]; 2] = [&[-0.0, 0.0], &[3.0, 1.0]];
+    let records: [&[f32]; 2] = [&[-0.0, 0.0], &[1.0, 3.0]];
     let result =
         drop_dominated_aggregate_inputs(&original, &[], &[pair_trace(&records)], false).unwrap();
     assert_eq!(result.dropped.len(), 1);
@@ -562,7 +562,10 @@ fn a_malformed_trace_is_refused_naming_the_target() {
     let ok: [&[f32]; 1] = [&[3.0, 1.0]];
     let both = ["input-0", "input-1"];
     let valid = trace("output-0", &both, &ok);
-    assert!(drop_dominated_aggregate_inputs(&original, &[], &[valid.clone()], false).is_ok());
+    assert!(
+        drop_dominated_aggregate_inputs(&original, &[], std::slice::from_ref(&valid), false)
+            .is_ok()
+    );
 
     let cases: Vec<(&CreatureExport, Vec<AggregateTrace>, &str)> = vec![
         (&original, vec![trace("ghost", &both, &ok)], "ghost"),
