@@ -35,6 +35,7 @@ mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_identity_target;
 pub mod compact_if_collapse;
+pub mod compact_observed_constants;
 mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
 pub mod compact_recorded_f32;
@@ -203,6 +204,10 @@ pub use compact_zero_weight::{
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.
 pub use compact_constant_fold::{ConstantFold, fold_constants};
+pub use compact_observed_constants::{
+    ObservedConstant, ObservedConstantError, ObservedFoldReport, ObservedFoldScoreError,
+    fold_observed_constants, score_observed_constants,
+};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
 // Issue #779 — exact redundant-constant merge from the safe compact pass.
