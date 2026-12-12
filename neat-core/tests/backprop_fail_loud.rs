@@ -286,9 +286,9 @@ fn a_computed_non_finite_weight_errors_naming_the_lane() {
 #[test]
 fn a_non_finite_bias_input_errors_naming_the_lane() {
     let targets = [0.5, f64::NAN, 0.5, 0.5];
-    let pres = [0.5, 0.5, 0.5, 0.5];
+    let pre_acts = [0.5, 0.5, 0.5, 0.5];
     let biases = [0.0, 0.0, 0.0, 0.0];
-    let error = accumulate_bias_batch_4way_checked(&targets, &pres, &biases, 1e-7, 0.1, 1.0, 1.0)
+    let error = accumulate_bias_batch_4way_checked(&targets, &pre_acts, &biases, 1e-7, 0.1, 1.0, 1.0)
         .expect_err("a NaN bias input must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 1),
