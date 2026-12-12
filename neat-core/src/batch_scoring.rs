@@ -46,7 +46,6 @@ use crate::network::{CompiledNetwork, NeuronData, SynapseData};
 use crate::range::{apply_get_range, apply_limit_range, apply_limit_range_bounds};
 use crate::simd::{
     weighted_sum_interleaved_unchecked, weighted_sum_no_bias_simd_unchecked,
-    weighted_sum_of_squares_simd_unchecked, weighted_sum_of_squares_v2_simd_unchecked,
     weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records_unchecked,
     weighted_sum_simd_unchecked,
 };
@@ -124,7 +123,7 @@ impl<'a> RecordBatch<'a> {
 ///   and each gather reads one cache line instead of eight scattered buffers.
 /// - `acts` is the original eight-buffer (one-per-lane) layout, retained for the
 ///   fallback path that scores networks containing aggregate squashes
-///   (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean), whose exact
+///   (Minimum/Maximum/If/Mean), whose exact
 ///   single-record kernels index a contiguous per-lane activation slice.
 pub struct BatchScratch {
     acts: [Vec<f32>; 8],
@@ -242,8 +241,8 @@ pub(crate) fn inline_squash(squash_type: u8, squash: SquashType, sum: f32) -> f3
 
 /// Single-record activation for one neuron — the shared home of the rule that
 /// turns a neuron's inbound synapse range into an activation (Issue #441).
-/// Covers constant neurons, the six aggregate squashes
-/// (Minimum/Maximum/If/Hypotenuse/HypotenuseV2/Mean), the standard weighted-sum
+/// Covers constant neurons, the four aggregate squashes
+/// (Minimum/Maximum/If/Mean), the standard weighted-sum
 /// fall-through and the closing range clamp, byte-for-byte as
 /// [`CompiledNetwork::activate_into`] computes them.
 ///
@@ -322,23 +321,6 @@ pub(crate) fn neuron_activation_scalar(
             } else {
                 negative_sum + neuron.bias
             }
-        }
-        #[allow(deprecated)] // #832: aggregate arm for the deprecated Hypotenuse variant
-        SquashType::Hypotenuse => {
-            // SAFETY: this function's documented precondition is the load-time
-            // `CompiledNetwork::new` invariant — see the `# Preconditions` note above.
-            let sum_sq =
-                unsafe { weighted_sum_of_squares_simd_unchecked(synapses, act, start, end) };
-            sum_sq.sqrt() + neuron.bias
-        }
-        #[allow(deprecated)] // #832: aggregate arm for the deprecated HypotenuseV2 variant
-        SquashType::HypotenuseV2 => {
-            // SAFETY: this function's documented precondition is the load-time
-            // `CompiledNetwork::new` invariant — see the `# Preconditions` note above.
-            let sum_sq = unsafe {
-                weighted_sum_of_squares_v2_simd_unchecked(synapses, act, start, end, neuron.bias)
-            };
-            sum_sq.sqrt()
         }
         SquashType::Mean => {
             let n = (end - start) as f32;
