@@ -18,9 +18,11 @@ mod compact_scale;
 use std::collections::HashSet;
 
 use compact_scale::{MEDIUM, PRODUCTION_SCALE, ScaleSpec, TINY_WEIGHT, build, probes};
+use neat_core::compact_tags::CompactionTags;
 use neat_core::{
-    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, CompactOutcome, CompactReport,
-    CompactRule, CreatureExport, compact_creature, compact_creature_json, compile_creature,
+    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CandidateScore, CompactMode, CompactOptions, CompactOutcome,
+    CompactReport, CompactRule, CreatureExport, ScoreVerifiedOptions, compact_creature,
+    compact_creature_json, compile_creature, score_verified_prune,
 };
 
 /// Safe compaction removes only dead neurons and zero-weight edges, which
@@ -212,4 +214,48 @@ fn the_json_abi_answers_the_native_result_for_a_large_creature() {
     assert_eq!(answer["ok"], true, "{}", answer["failure"]);
     let wire: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
     assert_eq!(wire, run(&scale.creature, &safe()).creature);
+}
+
+#[test]
+fn score_verified_prune_of_a_large_creature_accepts_every_tiny_edge_in_one_score() {
+    // `-(synapses)` rewards any removal, so the root batch of every nominated
+    // tiny edge is accepted at once. The trial's safe compaction also drops the
+    // planted zero edges and dead neurons, so the final count is the live
+    // synapses less the tiny ones, as in the aggressive test above.
+    let scale = build(&MEDIUM);
+    let options = ScoreVerifiedOptions {
+        weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        frozen_synapses: vec![],
+        feedback_loop: false,
+    };
+    let mut tags = CompactionTags::default();
+    let report = score_verified_prune::<std::convert::Infallible>(
+        &scale.creature,
+        &options,
+        &mut tags,
+        |c| {
+            Ok(CandidateScore {
+                score: -(c.synapses.len() as f64),
+                out_of_sample: None,
+            })
+        },
+        || false,
+    )
+    .expect("a valid creature scores");
+
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.candidates, MEDIUM.tiny);
+    assert_eq!(report.candidate_scores, 1);
+    assert_eq!(report.accepted.len(), MEDIUM.tiny);
+    assert_eq!(
+        report.creature.synapses.len(),
+        scale.live_synapses - MEDIUM.tiny
+    );
+    assert!(
+        report
+            .creature
+            .synapses
+            .iter()
+            .all(|s| s.weight != TINY_WEIGHT)
+    );
 }

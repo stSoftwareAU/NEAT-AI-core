@@ -991,3 +991,116 @@ fn json_reports_the_passes_a_fixed_point_needed() {
     assert_eq!(noop["outcome"], "noOp");
     assert_eq!(noop["passes"], 1);
 }
+
+// ---------------------------------------------------------------------------
+// Tiny role-typed edges into an IF node (Issue #895).
+// ---------------------------------------------------------------------------
+
+fn if_neuron(kind: &str, uuid: &str, squash: &str) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: kind.to_string(),
+        uuid: uuid.to_string(),
+        bias: 0.0,
+        squash: Some(squash.to_string()),
+    }
+}
+
+fn if_edge(from: &str, weight: f64, role: Option<&str>, to: &str) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: role.map(str::to_string),
+    }
+}
+
+/// Hidden `IF` over three inputs. `tiny_positive_has_sibling` adds a 1.0 sibling
+/// beside the 1e-6 positive edge; without it that edge is the positive role's only one.
+fn if_role_creature(tiny_positive_has_sibling: bool) -> CreatureExport {
+    let mut synapses = vec![
+        if_edge("input-1", 1.0, Some("condition"), "if-0"),
+        if_edge("input-2", 1e-4, Some("condition"), "if-0"),
+    ];
+    if tiny_positive_has_sibling {
+        synapses.push(if_edge("input-0", 1.0, Some("positive"), "if-0"));
+        synapses.push(if_edge("input-2", 1e-6, Some("positive"), "if-0"));
+    } else {
+        synapses.push(if_edge("input-0", 1e-6, Some("positive"), "if-0"));
+    }
+    synapses.push(if_edge("input-0", -1.0, Some("negative"), "if-0"));
+    synapses.push(if_edge("if-0", 1.0, None, "output-0"));
+    CreatureExport {
+        input: 3,
+        output: 1,
+        neurons: vec![
+            if_neuron("hidden", "if-0", "IF"),
+            if_neuron("output", "output-0", "IDENTITY"),
+        ],
+        synapses,
+        semantic_version: None,
+        forward_only: true,
+        memetic: None,
+    }
+}
+
+fn has_edge(c: &CreatureExport, from: &str, role: &str, weight: f64) -> bool {
+    c.synapses.iter().any(|s| {
+        s.from_uuid == from
+            && s.to_uuid == "if-0"
+            && s.synapse_type.as_deref() == Some(role)
+            && s.weight == weight
+    })
+}
+
+fn aggressive_if_answer(input: &CreatureExport) -> (Value, CreatureExport, CompactReport) {
+    let answer = answer(&request(
+        input,
+        json!({ "mode": "aggressive", "weightThreshold": 1e-3, "feedbackLoop": false }),
+    ));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["outcome"], "changed", "{answer}");
+    let native = compact_creature(
+        input,
+        &CompactOptions {
+            mode: CompactMode::Aggressive {
+                weight_threshold: 1e-3,
+                frozen_synapses: vec![],
+            },
+            feedback_loop: false,
+        },
+    )
+    .unwrap();
+    let creature: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+    assert_eq!(creature, native.creature, "wire and native creatures agree");
+    (answer, creature, native)
+}
+
+#[test]
+fn aggressive_json_prunes_a_tiny_if_role_edge_exactly_as_native() {
+    let (answer, creature, _) = aggressive_if_answer(&if_role_creature(true));
+
+    assert!(!has_edge(&creature, "input-2", "condition", 1e-4));
+    assert!(!has_edge(&creature, "input-2", "positive", 1e-6));
+    assert!(has_edge(&creature, "input-1", "condition", 1.0));
+    assert!(has_edge(&creature, "input-0", "positive", 1.0));
+    assert!(has_edge(&creature, "input-0", "negative", -1.0));
+    assert_eq!(
+        creature.synapses.len(),
+        4,
+        "three role edges and the output"
+    );
+    assert!(rules(&answer).contains(&"aggressivePrune".to_string()));
+}
+
+#[test]
+fn aggressive_json_keeps_the_only_tiny_edge_of_an_if_role() {
+    let (answer, creature, _) = aggressive_if_answer(&if_role_creature(false));
+
+    // The positive role has no other inbound edge, so its tiny edge stays.
+    assert!(has_edge(&creature, "input-0", "positive", 1e-6));
+    // The condition role keeps input-1, so its tiny sibling goes.
+    assert!(!has_edge(&creature, "input-2", "condition", 1e-4));
+    assert_eq!(creature.synapses.len(), 4);
+    assert!(rules(&answer).contains(&"aggressivePrune".to_string()));
+}

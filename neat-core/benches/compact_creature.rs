@@ -8,6 +8,10 @@
 //! generator is shared with `tests/compact_creature_large.rs`, so the shape
 //! timed here is the shape that suite proves correct.
 //!
+//! A second group, `score_verified`, times `score_verified_prune` on the same two
+//! creatures with the deterministic scorer `-(synapses.len())`, which accepts
+//! every tiny-edge removal in one batch (one candidate score plus the baseline).
+//!
 //! ```text
 //! cargo bench -p neat-core --bench compact_creature
 //! ```
@@ -22,7 +26,11 @@ use std::hint::black_box;
 mod compact_scale;
 use compact_scale::{MEDIUM, PRODUCTION_SCALE, build};
 
-use neat_core::{AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CompactMode, CompactOptions, compact_creature};
+use neat_core::compact_tags::CompactionTags;
+use neat_core::{
+    AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD, CandidateScore, CompactMode, CompactOptions,
+    ScoreVerifiedOptions, compact_creature, score_verified_prune,
+};
 
 fn bench_compact_creature(c: &mut Criterion) {
     let mut group = c.benchmark_group("compact_creature");
@@ -57,5 +65,42 @@ fn bench_compact_creature(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_compact_creature);
+fn bench_score_verified(c: &mut Criterion) {
+    let mut group = c.benchmark_group("score_verified");
+    group.sample_size(10);
+    let options = ScoreVerifiedOptions {
+        weight_threshold: AGGRESSIVE_PRUNE_WEIGHT_THRESHOLD,
+        frozen_synapses: vec![],
+        feedback_loop: false,
+    };
+    for (label, spec) in [("medium", MEDIUM), ("production", PRODUCTION_SCALE)] {
+        let creature = build(&spec).creature;
+        group.throughput(Throughput::Elements(
+            (creature.neurons.len() + creature.synapses.len()) as u64,
+        ));
+        group.bench_function(BenchmarkId::new("score_verified_prune", label), |b| {
+            b.iter(|| {
+                let mut tags = CompactionTags::default();
+                black_box(
+                    score_verified_prune::<std::convert::Infallible>(
+                        black_box(&creature),
+                        black_box(&options),
+                        &mut tags,
+                        |c| {
+                            Ok(CandidateScore {
+                                score: -(c.synapses.len() as f64),
+                                out_of_sample: None,
+                            })
+                        },
+                        || false,
+                    )
+                    .unwrap(),
+                )
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_compact_creature, bench_score_verified);
 criterion_main!(benches);

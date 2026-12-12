@@ -12,7 +12,7 @@
 //! | [`CompactMode`] | TypeScript |
 //! |---|---|
 //! | `Safe` | `buildSafeCompact` |
-//! | `Aggressive` | `compactCreatureVariants`: `aggressivePrune` on the safe result, then cleanup; no variant at all when the safe pass changed nothing |
+//! | `Aggressive` | `compactCreatureVariants`: `aggressivePrune` on the safe result, then cleanup; unlike the frozen TypeScript, the prune also runs when the safe pass changed nothing (Issue #895) |
 //! | `PostPrune` | the cleanup tail of `buildSafeCompact` (step 10), run alone |
 //! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`] |
 //!
@@ -93,8 +93,9 @@
 //! judges each safe pass against its reference creature (the input, or for the
 //! Aggressive continuation the post-prune creature it starts from) and discards a pass whose probe
 //! outputs move, ending the loop. A rejected first pass leaves no step, so it
-//! is also a `NoOp` and `Aggressive` has no safe result to prune; a rejected
-//! later pass leaves the earlier passes' result, which is `Changed`.
+//! is also a `NoOp`; `Aggressive` still prunes that unchanged result (Issue #895, a
+//! deliberate departure from the frozen TypeScript) and is `NoOp` only when the
+//! prune removes nothing either; a rejected later pass leaves the earlier passes' result, which is `Changed`.
 //! A pass that records a step is [`CompactOutcome::Changed`]: in `Safe` and
 //! `Aggressive` the memetic record is dropped, because every rewrite
 //! invalidates the values tuned for the old creature, as TypeScript's
@@ -138,7 +139,8 @@ pub enum CompactMode {
     Safe,
     /// The safe pipeline, then speculative low-weight pruning and cleanup.
     ///
-    /// Only runs when the safe pass changed something. A `frozen_synapses` key
+    /// The prune runs even when the safe pass changed nothing (Issue #895); the
+    /// result is `NoOp` only when neither stage changed anything. A `frozen_synapses` key
     /// names the edges the pruning must keep, by `(from, to, role)`. A key that
     /// the safe pass already removed matches nothing and is ignored.
     Aggressive {
@@ -583,53 +585,54 @@ pub fn compact_creature_variants_until(
     // The aggressive continuation keeps its own error channel: any failure —
     // a refused prune or a deadline expiring after the safe stage — lands in
     // the `aggressive` field so callers keep the safe result.
-    let aggressive = if steps.is_empty() {
+    let safe_recorded = !steps.is_empty();
+    let aggressive = (|| -> Result<CompactReport, CompactError> {
+        // Issue #895: the prune runs even when the safe stage recorded no step.
+        let candidate = aggressive_pass(
+            safe.clone(),
+            weight_threshold,
+            frozen_synapses,
+            &mut aggressive_tags,
+            &mut steps,
+            clock,
+        )?;
+        if !safe_recorded && steps.is_empty() {
+            return Ok(finish_report(
+                creature,
+                &aggressive_mode,
+                safe,
+                steps,
+                None,
+                aggressive_passes,
+            ));
+        }
+        // The continuation revisits the safe rules without drawing: the
+        // call's single proposal round was the safe stage's first pass.
+        // Its reference is the post-prune creature it starts from: a safe
+        // rule must not move behaviour relative to the creature it rewrites.
+        // Armed by the call's input too: the safe stage may have removed
+        // the structure that armed it, and must not be undone here.
+        let reference =
+            (probe_armed(creature) || probe_armed(&candidate)).then(|| candidate.clone());
+        let candidate = safe_pass_to_stability(
+            candidate,
+            reference.as_ref(),
+            feedback_loop,
+            None,
+            &mut aggressive_tags,
+            &mut steps,
+            clock,
+            &mut aggressive_passes,
+        )?;
         Ok(finish_report(
             creature,
             &aggressive_mode,
-            safe,
+            candidate,
             steps,
             None,
             aggressive_passes,
         ))
-    } else {
-        (|| -> Result<CompactReport, CompactError> {
-            let candidate = aggressive_pass(
-                safe,
-                weight_threshold,
-                frozen_synapses,
-                &mut aggressive_tags,
-                &mut steps,
-                clock,
-            )?;
-            // The continuation revisits the safe rules without drawing: the
-            // call's single proposal round was the safe stage's first pass.
-            // Its reference is the post-prune creature it starts from: a safe
-            // rule must not move behaviour relative to the creature it rewrites.
-            // Armed by the call's input too: the safe stage may have removed
-            // the structure that armed it, and must not be undone here.
-            let reference =
-                (probe_armed(creature) || probe_armed(&candidate)).then(|| candidate.clone());
-            let candidate = safe_pass_to_stability(
-                candidate,
-                reference.as_ref(),
-                feedback_loop,
-                None,
-                &mut aggressive_tags,
-                &mut steps,
-                clock,
-                &mut aggressive_passes,
-            )?;
-            Ok(finish_report(
-                creature,
-                &aggressive_mode,
-                candidate,
-                steps,
-                None,
-                aggressive_passes,
-            ))
-        })()
-    };
+    })();
     if let Ok(report) = &aggressive
         && report.outcome == CompactOutcome::Changed
     {
@@ -849,17 +852,23 @@ fn compact_pipeline(
                 clock,
                 &mut passes,
             )?;
-            if steps.is_empty() {
+            // Issue #895: the speculative prune always runs on the safe
+            // stage's result, even when that stage recorded no step. A
+            // rejected first safe pass leaves the input, so no failed safety
+            // check is bypassed.
+            let safe_recorded = !steps.is_empty();
+            let pruned_creature = aggressive_pass(
+                safe.clone(),
+                *weight_threshold,
+                frozen_synapses,
+                tags,
+                &mut steps,
+                clock,
+            )?;
+            if !safe_recorded && steps.is_empty() {
                 safe
             } else {
-                let mut current = aggressive_pass(
-                    safe,
-                    *weight_threshold,
-                    frozen_synapses,
-                    tags,
-                    &mut steps,
-                    clock,
-                )?;
+                let mut current = pruned_creature;
                 // Issue #894: the aggressive pruning exposes simplifications
                 // the safe rules missed; revisit them to stability.
                 // No draws here: the call's one MCMC proposal round was the
