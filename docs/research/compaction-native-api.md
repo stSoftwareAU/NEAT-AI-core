@@ -506,7 +506,9 @@ deterministic, and the bench's own pre-timing check asserts each against that
 bound: 400 candidates take 19 trial scores at the medium scale, and 2,000
 candidates take 23 at production. The medium timing is indicative only: about
 1.13 s per run (one 10-sample run on a shared, parallel host; it gates
-nothing). The production one-harmful case was not timed.
+nothing). The production one-harmful case took about 16.5 s per run
+(15.2–17.8 s, one 10-sample run on the same shared, parallel host; indicative
+only, it gates nothing).
 
 ## Constant-fold cache validation
 
