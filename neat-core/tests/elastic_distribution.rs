@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Elastic error distribution tests (moved from `src/elastic_distribution.rs`).
 
 use neat_core::elastic_distribution::apply_distribute_elastic_error;

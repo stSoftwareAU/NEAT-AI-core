@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Batch accumulation and calculate_weight / calculate_bias tests (moved from `src/accumulate.rs`).
 //! Tests that need `limit_*` or `accumulate_*_single` stay in the library crate.
 

@@ -1,3 +1,4 @@
+#![allow(deprecated)] // Issue #930: these pins call the legacy entry points until the consumers migrate
 //! Criterion benchmark harness for neat-core hot paths (Issue #152).
 //!
 //! Opt-in only: `harness = false` plus the `[[bench]]` target in
