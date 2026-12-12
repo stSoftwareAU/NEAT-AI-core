@@ -77,9 +77,10 @@
 //! The result is **approximate**: it is the creature the caller's score
 //! preferred and nothing more is claimed.
 //!
-//! There is no `wasm_bindgen` export yet. A JS caller needs one in
-//! `wasm_exports.rs`; it is not added here because no gate in this checkout
-//! compiles `wasm32`.
+//! WASM callers reach this module through the `wasm_exports` export
+//! `score_verified_prune(request, scorer, expired) -> string`, a shim over
+//! [`score_verified_prune_json_until`]. (`wasm_exports` is compiled only for
+//! `target_family = "wasm"`, so it is not linked from here.)
 
 use std::fmt::Display;
 

@@ -15,15 +15,44 @@ setup() {
   export REPO_ROOT WF CI
 }
 
-publish_runs() {
-  python3 - "$WF" <<'PY'
+# Fail unless the publish job in the workflow file $1 runs the score-verified
+# parity check on the $2 bundle (wasm32 or wasm64). The one definition of the
+# per-arch check: the positive tests read the real workflow, the negative tests
+# a synthetic copy.
+check_arch_checked() {
+  ARCH="$2" python3 - "$1" <<'PY'
+import os
+import sys
+
+import yaml
+
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["publish"]["steps"]
+text = "\n".join(s.get("run", "") for s in steps)
+want = "check_wasm_score_verified_parity.ts score-parity/%s/pkg" % os.environ["ARCH"]
+assert any(want in line for line in text.splitlines()), f"no parity check for {want}"
+PY
+}
+
+# Write to $3 a copy of workflow $1 whose parity step has every line containing
+# $2 removed. Fails if no line was removed, so a caller cannot pass vacuously.
+drop_parity_line() {
+  DROP="$2" python3 - "$1" "$3" <<'PY'
+import os
 import sys
 
 import yaml
 
 data = yaml.safe_load(open(sys.argv[1]))
-steps = data["jobs"]["publish"]["steps"]
-print("\n".join(s.get("run", "") for s in steps))
+drop = os.environ["DROP"]
+removed = 0
+for s in data["jobs"]["publish"]["steps"]:
+    run = s.get("run", "")
+    if "check_wasm_score_verified_parity.ts" in run:
+        kept = [l for l in run.splitlines() if drop not in l]
+        removed += len(run.splitlines()) - len(kept)
+        s["run"] = "\n".join(kept) + "\n"
+assert removed == 1, f"expected to remove exactly one line, removed {removed}"
+yaml.safe_dump(data, open(sys.argv[2], "w"))
 PY
 }
 
@@ -48,15 +77,15 @@ PY
 }
 
 @test "the publish job checks score-verified parity on the wasm32 bundle" {
-  run publish_runs
+  run check_arch_checked "$WF" wasm32
+  echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"check_wasm_score_verified_parity.ts score-parity/wasm32/pkg"* ]]
 }
 
 @test "the publish job checks score-verified parity on the wasm64 bundle" {
-  run publish_runs
+  run check_arch_checked "$WF" wasm64
+  echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"check_wasm_score_verified_parity.ts score-parity/wasm64/pkg"* ]]
 }
 
 @test "score-verified parity runs before the Release is created" {
@@ -81,6 +110,53 @@ PY
   run check_step_order "${BATS_TEST_TMPDIR}/wasm-bundle.yml"
   [ "$status" -ne 0 ]
   [[ "$output" == *"no score-verified parity step"* ]]
+}
+
+@test "the wasm64 check fails when only the wasm64 parity line is removed" {
+  drop_parity_line "$WF" "score-parity/wasm64/pkg" "${BATS_TEST_TMPDIR}/no64.yml"
+  run check_arch_checked "${BATS_TEST_TMPDIR}/no64.yml" wasm32
+  echo "$output"
+  [ "$status" -eq 0 ]
+  run check_arch_checked "${BATS_TEST_TMPDIR}/no64.yml" wasm64
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no parity check for check_wasm_score_verified_parity.ts score-parity/wasm64/pkg"* ]]
+}
+
+@test "the wasm32 check fails when only the wasm32 parity line is removed" {
+  drop_parity_line "$WF" "score-parity/wasm32/pkg" "${BATS_TEST_TMPDIR}/no32.yml"
+  run check_arch_checked "${BATS_TEST_TMPDIR}/no32.yml" wasm64
+  echo "$output"
+  [ "$status" -eq 0 ]
+  run check_arch_checked "${BATS_TEST_TMPDIR}/no32.yml" wasm32
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no parity check for check_wasm_score_verified_parity.ts score-parity/wasm32/pkg"* ]]
+}
+
+@test "the step-order check fails when the score-verified step runs after publish" {
+  python3 - "$WF" "${BATS_TEST_TMPDIR}/late.yml" <<'PY'
+import sys
+
+import yaml
+
+data = yaml.safe_load(open(sys.argv[1]))
+steps = data["jobs"]["publish"]["steps"]
+
+
+def idx(needle):
+    return next(i for i, s in enumerate(steps) if needle in s.get("run", ""))
+
+
+parity, release = idx("check_wasm_score_verified_parity.ts"), idx("gh release create")
+assert parity < release, "fixture precondition: parity starts before publish"
+step = steps.pop(parity)
+steps.insert(release, step)  # release shifted down by one; step now follows it
+assert idx("check_wasm_score_verified_parity.ts") > idx("gh release create"), "move did not happen"
+yaml.safe_dump(data, open(sys.argv[2], "w"), sort_keys=False)
+PY
+  run check_step_order "${BATS_TEST_TMPDIR}/late.yml"
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"parity runs after publish"* ]]
 }
 
 # The command CI must run. One definition, read by the sweep over the real file
