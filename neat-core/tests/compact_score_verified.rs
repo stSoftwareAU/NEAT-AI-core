@@ -169,6 +169,63 @@ fn an_equal_score_is_rejected_and_costs_the_full_bisection_tree() {
     assert_eq!(tags, before);
 }
 
+/// One live edge, one exact `0.0` edge (the Safe rewrite removes it) and one
+/// tiny live edge `input-2 -> output` that is the only prune candidate.
+fn zero_and_tiny() -> CreatureExport {
+    creature(
+        3,
+        vec![neuron("output", OUT, 0.0, "IDENTITY")],
+        vec![
+            syn("input-0", OUT, 1.0, None),
+            syn("input-1", OUT, 0.0, None),
+            syn("input-2", OUT, 1e-6, None),
+        ],
+    )
+}
+
+/// Prefers fewer synapses and charges `penalty` when the tiny edge is gone.
+fn tiny_edge_costs(
+    penalty: f64,
+) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> {
+    move |c| {
+        let loss = if has_edge(c, "input-2") { 0.0 } else { penalty };
+        Ok(CandidateScore {
+            score: -(c.synapses.len() as f64) - loss,
+            out_of_sample: None,
+        })
+    }
+}
+
+#[test]
+fn a_gain_from_the_safe_rewrite_is_not_credited_to_a_harmful_batch() {
+    // n = 3 synapses in the input. The Safe rewrite alone drops the exact-zero
+    // edge, so the like-for-like baseline has n - 1 = 2 edges: -2.
+    //
+    // Penalty 1.5: the pruned trial has 1 edge and loses the tiny edge:
+    // -1 - 1.5 = -2.5. Against a raw-input baseline of -n = -3 that would be
+    // wrongly accepted (-2.5 > -3), but the Safe rewrite's own gain is not the
+    // batch's, and -2.5 < -2: rejected.
+    let input = zero_and_tiny();
+    let n = input.synapses.len();
+    let report = run(&input, &options(10), tiny_edge_costs(1.5));
+    assert_eq!(report.candidates, 1);
+    assert_eq!(report.candidate_scores, 1);
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert!(report.accepted.is_empty());
+    assert!(has_edge(&report.creature, "input-2"));
+    assert_eq!(report.creature, input);
+    assert_eq!(report.baseline.score, -((n - 1) as f64));
+    assert_eq!(report.best, report.baseline);
+
+    // Positive control: penalty 0.5 gives -1 - 0.5 = -1.5 > -2, accepted.
+    let report = run(&input, &options(10), tiny_edge_costs(0.5));
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.accepted, vec![plain_key("input-2")]);
+    assert!(!has_edge(&report.creature, "input-2"));
+    assert_eq!(report.baseline.score, -2.0);
+    assert_eq!(report.best.score, -1.5);
+}
+
 fn harmful_scorer(
     harmful: &'static str,
 ) -> impl FnMut(&CreatureExport) -> Result<CandidateScore, String> {
