@@ -90,6 +90,55 @@ Gitleaks, Markdown Lint, SBOM, Semgrep and ShellCheck. Every one of the
 fourteen inventoried repositories therefore has a green verification of its
 current `Develop` tree.
 
+## Active compaction entry-point dispatch
+
+The surviving compaction entry points were read, not run, in the same
+`Develop` heads as the guard run: NEAT-AI `e6f571e`, NEAT-AI-Ockham `a337e2a`
+and NEAT-AI-Forests `1f542e5`. Each one hands the graph rewrite to `neat-core`.
+
+| Repository | Entry point | Native callee |
+| --- | --- | --- |
+| NEAT-AI | `Creature.compact` / `compactCreature` (`src/compact/CompactCreature.ts:75`) | `compact_creature` |
+| NEAT-AI | `compactVariants` (`CompactCreature.ts:53`) | `compact_creature`, mode `variants` |
+| NEAT-AI | `compactUnused`, `removeNeuron` (`src/compact/CompactUnused.ts`) | `compact_creature`, mode `traceDependent` |
+| NEAT-AI | `simplify` (`src/optimize/Simplify.ts:7`) | `compact_creature`, mode `simplify` |
+| NEAT-AI | `foldTracedConstants` (`src/wasm/WasmCompactCreature.ts:383`) | `compact_creature`, mode `tracedConstants` |
+| NEAT-AI | `removeHiddenNeuron`, `cleanupOrphanedNeurons` (`src/compact/OrphanedNeuronCleanup.ts`) | `compact_creature`, modes `removeHidden` / `cleanupOrphans` |
+| NEAT-AI | `mergeDuplicateSynapses` (`src/compact/SynapsePruning.ts`) | `has_duplicate_synapses_indexed`, then `compact_creature` mode `mergeDuplicates` |
+| NEAT-AI | `corePruneNeuron` (`src/wasm/WasmPruneNeuron.ts:117`) | `prune_neuron` |
+| NEAT-AI | `removeSyntheticSynapses` (`src/propagate/RemoveSyntheticSynapses.ts`) | `compactVariants`, so `compact_creature` |
+| NEAT-AI-Ockham | `canonicalise` (`ockham/src/canonical.rs`) | `compact_creature` |
+| NEAT-AI-Ockham | `flatten_corpus_decided` (`canonical.rs`) | `flatten_corpus_decided_ifs` |
+| NEAT-AI-Ockham | `prune_hidden_neuron`, `prune_hidden_group` (`prune.rs`) | `prune_neuron` |
+| NEAT-AI-Ockham | `prune_edge*` (`prune.rs`) | `prune_synapse` |
+| NEAT-AI-Ockham | `collapse_identity` (`collapse.rs`) | `collapse_identity_target`, `prune_zero_weight_synapses` |
+| NEAT-AI-Ockham | `merge_correlated` (`merge.rs`) | `merge_affine_target`, `prune_zero_weight_synapses` |
+| NEAT-AI-Ockham | `substitute_constant` (`substitute.rs`) | `substitute_constant_target`, then `cleanup_creature_with` |
+| NEAT-AI-Forests | `dead_branch_candidates` (`forests/src/readout/dead.rs`) | `flatten_corpus_decided_ifs` |
+| NEAT-AI-Forests | zero-edge drop during tree emit (`graft.rs`) | `redundant_zero_role_edges`; nodes come from `graft_if_nodes` / `graft_relay_node` |
+
+The NEAT-AI adapters only translate IDs to UUIDs, marshal traces and tags, and
+rebuild their runtime arrays from what core returns
+(`src/compact/CoreGraphAdapter.ts`). When the bundle is missing they throw
+`MODULE_NOT_LOADED`, and the message says there is no TypeScript fallback
+(`src/wasm/WasmPruneShared.ts`). In Ockham, every local push, retain or insert
+on neurons or synapses is inside a `#[cfg(test)]` module. Outside the tests,
+`sort_synapses_canonically` (`fixtures.rs`) reorders synapses without changing
+them. In Forests, `learnings/prune.rs` prunes a learnings store, not a graph,
+and `without_neuron` is test-only.
+
+Two NEAT-AI items are not dispatch to core, and are recorded rather than
+hidden:
+
+- `removeSyntheticSynapses` sets near-zero synthetic weights to 0 in TypeScript
+  before core compacts the creature. It edits weights but removes no rows.
+- `compactModuleGraft` (`src/transfer/CompactModuleGraft.ts`) builds a donor
+  module transplant in TypeScript. It is graph construction (Issue #2493), not
+  compaction, despite its name.
+
+Ockham pins `neat-core` `v0.31.13` and Forests pins `v0.31.12`, so their
+callees are only as current as those tags.
+
 ## Release paths and per-stage rollback
 
 Each stage below is how a compaction change reaches production, with its
@@ -117,6 +166,8 @@ fault inside a single release.
   alternating pairs on a shared VM, explicitly not a no-regression or speedup
   acceptance. A quiet-machine run remains an owner step.
 - Uniform latest-compatible pins (above).
-- Review of surviving adapter bodies beyond the guard's detection boundary.
+- The two NEAT-AI non-dispatch items above need an owner ruling: is a
+  TypeScript weight zeroing before compaction, or a donor-module graft, within
+  the migration's scope?
 
 No issue is closed by this snapshot. Private consumer checks remain private.
