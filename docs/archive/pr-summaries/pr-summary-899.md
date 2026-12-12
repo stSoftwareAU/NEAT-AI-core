@@ -101,9 +101,9 @@ constant, and it does none of the corpus-path rewrites. Part of #899.
   **actionable**.
 - The dependency #908 was closed on 2026-12-12. #900 (the flat-squash fold) is
   still open and is not part of this change.
-- The production scores quoted in the issue and its comments are GRQ-sampler
-  runs (`rust_scorer --gpu=off`, 2,309,422 records). No such corpus or scorer
-  run was available in this run.
+- The production scores quoted in the issue and its comments are
+  private-trainer sampler runs (`rust_scorer --gpu=off`, 2,309,422 records).
+  No such corpus or scorer run was available in this run.
 
 ## Evidence
 
