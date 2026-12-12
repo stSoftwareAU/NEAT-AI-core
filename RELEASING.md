@@ -263,6 +263,7 @@ behaviour.
   (none of the registered consumers does);
 - a caller passing reconnect draws to `remove_neuron` drops the argument;
   the ABI still accepts the draws and ignores them.
+
 ### `0.33.0` — compiled networks declaring squash codes 35 and 36 are rejected on load (Issue #831)
 
 One break: **new load-time rejection**, a documented runtime behaviour change.
@@ -280,6 +281,7 @@ One break: **new load-time rejection**, a documented runtime behaviour change.
 **Migration:** a consumer that stored compiled networks using squash codes 35
 or 36 can no longer load them; re-save from a creature that no longer names the
 removed squashes (their names have been rejected since `0.31.0`, Issue #830).
+
 ### `0.32.0` — `compact_creature` iterates to a fixed point and reports `passes` (Issue #894)
 
 Two breaks: a **documented runtime behaviour** change and a new public field.
