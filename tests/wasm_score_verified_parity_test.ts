@@ -137,7 +137,7 @@ Deno.test("an unknown answer is refused naming the accepted kinds", () => {
   assertThrows(
     () => parse(validCase({ scorer: { ...SPEC, answer: "other" } })),
     Error,
-    'unknown answer "other" (accepted: score, malformed, throw, nonString, throwString, throwObject)',
+    'unknown answer "other" (accepted: score, malformed, throw, nonString, throwString, throwObject, throwGetter)',
   );
 });
 
@@ -240,6 +240,24 @@ Deno.test("a throwObject scorer throws a plain object with code 7", () => {
   }
   assert(!(thrown instanceof Error));
   assertEquals(thrown, { code: 7 });
+  assertEquals(cb.calls(), 1);
+});
+
+Deno.test("a throwGetter scorer throws an object whose message read throws", () => {
+  const cb = makeCallbacks({ ...SPEC, answer: "throwGetter" });
+  let thrown: unknown;
+  try {
+    cb.scorer(THREE_SYNAPSES);
+  } catch (e) {
+    thrown = e;
+  }
+  assert(thrown !== null && typeof thrown === "object");
+  assert(!(thrown instanceof Error));
+  assertThrows(
+    () => (thrown as { message: string }).message,
+    Error,
+    "message accessor refused",
+  );
   assertEquals(cb.calls(), 1);
 });
 

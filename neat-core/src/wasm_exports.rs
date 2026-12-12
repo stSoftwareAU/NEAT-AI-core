@@ -291,22 +291,41 @@ extern "C" {
 
     /// Whatever a callback threw, read for its `message`.
     type ThrownError;
-    #[wasm_bindgen(method, structural, getter)]
-    fn message(this: &ThrownError) -> JsValue;
+    ///
+    /// `catch`: reading a property can run a getter or a Proxy trap, and either
+    /// may throw. An uncaught throw here would escape the WASM call instead of
+    /// answering the structured `SCORER_FAILED`.
+    #[wasm_bindgen(method, structural, getter, catch)]
+    fn message(this: &ThrownError) -> Result<JsValue, JsValue>;
 }
 
 /// The text of a thrown value: the string itself, else an `Error`'s `message`.
+/// A value whose `message` read itself throws is named as such, never rethrown.
 fn thrown_text(thrown: &JsValue) -> String {
     if let Some(text) = thrown.as_string() {
         return text;
     }
-    if thrown.is_object()
-        && let Some(text) = thrown.unchecked_ref::<ThrownError>().message().as_string()
-    {
-        return text;
+    if thrown.is_object() {
+        match thrown.unchecked_ref::<ThrownError>().message() {
+            Ok(message) => {
+                if let Some(text) = message.as_string() {
+                    return text;
+                }
+            }
+            Err(_) => return UNREADABLE_MESSAGE.to_string(),
+        }
     }
-    "the scorer threw a value that is neither a string nor an Error".to_string()
+    NOT_A_STRING_OR_ERROR.to_string()
 }
+
+/// The `SCORER_FAILED` text for a thrown value that is neither a string nor an
+/// `Error`. Pinned verbatim by the golden record.
+const NOT_A_STRING_OR_ERROR: &str =
+    "the scorer threw a value that is neither a string nor an Error";
+
+/// The `SCORER_FAILED` text for a thrown object whose `message` accessor itself
+/// throws. Pinned verbatim by the golden record.
+const UNREADABLE_MESSAGE: &str = "the scorer threw an object whose message could not be read";
 
 // Issue #895 — score-verified pruning, JSON in and JSON out, with the caller's scorer
 // and deadline as JS callbacks. A translation over `crate::score_verified_prune_json_until`.
@@ -314,7 +333,8 @@ fn thrown_text(thrown: &JsValue) -> String {
 /// expired: () => boolean) -> string`.
 ///
 /// The scorer must return a JSON string. A scorer that throws answers
-/// `SCORER_FAILED` carrying the thrown string or `Error.message`; one that
+/// `SCORER_FAILED` carrying the thrown string or `Error.message` (an object whose
+/// `message` accessor throws answers `SCORER_FAILED` too); one that
 /// returns a non-string answers `SCORER_FAILED` too. A deadline callback that
 /// throws, or answers a non-boolean, stops the search exactly as an expired
 /// deadline does (`DEADLINE_EXCEEDED`, no creature, the caller keeps its own),

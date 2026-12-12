@@ -974,6 +974,58 @@
     "scorerCalls": 1
   },
   {
+    "name": "failure/scorer_throws_an_object_with_a_throwing_message",
+    "note": "The scorer throws an object whose message accessor throws; the failure is still structured.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: the scorer threw an object whose message could not be read",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "throwGetter",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
     "name": "failure/deadline_callback_throws",
     "note": "The deadline callback throws; that counts as expired before any scoring.",
     "request": {

@@ -137,8 +137,9 @@ impl Case {
 /// `throw` fails every call, `malformed` answers junk, and `score` answers
 /// `-(synapse count) - 1000 * (protected edges missing from the trial)`.
 /// The shim turns a JS scorer that returns a non-string (`nonString`), throws
-/// a string (`throwString`) or throws a non-Error object (`throwObject`) into
-/// the `Err` text modelled below. A deadline callback that throws
+/// a string (`throwString`), throws a non-Error object (`throwObject`) or throws
+/// an object whose `message` accessor itself throws (`throwGetter`) into the
+/// `Err` text modelled below. A deadline callback that throws
 /// (`throws`) or answers a non-boolean (`nonBoolean`) is treated as expired.
 fn run(case: &Case) -> (u64, Value) {
     let calls = Cell::new(0u64);
@@ -157,6 +158,9 @@ fn run(case: &Case) -> (u64, Value) {
             "throwString" => Err("plain refusal".to_string()),
             "throwObject" => {
                 Err("the scorer threw a value that is neither a string nor an Error".to_string())
+            }
+            "throwGetter" => {
+                Err("the scorer threw an object whose message could not be read".to_string())
             }
             "score" => {
                 let trial: Value = serde_json::from_str(creature_json).unwrap();
@@ -304,6 +308,15 @@ fn cases() -> Vec<Case> {
             deadline: "poll",
         },
         Case {
+            name: "failure/scorer_throws_an_object_with_a_throwing_message",
+            note: "The scorer throws an object whose message accessor throws; the failure is still structured.",
+            request: request(&plain(2), json!({})),
+            answer: "throwGetter",
+            protect: vec![],
+            expire_after_scores: None,
+            deadline: "poll",
+        },
+        Case {
             name: "failure/deadline_callback_throws",
             note: "The deadline callback throws; that counts as expired before any scoring.",
             request: request(&plain(2), json!({})),
@@ -431,6 +444,7 @@ fn the_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
         "nonString",
         "throwString",
         "throwObject",
+        "throwGetter",
     ] {
         assert!(
             record.iter().any(|e| e["scorer"]["answer"] == answer),
@@ -450,6 +464,10 @@ fn the_golden_record_covers_the_shapes_the_bundle_is_graded_on() {
         (
             "failure/scorer_throws_a_plain_object",
             "neither a string nor an Error",
+        ),
+        (
+            "failure/scorer_throws_an_object_with_a_throwing_message",
+            "message could not be read",
         ),
     ] {
         let case = by_name(&record, name);

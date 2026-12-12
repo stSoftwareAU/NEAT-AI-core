@@ -17,12 +17,15 @@ the driver. This PR adds:
   are bound through structural extern types, because the crate has no `js-sys`.
   - The scorer's string answer is passed through.
   - A non-string answer becomes `SCORER_FAILED`. So does a throw, which carries
-    the thrown string or the thrown object's string `message`.
+    the thrown string or the thrown object's string `message`. The `message`
+    read is bound with `catch`, so an object whose `message` accessor (or Proxy
+    trap) itself throws also becomes `SCORER_FAILED` instead of escaping the
+    WASM call.
   - If the deadline callback throws or answers a non-boolean, the search stops
     exactly as an expired deadline does: `DEADLINE_EXCEEDED`, no creature, and
     the caller keeps its own creature.
 - **A golden record and its native check.**
-  `neat-core/tests/golden/score_verified_wasm_parity.json` holds 14 cases. Each
+  `neat-core/tests/golden/score_verified_wasm_parity.json` holds 15 cases. Each
   has a request, a deterministic scorer spec, native's scorer-call count and
   native's answer. `neat-core/tests/score_verified_wasm_parity.rs` checks that
   native still gives that answer (regenerate with
@@ -31,17 +34,25 @@ the driver. This PR adds:
 - **A parity gate over the built bundle.**
   `scripts/check_wasm_score_verified_parity.ts` replays the record through a
   bundle's `score_verified_prune`. Answers are compared with the shared
-  `compareAnswer`, and scorer-call counts must match exactly. `wasm-bundle.yml`
-  runs it on the wasm32 and wasm64 bundles before the Release is created.
+  `compareAnswer`, and scorer-call counts must match exactly. The new
+  `wasm-score-verified-parity` job in `ci.yml` builds the real wasm32 and wasm64
+  (Memory64) bundles on every pull request and runs it on both, so the export is
+  qualified before merge. `wasm-bundle.yml` no longer first-executes it: the
+  publish job keeps its identity, integrity and delivery checks.
   - `tests/wasm_score_verified_parity_test.ts` pins the record and the
     comparator. It runs in `ci.yml` and `quality.sh`.
   - `tests/scripts/wasm_bundle_score_verified_parity.bats` validates the
-    workflow wiring.
+    workflow wiring: the replay runs on pull requests after both bundle builds,
+    the publish job carries no replay, and the job's wasm-pack and wasm-bindgen
+    pins equal the publish job's.
 - **Docs.** `README.md`, `docs/research/compaction-native-api.md` and the
   `compact_score_verified_json.rs` module doc no longer say that the export is
   missing.
 
-Closes #895.
+Part of #895. The wasm32 replay was run on a real bundle in this run; the wasm64
+replay has not been run yet (this host has no nightly toolchain) and is first
+run by the new pull-request job, so the parity criterion is recorded as partial
+until that job is green.
 
 ## Spec
 
@@ -86,7 +97,8 @@ Closes #895.
   `/tmp`. It then built `wasm-bindgen-cli` 0.2.130, the version `Cargo.lock`
   pins.
 - wasm64 needs nightly with `-Z build-std`, which this host lacks. The wasm64
-  replay runs only in `wasm-bundle.yml` after merge.
+  replay was not run here; it runs on this pull request in the
+  `wasm-score-verified-parity` job of `ci.yml`.
 - Both reviewers' configured model returned HTTP 429. They were re-run on
   another model with the same inputs, and the verdicts below come from that
   re-run.
@@ -124,7 +136,9 @@ End-to-end run against a real wasm32 bundle built in this run with
 0.2.130 (`--target web --out-name wasm_activation`):
 
 - `deno run --allow-read scripts/check_wasm_score_verified_parity.ts <pkg>`
-  printed `✅ native/WASM score-verified parity: 14 cases agree`.
+  printed `✅ native/WASM score-verified parity: 14 cases agree` (before the
+  throwing-`message` case below was added; that case has not been replayed on a
+  built bundle here, and the pull-request job replays it on both arches).
 - Tampering a copy of the record (one `candidates` count and one `scorerCalls`
   count) made the same command exit 1, naming both differences.
 - On the same bundle, `check_wasm_compact_parity.ts` gave 117 cases agree, and
@@ -132,22 +146,23 @@ End-to-end run against a real wasm32 bundle built in this run with
 - `cargo check` and `cargo clippy` for `wasm32-unknown-unknown` reported the
   same 10 warnings as the base (Issue #930 deprecations) and no new ones.
 
-| Golden case                                            | Outcome / reason    | Scorer calls |
-| ------------------------------------------------------ | ------------------- | ------------ |
-| `accept/every_tiny_edge`                               | `changed`           | 2            |
-| `bisect/one_protected_edge`                            | `changed`           | 8            |
-| `if/role_sibling_pruned`                               | `changed`           | 2            |
-| `reject/every_candidate_protected`                     | `noOp`              | 4            |
-| `contributions/large_contribution_keeps_a_tiny_weight` | `changed`           | 2            |
-| `failure/malformed_score`                              | `MALFORMED_SCORE`   | 1            |
-| `failure/scorer_throws`                                | `SCORER_FAILED`     | 1            |
-| `failure/scorer_returns_non_string`                    | `SCORER_FAILED`     | 1            |
-| `failure/scorer_throws_a_string`                       | `SCORER_FAILED`     | 1            |
-| `failure/scorer_throws_a_plain_object`                 | `SCORER_FAILED`     | 1            |
-| `failure/deadline_after_baseline`                      | `DEADLINE_EXCEEDED` | 1            |
-| `failure/deadline_callback_throws`                     | `DEADLINE_EXCEEDED` | 0            |
-| `failure/deadline_callback_answers_non_boolean`        | `DEADLINE_EXCEEDED` | 0            |
-| `failure/malformed_request`                            | `MALFORMED_REQUEST` | 0            |
+| Golden case                                               | Outcome / reason    | Scorer calls |
+| --------------------------------------------------------- | ------------------- | ------------ |
+| `accept/every_tiny_edge`                                  | `changed`           | 2            |
+| `bisect/one_protected_edge`                               | `changed`           | 8            |
+| `if/role_sibling_pruned`                                  | `changed`           | 2            |
+| `reject/every_candidate_protected`                        | `noOp`              | 4            |
+| `contributions/large_contribution_keeps_a_tiny_weight`    | `changed`           | 2            |
+| `failure/malformed_score`                                 | `MALFORMED_SCORE`   | 1            |
+| `failure/scorer_throws`                                   | `SCORER_FAILED`     | 1            |
+| `failure/scorer_returns_non_string`                       | `SCORER_FAILED`     | 1            |
+| `failure/scorer_throws_a_string`                          | `SCORER_FAILED`     | 1            |
+| `failure/scorer_throws_a_plain_object`                    | `SCORER_FAILED`     | 1            |
+| `failure/scorer_throws_an_object_with_a_throwing_message` | `SCORER_FAILED`     | 1            |
+| `failure/deadline_after_baseline`                         | `DEADLINE_EXCEEDED` | 1            |
+| `failure/deadline_callback_throws`                        | `DEADLINE_EXCEEDED` | 0            |
+| `failure/deadline_callback_answers_non_boolean`           | `DEADLINE_EXCEEDED` | 0            |
+| `failure/malformed_request`                               | `MALFORMED_REQUEST` | 0            |
 
 ## Acceptance Criteria
 
@@ -206,12 +221,14 @@ criteria this diff does not touch.
 - **met** — Benchmark realistic large creatures — evidence:
   `neat-core/benches/compact_creature.rs` (`score_verified` group, medium and
   production) — reviewer: met
-- **met** — ensure native/WASM parity and all existing tests — evidence:
-  `scripts/check_wasm_score_verified_parity.ts` (14 cases agree on a wasm32
-  bundle built in this run), `neat-core/tests/score_verified_wasm_parity.rs`,
-  `./quality.sh` passed — reviewer: met — reason: the reviewer did not run the
-  suites, but the gate was run here and passed. The wasm64 replay runs in
-  `wasm-bundle.yml` after merge, as the other parity gates do.
+- **partial** — ensure native/WASM parity and all existing tests — evidence:
+  `scripts/check_wasm_score_verified_parity.ts` (14 cases agreed on a wasm32
+  bundle built earlier in this run),
+  `neat-core/tests/score_verified_wasm_parity.rs`, `./quality.sh` — reviewer:
+  partial — reason: the wasm64 bundle build and replay, and the replay of the
+  throwing-`message` case on either bundle, have not been run. They run on this
+  pull request in the `wasm-score-verified-parity` job
+  (`.github/workflows/ci.yml`). This entry becomes met when that job is green.
 - **met** — Shared Rust implementation only; callers own authoritative
   scoring/promotion through existing interfaces. Public synthetic fixtures only.
   — evidence: `neat-core/src/wasm_exports.rs` (`wasm_score_verified_prune`, a
@@ -239,6 +256,11 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   evidence: `tests/scripts/wasm_bundle_score_verified_parity.bats` — reason:
   fixed in this diff (negative fixtures for the step moved after the release and
   for each arch's line dropped on its own, behind one per-arch helper)
+- **violation** — the behavioural bundle replay first ran after merge, in the
+  publish job (raised by the PR reviewer) — evidence: `.github/workflows/ci.yml`
+  (`wasm-score-verified-parity`), `.github/workflows/wasm-bundle.yml` — reason:
+  fixed in this diff; the replay is a pull-request job and the publish job no
+  longer carries it
 - **violation** — the `compact_score_verified_json.rs` module doc still said no
   `wasm_bindgen` export exists (raised by the Spec reviewer) — evidence:
   `neat-core/src/compact_score_verified_json.rs` — reason: fixed in this diff
@@ -260,29 +282,34 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
 
 - New `neat-core/tests/score_verified_wasm_parity.rs` (3 tests):
   - the golden record matches what native answers today;
-  - the record covers both outcomes, the four failure reasons, all six scorer
+  - the record covers both outcomes, the four failure reasons, all seven scorer
     answers and all three deadline kinds, with literal message texts;
   - the bisection case matches hand-derived counts: 8 candidates, 7 trial
     scores, 8 calls, baseline −9, best −2.
-- New `tests/wasm_score_verified_parity_test.ts` (33 tests):
+- New `tests/wasm_score_verified_parity_test.ts` (34 tests):
   - `parseGolden` refusals, each with an accepted control;
   - the twinned scorer's hand-derived outputs for every answer and deadline
     kind;
   - the comparator reporting a different outcome, a short call count and a
     missing export;
   - coverage of the committed record.
-- New `tests/scripts/wasm_bundle_score_verified_parity.bats` (11 tests):
-  - the publish job replays both arches before the Release;
-  - negative fixtures for a removed step, a reordered step and each dropped arch
-    line;
+- New `tests/scripts/wasm_bundle_score_verified_parity.bats` (15 tests):
+  - the `ci.yml` job replays both arches after both bundle builds, on pull
+    requests, and the publish job carries no replay;
+  - negative fixtures for a removed step, a removed wasm64 build, each dropped
+    arch line and a replay put back in the publish job;
+  - the job's tool pins equal the publish job's;
   - the wiring in `ci.yml` and `quality.sh`, each with a commented-out negative.
-- `./quality.sh < /dev/null` passed on the final head (`93b3305`, exit 0): fmt,
-  clippy `-D warnings`, rustdoc, every `cargo test`, the Deno and bats suites,
-  markdownlint and the release build.
-- After the review fixes, these passed: `cargo fmt --all -- --check`, rustdoc
-  with `-D warnings`,
-  `cargo test -p neat-core --doc compact_score_verified_json` (2 passed) and
-  `bats tests/scripts/wasm_bundle_score_verified_parity.bats` (11 ok).
-- Not run here: the wasm64 build and replay (no nightly toolchain; they run in
-  `wasm-bundle.yml`), `scripts/check-downstream-consumers.sh` (CI runs it), and
-  the authoritative NEAT-AI scorer at production scale.
+- `./quality.sh < /dev/null` passed on the working tree of the review fix (exit
+  0): fmt, clippy `-D warnings`, rustdoc, every `cargo test`, the Deno and bats
+  suites, markdownlint and the release build. It includes
+  `cargo test -p neat-core --test score_verified_wasm_parity` (3 ok),
+  `deno test --allow-read tests/wasm_score_verified_parity_test.ts` (34 ok) and
+  `bats tests/scripts/wasm_bundle_score_verified_parity.bats` (15 ok);
+  `actionlint` is clean on both workflows.
+- Not run here: the wasm64 build and replay and the replay of the
+  throwing-`message` case on any bundle (no nightly or wasm32 toolchain on this
+  host; the `wasm-score-verified-parity` job in `ci.yml` runs them on this pull
+  request), `cargo check --target wasm32-unknown-unknown` for the `catch`ed
+  `message` getter (same reason), `scripts/check-downstream-consumers.sh` (CI
+  runs it), and the authoritative NEAT-AI scorer at production scale.

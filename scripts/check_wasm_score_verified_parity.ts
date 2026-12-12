@@ -24,6 +24,9 @@
 // - `answer: "throwString"`: every call throws the bare string
 //   `plain refusal`.
 // - `answer: "throwObject"`: every call throws the plain object `{ code: 7 }`.
+// - `answer: "throwGetter"`: every call throws an object whose `message`
+//   accessor itself throws, the shape that would escape the WASM call if the
+//   shim read the property without a catch.
 // - `answer: "malformed"`: every call returns the string `not a score`.
 // - `answer: "nonString"`: every call returns the number `42`.
 // - `answer: "score"`: parse the trial creature; the score is
@@ -61,7 +64,8 @@ export interface ScorerSpec {
     | "throw"
     | "nonString"
     | "throwString"
-    | "throwObject";
+    | "throwObject"
+    | "throwGetter";
   deadline: "poll" | "throws" | "nonBoolean";
   protect: { fromUUID: string; toUUID: string }[];
   expireAfterScores: number | null;
@@ -75,6 +79,7 @@ export const ANSWER_KINDS = [
   "nonString",
   "throwString",
   "throwObject",
+  "throwGetter",
 ] as const;
 
 /** Every accepted `scorer.deadline`. */
@@ -211,6 +216,14 @@ export function makeCallbacks(spec: ScorerSpec): Callbacks {
       if (spec.answer === "throwString") throw "plain refusal";
       // deno-lint-ignore no-throw-literal
       if (spec.answer === "throwObject") throw { code: 7 };
+      if (spec.answer === "throwGetter") {
+        // deno-lint-ignore no-throw-literal
+        throw {
+          get message(): string {
+            throw new Error("message accessor refused");
+          },
+        };
+      }
       if (spec.answer === "malformed") return "not a score";
       if (spec.answer === "nonString") return 42;
       const parsed = JSON.parse(creature);
