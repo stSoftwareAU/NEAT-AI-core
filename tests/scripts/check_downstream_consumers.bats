@@ -450,8 +450,10 @@ TOML
   use_local_family_remotes
   write_candidate_core 0.15.10
   cp -R "$WORK/candidate/neat-core" "$WORK/candidate/neat-compact-f32"
-  sed -i 's/name = "neat-core"/name = "neat-compact-f32"/' "$WORK/candidate/neat-compact-f32/Cargo.toml"
-  sed -i 's/\["neat-core"\]/["neat-core", "neat-compact-f32"]/' "$WORK/candidate/Cargo.toml"
+  sed -i.bak 's/name = "neat-core"/name = "neat-compact-f32"/' "$WORK/candidate/neat-compact-f32/Cargo.toml"
+  rm -f "$WORK/candidate/neat-compact-f32/Cargo.toml.bak"
+  sed -i.bak 's/\["neat-core"\]/["neat-core", "neat-compact-f32"]/' "$WORK/candidate/Cargo.toml"
+  rm -f "$WORK/candidate/Cargo.toml.bak"
   mkdir -p "$WORK/released/neat-compact-f32/src"
   cat >"$WORK/released/neat-compact-f32/Cargo.toml" <<'TOML'
 [package]

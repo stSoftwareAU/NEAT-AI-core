@@ -40,6 +40,17 @@ setup() {
   mkdir -p "$REPO" "$SHIM_DIR" "$CARGO_HOME" "$RUNLIB_SHIM_RUSTUP_STATE"
   : > "$RUNLIB_SHIM_ARTEFACTS"
   write_shims
+  # On a real macOS host the installed-library tests would run the host's
+  # install_name_tool and codesign against the fixture's stub artefact, which
+  # is not a Mach-O file, and fail. Shim both, exactly as the dedicated macOS
+  # tests below do: the signing tools are part of the toolchain the fixture
+  # stands in for. On other hosts the macOS branch of runlib.sh never runs.
+  if [ "$(uname -s)" = "Darwin" ]; then
+    for tool in install_name_tool codesign; do
+      printf '#!/usr/bin/env bash\nexit 0\n' > "${SHIM_DIR}/${tool}"
+      chmod +x "${SHIM_DIR}/${tool}"
+    done
+  fi
   export PATH="${SHIM_DIR}:${PATH}"
 }
 
