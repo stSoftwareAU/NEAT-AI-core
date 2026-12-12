@@ -51,6 +51,7 @@ pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
 pub mod compact_zero_weight;
+pub mod cost_fx;
 pub mod creature;
 pub mod creature_validate;
 pub mod creature_validate_json;
@@ -271,6 +272,7 @@ pub use accumulate::{
     accumulate_weight_batch_8way_checked, calculate_bias, calculate_bias_batch_4way_checked,
     calculate_weight, calculate_weight_batch_4way_checked,
 };
+pub use cost_fx::{COST_FX_OUTPUTS, CostFxShapeError, cost_fx_record, cost_fx_sum_batch_packed};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
