@@ -230,6 +230,29 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.35.0` — the sum-of-squares kernels are removed (Issue #833)
+
+One break: **removal of the public sum-of-squares SIMD and scalar kernels**,
+which implemented only the retired `HYPOT` / `HYPOTv2` squashes removed in
+`0.34.0` and had no caller left.
+
+- Deleted: `weighted_sum_of_squares_simd`,
+  `weighted_sum_of_squares_simd_unchecked`, `weighted_sum_of_squares_v2_simd`
+  and `weighted_sum_of_squares_v2_simd_unchecked` in `simd.rs` (wasm) and
+  `simd_native.rs` (native, including the `_fma` and `_neon` forms); the
+  reference kernels `weighted_sum_of_squares`, `weighted_sum_of_squares_v2`
+  and the tail helpers `tail_sum_of_squares`, `tail_sum_of_squares_v2` in
+  `simd/scalar.rs`; the `gather4_products` scaffold helper, whose only callers
+  were the two wasm squares kernels.
+- The `simd` module doc, the "Unsafe & SIMD invariants" section of `AGENTS.md`
+  (kernel lists and the chunk-walk Mermaid diagram) and the benchmark example
+  now describe the two remaining single-record kernels.
+
+**Migration:** a consumer calling any of these kernels stops compiling. They
+had no consumer outside this repository (a `gh` code search over every
+registered downstream found no use), which is what the `downstream-consumers`
+gate proves.
+
 ### `0.34.0` — the `Hypotenuse` and `HypotenuseV2` variants are removed (Issue #832)
 
 One break: **removal of the two deprecated `SquashType` variants**, the last
