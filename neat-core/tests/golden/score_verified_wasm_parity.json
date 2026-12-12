@@ -1,0 +1,1132 @@
+[
+  {
+    "name": "accept/every_tiny_edge",
+    "note": "Four tiny edges beside a strong one; one batch removes them all.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 5,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          },
+          {
+            "fromUUID": "input-3",
+            "toUUID": "output-0",
+            "weight": 3e-6
+          },
+          {
+            "fromUUID": "input-4",
+            "toUUID": "output-0",
+            "weight": -4e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":5,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6},{\"fromUUID\":\"input-3\",\"toUUID\":\"output-0\",\"weight\":3e-6},{\"fromUUID\":\"input-4\",\"toUUID\":\"output-0\",\"weight\":-4e-6}]}}",
+    "response": {
+      "accepted": [
+        {
+          "fromUUID": "input-1",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-2",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-3",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-4",
+          "toUUID": "output-0",
+          "type": "standard"
+        }
+      ],
+      "baseline": {
+        "score": -5.0
+      },
+      "best": {
+        "score": -1.0
+      },
+      "candidateScores": 1,
+      "candidates": 4,
+      "creature": {
+        "forwardOnly": true,
+        "input": 5,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          }
+        ]
+      },
+      "ok": true,
+      "outcome": "changed"
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 2
+  },
+  {
+    "name": "bisect/one_protected_edge",
+    "note": "Eight tiny edges, input-3 protected: bisection keeps exactly that one.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 9,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          },
+          {
+            "fromUUID": "input-3",
+            "toUUID": "output-0",
+            "weight": 3e-6
+          },
+          {
+            "fromUUID": "input-4",
+            "toUUID": "output-0",
+            "weight": -4e-6
+          },
+          {
+            "fromUUID": "input-5",
+            "toUUID": "output-0",
+            "weight": 4.9999999999999996e-6
+          },
+          {
+            "fromUUID": "input-6",
+            "toUUID": "output-0",
+            "weight": -6e-6
+          },
+          {
+            "fromUUID": "input-7",
+            "toUUID": "output-0",
+            "weight": 7e-6
+          },
+          {
+            "fromUUID": "input-8",
+            "toUUID": "output-0",
+            "weight": -8e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":9,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6},{\"fromUUID\":\"input-3\",\"toUUID\":\"output-0\",\"weight\":3e-6},{\"fromUUID\":\"input-4\",\"toUUID\":\"output-0\",\"weight\":-4e-6},{\"fromUUID\":\"input-5\",\"toUUID\":\"output-0\",\"weight\":4.9999999999999996e-6},{\"fromUUID\":\"input-6\",\"toUUID\":\"output-0\",\"weight\":-6e-6},{\"fromUUID\":\"input-7\",\"toUUID\":\"output-0\",\"weight\":7e-6},{\"fromUUID\":\"input-8\",\"toUUID\":\"output-0\",\"weight\":-8e-6}]}}",
+    "response": {
+      "accepted": [
+        {
+          "fromUUID": "input-1",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-2",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-4",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-5",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-6",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-7",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-8",
+          "toUUID": "output-0",
+          "type": "standard"
+        }
+      ],
+      "baseline": {
+        "score": -9.0
+      },
+      "best": {
+        "score": -2.0
+      },
+      "candidateScores": 7,
+      "candidates": 8,
+      "creature": {
+        "forwardOnly": true,
+        "input": 9,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-3",
+            "toUUID": "output-0",
+            "weight": 3e-6
+          }
+        ]
+      },
+      "ok": true,
+      "outcome": "changed"
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": [
+        {
+          "fromUUID": "input-3",
+          "toUUID": "output-0"
+        }
+      ]
+    },
+    "scorerCalls": 8
+  },
+  {
+    "name": "if/role_sibling_pruned",
+    "note": "A tiny IF condition sibling goes; every role keeps an edge.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "if-0"
+          },
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-1",
+            "toUUID": "if-0",
+            "type": "condition",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "if-0",
+            "type": "condition",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-0",
+            "toUUID": "if-0",
+            "type": "positive",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-0",
+            "toUUID": "if-0",
+            "type": "negative",
+            "weight": -1.0
+          },
+          {
+            "fromUUID": "if-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IF\",\"type\":\"hidden\",\"uuid\":\"if-0\"},{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-1\",\"toUUID\":\"if-0\",\"type\":\"condition\",\"weight\":1.0},{\"fromUUID\":\"input-2\",\"toUUID\":\"if-0\",\"type\":\"condition\",\"weight\":1e-6},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-0\",\"type\":\"positive\",\"weight\":1.0},{\"fromUUID\":\"input-0\",\"toUUID\":\"if-0\",\"type\":\"negative\",\"weight\":-1.0},{\"fromUUID\":\"if-0\",\"toUUID\":\"output-0\",\"weight\":1.0}]}}",
+    "response": {
+      "accepted": [
+        {
+          "fromUUID": "input-2",
+          "toUUID": "if-0",
+          "type": "condition"
+        }
+      ],
+      "baseline": {
+        "score": -5.0
+      },
+      "best": {
+        "score": -4.0
+      },
+      "candidateScores": 1,
+      "candidates": 1,
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IF",
+            "type": "hidden",
+            "uuid": "if-0"
+          },
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-1",
+            "toUUID": "if-0",
+            "type": "condition",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-0",
+            "toUUID": "if-0",
+            "type": "positive",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-0",
+            "toUUID": "if-0",
+            "type": "negative",
+            "weight": -1.0
+          },
+          {
+            "fromUUID": "if-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          }
+        ]
+      },
+      "ok": true,
+      "outcome": "changed"
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 2
+  },
+  {
+    "name": "reject/every_candidate_protected",
+    "note": "Both tiny edges are protected, so every trial scores worse: noOp.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "accepted": [],
+      "baseline": {
+        "score": -3.0
+      },
+      "best": {
+        "score": -3.0
+      },
+      "candidateScores": 3,
+      "candidates": 2,
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      },
+      "ok": true,
+      "outcome": "noOp"
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": [
+        {
+          "fromUUID": "input-1",
+          "toUUID": "output-0"
+        },
+        {
+          "fromUUID": "input-2",
+          "toUUID": "output-0"
+        }
+      ]
+    },
+    "scorerCalls": 4
+  },
+  {
+    "name": "contributions/large_contribution_keeps_a_tiny_weight",
+    "note": "input-1 is measured at 0.5, so it is not a candidate and stays.",
+    "request": {
+      "contributions": [
+        {
+          "contribution": 0.5,
+          "fromUUID": "input-1",
+          "toUUID": "output-0"
+        }
+      ],
+      "creature": {
+        "forwardOnly": true,
+        "input": 5,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          },
+          {
+            "fromUUID": "input-3",
+            "toUUID": "output-0",
+            "weight": 3e-6
+          },
+          {
+            "fromUUID": "input-4",
+            "toUUID": "output-0",
+            "weight": -4e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"contributions\":[{\"contribution\":0.5,\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\"}],\"creature\":{\"forwardOnly\":true,\"input\":5,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6},{\"fromUUID\":\"input-3\",\"toUUID\":\"output-0\",\"weight\":3e-6},{\"fromUUID\":\"input-4\",\"toUUID\":\"output-0\",\"weight\":-4e-6}]}}",
+    "response": {
+      "accepted": [
+        {
+          "fromUUID": "input-2",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-3",
+          "toUUID": "output-0",
+          "type": "standard"
+        },
+        {
+          "fromUUID": "input-4",
+          "toUUID": "output-0",
+          "type": "standard"
+        }
+      ],
+      "baseline": {
+        "score": -5.0
+      },
+      "best": {
+        "score": -2.0
+      },
+      "candidateScores": 1,
+      "candidates": 3,
+      "creature": {
+        "forwardOnly": true,
+        "input": 5,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          }
+        ]
+      },
+      "ok": true,
+      "outcome": "changed"
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 2
+  },
+  {
+    "name": "failure/malformed_score",
+    "note": "The scorer answers something that is not a score.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: expected ident at line 1 column 2",
+        "reason": "MALFORMED_SCORE"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "malformed",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/scorer_throws",
+    "note": "The scorer refuses; the message carries its text.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: scorer refused",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "throw",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/deadline_after_baseline",
+    "note": "The deadline expires once the baseline is scored: no creature returned.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 5,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          },
+          {
+            "fromUUID": "input-3",
+            "toUUID": "output-0",
+            "weight": 3e-6
+          },
+          {
+            "fromUUID": "input-4",
+            "toUUID": "output-0",
+            "weight": -4e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":5,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6},{\"fromUUID\":\"input-3\",\"toUUID\":\"output-0\",\"weight\":3e-6},{\"fromUUID\":\"input-4\",\"toUUID\":\"output-0\",\"weight\":-4e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune could not compact: The compaction deadline expired after 0 steps",
+        "reason": "DEADLINE_EXCEEDED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": 1,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/malformed_request",
+    "note": "An unknown top-level key is refused before the scorer runs.",
+    "request": {
+      "bogus": 1,
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"bogus\":1,\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": true,
+        "message": "MALFORMED_REQUEST: unknown field `bogus`, expected one of `creature`, `feedbackLoop`, `weightThreshold`, `frozenSynapses`, `contributions` at line 1 column 8",
+        "reason": "MALFORMED_REQUEST"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 0
+  },
+  {
+    "name": "failure/scorer_returns_non_string",
+    "note": "The scorer returns a number, not a JSON string.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: the scorer returned a non-string value; it must return a JSON string",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "nonString",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/scorer_throws_a_string",
+    "note": "The scorer throws a bare string; the shim carries it verbatim.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: plain refusal",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "throwString",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/scorer_throws_a_plain_object",
+    "note": "The scorer throws a non-Error object; the shim names the problem.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: the scorer threw a value that is neither a string nor an Error",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "throwObject",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/scorer_throws_an_object_with_a_throwing_message",
+    "note": "The scorer throws an object whose message accessor throws; the failure is still structured.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune scorer failed: the scorer threw an object whose message could not be read",
+        "reason": "SCORER_FAILED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "throwGetter",
+      "deadline": "poll",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 1
+  },
+  {
+    "name": "failure/deadline_callback_throws",
+    "note": "The deadline callback throws; that counts as expired before any scoring.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune could not compact: The compaction deadline expired after 0 steps",
+        "reason": "DEADLINE_EXCEEDED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "throws",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 0
+  },
+  {
+    "name": "failure/deadline_callback_answers_non_boolean",
+    "note": "The deadline callback answers a string; that counts as expired before any scoring.",
+    "request": {
+      "creature": {
+        "forwardOnly": true,
+        "input": 3,
+        "neurons": [
+          {
+            "bias": 0.0,
+            "squash": "IDENTITY",
+            "type": "output",
+            "uuid": "output-0"
+          }
+        ],
+        "output": 1,
+        "synapses": [
+          {
+            "fromUUID": "input-0",
+            "toUUID": "output-0",
+            "weight": 1.0
+          },
+          {
+            "fromUUID": "input-1",
+            "toUUID": "output-0",
+            "weight": 1e-6
+          },
+          {
+            "fromUUID": "input-2",
+            "toUUID": "output-0",
+            "weight": -2e-6
+          }
+        ]
+      }
+    },
+    "requestText": "{\"creature\":{\"forwardOnly\":true,\"input\":3,\"neurons\":[{\"bias\":0.0,\"squash\":\"IDENTITY\",\"type\":\"output\",\"uuid\":\"output-0\"}],\"output\":1,\"synapses\":[{\"fromUUID\":\"input-0\",\"toUUID\":\"output-0\",\"weight\":1.0},{\"fromUUID\":\"input-1\",\"toUUID\":\"output-0\",\"weight\":1e-6},{\"fromUUID\":\"input-2\",\"toUUID\":\"output-0\",\"weight\":-2e-6}]}}",
+    "response": {
+      "failure": {
+        "malformed": false,
+        "message": "Score-verified prune could not compact: The compaction deadline expired after 0 steps",
+        "reason": "DEADLINE_EXCEEDED"
+      },
+      "ok": false
+    },
+    "scorer": {
+      "answer": "score",
+      "deadline": "nonBoolean",
+      "expireAfterScores": null,
+      "protect": []
+    },
+    "scorerCalls": 0
+  }
+]

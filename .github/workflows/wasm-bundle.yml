@@ -232,6 +232,10 @@ jobs:
           deno run --allow-read scripts/check_wasm_compact_parity.ts compact-parity/wasm64/pkg
           rm -rf compact-parity
 
+      # Issue #895 — the score-verified pruning parity replay is qualification,
+      # so it runs on the pull request (ci.yml `wasm-score-verified-parity`),
+      # not here after the merge decision.
+
       # Issue #438 — publish a per-revision SHA-256 anchor next to each tarball.
       # NEAT-AI's build.sh verifies the downloaded bundle against this sidecar;
       # without it the only hash a consumer holds for a *new* revision is the
