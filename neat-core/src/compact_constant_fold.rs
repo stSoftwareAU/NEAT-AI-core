@@ -44,6 +44,18 @@
 //! listed strictly before its target. This is the boundary `prune_cleanup`'s
 //! IDENTITY splice and `compact_if_collapse` apply, and a deliberate departure
 //! from the frozen `ConstantFold.ts`, which ignores listing order.
+//!
+//! Caller-observed constants (Issue #899): [`fold_observed`] folds observation
+//! inputs a caller measured as constant on its corpus, through the same fold.
+//! Each hidden neuron's value is read from the forward pass activated on the
+//! observed input vector, so a neuron fed only by observed inputs and constants
+//! is itself constant. An observed producer always leaves its consumer one inward
+//! edge, refuses a consumer whose new bias is not finite (in `f64` or `f32`), and
+//! is never removed as a neuron. Aggregates are untouched. An observed `0` also
+//! drops its edges into an `IF` while the `IF` keeps a condition, a positive, a
+//! negative and three inward edges; a nonzero value never folds into an `IF`. The
+//! decision guard applies unchanged. Plain [`fold_constants`] passes no
+//! observation and never treats an input as constant.
 
 use std::collections::{HashMap, HashSet};
 
@@ -99,10 +111,68 @@ fn fold_constants_impl(
     fold_constants_cached(creature, tags, true)
 }
 
+/// Observation inputs the caller proved constant, and the input vector carrying them.
+///
+/// An empty `inputs` means "all zero", which is what plain folding activates with.
+#[derive(Clone, Copy)]
+pub(crate) struct Observed<'a> {
+    values: &'a HashMap<String, f64>,
+    inputs: &'a [f32],
+}
+
+impl Observed<'_> {
+    fn input_vector(&self, width: usize) -> Vec<f32> {
+        if self.inputs.is_empty() {
+            vec![0.0; width]
+        } else {
+            self.inputs.to_vec()
+        }
+    }
+}
+
+/// Whether the forward pass reads the edge's source in the same tick: a listed
+/// source before its target, or an observed input (loaded before the pass).
+fn is_current_edge(
+    position: &HashMap<String, usize>,
+    synapse: &SynapseExport,
+    observed: Observed<'_>,
+) -> bool {
+    is_forward_edge(position, synapse) || observed.values.contains_key(&synapse.from_uuid)
+}
+
+/// Fold caller-observed constant inputs (Issue #899). `inputs` carries each
+/// observed value at its input index and zero elsewhere.
+// SIMPLE-ON-PURPOSE: observed folds use the uncached reference path — upgrade when a profiled scorer run shows the full recompilation per step dominates
+pub(crate) fn fold_observed(
+    creature: &CreatureExport,
+    observed_values: &HashMap<String, f64>,
+    inputs: &[f32],
+) -> ConstantFold {
+    let observed = Observed {
+        values: observed_values,
+        inputs,
+    };
+    fold_constants_observed(creature, None, false, observed)
+}
+
 fn fold_constants_cached(
     creature: &CreatureExport,
     tags: Option<&crate::compact_tags::CompactionTags>,
     reuse_unaffected: bool,
+) -> ConstantFold {
+    let empty = HashMap::new();
+    let observed = Observed {
+        values: &empty,
+        inputs: &[],
+    };
+    fold_constants_observed(creature, tags, reuse_unaffected, observed)
+}
+
+fn fold_constants_observed(
+    creature: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+    reuse_unaffected: bool,
+    observed: Observed<'_>,
 ) -> ConstantFold {
     let mut next = creature.clone();
     let mut removed_neurons = 0;
@@ -111,14 +181,21 @@ fn fold_constants_cached(
     // of the folded creature's: the guard is conservative.
     let reaching = reaches_decision(creature);
 
-    let (mut values, mut compiled) = constant_values_checked(&next, false);
+    let (mut values, mut compiled) = constant_values_observed(&next, false, None, observed);
     let mut lookup_attempted = reuse_unaffected && compiled;
     let mut lookup = if lookup_attempted {
         FoldIndex::new(&next)
     } else {
         None
     };
-    while let Some(step) = fold_one(&mut next, &values, &reaching, tags, lookup.as_mut()) {
+    while let Some(step) = fold_one(
+        &mut next,
+        &values,
+        &reaching,
+        tags,
+        lookup.as_mut(),
+        observed,
+    ) {
         removed_neurons += step.removed_neurons;
         removed_synapses += step.removed_synapses;
         next.prune_memetic();
@@ -130,8 +207,12 @@ fn fold_constants_cached(
             // A successful compilation certified edge uniqueness. This loop
             // only deletes edges/neurons and changes biases, so that certificate
             // remains valid. The reference path always repeats full validation.
-            (values, compiled) =
-                constant_values_indexed(&next, reuse_unaffected && compiled, lookup.as_ref());
+            (values, compiled) = constant_values_observed(
+                &next,
+                reuse_unaffected && compiled,
+                lookup.as_ref(),
+                observed,
+            );
         }
         if reuse_unaffected && compiled && !lookup_attempted {
             lookup_attempted = true;
@@ -185,6 +266,20 @@ fn constant_values_indexed(
     unique_edges_certified: bool,
     lookup: Option<&FoldIndex>,
 ) -> (HashMap<String, f64>, bool) {
+    let empty = HashMap::new();
+    let observed = Observed {
+        values: &empty,
+        inputs: &[],
+    };
+    constant_values_observed(creature, unique_edges_certified, lookup, observed)
+}
+
+fn constant_values_observed(
+    creature: &CreatureExport,
+    unique_edges_certified: bool,
+    lookup: Option<&FoldIndex>,
+    observed: Observed<'_>,
+) -> (HashMap<String, f64>, bool) {
     let fallback_positions;
     let position = if let Some(index) = lookup {
         &index.positions
@@ -203,7 +298,7 @@ fn constant_values_indexed(
                 .push(row);
         }
     }
-    let mut values: HashMap<String, f64> = HashMap::new();
+    let mut values: HashMap<String, f64> = observed.values.clone();
     for neuron in &creature.neurons {
         if neuron.neuron_type == "constant" {
             values.insert(neuron.uuid.clone(), neuron.bias);
@@ -236,7 +331,7 @@ fn constant_values_indexed(
                     all_constant = false;
                     break;
                 };
-                if !is_forward_edge(position, synapse) {
+                if !is_current_edge(position, synapse, observed) {
                     all_constant = false;
                     break;
                 }
@@ -262,6 +357,7 @@ fn constant_values_indexed(
         unique_edges_certified,
         position,
         lookup,
+        observed,
     );
     (values, compiled)
 }
@@ -275,6 +371,7 @@ fn read_forward_pass_values(
     unique_edges_certified: bool,
     position: &HashMap<String, usize>,
     lookup: Option<&FoldIndex>,
+    observed: Observed<'_>,
 ) -> bool {
     if unique_edges_certified
         && let Some(replaced) = read_constant_compilation_view(creature, values, position, lookup)
@@ -290,7 +387,7 @@ fn read_forward_pass_values(
     let Ok(mut network) = compiled else {
         return false;
     };
-    network.activate(&vec![0.0_f32; creature.input], creature.output);
+    network.activate(&observed.input_vector(creature.input), creature.output);
     let activations = network.activations();
     let mut replaced: Vec<(String, f64)> = Vec::new();
     for (index, neuron) in creature.neurons.iter().enumerate() {
@@ -578,6 +675,7 @@ fn fold_preserves_activation(
     consumer_uuid: &str,
     delta: f64,
     removed: &[usize],
+    observed: Observed<'_>,
 ) -> bool {
     let Some(position) = creature
         .neurons
@@ -603,10 +701,10 @@ fn fold_preserves_activation(
     let mut before = before.clone();
     // Input neurons come first, so the consumer sits at `input + position`.
     let index = creature.input + position;
-    let zeros = vec![0.0; creature.input];
+    let inputs = observed.input_vector(creature.input);
     for _ in 0..2 {
-        before.activate(&zeros, creature.output);
-        after.activate(&zeros, creature.output);
+        before.activate(&inputs, creature.output);
+        after.activate(&inputs, creature.output);
         if before.activations()[index].to_bits() != after.activations()[index].to_bits() {
             return false;
         }
@@ -628,8 +726,9 @@ fn fold_one(
     reaching: &HashSet<String>,
     tags: Option<&crate::compact_tags::CompactionTags>,
     mut lookup: Option<&mut FoldIndex>,
+    observed: Observed<'_>,
 ) -> Option<FoldStep> {
-    let producers: Vec<(String, f64)> = creature
+    let mut producers: Vec<(String, f64, bool)> = creature
         .neurons
         .iter()
         .filter(|neuron| neuron.neuron_type != "output")
@@ -638,9 +737,22 @@ fn fold_one(
             values
                 .get(&neuron.uuid)
                 .copied()
-                .map(|value| (neuron.uuid.clone(), value))
+                .map(|value| (neuron.uuid.clone(), value, false))
         })
         .collect();
+    // Observed inputs follow the listed producers, in ascending input order.
+    let mut observed_inputs: Vec<(&String, f64)> = observed
+        .values
+        .iter()
+        .map(|(uuid, &value)| (uuid, value))
+        .collect();
+    observed_inputs
+        .sort_by_key(|(uuid, _)| uuid.trim_start_matches("input-").parse::<usize>().ok());
+    producers.extend(
+        observed_inputs
+            .into_iter()
+            .map(|(uuid, value)| (uuid.clone(), value, true)),
+    );
 
     let fallback_positions;
     let position = if let Some(index) = lookup.as_deref() {
@@ -670,7 +782,7 @@ fn fold_one(
         }
     }
     let mut invalidates_values = false;
-    for (producer_uuid, value) in producers {
+    for (producer_uuid, value, is_observed) in producers {
         let mut fold_indexes: Vec<usize> = Vec::new();
         let outbound: Vec<usize> = match lookup.as_deref() {
             Some(index) => index.outward(&producer_uuid).collect(),
@@ -684,7 +796,7 @@ fn fold_one(
         for &index in &outbound {
             let synapse = &creature.synapses[index];
             if !untyped(synapse)
-                || !is_forward_edge(position, synapse)
+                || !is_current_edge(position, synapse, observed)
                 || tags.is_some_and(|t| {
                     t.synapse_frozen(synapse) || t.frozen_neurons.contains(&synapse.to_uuid)
                 })
@@ -717,7 +829,7 @@ fn fold_one(
                     synapse.to_uuid == *consumer_uuid
                         && !tags.is_some_and(|t| t.synapse_frozen(synapse))
                         && untyped(synapse)
-                        && is_forward_edge(position, synapse)
+                        && is_current_edge(position, synapse, observed)
                 })
                 .collect();
             let total_inbound = match lookup.as_deref() {
@@ -734,6 +846,7 @@ fn fold_one(
             // none, cleanup would have to feed it a zero-weight edge, which the next
             // safe pass folds away again (Issue #815).
             let keeps_last_inbound = consumer_is_output
+                || is_observed
                 || match lookup.as_deref() {
                     Some(index) => index.read_late(consumer_uuid),
                     None => read_late.contains(consumer_uuid.as_str()),
@@ -746,6 +859,20 @@ fn fold_one(
                 .iter()
                 .map(|&index| creature.synapses[index].weight * value)
                 .sum();
+            if is_observed {
+                let bias = creature
+                    .neurons
+                    .iter()
+                    .find(|neuron| neuron.uuid == *consumer_uuid)
+                    .map_or(0.0, |neuron| neuron.bias);
+                // A refusal or an empty plan leaves the consumer untouched.
+                if to_fold.is_empty()
+                    || !(bias + delta).is_finite()
+                    || !((bias + delta) as f32).is_finite()
+                {
+                    continue;
+                }
+            }
             plans.push((consumer_uuid.clone(), to_fold, delta));
         }
 
@@ -767,6 +894,7 @@ fn fold_one(
                                 &consumer_uuid,
                                 delta,
                                 &to_fold,
+                                observed,
                             )
                         });
                 if !exact {
@@ -799,12 +927,27 @@ fn fold_one(
                 let could_be_constant = consumer.neuron_type == "hidden"
                     && rows.all(|row| {
                         let edge = &creature.synapses[row];
-                        values.contains_key(&edge.from_uuid) && is_forward_edge(position, edge)
+                        values.contains_key(&edge.from_uuid)
+                            && is_current_edge(position, edge, observed)
                     });
                 invalidates_values |= values.contains_key(&consumer_uuid)
                     || could_be_constant
                     || !consumer.bias.is_finite();
             }
+        }
+
+        if is_observed && value == 0.0 {
+            let zero_rows = zero_if_drops(
+                creature,
+                &producer_uuid,
+                &outbound,
+                |uuid| match lookup.as_deref() {
+                    Some(index) => index.inward(uuid).collect(),
+                    None => inbound_indexes.get(uuid).cloned().unwrap_or_default(),
+                },
+                tags,
+            );
+            fold_indexes.extend(zero_rows);
         }
 
         if fold_indexes.is_empty() {
@@ -831,7 +974,7 @@ fn fold_one(
                 .any(|synapse| synapse.from_uuid == producer_uuid),
         };
         let mut removed_neurons = 0;
-        if !still_out {
+        if !still_out && !is_observed {
             let before_incident = creature.synapses.len();
             if let Some(index) = lookup.as_deref_mut() {
                 let incident = index.incident_rows(&producer_uuid);
@@ -858,6 +1001,66 @@ fn fold_one(
         });
     }
     None
+}
+
+/// Rows of edges from the observed-zero `producer` that an `IF` can lose.
+///
+/// The `IF` kernel (`neuron_activation_scalar`) sums each role sequentially from
+/// +0.0, and adding ±0 never changes such a sum, so dropping the edge is bit-exact.
+/// Edges are dropped one at a time while the `IF` keeps one condition, one
+/// positive (`Positive` or `Standard`), one negative and three inward edges.
+fn zero_if_drops(
+    creature: &CreatureExport,
+    producer: &str,
+    outbound: &[usize],
+    inward: impl Fn(&str) -> Vec<usize>,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+) -> Vec<usize> {
+    let mut targets: Vec<&str> = Vec::new();
+    for &row in outbound {
+        let target = creature.synapses[row].to_uuid.as_str();
+        let is_if_target = creature
+            .neurons
+            .iter()
+            .any(|neuron| neuron.uuid == target && is_if(neuron));
+        if is_if_target && !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    let mut drops = Vec::new();
+    for target in targets {
+        let rows = inward(target);
+        let mut counts = [0usize; 3];
+        let slot =
+            |row: usize| match parse_synapse_type(creature.synapses[row].synapse_type.as_deref()) {
+                SynapseType::Condition => 0,
+                SynapseType::Negative => 2,
+                SynapseType::Positive | SynapseType::Standard => 1,
+            };
+        for &row in &rows {
+            counts[slot(row)] += 1;
+        }
+        let mut total = rows.len();
+        for &row in &rows {
+            let synapse = &creature.synapses[row];
+            if synapse.from_uuid != producer
+                || tags.is_some_and(|t| {
+                    t.synapse_frozen(synapse) || t.frozen_neurons.contains(&synapse.to_uuid)
+                })
+            {
+                continue;
+            }
+            let role = slot(row);
+            counts[role] -= 1;
+            if counts.iter().all(|&count| count >= 1) && total > 3 {
+                total -= 1;
+                drops.push(row);
+            } else {
+                counts[role] += 1;
+            }
+        }
+    }
+    drops
 }
 
 #[cfg(test)]
