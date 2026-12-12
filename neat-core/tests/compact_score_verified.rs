@@ -764,3 +764,67 @@ fn only_the_unpinned_tiny_edges_are_nominated_and_accepted() {
         );
     }
 }
+
+/// A recurrent creature (`forward_only: false`) with one genuine backward edge.
+/// Neurons are listed hidden `h` first, then `output-0`, so `output-0 -> h` has
+/// both ends listed with its source after its target: the shape
+/// `compact_backward_synapse` treats as backward. `input-1 -> output-0` at
+/// `1e-6` is the only prune candidate (the others are far above the threshold).
+fn recurrent_creature() -> CreatureExport {
+    let mut c = creature(
+        2,
+        vec![
+            neuron("hidden", "h", 0.3, "TANH"),
+            neuron("output", OUT, 0.0, "IDENTITY"),
+        ],
+        vec![
+            syn("input-0", "h", 1.0, None),
+            syn("h", OUT, 1.0, None),
+            syn(OUT, "h", 0.5, None),
+            syn("input-1", OUT, 1e-6, None),
+        ],
+    );
+    c.forward_only = false;
+    c
+}
+
+#[test]
+fn a_recurrent_creature_keeps_its_backward_edge_under_a_feedback_loop() {
+    let input = recurrent_creature();
+    let mut o = options(10);
+    o.feedback_loop = true;
+    let report = run(&input, &o, fewer_synapses);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.candidates, 1);
+    assert_eq!(report.accepted, vec![plain_key("input-1")]);
+    assert!(!report.creature.forward_only);
+    assert_eq!(report.creature.synapses.len(), 3);
+    let back = report
+        .creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == OUT && s.to_uuid == "h")
+        .expect("backward edge must stay");
+    assert_eq!(back.weight, 0.5);
+}
+
+#[test]
+fn without_a_feedback_loop_the_same_trial_also_sheds_the_backward_edge() {
+    // Safe compaction's backward-synapse rule runs when `feedback_loop` is
+    // false, so the backward edge goes too; only `input-1` is a *pruned*
+    // candidate.
+    let input = recurrent_creature();
+    let mut o = options(10);
+    o.feedback_loop = false;
+    let report = run(&input, &o, fewer_synapses);
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    assert_eq!(report.accepted, vec![plain_key("input-1")]);
+    assert_eq!(report.creature.synapses.len(), 2);
+    assert!(
+        !report
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == OUT && s.to_uuid == "h")
+    );
+}
