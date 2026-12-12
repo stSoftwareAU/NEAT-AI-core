@@ -175,6 +175,8 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   exited 0.
 - `npx --no-install markdownlint-cli2` reported 0 issues, and
   `scripts/check_mermaid.ts .` passed.
+- `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!")
+  on `2a4b28a`. A first attempt bounded at 300 s timed out mid cold build.
 - Not run: the consumers' own test suites and `scripts/check-downstream-consumers.sh`,
   since no Rust changed.
 - Not checked: NEAT-AI's first dispatch table was not re-read at `65b1766`.
