@@ -1,6 +1,6 @@
 //! Unsquash tests (moved from `src/unsquash.rs`).
 
-use neat_core::{SquashType, apply_squash, apply_unsquash};
+use neat_core::{SquashType, apply_limit_range, apply_squash, apply_unsquash};
 
 #[test]
 fn test_unsquash_identity() {
@@ -153,4 +153,52 @@ fn test_unsquash_aggregate_functions() {
     assert_eq!(apply_unsquash(SquashType::Minimum, 1.0, 42.0), 42.0);
     assert_eq!(apply_unsquash(SquashType::Maximum, 1.0, 42.0), 42.0);
     assert_eq!(apply_unsquash(SquashType::If, 1.0, 42.0), 42.0);
+}
+
+/// Every activation a neuron can hold (a probe out to a magnitude of 1e30,
+/// clamped to the squash's range as the backprop loop clamps its targets)
+/// unsquashes to a finite pre-activation. A non-finite one makes the checked backprop
+/// loop refuse the record ("non-finite target pre-activation"), which stops
+/// training on a creature the TypeScript loop (working in f64) trained
+/// (NEAT-AI #4241).
+#[test]
+fn every_finite_activation_unsquashes_to_a_finite_value() {
+    let mut probes: Vec<f32> = vec![0.0, -0.0, f32::MIN_POSITIVE, -f32::MIN_POSITIVE];
+    let mut magnitude = 1e-38_f32;
+    while magnitude <= 1e30 {
+        probes.push(magnitude);
+        probes.push(-magnitude);
+        magnitude *= 1.7;
+    }
+    let mut failures = Vec::new();
+    for code in 0..=37u8 {
+        let squash = SquashType::from(code);
+        for &probe in &probes {
+            let activation = apply_limit_range(squash, probe);
+            for hint in [0.0_f32, f32::NAN] {
+                let value = apply_unsquash(squash, activation, hint);
+                if !value.is_finite() {
+                    failures.push(format!("{squash:?}({activation:e}, hint {hint}) = {value}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `LogSigmoid` below about -87 underflows `exp` in f32: its inverse there is
+/// the activation itself to f32 precision, as the TypeScript loop (which works
+/// in f64) computes.
+#[test]
+fn log_sigmoid_unsquash_matches_the_f64_inverse_where_f32_exp_underflows() {
+    for activation in [-90.0_f32, -200.0, -699.0] {
+        let expected = {
+            let y = activation as f64;
+            (y.exp() / (1.0 - y.exp())).ln() as f32
+        };
+        assert_eq!(
+            apply_unsquash(SquashType::LogSigmoid, activation, 0.0),
+            expected
+        );
+    }
 }

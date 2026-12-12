@@ -569,9 +569,9 @@ pub fn apply_unsquash(squash_type: SquashType, activation: f32, hint: f32) -> f3
                     return hint;
                 }
                 let sign = if hint < 0.0 { -1.0 } else { 1.0 };
-                return activation * activation * sign;
+                return square_saturating(activation) * sign;
             }
-            activation * activation
+            square_saturating(activation)
         }
 
         // f(x) = 1/x (actually 1/(1+|x|) in JS), f^(-1)(y) = 1/y
@@ -603,6 +603,13 @@ pub fn apply_unsquash(squash_type: SquashType, activation: f32, hint: f32) -> f3
                 return if hint.is_finite() { hint } else { -10.0 };
             }
             let exp_y = activation.exp();
+            if exp_y == 0.0 {
+                // `exp` underflows f32 below about -87 (the -700 guard above
+                // is f64's). There `ln(e^y / (1 - e^y)) = y - ln(1 - e^y)`,
+                // and `e^y` is far below the activation's precision, so the
+                // inverse is the activation itself, as f64 computes it.
+                return activation;
+            }
             let denom = 1.0 - exp_y;
             if denom <= 0.0 || !exp_y.is_finite() {
                 return if hint.is_finite() { hint } else { -10.0 };
@@ -630,4 +637,13 @@ pub fn apply_unsquash(squash_type: SquashType, activation: f32, hint: f32) -> f3
             }
         }
     }
+}
+
+/// `x * x`, saturating at `f32::MAX` instead of overflowing to infinity
+/// (a `Sqrt` activation above about 1.8e19). The f64 product of two f32s is
+/// exact, so every finite result is bit-identical to `x * x`.
+#[inline(always)]
+fn square_saturating(x: f32) -> f32 {
+    let x = x as f64;
+    (x * x).min(f32::MAX as f64) as f32
 }
