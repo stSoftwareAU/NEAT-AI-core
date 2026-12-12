@@ -80,6 +80,37 @@ succeeded at `5014874`, so the Pages deployment failure recorded on
 `Develop`. One CodeQL run each on Ockham `c18d447` and core `8cd2525` was
 cancelled, not failed.
 
+NEAT-AI-Predict's workflows run on pull requests only, so its green
+verification comes from the PR that produced its `Develop` head. Head
+`ff3142b` is the squash merge of PR #71, and its tree
+(`28f9be628ee4455ff5764da562e3409013a0438b`) is identical to the tree of the
+PR head `d41c72f`. All eleven workflows completed `success` on `d41c72f`:
+Actionlint, Cargo Audit, Cargo Quality, CodeQL, Dependency Review, Family Sync,
+Gitleaks, Markdown Lint, SBOM, Semgrep and ShellCheck. Every one of the
+fourteen inventoried repositories therefore has a green verification of its
+current `Develop` tree.
+
+## Release paths and per-stage rollback
+
+Each stage below is how a compaction change reaches production, with its
+rollback lever. Every lever is a version move. None restores a TypeScript or
+local rewrite as a fallback, per
+[principle 8](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#8-rollback-is-versioning-and-pinning-not-duplicate-code).
+
+| Stage | Release path | Rollback | Re-verify after rollback |
+| --- | --- | --- | --- |
+| 1. Core release | Merge to core `Develop`: `release.yml` tags `v<version>`, and `wasm-bundle.yml` publishes `wasm-bundle-<sha>` (wasm64 and wasm32 archives, each with a SHA-256 file) | Revert the core commit on `Develop`; the next merge publishes a new version and bundle. The bundle workflow publishes one immutable Release per commit, so earlier bundles stay pinnable | core `./quality.sh`, `scripts/check-downstream-consumers.sh` |
+| 2. Rust path-dependency consumers (scorer, Backpropagation, Rebase, Forests, Ockham, Lamarck, Discovery — `scripts/downstream-consumers.txt`) | Compile `../../NEAT-AI-core/neat-core` at core `Develop` head | The stage 1 revert. They take no pin, so the core revert is the only lever | each consumer's own CI, and the core `downstream-consumers` job |
+| 3. Rust git-tag consumers | `scripts/family-pins.sh` moves each `tag = "v<semver>"` pin and `Cargo.lock` in that consumer's own PR | Re-pin the last known-good tag with `cargo update --package <dep>` in a consumer PR | that consumer's CI |
+| 4. NEAT-AI (TypeScript/WASM) | `deno.json` `neatCore.rev` and `assetSha256` select the bundle; NEAT-AI's Publish workflow releases to JSR | Restore the last known-good `neatCore.rev` together with its `assetSha256`, rebuild the bundle, and publish a new NEAT-AI version | NEAT-AI CI, including the [parity release checklist](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/PARITY_GATE.md#release-checklist) |
+| 5. JSR consumers (Examples, Refinery, Predict) | Each pins `@stsoftware/neat-ai` and moves it through family sync | Re-pin the last known-good `@stsoftware/neat-ai` version in a consumer PR | that consumer's CI |
+| 6. Pages deployments (Snapshot) | Publish on push to `Develop` | Revert the consumer commit; the next push redeploys | Snapshot "Publish Snapshot to GitHub Pages" |
+
+The lever at each stage is independent. A bad core release can be held at
+stages 3 to 5 by leaving pins where they are, while stage 2 needs the core
+revert. The bundle's wasm32 archive is the rollback window for a wasm64 loader
+fault inside a single release.
+
 ## Still outstanding for #780
 
 - Controlled-hardware performance acceptance: Forests PR #173 recorded ten

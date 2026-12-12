@@ -2,9 +2,9 @@
 
 The compaction ownership guard now catches a retired TypeScript rewrite that was
 moved to a new file, not just one left at its old path. This PR also adds a 12
-December 2026 family evidence snapshot for the migration acceptance gate. Pins,
-controlled-hardware performance, adapter-body review and per-stage rollback are
-still open, so this PR does not close the gate. Part of #780.
+December 2026 family evidence snapshot for the migration acceptance gate. Pins and
+controlled-hardware performance are still open, so this PR does not close the
+gate. Part of #780.
 
 - `scripts/check-compaction-ownership.sh` gains `RETIRED_SYMBOLS`, the 11
   functions the eight retired files exported, read from NEAT-AI `7c9b2bc`, the
@@ -21,7 +21,10 @@ still open, so this PR does not close the gate. Part of #780.
   - the guard run over fresh `Develop` clones of all fourteen repositories;
   - the corpus and positive-control results;
   - each consumer's resolved core pin;
-  - default-branch CI status;
+  - default-branch CI status, including NEAT-AI-Predict's PR-only CI: its
+    `Develop` tree is identical to PR #71's head, where all eleven workflows
+    passed;
+  - the release path and rollback lever for each of six stages;
   - what is still outstanding.
 
 ## Spec
