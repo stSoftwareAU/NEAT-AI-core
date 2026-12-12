@@ -1218,7 +1218,11 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
             checked += 1;
         }
     }
-    assert_eq!(checked, (38 - 2) * 7, "every squash and bias must be exercised");
+    assert_eq!(
+        checked,
+        (38 - 2) * 7,
+        "every squash and bias must be exercised"
+    );
 }
 
 // --- constant support invariants -------------------------------------------
