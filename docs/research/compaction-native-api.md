@@ -3,24 +3,25 @@
 `compact_creature` is the one canonical compaction entry point in `neat-core`.
 It composes the ported primitives in the order of the frozen NEAT-AI
 `buildSafeCompact` (revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`) and
-adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer:
-`neat-core/src/compact_creature_json.rs`.
+adds no rule of its own. Unlike TypeScript's single run, the sequence repeats to
+a fixed point (Issue #894). Source: `neat-core/src/compact_creature.rs`; JSON
+layer: `neat-core/src/compact_creature_json.rs`.
 
 ## Modes
 
 | Mode | TypeScript | Behaviour |
 |---|---|---|
-| `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup |
-| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup. Nothing at all when the safe pass is a no-op |
-| `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone |
-| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below) |
+| `Safe` | `buildSafeCompact` | the rules in the table below, then cleanup, repeated until a pass changes nothing |
+| `Aggressive` | `compactCreatureVariants` | the safe pass; when it changed anything, `aggressivePrune` then cleanup, then the safe sequence again to stability. Nothing at all when the safe pass is a no-op |
+| `PostPrune` | the cleanup tail of step 10 | `cleanup_creature` alone, repeated to stability |
+| `TraceDependent(TraceDependentPass)` | `compactUnused` | `choose_unused_neuron` then `remove_neuron`, one `unusedNeuronRemoval` step. No safe rule runs (see below). A single pass (`passes` is 1) |
 
 ## Rule order
 
 | TypeScript step | Core |
 |---|---|
-| 1. at most one COMPLEMENT bypass per call | `bypass_complement` |
-| 2. IDENTITY chain fold loop (at most one fold per call) | `fold_identity_chain` |
+| 1. at most one COMPLEMENT bypass per call, repeated within a pass until none is left (once per call in TypeScript) | `bypass_complement` |
+| 2. IDENTITY chain fold, one fold per call, repeated within a pass until none is left (once per call in TypeScript) | `fold_identity_chain` |
 | 3. `collapseConstantIf` | `collapse_constant_if` |
 | 4. `foldConstants` | `fold_constants` |
 | 5. `mergeRedundantConstants` | `merge_redundant_constants` |
@@ -29,7 +30,7 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 | 8. `simplifyLargeWeights` | `simplify_large_weights` with optional caller-supplied MCMC |
 | 9. `pruneZeroWeightSynapses` | `prune_zero_weight_synapses` |
 | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | `cleanup_creature` and `prune_dead_subgraphs` |
-| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which discards the result | `exact_behaviour_preserved` on `Safe`, and on the safe stage of `Aggressive` (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
+| role-typed `IF` or discontinuous-squash (`STEP`/`BIPOLAR`/`StdInverse`/`Exponential`/`LogSigmoid`/`TAN`) exactness probe, which judges every safe pass and discards one that moves outputs | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, judged against the input, and after every pass of the `Aggressive` continuation, judged against the post-prune creature it starts from and armed when either the input or that creature carries the structure (Issue #814); the threshold trigger is a deliberate departure from TypeScript (Issue #820) |
 
 ## Outcome, provenance and report
 
@@ -40,10 +41,28 @@ adds no rule of its own. Source: `neat-core/src/compact_creature.rs`; JSON layer
 - `NoOp` returns a clone of the input, memetic record included, with no steps.
 - `CompactReport` carries `creature`, `outcome`, `steps` (rule, removed neuron
   UUIDs, synapse counts before and after, rescaled neurons), `old_neurons`
-  (input neurons that are not outputs), `provenance` (crate version, source
-  revision, mode) and `unity_constant` (the unity constant a `TraceDependent`
-  removal added, so the caller can write its slot tag back; `None` in every
-  other mode).
+  (input neurons that are not outputs), `passes` (the pipeline passes run
+  before stability: 1 when the first pass changes nothing and in
+  `TraceDependent` mode; a pass the Issue #814 exactness probe rejects ends the
+  loop and is counted: a rejected first pass is a `NoOp` with 1, a rejected later
+  pass leaves a `Changed` result),
+  `provenance`
+  (crate version, source revision, mode) and `unity_constant` (the unity
+  constant a `TraceDependent` removal added, so the caller can write its slot
+  tag back; `None` in every other mode).
+- Each fixed-point loop's pass cap is derived from the creature entering it,
+  `8 + 4 · (neurons + synapses)` (the cleanup engine's own shape), so a long
+  cascade that settles one pass at a time always completes (rules 1 and 2
+  repeat within a pass, so K independent bypasses or relays need one changing
+  pass, not K); only a rewrite cycle
+  reaches the cap, and that fails as `CleanupError::NotStable` (surfaced as
+  `CompactError::Cleanup`) rather than looping. The Aggressive continuation is
+  bounded separately. The deadline is still consulted before every rule of
+  every pass.
+- MCMC draws: only the first pass of a call receives the caller's
+  `McmcAcceptance`, so a call makes one proposal round of worsening rescales,
+  as before the fixed point. Later passes accept strictly improving rescales
+  only and never draw.
 
 ## JSON and WASM
 
@@ -61,7 +80,7 @@ backward-synapse removal; `false` declares stateless activation, where a
 backward edge reads 0, and is the only setting under which step 7 runs.
 
 Response: `{ "ok": true, "outcome", "creature", "steps", "oldNeurons",
-"provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
+"passes", "provenance", "unityConstant" }`, or `{ "ok": false, "failure": { "reason",
 "message", "malformed" } }`. `unityConstant` (`{ "uuid", "slot" }`) is present
 only when a `traceDependent` removal added a unity constant. Reasons:
 `MALFORMED_REQUEST`, `INVALID_CREATURE`, `NON_FINITE_MERGE`,
@@ -275,7 +294,7 @@ Structural parity uses a bias and weight tolerance of `1e-6`. The ported
 it, while TypeScript is f64. `constant_transitive_fold` shows a gap of about
 `2e-8` from that, which the tolerance absorbs. The same capture is graded at
 `1e-6` in `tests/compact_constant_fold.rs`. Alongside the `IF` exactness probe,
-which discards a safe result whose outputs move, `fold_constants` refuses a fold
+which discards a safe pass whose outputs move, `fold_constants` refuses a fold
 that would change the f32 activation of a neuron feeding an `IF` condition
 or reaching a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid`, `TAN`), directly or through other neurons, and
 refuses any fold into such a neuron whose value depends on the inputs

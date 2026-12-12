@@ -332,7 +332,12 @@ fn ockham_recursive_relay_chain_composes_to_one_observation_edge() {
             {"fromUUID": "r2", "toUUID": "output-0", "weight": 2.5}
         ]),
     );
-    let step1 = assert_folds(&original, "r1");
+    // Issue #894: one safe call now composes the whole chain, so the
+    // one-relay intermediate comes from the primitive itself, not from
+    // `assert_folds` (whose entry-point equality holds for a single relay).
+    let folded = fold_identity_chain(&original);
+    assert_eq!(folded.removed_neuron.as_deref(), Some("r1"));
+    let step1 = folded.creature;
     assert_eq!(
         rows(&step1),
         vec![("input-0", "r2", -1.0, None), ("r2", "output-0", 2.5, None)]

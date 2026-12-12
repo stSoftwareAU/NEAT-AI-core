@@ -1906,14 +1906,15 @@ fn safe_compaction_keeps_a_step_neuron_closed_after_folding_its_constant_chain()
 
 /// Expiring before the k-th rule must stop the pass with exactly the steps the
 /// rules ahead of it recorded. The expected count is derived from the full
-/// report and the documented rule order, not from the deadline code.
+/// report and the documented rule order (`SAFE_RULE_ORDER`), not from the
+/// deadline code.
 ///
 /// Issue #894: the pipeline now iterates to stability, so the full report's
-/// steps span several passes. The deadline is consulted before every rule —
-/// one consult per rule per pass — so expiry before rule k of the *first*
-/// pass reports exactly the first-pass steps whose rule precedes k. The
-/// first-pass prefix is itself measured through the deadline API: expiring
-/// just after the first pass's last rule reports the first-pass step count.
+/// steps span several passes. The deadline is consulted before every rule, so
+/// expiry before rule k of the *first* pass reports exactly the first-pass
+/// steps whose rule precedes k. A pass records at most one step per rule, in
+/// `SAFE_RULE_ORDER` order, so the first-pass steps are the longest prefix of
+/// the full report's steps whose rule positions strictly increase.
 #[test]
 fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
     let mut armed = 0;
@@ -1925,21 +1926,26 @@ fn a_deadline_expiring_mid_pass_counts_the_steps_completed_before_it() {
         }
         armed += 1;
 
-        // The first-pass prefix: the pipeline consults the deadline once per
-        // rule per pass, so expiring after SAFE_RULE_ORDER.len() answers
-        // stops at the second pass's first rule and reports every first-pass
-        // step. A capture already stable in one pass simply answers true
-        // forever (no later consult exists) and succeeds.
-        let mut seen = 0;
-        let first_pass_steps = match compact_creature_until(&case.before, &options, || {
-            seen += 1;
-            seen > SAFE_RULE_ORDER.len()
-        }) {
-            Err(CompactError::DeadlineExceeded { steps_completed }) => steps_completed,
-            Ok(report) => report.steps.len(),
-            Err(other) => panic!("{}: unexpected error {other:?}", case.name),
+        // The first-pass prefix, derived independently of the deadline code.
+        // A pass records at most one step per rule, in `SAFE_RULE_ORDER` order,
+        // so the first pass is the longest prefix whose rule positions strictly
+        // increase. If a capture's second pass began at a rule later than the
+        // first pass's last, the prefix would run on into pass 2 and the
+        // expectations below would be wrong; the per-k assertions then fail
+        // loudly rather than pass silently.
+        let position = |step: &CompactStep| {
+            SAFE_RULE_ORDER
+                .iter()
+                .position(|rule| *rule == step.rule)
+                .unwrap()
         };
-        let pass_one = &full.steps[..first_pass_steps.min(full.steps.len())];
+        let mut first_pass_steps = 1;
+        while first_pass_steps < full.steps.len()
+            && position(&full.steps[first_pass_steps]) > position(&full.steps[first_pass_steps - 1])
+        {
+            first_pass_steps += 1;
+        }
+        let pass_one = &full.steps[..first_pass_steps];
 
         for k in 0..SAFE_RULE_ORDER.len() {
             let expected = pass_one
@@ -2127,6 +2133,9 @@ fn safe_compaction_keeps_a_step_neuron_open_after_rescaling_its_constant() {
     assert_eq!(report.outcome, CompactOutcome::NoOp);
     assert!(report.steps.is_empty());
     assert_eq!(report.creature, input);
+    // Issue #894: the probe runs after every pass, so the rejected first pass
+    // ends the loop and is the only pass run.
+    assert_eq!(report.passes, 1);
     for x in [-1.0_f32, 0.0, 0.1, 0.5] {
         assert_eq!(output_at(&report.creature, x), 1.0, "x = {x}");
     }
@@ -2198,7 +2207,7 @@ fn safe_compaction_discards_a_result_that_moves_a_role_typed_if_condition() {
     assert_eq!(output_at(&report.creature, 0.0), 1.0);
 }
 
-/// Aggressive mode runs its own `exactness_probe` over the Safe result. The same
+/// Aggressive's safe stage probes each of its passes against the input. The same
 /// candidate that moves the `IF` condition (output 1 -> 2) must be discarded
 /// there too, leaving the original creature rather than a branch-flipped one.
 #[test]
