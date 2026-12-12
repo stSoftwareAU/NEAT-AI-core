@@ -23,19 +23,19 @@ safe-no-op gate change. This PR adds:
   edge survives, and that the trial count stays within `2·ceil(log2 n) + 1`.
 
 - **Contribution and IF decision-boundary ranking.**
-  `score_verified_prune_ranked` takes caller-measured `SynapseContribution`s.
-  An edge with a contribution is nominated only when that contribution is also
+  `score_verified_prune_ranked` takes caller-measured `SynapseContribution`s. An
+  edge with a contribution is nominated only when that contribution is also
   below `weight_threshold` (a `NaN` keeps it out), and candidates are ordered by
   contribution where given, `|weight|` otherwise. Every `IF` `condition` edge is
   ordered after all other candidates, because the condition compares with zero
   and a tiny change can flip the branch, so they form one contiguous trailing
   run of the batch order. This is ordering only: core does not test the
-  boundary, the caller's score does. `score_verified_prune` now delegates
-  to it with no contributions; its signature is unchanged.
+  boundary, the caller's score does. `score_verified_prune` now delegates to it
+  with no contributions; its signature is unchanged.
 - **The deadline over JSON.** `score_verified_prune_json_until` takes the
-  caller's `expired` callback, polled exactly as the native driver polls it.
-  An expired deadline answers `DEADLINE_EXCEEDED` with no creature, so the
-  caller keeps the creature it sent. The JSON request also accepts an optional
+  caller's `expired` callback, polled exactly as the native driver polls it. An
+  expired deadline answers `DEADLINE_EXCEEDED` with no creature, so the caller
+  keeps the creature it sent. The JSON request also accepts an optional
   `contributions` array.
 
 There is still no `wasm_bindgen` export, so native/WASM parity for the driver is
@@ -83,9 +83,9 @@ not done. Part of #895.
   2026-12-03T08:55:31Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**. The first slice
   (#948) had merged when this run started, and #895 is still open.
-- The contribution/deadline slice was re-reviewed by the Spec reviewer over
-  the new diff; its three verdicts are recorded below, and its note that the
-  doc overstated the first-split effect of the condition ordering was fixed.
+- The contribution/deadline slice was re-reviewed by the Spec reviewer over the
+  new diff; its three verdicts are recorded below, and its note that the doc
+  overstated the first-split effect of the condition ordering was fixed.
 - The Spec and Standards reviewers' configured model returned HTTP 429 (rate
   limit). Both reviews were re-run on another model, and the verdicts below come
   from that re-run.
@@ -155,10 +155,10 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   `::a_nan_contribution_keeps_the_edge_out_of_the_candidates`,
   `::measured_contributions_order_the_candidates_ahead_of_weight`,
   `::an_if_condition_edge_is_batched_after_every_other_candidate`,
-  `::a_tiny_condition_edge_that_flips_the_if_branch_is_kept` — reviewer:
-  partial — reason: contribution selection and ordering are done; for the IF
-  decision boundary core only orders `condition` edges last, and a branch flip
-  is caught by the caller's score, not by a boundary test in core
+  `::a_tiny_condition_edge_that_flips_the_if_branch_is_kept` — reviewer: partial
+  — reason: contribution selection and ordering are done; for the IF decision
+  boundary core only orders `condition` edges last, and a branch flip is caught
+  by the caller's score, not by a boundary test in core
 - **met** — Recursively compact each candidate using the canonical engine,
   preserve metadata — evidence:
   `neat-core/tests/compact_score_verified.rs::a_prune_that_strands_a_biased_hidden_neuron_keeps_the_declared_width`,
@@ -183,8 +183,8 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   `neat-core/tests/compact_score_verified.rs::a_256_candidate_creature_costs_far_fewer_scores_than_edges`,
   `neat-core/tests/compact_score_verified_json.rs::an_expired_deadline_over_the_wire_refuses_before_any_score`,
   `::a_deadline_that_expires_after_the_baseline_returns_no_creature`,
-  `::a_deadline_that_never_expires_answers_as_the_plain_entry_point` —
-  reviewer: met
+  `::a_deadline_that_never_expires_answers_as_the_plain_entry_point` — reviewer:
+  met
 - **met** — Include exact and near-zero positive/negative weights, boundary
   flips, frozen and last-role edges, no safe changes, and scorer
   rejection/acceptance tests — evidence:
@@ -199,9 +199,9 @@ The reviewer judged this diff together with the head files that PR #948 merged.
 - **partial** — ensure native/WASM parity and all existing tests — evidence:
   `neat-core/tests/compact_score_verified_json.rs::a_contribution_over_the_wire_keeps_a_tiny_weight_and_matches_the_native_driver`,
   `cargo test --workspace` (2,016 passed, 0 failed) — reviewer: partial —
-  reason: JSON-to-native parity is tested and all existing tests pass, but
-  there is no `wasm_bindgen` export over `score_verified_prune_json_until` and
-  no `wasm32` target in this checkout to compile one
+  reason: JSON-to-native parity is tested and all existing tests pass, but there
+  is no `wasm_bindgen` export over `score_verified_prune_json_until` and no
+  `wasm32` target in this checkout to compile one
 - **met** — Shared Rust implementation only; callers own authoritative
   scoring/promotion through existing interfaces. Public synthetic fixtures only.
   — evidence: `neat-core/src/compact_score_verified_json.rs` (caller-owned
@@ -283,8 +283,10 @@ and `RELEASING.md`, which are its standards.
   - order by `|weight|` only → the contribution-order test red;
   - the JSON layer ignores `expired` → 2 deadline tests red;
   - the JSON layer drops `contributions` → the wire contribution test red.
-- After this slice: `cargo test --workspace < /dev/null` passed (2,016
-  passed, 0 failed); `cargo fmt`, `cargo clippy -p neat-core --all-targets -- -D
-  warnings`, rustdoc `-D warnings` and the new doc tests passed.
+- After this slice: `cargo test --workspace < /dev/null` passed (2,016 passed, 0
+  failed); `cargo fmt`,
+  `cargo clippy -p neat-core --all-targets -- -D
+  warnings`, rustdoc
+  `-D warnings` and the new doc tests passed.
 - Not run: a `wasm32` build (no target installed), the downstream-consumers
   check (CI runs it), and the authoritative NEAT-AI scorer.
