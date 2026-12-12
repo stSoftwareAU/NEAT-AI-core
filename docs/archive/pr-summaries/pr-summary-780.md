@@ -4,7 +4,8 @@ This refreshes the 12 December family evidence snapshot for the #780 acceptance
 gate. Every repository now has a recorded green verification of its current
 `Develop` tree. The compaction entry-point inventory covers all fourteen
 repositories, the pins table is current, and the rollback table names every Rust
-consumer. The doc-only change is
+consumer. That includes NEAT-AI-Predict's `neat-core` tag pin, which is not in
+the `downstream-consumers` registry. The doc-only change is
 `docs/research/compaction-family-evidence-2026-12-12.md`. Pins,
 controlled-hardware performance and three owner rulings are still open, so the
 gate stays open. Part of #780.
@@ -25,8 +26,16 @@ gate stays open. Part of #780.
 - **Resolved pins:** core is now v0.37.5 and NEAT-AI v8.0.0. Backpropagation and
   Rebase have moved to v0.37.4.
 - **Rollback:** at these heads no Rust consumer uses a path dependency, scorer
-  included (`rust_scorer/Cargo.toml:89` pins tag v0.31.10). Stage 2 is now empty
-  and stage 3 lists all seven tag-pinned consumers.
+  included (`rust_scorer/Cargo.toml:89` pins tag v0.31.10). Stage 2 is now empty.
+  Stage 3 lists all eight tag-pinned Rust consumers: the seven registered ones
+  plus NEAT-AI-Predict (tag v0.30.2, with `version = "0.30"`).
+  - Predict is not in `scripts/downstream-consumers.txt`, so the stage 1
+    downstream gate never compiles it, and its own CI is its only re-verify.
+    `family-pins.sh` rewrites only the tag, so Predict's `version` requirement
+    has to be moved by hand in the same PR. Registering Predict is left out of
+    this snapshot.
+  - The stage 3 `cargo update --package` now names the pinned crate, which is
+    `neat-compact-f32` for Discovery.
   - Core's README, AGENTS.md and RELEASING.md still call scorer a path
     dependency. That drift is filed as idle-task #960.
 - **Owner rulings:** three items are recorded for an owner ruling, each with
@@ -101,7 +110,9 @@ flowchart LR
   evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
   (Default-branch CI table) — reviewer: partial — reason: every listed workflow
   is green, but Ockham's merged tree had only CodeQL and SBOM. Its quality
-  workflows ran on PR #325's head, whose tree differs.
+  workflows ran on PR #325's head, whose tree differs. The snapshot also does
+  not enumerate, or rule out, additional engine, FFI or packaging repositories
+  beyond the fourteen.
 - **partial** — Confirm one Rust compaction algorithm implementation, all
   existing tests still pass across native/WASM/TS/downstream, no duplicate
   TS/Ockham implementation or fallback, no unmerged refs, API/serialization
@@ -122,7 +133,9 @@ flowchart LR
   retired paths and names, so it misses Rust and renamed copies.
 - **met** — Check normal release/deployment paths and document per-stage
   rollback — evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Release paths and per-stage rollback) — reviewer: met
+  (Release paths and per-stage rollback; stage 3 now includes NEAT-AI-Predict
+  v0.30.2, unregistered) — reviewer: met (re-reviewed after the Predict fix:
+  every consumer in the pin table sits in a stage with a rollback lever)
 - **partial** — Inventory all active family compaction entry points and
   demonstrate they dispatch to the same canonical Rust implementation in
   NEAT-AI-core; no TS, Ockham, Forests or other local implementation/fallback
@@ -174,7 +187,9 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
 - `npx --no-install markdownlint-cli2` reported 0 issues, and
   `scripts/check_mermaid.ts .` passed.
 - `./quality.sh < /dev/null` passed (exit 0, "All quality checks passed!") on
-  `2a4b28a`. A first attempt bounded at 300 s timed out mid cold build.
+  `2a4b28a`. A first attempt bounded at 300 s timed out mid cold build. The
+  Predict rollback fix is doc-only. After it, `markdownlint-cli2` on the
+  evidence doc reported 0 issues, and the worker re-runs the quality gate.
 - Not run: the consumers' own test suites and
   `scripts/check-downstream-consumers.sh`, since no Rust changed.
 - Not checked: NEAT-AI's first dispatch table was not re-read at `65b1766`. The

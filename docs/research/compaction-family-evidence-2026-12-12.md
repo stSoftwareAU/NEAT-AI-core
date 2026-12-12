@@ -225,23 +225,30 @@ local rewrite as a fallback, per
 
 | Stage | Release path | Rollback | Re-verify after rollback |
 | --- | --- | --- | --- |
-| 1. Core release | Merge to core `Develop`: `release.yml` tags `v<version>`, and `wasm-bundle.yml` publishes `wasm-bundle-<sha>` (wasm64 and wasm32 archives, each with a SHA-256 file) | Revert the core commit on `Develop`; the next merge publishes a new version and bundle. The bundle workflow publishes one immutable Release per commit, so earlier bundles stay pinnable | core `./quality.sh`, `scripts/check-downstream-consumers.sh` |
+| 1. Core release | Merge to core `Develop`: `release.yml` tags `v<version>`, and `wasm-bundle.yml` publishes `wasm-bundle-<sha>` (wasm64 and wasm32 archives, each with a SHA-256 file) | Revert the core commit on `Develop`; the next merge publishes a new version and bundle. The bundle workflow publishes one immutable Release per commit, so earlier bundles stay pinnable | core `./quality.sh`, `scripts/check-downstream-consumers.sh` (the seven registered consumers only; NEAT-AI-Predict is not registered, so its own CI is its only re-verify) |
 | 2. Rust path-dependency consumers: none at these heads | Compile `../../NEAT-AI-core/neat-core` at core `Develop` head | For any future path consumer, the stage 1 revert is the only lever | that consumer's own CI, and the core `downstream-consumers` job |
-| 3. Rust git-tag consumers: Backpropagation v0.37.4, Rebase v0.37.4, Lamarck v0.37.2, Discovery (`neat-compact-f32`) v0.35.3, Ockham v0.31.13, Forests v0.31.12, scorer v0.31.10 | `scripts/family-pins.sh` moves each `tag = "v<semver>"` pin and `Cargo.lock` in that consumer's own PR | Re-pin the last known-good tag and run `cargo update --package neat-core` in a consumer PR | that consumer's CI |
+| 3. Rust git-tag consumers: Backpropagation v0.37.4, Rebase v0.37.4, Lamarck v0.37.2, Discovery (`neat-compact-f32`) v0.35.3, Ockham v0.31.13, Forests v0.31.12, scorer v0.31.10, Predict v0.30.2 (unregistered) | `scripts/family-pins.sh` moves each `tag = "v<semver>"` pin and `Cargo.lock` in that consumer's own PR. Predict's pin also carries `version = "0.30"`, which `family-pins.sh` does not rewrite, so that requirement moves by hand in the same PR | Re-pin the last known-good tag and run `cargo update --package <pinned crate>` (`neat-core`; `neat-compact-f32` for Discovery) in a consumer PR | that consumer's CI |
 | 4. NEAT-AI (TypeScript/WASM) | `deno.json` `neatCore.rev` and `assetSha256` select the bundle; NEAT-AI's Publish workflow releases to JSR | Restore the last known-good `neatCore.rev` together with its `assetSha256`, rebuild the bundle, and publish a new NEAT-AI version | NEAT-AI CI, including the [parity release checklist](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/PARITY_GATE.md#release-checklist) |
 | 5. JSR consumers (Examples, Refinery, Predict) | Each pins `@stsoftware/neat-ai` and moves it through family sync | Re-pin the last known-good `@stsoftware/neat-ai` version in a consumer PR | that consumer's CI |
 | 6. Pages deployments (Snapshot) | Publish on push to `Develop` | Revert the consumer commit; the next push redeploys | Snapshot "Publish Snapshot to GitHub Pages" |
 
 At these heads no Rust consumer uses the `../../NEAT-AI-core/neat-core` path
-dependency: all seven registered consumers (`scripts/downstream-consumers.txt`)
+dependency. All seven registered consumers (`scripts/downstream-consumers.txt`)
 pin a git tag, the scorer included (`rust_scorer/Cargo.toml:89`, tag v0.31.10,
-"Pinned to a NEAT-AI-core RELEASE TAG (Issue #630)"). Core's README, AGENTS.md
-and RELEASING.md still describe the scorer as a path-dependency consumer; that
-drift is filed as #960. In its default clone mode, as CI runs it, the
-`downstream-consumers` gate injects a `[patch]` for git-pinned consumers
-(`scripts/check-downstream-consumers.sh`), so it compiles all seven against the
-candidate core regardless. Its `--workspace` mode writes nothing into local
-checkouts, so it suits only consumers that still carry the path dependency.
+"Pinned to a NEAT-AI-core RELEASE TAG (Issue #630)"). An eighth Rust consumer,
+NEAT-AI-Predict, pins `neat-core` tag v0.30.2 (`Cargo.toml:27`, with `version =
+"0.30"`) but is not in the registry, so the `downstream-consumers` gate never
+compiles it against a candidate core. Its own CI, after a pin move, is its only
+re-verify. Registering it would also mean dropping or widening that `version`
+requirement, because a `[patch]` to a v0.37.x core does not satisfy `0.30`. That
+registration is a change for Predict and core together, not part of this
+snapshot. Core's README, AGENTS.md and RELEASING.md still describe the scorer as
+a path-dependency consumer; that drift is filed as #960. In its default clone
+mode, as CI runs it, the `downstream-consumers` gate injects a `[patch]` for
+git-pinned consumers (`scripts/check-downstream-consumers.sh`), so it compiles
+all seven registered consumers against the candidate core regardless. Its
+`--workspace` mode writes nothing into local checkouts, so it suits only
+consumers that still carry the path dependency.
 
 The lever at each stage is independent. With no stage 2 consumer, a bad core
 release can be held at every consumer by leaving its pin where it is. Which
@@ -255,6 +262,8 @@ loader fault inside a single release.
   alternating pairs on a shared VM, explicitly not a no-regression or speedup
   acceptance. A quiet-machine run remains an owner step.
 - Uniform latest-compatible pins (above).
+- NEAT-AI-Predict's Rust `neat-core` pin is outside the `downstream-consumers`
+  registry (see the rollback section).
 - An owner ruling on the three items in "Items left for an owner ruling" above.
 
 No issue is closed by this snapshot. Private consumer checks remain private.
