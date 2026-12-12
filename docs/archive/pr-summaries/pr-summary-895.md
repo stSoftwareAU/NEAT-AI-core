@@ -6,20 +6,21 @@ This is the second slice of Issue #895. PR #948 already shipped the native
 driver `score_verified_prune`, `IF`-role pruning in `aggressive_prune` and the
 safe-no-op gate change. This PR adds:
 
-- **`score_verified_prune_json`** (`neat-core/src/compact_score_verified_json.rs`),
-  a JSON translation layer over the same driver. The caller's scorer receives
-  each trial creature as JSON and answers `{"score", "outOfSample"}`. Tags,
-  frozen keys and the default threshold work as they do in
-  `compact_creature_json`, and its tests check it against the native driver.
+- **`score_verified_prune_json`**
+  (`neat-core/src/compact_score_verified_json.rs`), a JSON translation layer
+  over the same driver. The caller's scorer receives each trial creature as JSON
+  and answers `{"score", "outOfSample"}`. Tags, frozen keys and the default
+  threshold work as they do in `compact_creature_json`, and its tests check it
+  against the native driver.
 - **One owner for the compaction failure reasons.** `compact_error_reason` in
   `compact_creature_json.rs` now holds the `CompactError` → wire-reason mapping,
-  and both JSON ABIs call it. `frozen_keys` and the panic-free `write` are reused
-  rather than copied.
+  and both JSON ABIs call it. `frozen_keys` and the panic-free `write` are
+  reused rather than copied.
 - **A bisection benchmark.** The `score_verified` bench group gains a
   `score_verified_prune_one_harmful` case at both scales. The scorer penalises
-  the loss of one tiny edge, so the search must bisect down to it. Before timing,
-  each scale asserts that the outcome is `Changed`, that the harmful edge
-  survives, and that the trial count stays within `2·ceil(log2 n) + 1`.
+  the loss of one tiny edge, so the search must bisect down to it. Before
+  timing, each scale asserts that the outcome is `Changed`, that the harmful
+  edge survives, and that the trial count stays within `2·ceil(log2 n) + 1`.
 
 There is still no `wasm_bindgen` export, so native/WASM parity for the driver is
 not done. Candidates are still chosen by `|weight|` only. Part of #895.
@@ -39,9 +40,9 @@ not done. Candidates are still chosen by `|weight|` only. Part of #895.
 ### Essential Design Decisions
 
 - **No WASM export in this PR.** This checkout has no `wasm32` target installed
-  (`rustup` is absent and the sysroot holds only `aarch64-unknown-linux-gnu`). No
-  PR gate compiles `wasm_exports.rs` either, so an export added here would ship
-  unchecked and could break the post-merge bundle build.
+  (`rustup` is absent and the sysroot holds only `aarch64-unknown-linux-gnu`).
+  No PR gate compiles `wasm_exports.rs` either, so an export added here would
+  ship unchecked and could break the post-merge bundle build.
 - **No deadline over the wire**, the same as `compact_creature_json`
   (`|| false`). Over JSON the search is bounded only by the `2n − 1` trial-score
   ceiling, and the README says so.
@@ -85,8 +86,8 @@ sequenceDiagram
 
 Trial counts the bench asserts before timing (deterministic):
 
-| Case                                     | Candidates | Trial scores |
-| ---------------------------------------- | ---------- | ------------ |
+| Case                                          | Candidates | Trial scores |
+| --------------------------------------------- | ---------- | ------------ |
 | `score_verified_prune_one_harmful/medium`     | 400        | 19           |
 | `score_verified_prune_one_harmful/production` | 2,000      | 23           |
 
@@ -160,10 +161,10 @@ The reviewer judged this diff together with the head files that PR #948 merged.
   `neat-core/tests/compact_aggressive_prune.rs::exact_zero_weights_of_either_sign_are_never_removed`
   — reviewer: met
 - **met** — Benchmark realistic large creatures — evidence:
-  `neat-core/benches/compact_creature.rs` (`score_verified_prune_one_harmful`
-  at medium and production, both timed) — reviewer: partial — reason: the
-  reviewer saw the doc line saying the production case was not timed; it was
-  timed after the review (about 16.5 s, indicative) and the doc now says so
+  `neat-core/benches/compact_creature.rs` (`score_verified_prune_one_harmful` at
+  medium and production, both timed) — reviewer: partial — reason: the reviewer
+  saw the doc line saying the production case was not timed; it was timed after
+  the review (about 16.5 s, indicative) and the doc now says so
 - **missing** — ensure native/WASM parity and all existing tests — reviewer:
   missing — reason: no `wasm_bindgen` export over `score_verified_prune_json`
   yet, and no `wasm32` target in this checkout to compile one. All existing
@@ -208,8 +209,7 @@ and `RELEASING.md`, which are its standards.
   kept list, and the frozen-twin test asserts its `candidateScores` of 1)
 - **clean** — Checked:
   - oracle rule 1: the native comparisons sit beside hand-derived literals;
-  - oracle rule 3 elsewhere, including the `2n − 1` and bench bound
-    derivations;
+  - oracle rule 3 elsewhere, including the `2n − 1` and bench bound derivations;
   - "what not how" (review-enforced);
   - one owner per rule (`compact_error_reason`, `frozen_keys`,
     `oversized_detail` and the threshold constant are reused);
