@@ -26,9 +26,9 @@ gate stays open. Part of #780.
 - **Resolved pins:** core is now v0.37.5 and NEAT-AI v8.0.0. Backpropagation and
   Rebase have moved to v0.37.4.
 - **Rollback:** at these heads no Rust consumer uses a path dependency, scorer
-  included (`rust_scorer/Cargo.toml:89` pins tag v0.31.10). Stage 2 is now empty.
-  Stage 3 lists all eight tag-pinned Rust consumers: the seven registered ones
-  plus NEAT-AI-Predict (tag v0.30.2, with `version = "0.30"`).
+  included (`rust_scorer/Cargo.toml:89` pins tag v0.31.10). Stage 2 is now
+  empty. Stage 3 lists all eight tag-pinned Rust consumers: the seven registered
+  ones plus NEAT-AI-Predict (tag v0.30.2, with `version = "0.30"`).
   - Predict is not in `scripts/downstream-consumers.txt`, so the stage 1
     downstream gate never compiles it, and its own CI is its only re-verify.
     `family-pins.sh` rewrites only the tag, so Predict's `version` requirement
