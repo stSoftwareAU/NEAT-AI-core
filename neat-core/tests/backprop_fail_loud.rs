@@ -210,8 +210,14 @@ fn the_legacy_loop_keeps_the_zeroed_self_loop_shape_until_cutover() {
 #[test]
 fn checked_and_legacy_agree_bit_for_bit_on_a_clean_creature() {
     let fixture = clean_creature();
-    let (neurons, synapses, inward_starts, inward_counts, inward_indices, order) =
-        (fixture.neurons, fixture.synapses, fixture.inward_starts, fixture.inward_counts, fixture.inward_indices, fixture.order);
+    let (neurons, synapses, inward_starts, inward_counts, inward_indices, order) = (
+        fixture.neurons,
+        fixture.synapses,
+        fixture.inward_starts,
+        fixture.inward_counts,
+        fixture.inward_indices,
+        fixture.order,
+    );
     let expected = vec![1.0f32];
     let input = assemble(
         &neurons,

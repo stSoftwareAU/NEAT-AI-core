@@ -335,9 +335,9 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
 ///
 /// Same loop, same numbers, but an inward-synapse reference past the synapse
 /// table is a typed [`PropagateError::UnknownSynapseReference`] naming the
-/// neuron and the reference instead of a zeroed self-loop. The
-/// [`PropagateOutput::fallback_counts`] field reports how often each
-/// numerical fallback fired.
+/// neuron and the reference instead of a zeroed self-loop. The returned
+/// [`PropagateFallbackCounts`] report how often each numerical fallback
+/// fired, for the training journal.
 pub fn propagate_topological_loop_checked(
     input: &PropagateInput<'_>,
 ) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
