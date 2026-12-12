@@ -93,58 +93,14 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **missing** — Verify every active family repository uses the latest compatible
-  merged/released dependency versions through standard family sync — reviewer:
-  missing — reason: the 2026-12-12 snapshot shows that the resolved core pins
-  run from v0.30.2 (NEAT-AI, Predict) to v0.37.2 (Lamarck), while core is at
-  v0.37.4. The pins are moved by family sync inside each consumer repository,
-  and none of them is declared in core's manifest.
-- **partial** — enumerate any additional engine, FFI or packaging repos
-  discovered in phase 1 and require their green verification before closing —
-  evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Default-branch CI) — reviewer: partial — reason: all fourteen inventoried
-  repositories were checked and their latest push runs on `Develop` are green.
-  NEAT-AI-Predict has no push runs on `Develop`, so its green verification is
-  still to come.
-- **partial** — Confirm one Rust compaction algorithm implementation, all
-  existing tests still pass across native/WASM/TS/downstream, no duplicate
-  TS/Ockham implementation or fallback, no unmerged refs, API/serialization
-  compatibility — evidence: `scripts/check-compaction-ownership.sh`, the
-  2026-12-12 snapshot, and core `./quality.sh` passing here — reviewer: partial
-  — reason: the retired paths and definitions are absent family-wide. There is
-  no fresh cross-repository test, unmerged-ref or serialisation check at the
-  current pins.
-- **missing** — score non-regression and benchmark speedup on realistic large
-  public/synthetic creatures — reviewer: missing — reason: external: the owner
-  must run a controlled quiet-machine benchmark. Forests PR #173's shared-VM
-  pairs are explicitly not acceptance. The runbook is the
-  `docs/compaction-release-performance.md` procedure in NEAT-AI-Forests, run at
-  the current pins.
-- **partial** — Add enforceable ownership/architecture test to prevent
-  reintroduction; preserve thin adapters and independent scoring strategy —
-  evidence:
-  `tests/scripts/compaction_ownership.bats::every live retired symbol is rejected when defined at a new path`,
-  `::thin adapters, comments, longer names, Rust and Markdown are allowed` —
-  reviewer: partial — reason: CI runs the self-tests, but the family scan is run
-  by hand. Renamed copies and Rust re-implementations are outside the boundary.
-- **partial** — Check normal release/deployment paths and document per-stage
-  rollback — evidence: `docs/research/compaction-family-evidence-2026-12-12.md`
-  (Snapshot Pages deployment now succeeds) — reviewer: partial — reason:
-  per-stage rollback is documented only at version level, in
-  `compaction-release-validation-2026-12-05.md`.
-- **partial** — Inventory all active family compaction entry points and
-  demonstrate they dispatch to the same canonical Rust implementation in
-  NEAT-AI-core; no TS, Ockham, Forests or other local implementation/fallback
-  survives — evidence: the 2026-12-12 guard run (0 retired paths or definitions)
-  — reviewer: partial — reason: the surviving adapter bodies have not been
-  reviewed for dispatch to core, and the Ockham Rust bodies have not been
-  inspected.
-- **partial** — Add enforceable architecture/CI guard against reintroducing
-  duplicate graph rewrites; document ownership and the procedure for adding
-  future rules in core — evidence: `docs/research/compaction-ownership-gate.md`
-  (procedure: add the path and its `RETIRED_SYMBOLS` names, each with a
-  rejection test) — reviewer: partial — reason: the same CI limit as above
-  applies, since only the self-tests run in CI.
+- **missing** — Verify every active family repository uses the latest compatible merged/released dependency versions through standard family sync — reviewer: missing — reason: the pin table shows v0.30.2 to v0.37.2 against core v0.37.4, and JSR pins behind NEAT-AI v7.1.73; pins move by family sync in each consumer repository.
+- **partial** — enumerate any additional engine, FFI or packaging repos discovered in phase 1 and require their green verification before closing — evidence: `docs/research/compaction-family-evidence-2026-12-12.md` (Default-branch CI, Predict PR #71 identical tree with eleven green workflows) — reviewer: partial — reason: the other repositories' green runs are cited by example, with no per-repository run list.
+- **partial** — Confirm one Rust compaction algorithm implementation, all existing tests still pass across native/WASM/TS/downstream, no duplicate TS/Ockham implementation or fallback, no unmerged refs, API/serialization compatibility — evidence: `docs/research/compaction-family-evidence-2026-12-12.md` (entry-point dispatch), `scripts/check-compaction-ownership.sh` — reviewer: partial — reason: no cross-repository test runs or API/serialisation checks are recorded, and two NEAT-AI TypeScript items await an owner ruling.
+- **missing** — score non-regression and benchmark speedup on realistic large public/synthetic creatures — reviewer: missing — reason: needs an owner-run quiet-machine benchmark; Forests PR #173's shared-VM pairs are explicitly not acceptance.
+- **partial** — Add enforceable ownership/architecture test to prevent reintroduction; preserve thin adapters and independent scoring strategy — evidence: `tests/scripts/compaction_ownership.bats::every live retired symbol is rejected when defined at a new path`, `::thin adapters, comments, longer names, Rust and Markdown are allowed` — reviewer: partial — reason: matches retired names only, the family scan runs by hand, and the independent scoring strategy is not addressed.
+- **partial** — Check normal release/deployment paths and document per-stage rollback — evidence: `docs/research/compaction-family-evidence-2026-12-12.md` (Release paths and per-stage rollback) — reviewer: partial — reason: the reviewer found the stage 2/3 consumer assignment contradicted the Ockham/Forests tag pins. That is fixed after the review, but stage 3 still names only examples and the fix has not been re-reviewed.
+- **partial** — Inventory all active family compaction entry points and demonstrate they dispatch to the same canonical Rust implementation in NEAT-AI-core; no TS, Ockham, Forests or other local implementation/fallback survives — evidence: `docs/research/compaction-family-evidence-2026-12-12.md` (Active compaction entry-point dispatch) — reviewer: partial — reason: only NEAT-AI, Ockham and Forests were surveyed, by reading not running, and two NEAT-AI TypeScript items remain unresolved.
+- **partial** — Add enforceable architecture/CI guard against reintroducing duplicate graph rewrites; document ownership and the procedure for adding future rules in core — evidence: `docs/research/compaction-ownership-gate.md` — reviewer: partial — reason: CI runs only the self-tests, and the guard catches known retired paths and names rather than duplicate rewrites in general.
 
 ## Standards Review
 
@@ -192,3 +148,7 @@ This repository has no `CODING-STANDARDS.md`, so the reviewer was given
   reports 0 issues for it. The run included all 16 ownership bats tests.
 - Not run: `scripts/check-downstream-consumers.sh` (no Rust change), and no
   consumer test suites.
+- The entry-point inventory was taken by reading shallow `Develop` clones of
+  NEAT-AI `e6f571e`, Ockham `a337e2a` and Forests `1f542e5`; no code was run.
+  Two claims were spot-checked by grep. Predict's CI was read through the
+  GitHub API. markdownlint reports 0 issues on the edited evidence doc.

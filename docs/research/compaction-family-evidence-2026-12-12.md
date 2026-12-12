@@ -149,15 +149,16 @@ local rewrite as a fallback, per
 | Stage | Release path | Rollback | Re-verify after rollback |
 | --- | --- | --- | --- |
 | 1. Core release | Merge to core `Develop`: `release.yml` tags `v<version>`, and `wasm-bundle.yml` publishes `wasm-bundle-<sha>` (wasm64 and wasm32 archives, each with a SHA-256 file) | Revert the core commit on `Develop`; the next merge publishes a new version and bundle. The bundle workflow publishes one immutable Release per commit, so earlier bundles stay pinnable | core `./quality.sh`, `scripts/check-downstream-consumers.sh` |
-| 2. Rust path-dependency consumers (scorer, Backpropagation, Rebase, Forests, Ockham, Lamarck, Discovery — `scripts/downstream-consumers.txt`) | Compile `../../NEAT-AI-core/neat-core` at core `Develop` head | The stage 1 revert. They take no pin, so the core revert is the only lever | each consumer's own CI, and the core `downstream-consumers` job |
-| 3. Rust git-tag consumers | `scripts/family-pins.sh` moves each `tag = "v<semver>"` pin and `Cargo.lock` in that consumer's own PR | Re-pin the last known-good tag with `cargo update --package <dep>` in a consumer PR | that consumer's CI |
+| 2. Rust path-dependency consumers (NEAT-AI-scorer, per the core README) | Compile `../../NEAT-AI-core/neat-core` at core `Develop` head | The stage 1 revert. They take no pin, so the core revert is the only lever | each consumer's own CI, and the core `downstream-consumers` job |
+| 3. Rust git-tag consumers (for example NEAT-AI-Ockham at `v0.31.13` and NEAT-AI-Forests at `v0.31.12`, read from their `Cargo.toml`) | `scripts/family-pins.sh` moves each `tag = "v<semver>"` pin and `Cargo.lock` in that consumer's own PR | Re-pin the last known-good tag and run `cargo update --package neat-core` in a consumer PR | that consumer's CI |
 | 4. NEAT-AI (TypeScript/WASM) | `deno.json` `neatCore.rev` and `assetSha256` select the bundle; NEAT-AI's Publish workflow releases to JSR | Restore the last known-good `neatCore.rev` together with its `assetSha256`, rebuild the bundle, and publish a new NEAT-AI version | NEAT-AI CI, including the [parity release checklist](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/PARITY_GATE.md#release-checklist) |
 | 5. JSR consumers (Examples, Refinery, Predict) | Each pins `@stsoftware/neat-ai` and moves it through family sync | Re-pin the last known-good `@stsoftware/neat-ai` version in a consumer PR | that consumer's CI |
 | 6. Pages deployments (Snapshot) | Publish on push to `Develop` | Revert the consumer commit; the next push redeploys | Snapshot "Publish Snapshot to GitHub Pages" |
 
 The lever at each stage is independent. A bad core release can be held at
 stages 3 to 5 by leaving pins where they are, while stage 2 needs the core
-revert. The bundle's wasm32 archive is the rollback window for a wasm64 loader
+revert. Which Rust consumers sit at stage 2 rather than stage 3 is read from
+each consumer's manifest, not from `scripts/downstream-consumers.txt`. The bundle's wasm32 archive is the rollback window for a wasm64 loader
 fault inside a single release.
 
 ## Still outstanding for #780
