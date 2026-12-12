@@ -178,7 +178,8 @@ fn json_prune_removes_an_if_role_sibling_and_keeps_the_only_edge_of_a_role() {
     // IF `if-0`: condition i1 (1.0) + i2 (1e-6, tiny); positive i0 (1.0);
     // negative i0 (-1.0). The tiny condition edge has a sibling in its role, so
     // it goes. Every other edge is the only one of its role (or above the
-    // threshold), so it stays: 6 edges - 1 = 5.
+    // threshold), so it stays: 5 edges - 1 tiny sibling = 4 kept, in input
+    // order: condition i1, positive i0, negative i0, if-0 -> OUT.
     let input = creature(
         3,
         vec![
@@ -213,8 +214,15 @@ fn json_prune_removes_an_if_role_sibling_and_keeps_the_only_edge_of_a_role() {
     assert_eq!(answer["candidates"], json!(1));
     assert_eq!(answer["candidateScores"], json!(1));
     let kept = answer_creature(&answer);
-    assert_eq!(kept.synapses.len(), 4);
-    assert!(!kept.synapses.iter().any(|s| s.from_uuid == "input-2"));
+    assert_eq!(
+        kept.synapses,
+        vec![
+            syn("input-1", "if-0", 1.0, Some("condition")),
+            syn("input-0", "if-0", 1.0, Some("positive")),
+            syn("input-0", "if-0", -1.0, Some("negative")),
+            syn("if-0", OUT, 1.0, None),
+        ]
+    );
     assert_eq!(kept, native_fewer(&input, &native_options()).creature);
 
     // The lone condition edge is not nominated: no candidates, nothing scored
@@ -362,6 +370,7 @@ fn a_frozen_synapse_is_kept_while_its_unfrozen_twin_goes() {
     let answer = call(&doc, fewer_synapses);
     assert_eq!(answer["outcome"], json!("changed"), "{answer}");
     assert_eq!(answer["candidates"], json!(1));
+    assert_eq!(answer["candidateScores"], json!(1));
     let kept = answer_creature(&answer);
     assert_eq!(
         kept.synapses,
