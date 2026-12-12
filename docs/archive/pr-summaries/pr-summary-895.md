@@ -71,10 +71,10 @@ Part of #895.
   the driver removes nothing on weight alone.
 - **No new budget knob.** `ScoreVerifiedOptions` carries only the knobs
   `CompactMode::Aggressive` already has: `weight_threshold`, `frozen_synapses`
-  and `feedback_loop`. The search is bounded by construction (the full
-  bisection tree, `2n − 1` trials) and in time by the caller's `expired`
-  deadline, which refuses with `CompactError::DeadlineExceeded` and leaves the
-  caller's tags untouched.
+  and `feedback_loop`. The search is bounded by construction (the full bisection
+  tree, `2n − 1` trials) and in time by the caller's `expired` deadline, which
+  refuses with `CompactError::DeadlineExceeded` and leaves the caller's tags
+  untouched.
 - **Metadata.** Tags are carried and retained for the surviving edges;
   `semantic_version` and `forward_only` are kept. The memetic record is dropped
   on every `Changed` result, including when the trial's Safe compaction was
@@ -206,8 +206,8 @@ Verdicts are from the spec reviewer re-run over this head's diff.
   `::an_equal_score_is_rejected_and_costs_the_full_bisection_tree`,
   `::a_worse_out_of_sample_score_rejects_an_in_sample_improvement` — reviewer:
   partial — reason: nothing enforces that the caller's `FnMut` scorer keeps the
-  same dataset, cost and sampling settings between calls, and no test drives
-  the authoritative NEAT-AI scorer
+  same dataset, cost and sampling settings between calls, and no test drives the
+  authoritative NEAT-AI scorer
 - **met** — Do not promote on a lower score or silently claim exact equivalence
   — evidence:
   `neat-core/tests/compact_score_verified.rs::an_equal_score_is_rejected_and_costs_the_full_bisection_tree`,
@@ -230,8 +230,8 @@ Verdicts are from the spec reviewer re-run over this head's diff.
   `::one_harmful_edge_among_eight_is_kept_and_the_rest_removed`,
   `::a_no_op_returns_the_memetic_record_untouched` — reviewer: met
 - **partial** — Benchmark realistic large creatures — evidence:
-  `neat-core/benches/compact_creature.rs` (`score_verified` group: medium
-  193 ms, production 1.90 s, indicative),
+  `neat-core/benches/compact_creature.rs` (`score_verified` group: medium 193
+  ms, production 1.90 s, indicative),
   `neat-core/tests/compact_creature_large.rs::score_verified_prune_of_a_large_creature_accepts_every_tiny_edge_in_one_score`
   — reviewer: partial — reason: the bench times only the accept-everything,
   one-trial path; the bisection path with harmful edges is not benchmarked
@@ -278,11 +278,11 @@ Verdicts are from the spec reviewer re-run over this head's diff.
   carry the deterministic work-count evidence
 - **unrequested** — the `RELEASING.md` 0.36.0 entry and the README /
   research-doc text — reviewer: unrequested — reason: `RELEASING.md` requires a
-  log entry for a documented-behaviour break; the version number is the
-  expected auto-bump, not something the diff sets
-- **unrequested** — `docs/archive/handover/issue-895.md` — reviewer:
-  unrequested — reason: a worker-written note from an interrupted run, not an
-  issue deliverable
+  log entry for a documented-behaviour break; the version number is the expected
+  auto-bump, not something the diff sets
+- **unrequested** — `docs/archive/handover/issue-895.md` — reviewer: unrequested
+  — reason: a worker-written note from an interrupted run, not an issue
+  deliverable
 
 ## Standards Review
 
@@ -322,8 +322,8 @@ and `RELEASING.md`, which are its standards.
   re-runs `./quality.sh` before the PR.
 - New `neat-core/tests/compact_score_verified.rs` (28 tests) covers:
   - acceptance and rejection and the bisection counts;
-  - the memetic record on `Changed` (Safe-stable input and Safe-rewritten
-    input) and on `NoOp`, with `semantic_version` and `forward_only` kept;
+  - the memetic record on `Changed` (Safe-stable input and Safe-rewritten input)
+    and on `NoOp`, with `semantic_version` and `forward_only` kept;
   - MINIMUM and MEAN tiny edges whose contribution is not tiny (kept), with a
     MAXIMUM control (removed), through the real forward pass;
   - out-of-sample scores and the `IF` branch flip;
@@ -338,9 +338,9 @@ and `RELEASING.md`, which are its standards.
   - with the `current.memetic = None` line removed,
     `a_changed_result_drops_the_memetic_record_when_the_safe_stage_changes_nothing`
     failed (`left: Some(MemeticExport { biases: {"output-0": 0.25}, … })`,
-    `right: None`); the rewrite test stayed green, because the Safe
-    rewrite already drops the record on that path, and the `NoOp` test never
-    reaches that line;
+    `right: None`); the rewrite test stayed green, because the Safe rewrite
+    already drops the record on that path, and the `NoOp` test never reaches
+    that line;
   - with `improves` mutated to accept every trial, the MINIMUM and MEAN tests
     failed and the MAXIMUM control passed. Both mutations were reverted.
 - `max_candidate_scores` / `budget_exhausted` were removed, and with them
