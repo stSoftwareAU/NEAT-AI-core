@@ -230,11 +230,12 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
-### `0.36.0` — the sum-of-squares kernels are removed (Issue #833)
+### `0.35.0` — the sum-of-squares kernels are removed (Issue #833)
 
 One break: **removal of the public sum-of-squares SIMD and scalar kernels**,
-which implemented only the retired `HYPOT` / `HYPOTv2` squashes removed in
-`0.35.0` and had no caller left.
+which implemented only the retired `HYPOT` / `HYPOTv2` squashes removed in the
+same release (Issue #832, below) and had no caller left. Both removals shipped
+together in `0.35.0` (squash of #941, which was stacked on #940).
 
 - Deleted: `weighted_sum_of_squares_simd`,
   `weighted_sum_of_squares_simd_unchecked`, `weighted_sum_of_squares_v2_simd`
@@ -277,8 +278,7 @@ phase of their removal under #817 (deprecation `0.28.0` #829, name rejection
   special case in `prune_neuron`, and the `HYPOT → ABSOLUTE` rules in
   `prune_rewrite`'s single-edge conversion table.
 - The public sum-of-squares kernels in `simd.rs`, `simd_native.rs` and
-  `simd/scalar.rs` remain for now — they are removed in the next release
-  (Issue #833).
+  `simd/scalar.rs` are removed in the same release (Issue #833, above).
 
 **Migration:** a consumer that names either variant stops compiling — remove
 the arms or classify through `SquashType::is_aggregate()`. Stored creatures and
