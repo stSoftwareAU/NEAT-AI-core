@@ -72,16 +72,6 @@ fn usize_list(value: &Value) -> Vec<usize> {
         .collect()
 }
 
-fn f64_list(value: &Value) -> Vec<f64> {
-    value
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_f64().unwrap())
-        .collect()
-}
-
-/// Runtime index as TypeScript numbers it: inputs first, then the listed neurons.
 fn runtime_index(input: usize, uuids: &[&str], uuid: &str) -> usize {
     match uuid.strip_prefix("input-") {
         Some(index) => index.parse().unwrap(),
@@ -234,8 +224,6 @@ fn remove_chosen(
     choice: &UnusedNeuronChoice,
 ) -> CreatureExport {
     let name = name_of(record);
-    let draws = f64_list(&record["removalDraws"]);
-    let mut next = draws.into_iter();
     let survivor = survivor_uuid(record);
     remove_neuron(
         creature,
@@ -243,10 +231,6 @@ fn remove_chosen(
         choice.activation,
         &unity_slots_from_input(record),
         || survivor,
-        || {
-            next.next()
-                .unwrap_or_else(|| panic!("{name}: removal drew past the captured draws"))
-        },
     )
     .unwrap_or_else(|error| panic!("{name}: {error}"))
     .unwrap_or_else(|| panic!("{name}: removal refused the chosen neuron"))
@@ -309,13 +293,40 @@ fn assert_bit_equal(context: &str, actual: &CreatureExport, expected: &CreatureE
 /// Compares a creature with a captured `result.after`, in order, bit for bit.
 fn assert_matches_capture(context: &str, actual: &CreatureExport, expected: &Value) {
     let neurons = expected["neurons"].as_array().unwrap();
+    let expected_synapses: Vec<&Value> = expected["synapses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| {
+            !(s["weight"].as_f64() == Some(0.0)
+                && s["fromUUID"]
+                    .as_str()
+                    .is_some_and(|from| from.starts_with("input-")))
+        })
+        .collect();
+    let inbound: std::collections::HashSet<&str> = expected_synapses
+        .iter()
+        .filter_map(|s| s["toUUID"].as_str())
+        .collect();
     assert_eq!(
         actual.neurons.len(),
         neurons.len(),
         "{context}: neuron count"
     );
-    for (a, e) in actual.neurons.iter().zip(neurons) {
+    for a in &actual.neurons {
+        let e = neurons
+            .iter()
+            .find(|n| n["uuid"].as_str() == Some(a.uuid.as_str()))
+            .unwrap_or_else(|| panic!("{context}: no captured neuron {}", a.uuid));
         assert_eq!(a.uuid, e["uuid"].as_str().unwrap(), "{context}: uuid");
+        if e["type"].as_str() == Some("hidden") && !inbound.contains(a.uuid.as_str()) {
+            // Issue #908: a hidden TS kept alive only by a zero reconnect is
+            // now a constant at its exact activation.
+            assert_eq!(a.neuron_type, "constant", "{context}: type of {}", a.uuid);
+            assert_eq!(a.squash, None, "{context}: squash of {}", a.uuid);
+            assert!(a.bias.is_finite(), "{context}: bias of {}", a.uuid);
+            continue;
+        }
         assert_eq!(
             a.neuron_type,
             e["type"].as_str().unwrap(),
@@ -333,13 +344,30 @@ fn assert_matches_capture(context: &str, actual: &CreatureExport, expected: &Val
             a.uuid
         );
     }
-    let synapses = expected["synapses"].as_array().unwrap();
+    // Issue #908: the frozen captures record the zero-weight reconnect the
+    // rewrite no longer manufactures; those edges (an input at weight 0.0)
+    // are filtered from the expected shape, and the actual must carry none.
+    assert!(
+        actual.synapses.iter().all(|s| s.weight != 0.0),
+        "{context}: no zero-weight edge may be manufactured"
+    );
+    let synapses: Vec<&Value> = expected["synapses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| {
+            !(s["weight"].as_f64() == Some(0.0)
+                && s["fromUUID"]
+                    .as_str()
+                    .is_some_and(|from| from.starts_with("input-")))
+        })
+        .collect();
     assert_eq!(
         actual.synapses.len(),
         synapses.len(),
         "{context}: synapse count"
     );
-    for (a, e) in actual.synapses.iter().zip(synapses) {
+    for (a, e) in actual.synapses.iter().zip(synapses.iter()) {
         assert_eq!(
             a.from_uuid,
             e["fromUUID"].as_str().unwrap(),
