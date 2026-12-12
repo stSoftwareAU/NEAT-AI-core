@@ -214,11 +214,10 @@ fn checked_and_legacy_agree_bit_for_bit_on_a_clean_creature() {
     );
 
     let legacy: PropagateOutput = propagate_topological_loop(&input);
-    let checked: PropagateOutput = propagate_topological_loop_checked(&input)
+    let (checked, _counts): (PropagateOutput, _) = propagate_topological_loop_checked(&input)
         .expect("a clean creature passes the checked loop");
     assert_eq!(legacy.neurons, checked.neurons);
     assert_eq!(legacy.synapses, checked.synapses);
-    assert_eq!(legacy.fallback_counts, checked.fallback_counts);
 }
 
 
@@ -514,11 +513,11 @@ fn a_safe_zone_collapse_is_counted() {
         &order,
         &expected,
     );
-    let out = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
-        out.fallback_counts.safe_zone_collapses >= 1,
+        counts.safe_zone_collapses >= 1,
         "a no-safe-zone neuron must count a collapse: {:?}",
-        out.fallback_counts
+        counts
     );
 }
 
@@ -546,11 +545,11 @@ fn an_equal_split_is_counted() {
         &order,
         &expected,
     );
-    let out = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
-        out.fallback_counts.equal_splits >= 1,
+        counts.equal_splits >= 1,
         "an equal split must be counted: {:?}",
-        out.fallback_counts
+        counts
     );
 }
 
@@ -583,10 +582,10 @@ fn a_plank_floor_effective_weight_is_counted() {
         &order,
         &expected,
     );
-    let out = propagate_topological_loop_checked(&input).expect("a clean creature passes");
+    let (_out, counts) = propagate_topological_loop_checked(&input).expect("a clean creature passes");
     assert!(
-        out.fallback_counts.plank_floors >= 1,
+        counts.plank_floors >= 1,
         "a below-plank effective weight must count a floor: {:?}",
-        out.fallback_counts
+        counts
     );
 }

@@ -239,12 +239,13 @@ follows once the registered consumers have migrated to the checked forms.
 
 - **`propagate_topological_loop`** — deprecated in favour of
   `propagate_topological_loop_checked`, which returns
-  `Result<PropagateOutput, PropagateError>` and refuses an unknown synapse
-  reference (`PropagateError::UnknownSynapseReference { neuron, synapse_ref }`)
-  instead of answering it as a zeroed self-loop. `PropagateOutput` gains
-  `fallback_counts: PropagateFallbackCounts` — how often each numerical
-  fallback (safe-zone collapse, weight² split, equal split, plank floor)
-  fired, for the training journal to report.
+  `Result<(PropagateOutput, PropagateFallbackCounts), PropagateError>` and
+  refuses an unknown synapse reference
+  (`PropagateError::UnknownSynapseReference { neuron, synapse_ref }`) instead
+  of answering it as a zeroed self-loop. The counts report how often each
+  numerical fallback (safe-zone collapse, weight² split, equal split, plank
+  floor) fired, for the training journal to report per run.
+  `PropagateOutput` itself is unchanged and now derives `Default`.
 - **`accumulate_weight_batch_4way` / `_8way` and
   `accumulate_bias_batch_4way` / `_8way`** — deprecated in favour of the
   `_checked` forms, which refuse a short slice

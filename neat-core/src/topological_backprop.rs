@@ -226,15 +226,15 @@ pub struct SynapseDelta {
 }
 
 /// Result of [`propagate_topological_loop`].
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Default` exists so a caller building the struct as a literal can spread
+/// the rest — the Issue #930 phase-3 field addition relies on it.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PropagateOutput {
     /// Per-neuron outcome — indexed by neuron id.
     pub neurons: Vec<PropagateOutcome>,
     /// Per-synapse accumulator deltas — indexed by synapse id.
     pub synapses: Vec<SynapseDelta>,
-    /// How often each Issue #930 numerical fallback fired during the loop.
-    /// The training journal reports these per run.
-    pub fallback_counts: PropagateFallbackCounts,
 }
 
 /// Counts of the Issue #930 numerical fallbacks, per loop run.
@@ -325,6 +325,7 @@ enum UnknownSynapseHandling {
 pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput {
     propagate_loop(input, UnknownSynapseHandling::ZeroedSelfLoop)
         .expect("the zeroed-self-loop handling never returns an error")
+        .0
 }
 
 /// The Issue #930 checked form of [`propagate_topological_loop`].
@@ -336,14 +337,14 @@ pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput
 /// numerical fallback fired.
 pub fn propagate_topological_loop_checked(
     input: &PropagateInput<'_>,
-) -> Result<PropagateOutput, PropagateError> {
+) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
     propagate_loop(input, UnknownSynapseHandling::FailLoud)
 }
 
 fn propagate_loop(
     input: &PropagateInput<'_>,
     unknown_synapse: UnknownSynapseHandling,
-) -> Result<PropagateOutput, PropagateError> {
+) -> Result<(PropagateOutput, PropagateFallbackCounts), PropagateError> {
     let neuron_count = input.neurons.len();
     let synapse_count = input.synapses.len();
     let input_count = input.input_count as usize;
@@ -739,11 +740,13 @@ fn propagate_loop(
         neurons_out[neuron_index] = PropagateOutcome::Standard(outcome);
     }
 
-    Ok(PropagateOutput {
-        neurons: neurons_out,
-        synapses: synapses_out,
+    Ok((
+        PropagateOutput {
+            neurons: neurons_out,
+            synapses: synapses_out,
+        },
         fallback_counts,
-    })
+    ))
 }
 
 // ---------------------------------------------------------------------------
