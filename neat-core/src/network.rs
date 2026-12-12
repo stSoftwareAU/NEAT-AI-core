@@ -89,6 +89,19 @@ pub enum NetworkError {
         /// Number of synapses actually present.
         len: usize,
     },
+    /// A neuron declares a retired squash code, 35 (`HYPOT`) or 36 (`HYPOTv2`).
+    ///
+    /// Issue #831 - those codes name the squash variants removed by Issue #817,
+    /// and `SquashType::from` maps every unassigned code to `Identity`. A stored
+    /// compiled network carrying either must fail loudly here rather than
+    /// silently computing `IDENTITY`; NEAT-AI reaches core through this numeric
+    /// form, so the rejection has to live on the byte itself.
+    RetiredSquashCode {
+        /// Index of the offending neuron within the non-input neuron list.
+        neuron: usize,
+        /// The retired squash code the neuron declared (35 or 36).
+        code: u8,
+    },
 }
 
 impl std::fmt::Display for NetworkError {
@@ -130,6 +143,9 @@ impl std::fmt::Display for NetworkError {
                     "Neuron {neuron} declares synapses up to index {end}, past the \
                      {len} synapses present"
                 )
+            }
+            NetworkError::RetiredSquashCode { neuron, code } => {
+                write!(f, "Neuron {neuron} declares retired squash code {code}")
             }
         }
     }
@@ -408,6 +424,17 @@ impl CompiledNetwork {
             });
         }
         for (neuron, data) in neurons.iter().enumerate() {
+            // Issue #831 - codes 35 (HYPOT) and 36 (HYPOTv2) are retired: a
+            // stored network carrying either must not silently compute the
+            // `IDENTITY` fallback `SquashType::from` maps an unknown code to.
+            // `Self::new` delegates to this function, so both loaders share
+            // this one check.
+            if matches!(data.squash_type, 35 | 36) {
+                return Err(NetworkError::RetiredSquashCode {
+                    neuron,
+                    code: data.squash_type,
+                });
+            }
             let end = data.start_synapse as usize + data.num_synapses as usize;
             if end > synapses.len() {
                 return Err(NetworkError::InvalidSynapseSpan {

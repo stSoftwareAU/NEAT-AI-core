@@ -29,6 +29,16 @@ const AGGREGATES: [SquashType; 6] = [
     SquashType::Mean,
 ];
 
+/// The aggregate squashes a compiled network may still declare. Issue #831
+/// rejects squash codes 35 and 36 (`HYPOT` / `HYPOTv2`) at load, so the
+/// network-building tests below cover the four loadable aggregates.
+const LOADABLE_AGGREGATES: [SquashType; 4] = [
+    SquashType::Minimum,
+    SquashType::Maximum,
+    SquashType::If,
+    SquashType::Mean,
+];
+
 /// Highest discriminant currently defined on `SquashType` (`Mean = 37`).
 const MAX_SQUASH_ID: u8 = 37;
 
@@ -126,7 +136,8 @@ fn is_aggregate_holds_for_exactly_the_six_aggregate_squashes() {
 fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
-    for squash in all_squash_types() {
+    // Codes 35 and 36 are retired (Issue #831) and cannot be loaded.
+    for squash in all_squash_types().into_iter().filter(|s| !matches!(*s as u8, 35 | 36)) {
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
@@ -148,7 +159,7 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
-    for squash in AGGREGATES {
+    for squash in LOADABLE_AGGREGATES {
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].
