@@ -237,7 +237,15 @@ Deno.test("the serde column in malformed/unknown_key is an offset into requestTe
 Deno.test("the real records cover every compaction mode", async () => {
   const { okResponses } = await loadReal();
   const modes = new Set(okResponses.map((r) => r.provenance?.mode));
-  for (const mode of ["safe", "aggressive", "postPrune", "traceDependent"]) {
+  for (
+    const mode of [
+      "safe",
+      "aggressive",
+      "postPrune",
+      "traceDependent",
+      "exactZero",
+    ]
+  ) {
     assert(modes.has(mode), `no recorded ok answer in mode ${mode}`);
   }
 });

@@ -57,6 +57,15 @@
 //! and `sourceRows` (original row indices for
 //! each retained row). It changes only that target, preserves first-row metadata
 //! and memetic, and keeps encounter order; callers own their array/cache ordering.
+//! `"exactZero"` accepts `probeSynapses: [{ "fromUUID", "toUUID", "type" }]`
+//! (default none) — caller-marked temporary probe edges, matched by their
+//! `(from, to, role)` triple; a role-less key matches only untyped edges and a
+//! key matching no edge is ignored. The mode runs only the narrow exact-zero
+//! prune ([`crate::compact_zero_weight::prune_zero_weight_synapses_with`], with
+//! f32-underflow weights counted as exact zero) followed by the Issue #894
+//! fixed-point orphan cleanup; it fabricates no edge (Issue #908), keeps the
+//! `memetic` record, and answers `noOp` on a clean creature. It is the
+//! replacement for NEAT-AI `fix()`'s TypeScript zero filter (Issue #967).
 //! The simplify and traced-constant native owners are [`crate::compact_simplify`] and
 //! [`crate::compact_traced_constants`]; no compaction rule lives in this layer.
 //! Standard neuron/synapse `tags` survive canonical rewrites via
@@ -160,6 +169,8 @@ struct CompactRequest {
     neuron_uuid: Option<String>,
     #[serde(default)]
     clear_roles: Option<bool>,
+    #[serde(default)]
+    probe_synapses: Option<Vec<SynapseKeyJson>>,
 }
 
 /// Caller-owned random stream for the existing probabilistic rescale rule.
@@ -257,6 +268,9 @@ fn options_from(request: &CompactRequest) -> Result<CompactOptions, String> {
             "selectionDraw and constants require their respective simplify or tracedConstants mode"
                 .to_string(),
         );
+    }
+    if request.probe_synapses.is_some() && request.mode.as_deref() != Some("exactZero") {
+        return Err("probeSynapses is read only in exactZero mode".to_string());
     }
     if request.trace_dependent.is_some() && request.mode.as_deref() != Some("traceDependent") {
         return Err("traceDependent is read only in traceDependent mode".to_string());
@@ -515,6 +529,7 @@ fn standalone_response(
         "repairInward" => "repairInward",
         "cleanupOrphans" => "cleanupOrphans",
         "removeHidden" => "removeHidden",
+        "exactZero" => "exactZero",
         _ => return None,
     };
     if request.feedback_loop
@@ -526,6 +541,7 @@ fn standalone_response(
         || (mode != "simplify" && request.selection_draw.is_some())
         || (!matches!(mode, "removeHidden" | "repairInward") && request.neuron_uuid.is_some())
         || (mode != "repairInward" && request.clear_roles.is_some())
+        || (mode != "exactZero" && request.probe_synapses.is_some())
     {
         return Some(CompactResponse::malformed(
             "options do not apply to this standalone mode",
@@ -534,6 +550,7 @@ fn standalone_response(
     let (mut merged, mut removed, mut converted) = (None, None, None);
     let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
     let mut cleared_rows = None;
+    let mut step_records: Option<Vec<StepJson>> = None;
     let (creature, changed, records) = if mode == "simplify" {
         match simplify_creature(&request.creature, request.selection_draw.unwrap_or(0.0)) {
             Ok(candidate) => {
@@ -667,6 +684,24 @@ fn standalone_response(
                 ));
             }
         }
+    } else if mode == "exactZero" {
+        let probes = match frozen_keys(request.probe_synapses.as_deref().unwrap_or(&[])) {
+            Ok(keys) => keys,
+            Err(detail) => return Some(CompactResponse::malformed(detail)),
+        };
+        match crate::compact_exact_zero::finalise_exact_zero(&request.creature, &probes, tags) {
+            Ok(result) => {
+                step_records = Some(result.steps.iter().map(StepJson::from).collect());
+                (result.creature, result.changed, None)
+            }
+            Err(error) => {
+                return Some(CompactResponse::failed(
+                    REASON_CLEANUP_REFUSED,
+                    error.to_string(),
+                    false,
+                ));
+            }
+        }
     } else {
         let Some(uuid) = request.neuron_uuid.as_deref() else {
             return Some(CompactResponse::malformed(
@@ -696,7 +731,7 @@ fn standalone_response(
         ok: true,
         outcome: Some(if changed { "changed" } else { "noOp" }),
         creature: Some(creature),
-        steps: Some(Vec::new()),
+        steps: Some(step_records.unwrap_or_default()),
         old_neurons: Some(
             request
                 .creature

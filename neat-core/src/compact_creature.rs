@@ -1178,6 +1178,15 @@ fn frozen_gated(
     current: &CreatureExport,
     rule: impl FnOnce(&mut CompactionTags) -> Result<Option<CreatureExport>, CompactError>,
 ) -> Result<Option<CreatureExport>, CompactError> {
+    frozen_gated_with_error(tags, current, rule)
+}
+
+/// Apply the shared frozen gate to a narrow rule with its own error type.
+pub(crate) fn frozen_gated_with_error<E>(
+    tags: &mut CompactionTags,
+    current: &CreatureExport,
+    rule: impl FnOnce(&mut CompactionTags) -> Result<Option<CreatureExport>, E>,
+) -> Result<Option<CreatureExport>, E> {
     let Some(reference) = marked_reference(current, tags) else {
         return rule(tags);
     };
@@ -1413,7 +1422,7 @@ fn cleanup_step_into(
 
 /// Whether two creatures hold the same neurons, synapses and memetic record,
 /// ignoring the order the lists are written in.
-fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
+pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
     canonical_order(a) == canonical_order(b)
 }
 
@@ -1504,7 +1513,7 @@ fn trace_dependent_pass(
 }
 
 /// Replace `current` with `next`, recording the step that did it.
-fn advance(
+pub(crate) fn advance(
     steps: &mut Vec<CompactStep>,
     rule: CompactRule,
     current: &mut CreatureExport,

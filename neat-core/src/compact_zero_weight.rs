@@ -40,8 +40,43 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::compact_constant_fold::{is_forward_edge, listing_positions};
-use crate::creature::{CreatureExport, parse_squash_name};
+use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type};
+use crate::prune_cleanup::SynapseKey;
 use crate::squash::SquashType;
+
+/// Narrow finalisation options for the `exactZero` compact mode (Issue #967).
+///
+/// The canonical [`prune_zero_weight_synapses`] keeps its frozen TypeScript
+/// parity: these options change nothing when left at their defaults. The
+/// `exactZero` mode turns both on.
+#[derive(Debug, Clone, Default)]
+pub struct NarrowZeroWeightOptions {
+    /// Treat a finite weight that underflows to `±0.0` when read as an `f32`
+    /// as an exact zero. The activation runtime stores weights as `f32`
+    /// (`crate::network` hot weights), so a wire weight like `1e-46` adds
+    /// nothing to any sum and is functionally an exact zero (Issue #967).
+    pub f32_underflow_is_zero: bool,
+    /// Caller-marked temporary probe edges, matched by `(from, to, role)`.
+    /// A `Standard` role key matches only untyped edges, and a key matching
+    /// no edge is ignored (the `frozenSynapses` precedent). A probe at exact
+    /// zero is removed even where the summed-activation guards below would
+    /// keep it — the caller declares the edge temporary and owns the removal.
+    /// The guards that still apply to probes: a zero term into an aggregate
+    /// that counts it stays, a typed probe stays (`0 × ±∞` is `NaN`, and the
+    /// role rule above is the only owner of role edges), and the last edge of
+    /// an `IF` role stays (validation rule 12).
+    pub probe_edges: Vec<SynapseKey>,
+}
+
+/// Whether a weight is an exact-zero candidate under the given options.
+///
+/// `+0.0` and `-0.0` compare equal to `0.0`; with
+/// [`NarrowZeroWeightOptions::f32_underflow_is_zero`] a finite weight that
+/// rounds to `±0.0` as an `f32` is one too. Non-finite weights are never
+/// candidates here — the pass drops them through its separate repair branch.
+fn is_exact_zero(weight: f64, options: &NarrowZeroWeightOptions) -> bool {
+    weight == 0.0 || (options.f32_underflow_is_zero && weight.is_finite() && (weight as f32) == 0.0)
+}
 
 /// How a role edge's source activates, for the exact-zero rule.
 ///
@@ -105,10 +140,21 @@ pub enum ZeroEdgeSource {
 /// ```
 #[must_use]
 pub fn redundant_zero_role_edges(role: &[(ZeroEdgeSource, f64)]) -> Vec<usize> {
+    redundant_zero_role_edges_with(role, &NarrowZeroWeightOptions::default())
+}
+
+/// [`redundant_zero_role_edges`] under narrow options: with
+/// [`NarrowZeroWeightOptions::f32_underflow_is_zero`] a finite weight that
+/// underflows `f32` counts as the exact zero it is at activation time.
+#[must_use]
+pub fn redundant_zero_role_edges_with(
+    role: &[(ZeroEdgeSource, f64)],
+    options: &NarrowZeroWeightOptions,
+) -> Vec<usize> {
     let removable = |edge: &&(ZeroEdgeSource, f64)| {
         let (kind, weight) = **edge;
         weight.is_finite()
-            && weight == 0.0
+            && is_exact_zero(weight, options)
             && matches!(kind, ZeroEdgeSource::Input | ZeroEdgeSource::Constant)
     };
     let mut drops: Vec<usize> = role
@@ -228,6 +274,27 @@ impl ZeroWeightPrune {
 /// ```
 #[must_use]
 pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune {
+    prune_zero_weight_synapses_with(creature, &NarrowZeroWeightOptions::default())
+}
+
+/// [`prune_zero_weight_synapses`] under narrow options (Issue #967): the
+/// `exactZero` compact mode's first pass.
+///
+/// [`NarrowZeroWeightOptions::f32_underflow_is_zero`] widens the zero
+/// criterion to finite weights that read as `±0.0` in the `f32` activation
+/// runtime. [`NarrowZeroWeightOptions::probe_edges`] marks caller-owned
+/// temporary probes: a marked untyped edge still at zero is removed even when
+/// the output / late-read last-inbound guard kept it, because a zero term adds
+/// nothing to a sum and the caller declared the edge temporary. A marked edge
+/// into an aggregate that counts zero terms (`MINIMUM` / `MAXIMUM` / `MEAN`)
+/// stays — removing it would change the aggregate — and a typed edge stays:
+/// role edges are the role rule's alone (`0 × ±∞` is `NaN`, and rule 12 keeps
+/// the last edge of each role). A probe key matching no edge is ignored.
+#[must_use]
+pub fn prune_zero_weight_synapses_with(
+    creature: &CreatureExport,
+    options: &NarrowZeroWeightOptions,
+) -> ZeroWeightPrune {
     let zero_term_targets: HashSet<&str> = creature
         .neurons
         .iter()
@@ -325,11 +392,12 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
     let mut role_drop: HashSet<usize> = HashSet::new();
     for buckets in if_roles.values() {
         for bucket in buckets {
-            let decision = redundant_zero_role_edges(
+            let decision = redundant_zero_role_edges_with(
                 &bucket
                     .iter()
                     .map(|(_, kind, weight)| (*kind, *weight))
                     .collect::<Vec<_>>(),
+                options,
             );
             for dropped in decision {
                 role_drop.insert(bucket[dropped].0);
@@ -342,7 +410,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
         if !synapse.weight.is_finite() {
             continue;
         }
-        if always_keep(synapse, &zero_term_targets) && !role_drop.contains(&index) {
+        if always_keep(synapse, &zero_term_targets, options) && !role_drop.contains(&index) {
             *kept_inbound.entry(synapse.to_uuid.as_str()).or_insert(0) += 1;
         }
     }
@@ -364,7 +432,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
             removed_zero_synapses += 1;
             continue;
         }
-        if always_keep(synapse, &zero_term_targets) {
+        if always_keep(synapse, &zero_term_targets, options) {
             kept.push(synapse.clone());
             continue;
         }
@@ -380,6 +448,39 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
             }
         }
         removed_zero_synapses += 1;
+    }
+
+    // Caller-marked temporary probes (Issue #967): an untyped probe still at
+    // exact zero is removed even where the last-inbound guard above kept it.
+    // Typed edges are the role rule's alone, and a zero term into an aggregate
+    // that counts it stays — see [`NarrowZeroWeightOptions::probe_edges`].
+    if !options.probe_edges.is_empty() && !kept.is_empty() {
+        kept.retain(|synapse| {
+            if synapse
+                .synapse_type
+                .as_deref()
+                .is_some_and(|role| !role.is_empty())
+            {
+                return true;
+            }
+            if zero_term_targets.contains(synapse.to_uuid.as_str()) {
+                return true;
+            }
+            if !is_exact_zero(synapse.weight, options) {
+                return true;
+            }
+            let marked = options.probe_edges.iter().any(|key| {
+                key.from_uuid == synapse.from_uuid
+                    && key.to_uuid == synapse.to_uuid
+                    && key.role == parse_synapse_type(synapse.synapse_type.as_deref())
+            });
+            if marked {
+                removed_zero_synapses += 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     if removed_zero_synapses == 0 && repaired_non_finite == 0 {
@@ -416,8 +517,9 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 fn always_keep(
     synapse: &crate::creature::SynapseExport,
     zero_term_targets: &HashSet<&str>,
+    options: &NarrowZeroWeightOptions,
 ) -> bool {
-    if synapse.weight != 0.0 {
+    if !is_exact_zero(synapse.weight, options) {
         return true;
     }
     if is_typed(synapse) {
