@@ -394,19 +394,136 @@ fn aggressive_compaction_leaves_frozen_synapses_alone() {
     assert!(has_synapse(&kept.creature, "input-0", "output-0"));
 }
 
+/// Two COMPLEMENT neurons in series; each is bypassed when it is free. The
+/// tiny `input-1` synapse is dropped by an aggressive prune whatever the
+/// neurons do, so the run is `Changed` even when both are held (marks are
+/// written back onto a changed result only).
+fn two_complement_chain(a_frozen: Option<bool>, b_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        2,
+        vec![
+            neuron("a", "hidden", "COMPLEMENT", a_frozen),
+            neuron("b", "hidden", "COMPLEMENT", b_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "a", 1.0, None),
+            synapse("a", "b", 1.0, None),
+            synapse("b", "output-0", 1.0, None),
+            synapse("input-1", "output-0", 1e-9, None),
+        ],
+    )
+}
+
+fn mark_of(c: &CreatureExport, uuid: &str) -> Option<bool> {
+    c.neurons.iter().find(|n| n.uuid == uuid).unwrap().frozen
+}
+
 #[test]
 fn caller_frozen_tags_and_struct_marks_form_one_contract() {
+    let aggressive = CompactOptions {
+        mode: CompactMode::Aggressive {
+            weight_threshold: 0.01,
+            frozen_synapses: vec![],
+        },
+        ..CompactOptions::default()
+    };
+    // Control: with nothing frozen both neurons are bypassed.
+    let mut free_tags = CompactionTags::default();
+    let free = neat_core::compact_creature_with_tags_until(
+        &two_complement_chain(None, None),
+        &aggressive,
+        None,
+        &mut free_tags,
+        || false,
+    )
+    .unwrap();
+    assert!(!has_neuron(&free.creature, "a"));
+    assert!(!has_neuron(&free.creature, "b"));
+
+    // `a` is frozen by its struct mark only; `b` by the caller's tag only.
     let mut tags = CompactionTags::default();
-    tags.frozen_neurons.insert("h".into());
+    tags.frozen_neurons.insert("b".into());
     let result = neat_core::compact_creature_with_tags_until(
-        &complement_chain(None),
-        &CompactOptions::default(),
+        &two_complement_chain(Some(true), None),
+        &aggressive,
         None,
         &mut tags,
         || false,
     )
     .unwrap();
-    assert!(has_neuron(&result.creature, "h"));
+    assert_eq!(result.outcome, CompactOutcome::Changed);
+    assert!(!has_synapse(&result.creature, "input-1", "output-0"));
+    assert!(has_neuron(&result.creature, "a"));
+    assert!(has_neuron(&result.creature, "b"));
+    assert_eq!(mark_of(&result.creature, "a"), Some(true));
+    assert_eq!(mark_of(&result.creature, "b"), Some(true));
+    assert!(tags.frozen_neurons.contains("a"));
+    assert!(tags.frozen_neurons.contains("b"));
+    assert_eq!(tags.frozen_neurons.len(), 2);
+}
+
+/// input-0 feeds `d`, which has no outward synapse; input-0 also feeds the output.
+fn dead_end_hidden(d_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        1,
+        vec![
+            neuron("d", "hidden", "ReLU", d_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "d", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn post_prune_cleanup_keeps_a_frozen_dead_end_neuron() {
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        ..CompactOptions::default()
+    };
+    let free = compact_creature(&dead_end_hidden(None), &options).unwrap();
+    assert_eq!(free.outcome, CompactOutcome::Changed);
+    assert!(!has_neuron(&free.creature, "d"), "control: d is removed");
+    assert!(!has_synapse(&free.creature, "input-0", "d"));
+
+    let kept = compact_creature(&dead_end_hidden(Some(true)), &options).unwrap();
+    assert!(has_neuron(&kept.creature, "d"));
+    assert_eq!(mark_of(&kept.creature, "d"), Some(true));
+    assert!(has_synapse(&kept.creature, "input-0", "d"));
+    assert!(has_synapse(&kept.creature, "input-0", "output-0"));
+}
+
+#[test]
+fn variants_keep_a_frozen_neuron_in_the_safe_and_aggressive_reports() {
+    let run = |c: &CreatureExport| {
+        neat_core::compact_creature_variants_until(
+            c,
+            false,
+            0.01,
+            &[],
+            None,
+            &CompactionTags::default(),
+            || false,
+        )
+        .unwrap()
+    };
+    let free = run(&complement_chain(None));
+    assert!(!has_neuron(&free.safe.creature, "h"), "control: safe");
+    let free_aggressive = free.aggressive.expect("aggressive report");
+    assert!(
+        !has_neuron(&free_aggressive.creature, "h"),
+        "control: aggressive"
+    );
+
+    let kept = run(&complement_chain(Some(true)));
+    assert!(has_neuron(&kept.safe.creature, "h"));
+    assert_eq!(mark_of(&kept.safe.creature, "h"), Some(true));
+    let aggressive = kept.aggressive.expect("aggressive report");
+    assert!(has_neuron(&aggressive.creature, "h"));
+    assert_eq!(mark_of(&aggressive.creature, "h"), Some(true));
 }
 
 // ---- compact_creature_json -------------------------------------------------

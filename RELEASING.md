@@ -246,14 +246,22 @@ Three breaks: two of **signature** and one of **documented behaviour**.
   protected it); it now seeds the tags from the marks, discards a pass that would
   break them and returns `CompactError::FrozenTopology` if a result still does.
   `prune_neuron` and `prune_synapse` refuse a frozen target, or one touching a
-  frozen neuron. Direct `cleanup_creature*` calls, the `graft_*` functions,
-  `score_verified_prune` and the narrow JSON operations `cleanupOrphans`,
-  `removeHidden` and `mergeDuplicates` do not run the check.
+  frozen neuron. Direct `cleanup_creature*` calls and the `graft_*` functions do
+  not run the check. `score_verified_prune` is covered in part: its safe
+  compactions can return `CompactError::FrozenTopology`, but its speculative
+  aggressive trials read only the caller's `frozen_synapses` keys, not the
+  struct marks. The standalone narrow JSON modes `simplify`, `tracedConstants`,
+  `repairInward`, `cleanupOrphans`, `removeHidden` and `mergeDuplicates` do not
+  run it either and keep their existing parity contracts.
 
 Five registered consumers build these structs with literals: NEAT-AI-scorer,
 NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck.
-NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. Each adds `frozen: None`
-when it moves its pin to this release.
+NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. The `downstream-consumers`
+gate compiles each registered consumer's `Develop` with the candidate core
+patched in over its git-tag pin, so it is red for those five until each names
+`frozen: None` (and the new error arms, if it matches exhaustively). A consumer
+cannot add the field before a core that has it exists, so each consumer's
+migration lands together with its pin move to this release.
 
 **Migration:** add the field to every literal.
 

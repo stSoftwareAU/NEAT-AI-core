@@ -329,9 +329,18 @@ Where it is enforced:
   `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result).
 - **`squash_trial`** honours the struct marks as well as the tags.
 
-Not covered: `cleanup_creature*` called directly, the `graft_*` functions,
-`score_verified_prune`, and the narrow JSON operations `cleanupOrphans`,
-`removeHidden` and `mergeDuplicates` do **not** run the check.
+Not covered: `cleanup_creature*` called directly and the `graft_*` functions
+do **not** run the check. `score_verified_prune` is covered in part: its safe
+compactions go through `compact_creature_with_tags_until` (so they can return
+`CompactError::FrozenTopology`), but its speculative `aggressive_prune` trials
+read only the caller's `frozen_synapses` keys, not the struct marks. The
+standalone narrow JSON modes `simplify`, `tracedConstants`, `repairInward`,
+`cleanupOrphans`, `removeHidden` and `mergeDuplicates` bypass
+`compact_creature_with_tags_until` and `compact_creature_variants_until`, so
+they do **not** run the check; they keep their existing parity contracts (for
+example `removeHidden` removes the named neuron and `cleanupOrphans` converts an
+orphan to a constant and drops its mark), which
+`neat-core/tests/compact_narrow_cleanup_json.rs` pins.
 
 Core never chooses which neurons or synapses are frozen and never scores; the
 host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`

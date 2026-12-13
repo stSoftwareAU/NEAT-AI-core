@@ -633,7 +633,10 @@ fn standalone_response(
             Ok(mut result) => {
                 removed = Some(result.removed);
                 converted = Some(result.converted);
-                // The narrow `cleanupOrphans` parity operation keeps the legacy contract that a converted orphan loses its frozen mark (Issue #964 keeps the narrow operations outside the frozen-topology check).
+                // The narrow `cleanupOrphans` parity operation keeps the legacy
+                // contract that a converted orphan loses its frozen mark
+                // (Issue #964 keeps the narrow operations outside the
+                // frozen-topology check).
                 if result.converted > 0 {
                     let constants: std::collections::HashSet<String> = result
                         .creature

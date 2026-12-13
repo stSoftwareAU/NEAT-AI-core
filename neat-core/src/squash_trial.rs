@@ -120,7 +120,8 @@ impl std::error::Error for SquashTrialError {}
 ///
 /// Refusals, in order: invalid declared width; unknown neuron; a neuron that
 /// is not `hidden` or `output` (constants never change squash); a frozen
-/// neuron (marked `frozen: true` on the creature or named in `tags`, Issue #964); an unknown squash name; a no-op (the neuron already uses that
+/// neuron (marked `frozen: true` on the creature or named in `tags`, Issue
+/// #964); an unknown squash name; a no-op (the neuron already uses that
 /// [`SquashType`], so it is not a trial — an alias rename such as `RELU` to
 /// `ReLU`, `CLIPPED` to `HARD_TANH` or `SOFTMAX` to `LOGISTIC` compiles to the
 /// same network and is refused too; a `SOFTMAX` loss-intent change is the
