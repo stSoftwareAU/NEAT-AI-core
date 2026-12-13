@@ -1,0 +1,356 @@
+//! Frozen neurons and synapses are topology-fixed (Issue #964).
+//!
+//! A `frozen: true` mark on a [`NeuronExport`] or [`SynapseExport`] is part of
+//! the creature, so it survives every round trip and every rewrite owner reads
+//! it from the same place. The contract is:
+//!
+//! - A **frozen neuron** is never removed, keeps its `type` and `squash`, and
+//!   no synapse touching it (either endpoint) is added or removed.
+//! - A **frozen synapse** keeps its endpoints and its role, and its weight stays
+//!   exactly as stored (bit for bit) unless the caller passes one new finite
+//!   value through the explicit [`refit_frozen_synapse`] lever.
+//!
+//! [`check_frozen_topology`] is the **one** owner of that rule: every rewrite
+//! that must honour it (compaction, pruning) asks it, never restating the
+//! comparison. Core does not choose which structure is frozen and does not
+//! score; it only refuses a rewrite that would break the marks it is handed.
+use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+/// Why a rewrite broke the frozen-topology contract. The first violation, in
+/// listing order, is reported.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum FrozenTopologyError {
+    /// A frozen neuron is missing from the result.
+    NeuronRemoved {
+        /// UUID of the frozen neuron.
+        uuid: String,
+    },
+    /// A frozen neuron's `type` or `squash` changed.
+    NeuronChanged {
+        /// UUID of the frozen neuron.
+        uuid: String,
+    },
+    /// A frozen neuron lost its `frozen: true` mark.
+    MarkDropped {
+        /// UUID of the neuron.
+        uuid: String,
+    },
+    /// A synapse touching a frozen neuron appeared.
+    SynapseAdded {
+        /// Source UUID.
+        from_uuid: String,
+        /// Target UUID.
+        to_uuid: String,
+        /// Wire role of the synapse.
+        role: Option<String>,
+    },
+    /// A synapse touching a frozen neuron, or a frozen synapse, is missing.
+    SynapseRemoved {
+        /// Source UUID.
+        from_uuid: String,
+        /// Target UUID.
+        to_uuid: String,
+        /// Wire role of the synapse.
+        role: Option<String>,
+    },
+    /// A frozen synapse's weight changed.
+    WeightChanged {
+        /// Source UUID.
+        from_uuid: String,
+        /// Target UUID.
+        to_uuid: String,
+        /// Wire role of the synapse.
+        role: Option<String>,
+        /// The stored weight.
+        before: f64,
+        /// The weight the rewrite produced.
+        after: f64,
+    },
+    /// A frozen synapse lost its `frozen: true` mark.
+    SynapseMarkDropped {
+        /// Source UUID.
+        from_uuid: String,
+        /// Target UUID.
+        to_uuid: String,
+        /// Wire role of the synapse.
+        role: Option<String>,
+    },
+}
+
+fn role_text(role: &Option<String>) -> &str {
+    role.as_deref().unwrap_or("standard")
+}
+
+impl fmt::Display for FrozenTopologyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NeuronRemoved { uuid } => write!(f, "frozen neuron {uuid} was removed"),
+            Self::NeuronChanged { uuid } => {
+                write!(f, "frozen neuron {uuid} changed its type or squash")
+            }
+            Self::MarkDropped { uuid } => write!(f, "frozen neuron {uuid} lost its frozen mark"),
+            Self::SynapseAdded {
+                from_uuid,
+                to_uuid,
+                role,
+            } => write!(
+                f,
+                "synapse {from_uuid} -> {to_uuid} ({}) was added to a frozen neuron",
+                role_text(role)
+            ),
+            Self::SynapseRemoved {
+                from_uuid,
+                to_uuid,
+                role,
+            } => write!(
+                f,
+                "synapse {from_uuid} -> {to_uuid} ({}) was removed from frozen topology",
+                role_text(role)
+            ),
+            Self::WeightChanged {
+                from_uuid,
+                to_uuid,
+                role,
+                before,
+                after,
+            } => write!(
+                f,
+                "frozen synapse {from_uuid} -> {to_uuid} ({}) changed weight from {before} to {after}",
+                role_text(role)
+            ),
+            Self::SynapseMarkDropped {
+                from_uuid,
+                to_uuid,
+                role,
+            } => write!(
+                f,
+                "frozen synapse {from_uuid} -> {to_uuid} ({}) lost its frozen mark",
+                role_text(role)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FrozenTopologyError {}
+
+type Key<'a> = (&'a str, &'a str, Option<&'a str>);
+
+fn key(s: &SynapseExport) -> Key<'_> {
+    (&s.from_uuid, &s.to_uuid, s.synapse_type.as_deref())
+}
+
+/// Whether any neuron or synapse of `creature` carries `frozen: true`.
+pub fn has_frozen(creature: &CreatureExport) -> bool {
+    creature.neurons.iter().any(NeuronExport::is_frozen)
+        || creature.synapses.iter().any(SynapseExport::is_frozen)
+}
+
+/// Check that `after` honours every frozen mark `before` carries.
+///
+/// For each frozen neuron of `before`: it exists in `after` (matched by UUID),
+/// with the same `neuron_type` and `squash`, still marked frozen, and the
+/// multiset of `(from, to, role)` keys of the synapses touching it is
+/// unchanged. For each frozen synapse of `before`: a synapse with the same key
+/// exists in `after`, its weight is bit-identical, and it is still marked
+/// frozen. Neurons are examined in `before` listing order, then synapses.
+///
+/// # Errors
+/// The first violation as a [`FrozenTopologyError`].
+pub fn check_frozen_topology(
+    before: &CreatureExport,
+    after: &CreatureExport,
+) -> Result<(), FrozenTopologyError> {
+    if !has_frozen(before) {
+        return Ok(());
+    }
+    let frozen: HashSet<&str> = before
+        .neurons
+        .iter()
+        .filter(|n| n.is_frozen())
+        .map(|n| n.uuid.as_str())
+        .collect();
+    let mut after_neurons: HashMap<&str, &NeuronExport> = HashMap::new();
+    for n in &after.neurons {
+        after_neurons.entry(n.uuid.as_str()).or_insert(n);
+    }
+    for n in before.neurons.iter().filter(|n| n.is_frozen()) {
+        let Some(kept) = after_neurons.get(n.uuid.as_str()) else {
+            return Err(FrozenTopologyError::NeuronRemoved {
+                uuid: n.uuid.clone(),
+            });
+        };
+        if kept.neuron_type != n.neuron_type || kept.squash != n.squash {
+            return Err(FrozenTopologyError::NeuronChanged {
+                uuid: n.uuid.clone(),
+            });
+        }
+        if !kept.is_frozen() {
+            return Err(FrozenTopologyError::MarkDropped {
+                uuid: n.uuid.clone(),
+            });
+        }
+    }
+
+    let touches = |s: &SynapseExport| {
+        !frozen.is_empty()
+            && (frozen.contains(s.from_uuid.as_str()) || frozen.contains(s.to_uuid.as_str()))
+    };
+    let owned = |s: &SynapseExport| {
+        (
+            s.from_uuid.clone(),
+            s.to_uuid.clone(),
+            s.synapse_type.clone(),
+        )
+    };
+    if !frozen.is_empty() {
+        let mut after_counts: HashMap<Key<'_>, usize> = HashMap::new();
+        for s in after.synapses.iter().filter(|s| touches(s)) {
+            *after_counts.entry(key(s)).or_default() += 1;
+        }
+        let mut before_counts: HashMap<Key<'_>, usize> = HashMap::new();
+        for s in before.synapses.iter().filter(|s| touches(s)) {
+            *before_counts.entry(key(s)).or_default() += 1;
+        }
+        let mut remaining = after_counts.clone();
+        for s in before.synapses.iter().filter(|s| touches(s)) {
+            match remaining.get_mut(&key(s)) {
+                Some(c) if *c > 0 => *c -= 1,
+                _ => {
+                    let (from_uuid, to_uuid, role) = owned(s);
+                    return Err(FrozenTopologyError::SynapseRemoved {
+                        from_uuid,
+                        to_uuid,
+                        role,
+                    });
+                }
+            }
+        }
+        for s in after.synapses.iter().filter(|s| touches(s)) {
+            match before_counts.get_mut(&key(s)) {
+                Some(c) if *c > 0 => *c -= 1,
+                _ => {
+                    let (from_uuid, to_uuid, role) = owned(s);
+                    return Err(FrozenTopologyError::SynapseAdded {
+                        from_uuid,
+                        to_uuid,
+                        role,
+                    });
+                }
+            }
+        }
+    }
+
+    if before.synapses.iter().any(SynapseExport::is_frozen) {
+        let mut after_rows: HashMap<Key<'_>, Vec<&SynapseExport>> = HashMap::new();
+        for s in &after.synapses {
+            after_rows.entry(key(s)).or_default().push(s);
+        }
+        for s in before.synapses.iter().filter(|s| s.is_frozen()) {
+            let (from_uuid, to_uuid, role) = owned(s);
+            let Some(rows) = after_rows.get(&key(s)) else {
+                return Err(FrozenTopologyError::SynapseRemoved {
+                    from_uuid,
+                    to_uuid,
+                    role,
+                });
+            };
+            let Some(kept) = rows
+                .iter()
+                .find(|r| r.weight.to_bits() == s.weight.to_bits())
+            else {
+                return Err(FrozenTopologyError::WeightChanged {
+                    from_uuid,
+                    to_uuid,
+                    role,
+                    before: s.weight,
+                    after: rows[0].weight,
+                });
+            };
+            if !kept.is_frozen() {
+                return Err(FrozenTopologyError::SynapseMarkDropped {
+                    from_uuid,
+                    to_uuid,
+                    role,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Why [`refit_frozen_synapse`] refused. The creature is unchanged.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum FrozenRefitError {
+    /// No synapse carries the `(from, to, role)` key.
+    NotFound,
+    /// More than one synapse carries the key, so the target is not identified.
+    Ambiguous {
+        /// How many rows carry the key.
+        count: usize,
+    },
+    /// The synapse is not frozen; a non-frozen weight needs no refit lever.
+    NotFrozen,
+    /// The weight is NaN, infinite, or not finite as an `f32`.
+    NonFinite {
+        /// The refused weight.
+        weight: f64,
+    },
+}
+
+impl fmt::Display for FrozenRefitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "no synapse carries that (from, to, role) key"),
+            Self::Ambiguous { count } => {
+                write!(f, "{count} synapses carry that (from, to, role) key")
+            }
+            Self::NotFrozen => write!(f, "the synapse is not frozen; set its weight directly"),
+            Self::NonFinite { weight } => {
+                write!(f, "refit weight {weight} is not finite as an f32")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FrozenRefitError {}
+
+/// The explicit refit: give the one frozen synapse `(from_uuid, to_uuid, role)`
+/// the new finite `weight`. Only that weight changes; endpoints, role and the
+/// frozen mark are untouched.
+///
+/// # Errors
+/// [`FrozenRefitError`]; on error `creature` is unchanged.
+pub fn refit_frozen_synapse(
+    creature: &mut CreatureExport,
+    from_uuid: &str,
+    to_uuid: &str,
+    role: Option<&str>,
+    weight: f64,
+) -> Result<(), FrozenRefitError> {
+    let wanted = (from_uuid, to_uuid, role);
+    let mut rows = creature
+        .synapses
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| key(s) == wanted)
+        .map(|(i, _)| i);
+    let Some(index) = rows.next() else {
+        return Err(FrozenRefitError::NotFound);
+    };
+    let extra = rows.count();
+    if extra > 0 {
+        return Err(FrozenRefitError::Ambiguous { count: extra + 1 });
+    }
+    if !creature.synapses[index].is_frozen() {
+        return Err(FrozenRefitError::NotFrozen);
+    }
+    if !weight.is_finite() || !(weight as f32).is_finite() {
+        return Err(FrozenRefitError::NonFinite { weight });
+    }
+    creature.synapses[index].weight = weight;
+    Ok(())
+}

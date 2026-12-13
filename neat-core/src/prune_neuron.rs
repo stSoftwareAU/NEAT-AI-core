@@ -187,6 +187,7 @@ use std::collections::HashMap;
 
 use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type, squash_name_from};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, SynapseKey,
     cleanup_creature_with, fixed_read, is_observation_uuid, static_condition_branch,
@@ -491,6 +492,23 @@ pub enum PruneError {
         /// UUID of the target it does not reach.
         to_uuid: String,
     },
+    /// The target, or a neuron joined to it by a synapse the removal would
+    /// delete, is frozen (Issue #964). Nothing was returned.
+    Frozen {
+        /// UUID of the frozen neuron.
+        uuid: String,
+    },
+    /// The synapse asked for, or one of its endpoint neurons, is frozen
+    /// (Issue #964). Nothing was returned.
+    FrozenSynapse {
+        /// Wire UUID of the source asked for.
+        from_uuid: String,
+        /// Wire UUID of the target asked for.
+        to_uuid: String,
+    },
+    /// The result would have broken the frozen-topology contract, for instance
+    /// through a cleanup cascade (Issue #964). Nothing was returned.
+    FrozenTopology(FrozenTopologyError),
     /// The cut creature could not be cleaned into a valid canonical form.
     Cleanup(CleanupError),
 }
@@ -550,6 +568,12 @@ impl std::fmt::Display for PruneError {
                     "Proxy {from_uuid} does not feed {to_uuid}, so it cannot compensate it"
                 )
             }
+            PruneError::Frozen { uuid } => write!(f, "neuron {uuid} is frozen"),
+            PruneError::FrozenSynapse { from_uuid, to_uuid } => write!(
+                f,
+                "synapse {from_uuid} -> {to_uuid} is frozen or touches a frozen neuron"
+            ),
+            PruneError::FrozenTopology(e) => write!(f, "Removal would break frozen topology: {e}"),
             PruneError::Cleanup(e) => write!(f, "Cleanup after the removal failed: {e}"),
         }
     }
@@ -559,6 +583,7 @@ impl std::error::Error for PruneError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             PruneError::Cleanup(e) => Some(e),
+            PruneError::FrozenTopology(e) => Some(e),
             _ => None,
         }
     }
@@ -619,6 +644,7 @@ pub fn prune_neuron(
     stats: Option<&PruneStats>,
 ) -> Result<PruneResult, PruneError> {
     classify_target(creature, neuron_uuid)?;
+    refuse_frozen_neighbourhood(creature, neuron_uuid)?;
     if let Some(stats) = stats {
         check_stats(neuron_uuid, stats)?;
     }
@@ -765,6 +791,7 @@ pub fn prune_neuron(
     )?;
 
     let transform = transform_class(creature, &outcome, &bias_folds, &uncompensated)?;
+    check_frozen_result(creature, &outcome.creature)?;
 
     Ok(PruneResult {
         creature: outcome.creature,
@@ -1120,6 +1147,51 @@ fn neuron_mut<'a>(
                 uuid: uuid.to_string(),
             })
         })
+}
+
+/// Refuse a removal that would delete a frozen neuron, or a synapse touching
+/// one (Issue #964). The target's own mark is reported first.
+fn refuse_frozen_neighbourhood(creature: &CreatureExport, uuid: &str) -> Result<(), PruneError> {
+    if !has_frozen(creature) {
+        return Ok(());
+    }
+    let frozen = |id: &str| {
+        creature
+            .neurons
+            .iter()
+            .any(|n| n.uuid == id && n.is_frozen())
+    };
+    if frozen(uuid) {
+        return Err(PruneError::Frozen {
+            uuid: uuid.to_string(),
+        });
+    }
+    for s in creature
+        .synapses
+        .iter()
+        .filter(|s| s.from_uuid == uuid || s.to_uuid == uuid)
+    {
+        let other = if s.from_uuid == uuid {
+            &s.to_uuid
+        } else {
+            &s.from_uuid
+        };
+        if frozen(other) {
+            return Err(PruneError::Frozen {
+                uuid: other.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Backstop: the rewrite, cleanup cascade included, must leave every frozen
+/// mark's contract intact (Issue #964). Shared with `prune_synapse`.
+pub(crate) fn check_frozen_result(
+    input: &CreatureExport,
+    result: &CreatureExport,
+) -> Result<(), PruneError> {
+    check_frozen_topology(input, result).map_err(PruneError::FrozenTopology)
 }
 
 /// Refuse anything that is not a hidden neuron of this creature.

@@ -151,6 +151,13 @@ pub mod reason {
     pub const INCONSISTENT_COVARIANCE: &str = "INCONSISTENT_COVARIANCE";
     /// The proxy does not already feed a target the removal costs.
     pub const MISSING_PROXY_EDGE: &str = "MISSING_PROXY_EDGE";
+    /// The neuron, or a neuron joined to it by a synapse the removal would
+    /// delete, is frozen.
+    pub const FROZEN_NEURON: &str = "FROZEN_NEURON";
+    /// The synapse, or one of its endpoint neurons, is frozen.
+    pub const FROZEN_SYNAPSE: &str = "FROZEN_SYNAPSE";
+    /// The result would have broken the frozen-topology contract.
+    pub const FROZEN_TOPOLOGY: &str = "FROZEN_TOPOLOGY";
     /// What remained could not be cleaned into a valid canonical creature.
     pub const CLEANUP_FAILED: &str = "CLEANUP_FAILED";
     /// The payload never reached the rewrite — see [`super::MALFORMED_REQUEST`].
@@ -575,6 +582,9 @@ impl PruneResponse {
             PruneError::DegenerateProxy { .. } => reason::DEGENERATE_PROXY,
             PruneError::InconsistentCovariance { .. } => reason::INCONSISTENT_COVARIANCE,
             PruneError::MissingProxyEdge { .. } => reason::MISSING_PROXY_EDGE,
+            PruneError::Frozen { .. } => reason::FROZEN_NEURON,
+            PruneError::FrozenSynapse { .. } => reason::FROZEN_SYNAPSE,
+            PruneError::FrozenTopology(_) => reason::FROZEN_TOPOLOGY,
             PruneError::Cleanup(_) => reason::CLEANUP_FAILED,
         };
         Self {

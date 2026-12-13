@@ -65,6 +65,7 @@ pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
+pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
 pub mod loss;
@@ -249,6 +250,9 @@ pub use prune_neuron::{
     UncompensatedReason, UncompensatedTarget, WeightShare, prune_neuron,
 };
 // Issue #918 — Intelligent Design squash trial and paired-error verdict.
+pub use frozen_topology::{
+    FrozenRefitError, FrozenTopologyError, check_frozen_topology, has_frozen, refit_frozen_synapse,
+};
 pub use squash_trial::{
     NotComparable, ScoreContext, ScoredError, SquashTrial, SquashTrialError, TrialEvidence,
     TrialVerdict, classify_trial, squash_trial,

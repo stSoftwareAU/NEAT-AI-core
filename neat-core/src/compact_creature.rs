@@ -126,6 +126,7 @@ use crate::compact_unused_choice::{
 };
 use crate::compact_zero_weight::prune_zero_weight_synapses;
 use crate::creature::{CreatureError, CreatureExport, parse_synapse_type, validate_creature_width};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
 
 /// The NEAT-AI revision whose `buildSafeCompact` and aggressive pass this
@@ -336,6 +337,11 @@ pub enum CompactError {
     Aggressive(AggressivePruneError),
     /// Cleanup refused the creature, so no creature was returned.
     Cleanup(CleanupError),
+    /// The finished compaction would have broken the frozen-topology contract
+    /// (Issue #964). No creature is returned and the caller's tags are left
+    /// unchanged. Passes that would touch frozen topology are discarded before
+    /// this point, so this is a backstop.
+    FrozenTopology(FrozenTopologyError),
     /// The trace-dependent choice refused its candidates or visit order.
     UnusedChoice(UnusedChoiceError),
     /// The trace-dependent removal refused the chosen neuron or its slots.
@@ -355,6 +361,7 @@ impl fmt::Display for CompactError {
             Self::ParallelBridge(e) => e.fmt(f),
             Self::Aggressive(e) => e.fmt(f),
             Self::Cleanup(e) => e.fmt(f),
+            Self::FrozenTopology(e) => e.fmt(f),
             Self::UnusedChoice(e) => e.fmt(f),
             Self::NeuronRemoval(e) => e.fmt(f),
             Self::DeadlineExceeded { steps_completed } => write!(
@@ -372,6 +379,7 @@ impl std::error::Error for CompactError {
             Self::ParallelBridge(e) => Some(e),
             Self::Aggressive(e) => Some(e),
             Self::Cleanup(e) => Some(e),
+            Self::FrozenTopology(e) => Some(e),
             Self::UnusedChoice(e) => Some(e),
             Self::NeuronRemoval(e) => Some(e),
             Self::DeadlineExceeded { .. } => None,
@@ -388,7 +396,10 @@ impl std::error::Error for CompactError {
 ///
 /// [`CompactError::Creature`] for a bad width, [`CompactError::Aggressive`] for
 /// a `NaN` threshold, [`CompactError::ParallelBridge`] for a non-finite merge,
-/// and [`CompactError::Cleanup`] when cleanup refuses the creature.
+/// [`CompactError::Cleanup`] when cleanup refuses the creature, and
+/// [`CompactError::FrozenTopology`] if a result would break the frozen-topology
+/// contract. Frozen marks on the input are honoured: a pass that would touch
+/// frozen topology is discarded (Issue #964).
 ///
 /// # Examples
 ///
@@ -492,8 +503,15 @@ pub fn compact_creature_with_mcmc_until(
 /// transfers rolled back, and the earlier passes' `Changed` result is committed
 /// with their tags.
 ///
+/// Frozen marks on the creature's neurons and synapses are merged with the
+/// caller's frozen tag sets into one contract (Issue #964): a pass that would
+/// touch frozen topology is discarded, and the marks are written back onto the
+/// result.
+///
 /// # Errors
-/// The same errors as [`compact_creature_until`].
+/// The same errors as [`compact_creature_until`], including
+/// [`CompactError::FrozenTopology`] when a result would break the contract; the
+/// caller's tags are then left unchanged.
 pub fn compact_creature_with_tags_until(
     creature: &CreatureExport,
     options: &CompactOptions,
@@ -502,8 +520,15 @@ pub fn compact_creature_with_tags_until(
     expired: impl FnMut() -> bool,
 ) -> Result<CompactReport, CompactError> {
     let mut candidate_tags = tags.clone();
-    let report = compact_pipeline(creature, options, mcmc, &mut candidate_tags, expired)?;
+    candidate_tags.absorb_frozen_marks(creature);
+    let marked = marked_reference(creature, &candidate_tags);
+    let mut report = compact_pipeline(creature, options, mcmc, &mut candidate_tags, expired)?;
     if report.outcome == CompactOutcome::Changed {
+        if let Some(marked) = &marked {
+            candidate_tags.apply_frozen_marks(&mut report.creature);
+            check_frozen_topology(marked, &report.creature)
+                .map_err(CompactError::FrozenTopology)?;
+        }
         candidate_tags.retain_for(&report.creature);
         *tags = candidate_tags;
     }
@@ -549,11 +574,13 @@ pub fn compact_creature_variants_until(
         expired: &mut expired,
     };
     let mut safe_tags = tags.clone();
+    safe_tags.absorb_frozen_marks(creature);
+    let marked = marked_reference(creature, &safe_tags);
     let mut steps = Vec::new();
     let mut safe_passes = 0usize;
     // Issue #894: the safe stage iterates to stability; only its first pass
     // draws, so the call still makes one MCMC proposal round.
-    let safe = safe_pass_to_stability(
+    let mut safe = safe_pass_to_stability(
         creature.clone(),
         probe_armed(creature).then_some(creature),
         feedback_loop,
@@ -566,6 +593,10 @@ pub fn compact_creature_variants_until(
     if steps.is_empty() {
         safe_tags = tags.clone();
     } else {
+        if let Some(marked) = &marked {
+            safe_tags.apply_frozen_marks(&mut safe);
+            check_frozen_topology(marked, &safe).map_err(CompactError::FrozenTopology)?;
+        }
         safe_tags.retain_for(&safe);
     }
     let safe_report = finish_report(
@@ -577,6 +608,7 @@ pub fn compact_creature_variants_until(
         safe_passes,
     );
     let mut aggressive_tags = safe_tags.clone();
+    aggressive_tags.absorb_frozen_marks(creature);
     let aggressive_mode = CompactMode::Aggressive {
         weight_threshold,
         frozen_synapses: frozen_synapses.to_vec(),
@@ -632,7 +664,17 @@ pub fn compact_creature_variants_until(
             None,
             aggressive_passes,
         ))
-    })();
+    })()
+    .and_then(|mut report| {
+        if report.outcome == CompactOutcome::Changed
+            && let Some(marked) = &marked
+        {
+            aggressive_tags.apply_frozen_marks(&mut report.creature);
+            check_frozen_topology(marked, &report.creature)
+                .map_err(CompactError::FrozenTopology)?;
+        }
+        Ok(report)
+    });
     if let Ok(report) = &aggressive
         && report.outcome == CompactOutcome::Changed
     {
@@ -761,14 +803,20 @@ fn safe_pass_to_stability(
 ) -> Result<CreatureExport, CompactError> {
     let mut mcmc = mcmc;
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        let Some(input) = probe else {
+        let frozen_reference = marked_reference(&current, tags);
+        if probe.is_none() && frozen_reference.is_none() {
             return safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock);
-        };
+        }
         let saved_current = current.clone();
         let saved_tags = tags.clone();
         let step_start = steps.len();
         let next = safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock)?;
-        if steps.len() > step_start && !exact_behaviour_preserved(input, &next) {
+        let probe_rejects = steps.len() > step_start
+            && probe.is_some_and(|input| !exact_behaviour_preserved(input, &next));
+        let frozen_rejects = frozen_reference
+            .as_ref()
+            .is_some_and(|reference| breaks_frozen(tags, reference, &next));
+        if probe_rejects || frozen_rejects {
             // Rejected: hand back the pre-pass state so the loop sees no
             // content change, drops this pass's steps and stops.
             *tags = saved_tags;
@@ -776,6 +824,26 @@ fn safe_pass_to_stability(
         }
         Ok(next)
     })
+}
+
+/// The creature with every frozen mark in `tags` written onto it, or `None`
+/// when `tags` freezes nothing. The `None` arm costs no clone, so a creature
+/// with nothing frozen pays nothing (Issue #964).
+fn marked_reference(creature: &CreatureExport, tags: &CompactionTags) -> Option<CreatureExport> {
+    if tags.frozen_neurons.is_empty() && tags.frozen_synapses.is_empty() {
+        return None;
+    }
+    let mut marked = creature.clone();
+    tags.apply_frozen_marks(&mut marked);
+    Some(marked)
+}
+
+/// Whether `next`, with `tags`' marks applied, breaks the frozen-topology
+/// contract relative to `reference` (Issue #964).
+fn breaks_frozen(tags: &CompactionTags, reference: &CreatureExport, next: &CreatureExport) -> bool {
+    let mut marked = next.clone();
+    tags.apply_frozen_marks(&mut marked);
+    check_frozen_topology(reference, &marked).is_err()
 }
 
 /// Whether the exactness probe applies to `creature` as its reference: it
@@ -798,7 +866,18 @@ fn cleanup_to_stability(
     passes: &mut usize,
 ) -> Result<CreatureExport, CompactError> {
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        cleanup_step(current, tags, steps, clock)
+        let Some(reference) = marked_reference(&current, tags) else {
+            return cleanup_step(current, tags, steps, clock);
+        };
+        let saved_current = current.clone();
+        let saved_tags = tags.clone();
+        let next = cleanup_step(current, tags, steps, clock)?;
+        if breaks_frozen(tags, &reference, &next) {
+            // Rejected like a failed exactness probe: the loop sees no change.
+            *tags = saved_tags;
+            return Ok(saved_current);
+        }
+        Ok(next)
     })
 }
 
@@ -1118,11 +1197,17 @@ fn aggressive_pass(
         .enumerate()
         .filter(|(_, synapse)| {
             let role = parse_synapse_type(synapse.synapse_type.as_deref());
-            frozen_synapses.iter().any(|key| {
-                key.from_uuid == synapse.from_uuid
-                    && key.to_uuid == synapse.to_uuid
-                    && key.role == role
-            })
+            // Issue #964: a synapse is also frozen when its own mark, the
+            // tags, or either endpoint neuron says so.
+            synapse.is_frozen()
+                || tags.synapse_frozen(synapse)
+                || tags.frozen_neurons.contains(&synapse.from_uuid)
+                || tags.frozen_neurons.contains(&synapse.to_uuid)
+                || frozen_synapses.iter().any(|key| {
+                    key.from_uuid == synapse.from_uuid
+                        && key.to_uuid == synapse.to_uuid
+                        && key.role == role
+                })
         })
         .map(|(index, _)| index)
         .collect();

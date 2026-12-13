@@ -120,14 +120,15 @@
 
 use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_synapse_type, squash_name_from};
+use crate::frozen_topology::has_frozen;
 use crate::prune_cleanup::{
     CleanupOptions, IfRepair, SynapseKey, canonical_role, cleanup_creature_with, fixed_read,
 };
 use crate::prune_neuron::{
     BiasFold, PruneError, PruneResult, PruneStats, TargetOutcome, UncompensatedReason,
-    UncompensatedTarget, WeightShare, add_to_bias, add_to_edge, check_proxy, check_stats,
-    compensate, dropped_mean, fold_bare_aggregate, fold_policy, inward_edge_count, target_squash,
-    transform_class,
+    UncompensatedTarget, WeightShare, add_to_bias, add_to_edge, check_frozen_result, check_proxy,
+    check_stats, compensate, dropped_mean, fold_bare_aggregate, fold_policy, inward_edge_count,
+    target_squash, transform_class,
 };
 use crate::prune_rewrite::{SquashConversion, convert_single_edge_aggregates};
 use crate::squash::SquashType;
@@ -188,6 +189,7 @@ pub fn prune_synapse(
 ) -> Result<PruneResult, PruneError> {
     let squash = target_squash(creature, &key.to_uuid)?;
     let wanted = canonical_role(squash, key.role);
+    refuse_frozen(creature, key, squash, wanted)?;
 
     let weight_sum = matched_weight(creature, key, squash, wanted)?;
     if let Some(stats) = stats {
@@ -323,6 +325,7 @@ pub fn prune_synapse(
     // removal and the neuron removal that takes the same term away can never
     // disagree about what it cost.
     let transform = transform_class(creature, &outcome, &bias_folds, &uncompensated)?;
+    check_frozen_result(creature, &outcome.creature)?;
 
     Ok(PruneResult {
         creature: outcome.creature,
@@ -342,6 +345,36 @@ pub fn prune_synapse(
         transform,
         passes: outcome.passes,
     })
+}
+
+/// Refuse a removal of a frozen synapse, or of one touching a frozen neuron
+/// (Issue #964).
+fn refuse_frozen(
+    creature: &CreatureExport,
+    key: &SynapseKey,
+    squash: SquashType,
+    wanted: SynapseType,
+) -> Result<(), PruneError> {
+    if !has_frozen(creature) {
+        return Ok(());
+    }
+    let endpoint_frozen = creature
+        .neurons
+        .iter()
+        .any(|n| n.is_frozen() && (n.uuid == key.from_uuid || n.uuid == key.to_uuid));
+    let row_frozen = creature.synapses.iter().any(|s| {
+        s.is_frozen()
+            && s.from_uuid == key.from_uuid
+            && s.to_uuid == key.to_uuid
+            && canonical_role(squash, parse_synapse_type(s.synapse_type.as_deref())) == wanted
+    });
+    if endpoint_frozen || row_frozen {
+        return Err(PruneError::FrozenSynapse {
+            from_uuid: key.from_uuid.clone(),
+            to_uuid: key.to_uuid.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// Total weight the requested readable key carries, or a refusal.

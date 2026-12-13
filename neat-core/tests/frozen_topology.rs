@@ -1,0 +1,528 @@
+//! Frozen neurons and synapses are topology-fixed (Issue #964).
+//!
+//! Every expected value is a literal worked out by hand from the fixture. Each
+//! refusal test shows the same input with only the frozen mark removed is
+//! accepted or rewritten, so the mark is what holds the structure.
+
+use neat_core::compact_tags::CompactionTags;
+use neat_core::squash_trial::{SquashTrialError, squash_trial};
+use neat_core::{
+    CompactMode, CompactOptions, CompactOutcome, CreatureExport, FrozenRefitError,
+    FrozenTopologyError, NeuronExport, PruneError, SynapseExport, SynapseKey, SynapseType,
+    check_frozen_topology, compact_creature, compact_creature_json, has_frozen, prune_neuron,
+    prune_synapse, refit_frozen_synapse,
+};
+use serde_json::{Value, json};
+
+fn neuron(uuid: &str, kind: &str, squash: &str, frozen: Option<bool>) -> NeuronExport {
+    NeuronExport {
+        id: None,
+        neuron_type: kind.into(),
+        uuid: uuid.into(),
+        bias: 0.0,
+        squash: Some(squash.into()),
+        frozen,
+    }
+}
+
+fn synapse(from: &str, to: &str, weight: f64, frozen: Option<bool>) -> SynapseExport {
+    SynapseExport {
+        from_uuid: from.into(),
+        to_uuid: to.into(),
+        weight,
+        synapse_type: None,
+        frozen,
+    }
+}
+
+fn creature(
+    inputs: usize,
+    neurons: Vec<NeuronExport>,
+    synapses: Vec<SynapseExport>,
+) -> CreatureExport {
+    CreatureExport {
+        input: inputs,
+        output: 1,
+        neurons,
+        synapses,
+        semantic_version: None,
+        forward_only: false,
+        memetic: None,
+    }
+}
+
+/// input-0 -> h (COMPLEMENT) -> output-0; the bypass removes `h` when it is free.
+fn complement_chain(h_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        1,
+        vec![
+            neuron("h", "hidden", "COMPLEMENT", h_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "h", 1.0, None),
+            synapse("h", "output-0", 1.0, None),
+        ],
+    )
+}
+
+/// A hidden ReLU `h` fed by a zero-weight synapse from input-0 and feeding the
+/// output; input-1 feeds the output directly.
+fn zero_weight_into_h(h_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        2,
+        vec![
+            neuron("h", "hidden", "ReLU", h_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "h", 0.0, None),
+            synapse("h", "output-0", 1.0, None),
+            synapse("input-1", "output-0", 1.0, None),
+        ],
+    )
+}
+
+fn has_neuron(c: &CreatureExport, uuid: &str) -> bool {
+    c.neurons.iter().any(|n| n.uuid == uuid)
+}
+
+fn has_synapse(c: &CreatureExport, from: &str, to: &str) -> bool {
+    c.synapses
+        .iter()
+        .any(|s| s.from_uuid == from && s.to_uuid == to)
+}
+
+// ---- check_frozen_topology -------------------------------------------------
+
+#[test]
+fn an_identical_creature_honours_its_frozen_marks() {
+    let c = complement_chain(Some(true));
+    assert_eq!(check_frozen_topology(&c, &c.clone()), Ok(()));
+    assert!(has_frozen(&c));
+    assert!(!has_frozen(&complement_chain(None)));
+}
+
+#[test]
+fn removing_a_frozen_neuron_is_refused_but_an_unfrozen_one_may_go() {
+    let before = complement_chain(Some(true));
+    let mut after = before.clone();
+    after.neurons.retain(|n| n.uuid != "h");
+    after.synapses.clear();
+    assert_eq!(
+        check_frozen_topology(&before, &after),
+        Err(FrozenTopologyError::NeuronRemoved { uuid: "h".into() })
+    );
+    let control = complement_chain(None);
+    assert_eq!(check_frozen_topology(&control, &after), Ok(()));
+}
+
+#[test]
+fn changing_a_frozen_neurons_squash_or_type_is_refused() {
+    let before = complement_chain(Some(true));
+    let mut squash = before.clone();
+    squash.neurons[0].squash = Some("ReLU".into());
+    assert_eq!(
+        check_frozen_topology(&before, &squash),
+        Err(FrozenTopologyError::NeuronChanged { uuid: "h".into() })
+    );
+    let mut kind = before.clone();
+    kind.neurons[0].neuron_type = "output".into();
+    assert_eq!(
+        check_frozen_topology(&before, &kind),
+        Err(FrozenTopologyError::NeuronChanged { uuid: "h".into() })
+    );
+    let control = complement_chain(None);
+    assert_eq!(check_frozen_topology(&control, &squash), Ok(()));
+}
+
+#[test]
+fn a_dropped_frozen_mark_is_refused() {
+    let before = complement_chain(Some(true));
+    let mut after = before.clone();
+    after.neurons[0].frozen = None;
+    assert_eq!(
+        check_frozen_topology(&before, &after),
+        Err(FrozenTopologyError::MarkDropped { uuid: "h".into() })
+    );
+}
+
+#[test]
+fn adding_or_removing_a_synapse_touching_a_frozen_neuron_is_refused() {
+    let before = complement_chain(Some(true));
+    let mut added = before.clone();
+    added
+        .synapses
+        .push(synapse("input-0", "output-0", 0.5, None));
+    // The new edge touches neither end of `h`, so it is allowed.
+    assert_eq!(check_frozen_topology(&before, &added), Ok(()));
+    added.synapses.push(synapse("h", "h", 0.5, None));
+    assert_eq!(
+        check_frozen_topology(&before, &added),
+        Err(FrozenTopologyError::SynapseAdded {
+            from_uuid: "h".into(),
+            to_uuid: "h".into(),
+            role: None,
+        })
+    );
+    let mut removed = before.clone();
+    removed.synapses.remove(1);
+    assert_eq!(
+        check_frozen_topology(&before, &removed),
+        Err(FrozenTopologyError::SynapseRemoved {
+            from_uuid: "h".into(),
+            to_uuid: "output-0".into(),
+            role: None,
+        })
+    );
+    let control = complement_chain(None);
+    assert_eq!(check_frozen_topology(&control, &removed), Ok(()));
+}
+
+#[test]
+fn a_frozen_synapse_keeps_its_weight_bit_for_bit_and_its_mark() {
+    let mut before = complement_chain(None);
+    before.synapses[0].frozen = Some(true);
+    let mut weight = before.clone();
+    weight.synapses[0].weight = 1.0000000000000002;
+    assert_eq!(
+        check_frozen_topology(&before, &weight),
+        Err(FrozenTopologyError::WeightChanged {
+            from_uuid: "input-0".into(),
+            to_uuid: "h".into(),
+            role: None,
+            before: 1.0,
+            after: 1.0000000000000002,
+        })
+    );
+    let mut dropped = before.clone();
+    dropped.synapses[0].frozen = Some(false);
+    assert_eq!(
+        check_frozen_topology(&before, &dropped),
+        Err(FrozenTopologyError::SynapseMarkDropped {
+            from_uuid: "input-0".into(),
+            to_uuid: "h".into(),
+            role: None,
+        })
+    );
+    let mut gone = before.clone();
+    gone.synapses.remove(0);
+    assert_eq!(
+        check_frozen_topology(&before, &gone),
+        Err(FrozenTopologyError::SynapseRemoved {
+            from_uuid: "input-0".into(),
+            to_uuid: "h".into(),
+            role: None,
+        })
+    );
+    let mut control = weight.clone();
+    control.synapses[0].frozen = None;
+    let mut unfrozen_before = before.clone();
+    unfrozen_before.synapses[0].frozen = None;
+    assert_eq!(check_frozen_topology(&unfrozen_before, &control), Ok(()));
+}
+
+#[test]
+fn a_frozen_zero_and_a_frozen_negative_zero_are_different_weights() {
+    let mut before = complement_chain(None);
+    before.synapses[0].weight = 0.0;
+    before.synapses[0].frozen = Some(true);
+    let mut after = before.clone();
+    after.synapses[0].weight = -0.0;
+    assert!(matches!(
+        check_frozen_topology(&before, &after),
+        Err(FrozenTopologyError::WeightChanged { .. })
+    ));
+}
+
+#[test]
+fn errors_name_the_offending_structure() {
+    let e = FrozenTopologyError::NeuronRemoved { uuid: "h".into() };
+    assert_eq!(e.to_string(), "frozen neuron h was removed");
+}
+
+// ---- refit_frozen_synapse --------------------------------------------------
+
+fn refit_fixture() -> CreatureExport {
+    let mut c = complement_chain(None);
+    c.synapses[0].frozen = Some(true);
+    c
+}
+
+#[test]
+fn a_refit_changes_only_the_one_weight() {
+    let mut c = refit_fixture();
+    refit_frozen_synapse(&mut c, "input-0", "h", None, 0.25).expect("refit succeeds");
+    let mut expected = refit_fixture();
+    expected.synapses[0].weight = 0.25;
+    assert_eq!(c, expected);
+    assert_eq!(c.synapses[0].frozen, Some(true));
+}
+
+#[test]
+fn a_refit_refuses_a_weight_that_is_not_finite_as_f32() {
+    for weight in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e39] {
+        let mut c = refit_fixture();
+        let err = refit_frozen_synapse(&mut c, "input-0", "h", None, weight).unwrap_err();
+        assert!(
+            matches!(err, FrozenRefitError::NonFinite { .. }),
+            "{weight}"
+        );
+        assert_eq!(c, refit_fixture(), "creature unchanged for {weight}");
+    }
+}
+
+#[test]
+fn a_refit_refuses_a_missing_unfrozen_or_ambiguous_target() {
+    let mut c = refit_fixture();
+    assert_eq!(
+        refit_frozen_synapse(&mut c, "input-0", "nowhere", None, 1.0),
+        Err(FrozenRefitError::NotFound)
+    );
+    assert_eq!(
+        refit_frozen_synapse(&mut c, "h", "output-0", None, 1.0),
+        Err(FrozenRefitError::NotFrozen)
+    );
+    assert_eq!(
+        refit_frozen_synapse(&mut c, "input-0", "h", Some("positive"), 1.0),
+        Err(FrozenRefitError::NotFound)
+    );
+    c.synapses.push(synapse("input-0", "h", 2.0, Some(true)));
+    let before = c.clone();
+    assert_eq!(
+        refit_frozen_synapse(&mut c, "input-0", "h", None, 1.0),
+        Err(FrozenRefitError::Ambiguous { count: 2 })
+    );
+    assert_eq!(c, before);
+}
+
+// ---- compact_creature ------------------------------------------------------
+
+#[test]
+fn compaction_removes_an_unfrozen_complement_neuron_but_keeps_a_frozen_one() {
+    let free = compact_creature(&complement_chain(None), &CompactOptions::default()).unwrap();
+    assert_eq!(free.outcome, CompactOutcome::Changed);
+    assert!(!has_neuron(&free.creature, "h"), "control: h is bypassed");
+
+    let input = complement_chain(Some(true));
+    let kept = compact_creature(&input, &CompactOptions::default()).unwrap();
+    assert!(has_neuron(&kept.creature, "h"));
+    let h = kept
+        .creature
+        .neurons
+        .iter()
+        .find(|n| n.uuid == "h")
+        .unwrap();
+    assert_eq!(h.squash.as_deref(), Some("COMPLEMENT"));
+    assert_eq!(h.frozen, Some(true));
+    assert!(has_synapse(&kept.creature, "input-0", "h"));
+    assert!(has_synapse(&kept.creature, "h", "output-0"));
+    assert_eq!(check_frozen_topology(&input, &kept.creature), Ok(()));
+}
+
+#[test]
+fn compaction_keeps_a_zero_weight_synapse_touching_a_frozen_neuron() {
+    let free = compact_creature(&zero_weight_into_h(None), &CompactOptions::default()).unwrap();
+    assert!(
+        !has_synapse(&free.creature, "input-0", "h"),
+        "control: the zero-weight synapse is pruned"
+    );
+
+    let input = zero_weight_into_h(Some(true));
+    let kept = compact_creature(&input, &CompactOptions::default()).unwrap();
+    assert!(has_neuron(&kept.creature, "h"));
+    let row = kept
+        .creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "input-0" && s.to_uuid == "h")
+        .expect("the zero-weight synapse survives");
+    assert_eq!(row.weight, 0.0);
+    assert_eq!(check_frozen_topology(&input, &kept.creature), Ok(()));
+}
+
+#[test]
+fn compaction_keeps_a_frozen_synapse_whose_weight_is_exactly_zero() {
+    let build = |frozen| {
+        creature(
+            2,
+            vec![neuron("output-0", "output", "IDENTITY", None)],
+            vec![
+                synapse("input-0", "output-0", 0.0, frozen),
+                synapse("input-1", "output-0", 1.0, None),
+            ],
+        )
+    };
+    let free = compact_creature(&build(None), &CompactOptions::default()).unwrap();
+    assert!(
+        !has_synapse(&free.creature, "input-0", "output-0"),
+        "control: the unfrozen zero weight is pruned"
+    );
+    let kept = compact_creature(&build(Some(true)), &CompactOptions::default()).unwrap();
+    let row = kept
+        .creature
+        .synapses
+        .iter()
+        .find(|s| s.from_uuid == "input-0")
+        .expect("frozen zero weight survives");
+    assert_eq!(row.weight.to_bits(), 0.0f64.to_bits());
+    assert_eq!(row.frozen, Some(true));
+}
+
+#[test]
+fn aggressive_compaction_leaves_frozen_synapses_alone() {
+    let build = |frozen| {
+        creature(
+            2,
+            vec![neuron("output-0", "output", "IDENTITY", None)],
+            vec![
+                synapse("input-0", "output-0", 1e-9, frozen),
+                synapse("input-1", "output-0", 1.0, None),
+            ],
+        )
+    };
+    let options = CompactOptions {
+        mode: CompactMode::Aggressive {
+            weight_threshold: 0.01,
+            frozen_synapses: vec![],
+        },
+        ..CompactOptions::default()
+    };
+    let free = compact_creature(&build(None), &options).unwrap();
+    assert!(!has_synapse(&free.creature, "input-0", "output-0"));
+    let kept = compact_creature(&build(Some(true)), &options).unwrap();
+    assert!(has_synapse(&kept.creature, "input-0", "output-0"));
+}
+
+#[test]
+fn caller_frozen_tags_and_struct_marks_form_one_contract() {
+    let mut tags = CompactionTags::default();
+    tags.frozen_neurons.insert("h".into());
+    let result = neat_core::compact_creature_with_tags_until(
+        &complement_chain(None),
+        &CompactOptions::default(),
+        None,
+        &mut tags,
+        || false,
+    )
+    .unwrap();
+    assert!(has_neuron(&result.creature, "h"));
+}
+
+// ---- compact_creature_json -------------------------------------------------
+
+fn compact_json(creature: &CreatureExport) -> Value {
+    let request = json!({ "creature": serde_json::to_value(creature).unwrap() });
+    serde_json::from_str(&compact_creature_json(&request.to_string())).unwrap()
+}
+
+#[test]
+fn the_json_round_trip_keeps_a_frozen_neuron_and_leaves_absent_marks_absent() {
+    let answer = compact_json(&complement_chain(Some(true)));
+    assert_eq!(answer["ok"], true, "{answer}");
+    let neurons = answer["creature"]["neurons"].as_array().unwrap();
+    let h = neurons.iter().find(|n| n["uuid"] == "h").expect("h kept");
+    assert_eq!(h["frozen"], true);
+    let out = neurons.iter().find(|n| n["uuid"] == "output-0").unwrap();
+    assert!(out.get("frozen").is_none(), "an absent mark stays absent");
+
+    let free = compact_json(&complement_chain(None));
+    let neurons = free["creature"]["neurons"].as_array().unwrap();
+    assert!(neurons.iter().all(|n| n.get("frozen").is_none()));
+    assert!(neurons.iter().all(|n| n["uuid"] != "h"));
+}
+
+// ---- prune -----------------------------------------------------------------
+
+fn prunable(frozen: Option<bool>) -> CreatureExport {
+    creature(
+        1,
+        vec![
+            neuron("h-1", "hidden", "ReLU", frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "h-1", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+            synapse("h-1", "output-0", 0.2, None),
+        ],
+    )
+}
+
+#[test]
+fn pruning_a_frozen_neuron_is_refused_and_the_unfrozen_control_succeeds() {
+    assert!(prune_neuron(&prunable(None), "h-1", None).is_ok());
+    match prune_neuron(&prunable(Some(true)), "h-1", None) {
+        Err(PruneError::Frozen { uuid }) => assert_eq!(uuid, "h-1"),
+        other => panic!("expected Frozen, got {other:?}"),
+    }
+}
+
+#[test]
+fn pruning_a_neuron_joined_to_a_frozen_neuron_is_refused() {
+    let mut c = creature(
+        1,
+        vec![
+            neuron("a", "hidden", "ReLU", None),
+            neuron("b", "hidden", "ReLU", Some(true)),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "a", 1.0, None),
+            synapse("a", "b", 1.0, None),
+            synapse("b", "output-0", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    );
+    match prune_neuron(&c, "a", None) {
+        Err(PruneError::Frozen { uuid }) => assert_eq!(uuid, "b"),
+        other => panic!("expected Frozen, got {other:?}"),
+    }
+    c.neurons[1].frozen = None;
+    assert!(prune_neuron(&c, "a", None).is_ok());
+}
+
+#[test]
+fn pruning_a_frozen_synapse_is_refused_and_the_unfrozen_control_succeeds() {
+    let key = SynapseKey {
+        from_uuid: "h-1".into(),
+        to_uuid: "output-0".into(),
+        role: SynapseType::Standard,
+    };
+    assert!(prune_synapse(&prunable(None), &key, None).is_ok());
+    let mut c = prunable(None);
+    c.synapses[2].frozen = Some(true);
+    assert!(matches!(
+        prune_synapse(&c, &key, None),
+        Err(PruneError::FrozenSynapse { .. })
+    ));
+    assert!(matches!(
+        prune_synapse(&prunable(Some(true)), &key, None),
+        Err(PruneError::FrozenSynapse { .. })
+    ));
+}
+
+// ---- squash_trial ----------------------------------------------------------
+
+#[test]
+fn a_struct_marked_frozen_neuron_refuses_a_squash_trial() {
+    let free = squash_trial(
+        &complement_chain(None),
+        "h",
+        "ReLU",
+        &CompactionTags::default(),
+    );
+    assert!(
+        free.is_ok(),
+        "control: the unmarked neuron may change squash"
+    );
+    match squash_trial(
+        &complement_chain(Some(true)),
+        "h",
+        "ReLU",
+        &CompactionTags::default(),
+    ) {
+        Err(SquashTrialError::Frozen { uuid }) => assert_eq!(uuid, "h"),
+        other => panic!("expected Frozen, got {other:?}"),
+    }
+}

@@ -124,6 +124,8 @@ const REASON_NON_FINITE_MERGE: &str = "NON_FINITE_MERGE";
 const REASON_INVALID_THRESHOLD: &str = "INVALID_THRESHOLD";
 /// Reason: cleanup refused the creature.
 const REASON_CLEANUP_REFUSED: &str = "CLEANUP_REFUSED";
+/// Reason: a rewrite broke the frozen-topology contract (Issue #964).
+const REASON_FROZEN_TOPOLOGY: &str = "FROZEN_TOPOLOGY";
 /// Reason: the trace-dependent choice refused its candidates or visit order.
 const REASON_UNUSED_CHOICE_REFUSED: &str = "UNUSED_CHOICE_REFUSED";
 /// Reason: the trace-dependent removal refused the chosen neuron or its slots.
@@ -330,6 +332,7 @@ pub(crate) fn compact_error_reason(error: &CompactError) -> &'static str {
         CompactError::ParallelBridge(_) => REASON_NON_FINITE_MERGE,
         CompactError::Aggressive(_) => REASON_INVALID_THRESHOLD,
         CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
+        CompactError::FrozenTopology(_) => REASON_FROZEN_TOPOLOGY,
         CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
         CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
         CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,

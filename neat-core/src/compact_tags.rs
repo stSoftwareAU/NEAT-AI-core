@@ -46,6 +46,37 @@ impl CompactionTags {
         !self.frozen_synapses.is_empty() && self.frozen_synapses.contains(&Self::synapse_key(edge))
     }
 
+    /// Add every `frozen: true` neuron and synapse of `creature` to the frozen
+    /// sets, so struct marks and caller tags form one contract (Issue #964).
+    pub fn absorb_frozen_marks(&mut self, creature: &CreatureExport) {
+        for neuron in creature.neurons.iter().filter(|n| n.is_frozen()) {
+            self.frozen_neurons.insert(neuron.uuid.clone());
+        }
+        for synapse in creature.synapses.iter().filter(|s| s.is_frozen()) {
+            self.frozen_synapses.insert(Self::synapse_key(synapse));
+        }
+    }
+
+    /// Write `frozen: Some(true)` onto every neuron and synapse in the frozen
+    /// sets that is not already so marked. Other rows are never touched: an
+    /// absent mark stays absent and an explicit `false` stays `false`.
+    pub fn apply_frozen_marks(&self, creature: &mut CreatureExport) {
+        if !self.frozen_neurons.is_empty() {
+            for neuron in &mut creature.neurons {
+                if !neuron.is_frozen() && self.frozen_neurons.contains(&neuron.uuid) {
+                    neuron.frozen = Some(true);
+                }
+            }
+        }
+        if !self.frozen_synapses.is_empty() {
+            for synapse in &mut creature.synapses {
+                if !synapse.is_frozen() && self.synapse_frozen(synapse) {
+                    synapse.frozen = Some(true);
+                }
+            }
+        }
+    }
+
     /// Discard metadata for structure no longer present in the result.
     pub fn retain_for(&mut self, creature: &CreatureExport) {
         if self.neurons.is_empty()
