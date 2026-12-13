@@ -6,8 +6,9 @@
 //!    under [`NarrowZeroWeightOptions`] with f32-underflow treated as exact
 //!    zero and the caller's probe edges marked — then
 //! 2. the Issue #894 fixed-point orphan cleanup —
-//!    [`cleanup_creature_with_tags`] followed by
-//!    [`prune_dead_subgraphs_validated`] — which converts or removes every
+//!    [`cleanup_creature_with_tags`] followed by the validated
+//!    dead-subgraph removal (`prune_dead_subgraphs_validated`, crate-private)
+//!    — which converts or removes every
 //!    neuron the prune stranded, to a fixed point.
 //!
 //! It is the replacement for NEAT-AI `CreatureMutation.fix()`'s TypeScript
