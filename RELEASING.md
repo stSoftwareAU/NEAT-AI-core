@@ -230,6 +230,40 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.38.0` — creature exports carry `frozen`, and frozen topology is fixed (Issue #964)
+
+Three breaks: two of **signature** and one of **documented behaviour**.
+
+- **`NeuronExport` and `SynapseExport` gain the public field
+  `frozen: Option<bool>`.** Neither struct is `#[non_exhaustive]`, so a struct
+  literal that omits the field stops compiling. Absent stays absent on the wire
+  and an explicit `false` round trips.
+- **`CompactError` gains `FrozenTopology`, and `PruneError` gains `Frozen`,
+  `FrozenSynapse` and `FrozenTopology`.** Neither enum is `#[non_exhaustive]`, so
+  an exhaustive `match` stops compiling.
+- **Frozen structure is now kept.** Compaction used to rewrite a neuron or
+  synapse marked `frozen: true` on the struct alone (only `CompactionTags`
+  protected it); it now seeds the tags from the marks, discards a pass that would
+  break them and returns `CompactError::FrozenTopology` if a result still does.
+  `prune_neuron` and `prune_synapse` refuse a frozen target, or one touching a
+  frozen neuron. Direct `cleanup_creature*` calls, the `graft_*` functions,
+  `score_verified_prune` and the narrow JSON operations `cleanupOrphans`,
+  `removeHidden` and `mergeDuplicates` do not run the check.
+
+Five registered consumers build these structs with literals: NEAT-AI-scorer,
+NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck.
+NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. Each adds `frozen: None`
+when it moves its pin to this release.
+
+**Migration:** add the field to every literal.
+
+```rust
+NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: None, frozen: None }
+```
+
+A consumer matching exhaustively on `CompactError` or `PruneError` adds the new
+arms.
+
 ### `0.37.0` — the checked backprop loop refuses every fault it still hid (Issue #930)
 
 One break: **`PropagateError` gains variants and becomes `#[non_exhaustive]`**,

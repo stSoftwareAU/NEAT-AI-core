@@ -630,22 +630,26 @@ fn standalone_response(
         }
     } else if mode == "cleanupOrphans" {
         match crate::prune_cleanup::cleanup_orphaned_neurons(&request.creature) {
-            Ok(result) => {
+            Ok(mut result) => {
                 removed = Some(result.removed);
                 converted = Some(result.converted);
-                if result.converted > 0 && !tags.frozen_neurons.is_empty() {
-                    let constants: std::collections::HashSet<&str> = result
+                // The narrow `cleanupOrphans` parity operation keeps the legacy contract that a converted orphan loses its frozen mark (Issue #964 keeps the narrow operations outside the frozen-topology check).
+                if result.converted > 0 {
+                    let constants: std::collections::HashSet<String> = result
                         .creature
                         .neurons
                         .iter()
                         .filter(|n| n.neuron_type == "constant")
-                        .map(|n| n.uuid.as_str())
+                        .map(|n| n.uuid.clone())
                         .collect();
                     for original in &request.creature.neurons {
-                        if original.neuron_type == "hidden"
-                            && constants.contains(original.uuid.as_str())
-                        {
+                        if original.neuron_type == "hidden" && constants.contains(&original.uuid) {
                             tags.frozen_neurons.remove(&original.uuid);
+                            for n in result.creature.neurons.iter_mut() {
+                                if n.uuid == original.uuid {
+                                    n.frozen = None;
+                                }
+                            }
                         }
                     }
                 }

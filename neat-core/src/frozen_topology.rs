@@ -14,7 +14,8 @@
 //! that must honour it (compaction, pruning) asks it, never restating the
 //! comparison. Core does not choose which structure is frozen and does not
 //! score; it only refuses a rewrite that would break the marks it is handed.
-use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
+use crate::creature::{CreatureExport, NeuronExport, SynapseExport, parse_synapse_type};
+use crate::synapse_type::SynapseType;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -136,10 +137,17 @@ impl fmt::Display for FrozenTopologyError {
 
 impl std::error::Error for FrozenTopologyError {}
 
-type Key<'a> = (&'a str, &'a str, Option<&'a str>);
+/// A synapse's identity: endpoints and role. The role is compared as
+/// [`parse_synapse_type`] reads it, so an absent `type` and `"standard"` are one
+/// role and a cleanup that only rewrites that spelling is not a topology change.
+type Key<'a> = (&'a str, &'a str, SynapseType);
 
 fn key(s: &SynapseExport) -> Key<'_> {
-    (&s.from_uuid, &s.to_uuid, s.synapse_type.as_deref())
+    (
+        &s.from_uuid,
+        &s.to_uuid,
+        parse_synapse_type(s.synapse_type.as_deref()),
+    )
 }
 
 /// Whether any neuron or synapse of `creature` carries `frozen: true`.
@@ -331,7 +339,7 @@ pub fn refit_frozen_synapse(
     role: Option<&str>,
     weight: f64,
 ) -> Result<(), FrozenRefitError> {
-    let wanted = (from_uuid, to_uuid, role);
+    let wanted = (from_uuid, to_uuid, parse_synapse_type(role));
     let mut rows = creature
         .synapses
         .iter()
