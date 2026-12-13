@@ -57,12 +57,12 @@ footer, and RELEASING.md has a `0.38.0` breaking-change log entry.
     inbound synapses, but only when every restored synapse ends at a frozen
     neuron, so no survivor changes value (`restore_frozen_neurons`);
   - anything else is skipped, with the tags restored, and the next rule runs.
-  The complement bypass and identity-chain fold pass over a candidate whose
-  neighbourhood is frozen (`CompactionTags::neighbourhood_frozen`) and move on
-  to the next candidate. Synapse keys compare roles through `parse_synapse_type`,
-  so cleanup's spelling-only role normalisation is not read as removing a
-  frozen synapse. The Issue #814 exactness probe still judges a pass as a
-  whole, as before.
+    The complement bypass and identity-chain fold pass over a candidate whose
+    neighbourhood is frozen (`CompactionTags::neighbourhood_frozen`) and move on
+    to the next candidate. Synapse keys compare roles through
+    `parse_synapse_type`, so cleanup's spelling-only role normalisation is not
+    read as removing a frozen synapse. The Issue #814 exactness probe still
+    judges a pass as a whole, as before.
 - **The six standalone narrow JSON modes keep their existing parity contracts:**
   `simplify`, `tracedConstants`, `repairInward`, `cleanupOrphans`,
   `removeHidden` and `mergeDuplicates`.
@@ -78,13 +78,13 @@ footer, and RELEASING.md has a `0.38.0` breaking-change log entry.
   NEAT-AI-scorer, NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and
   NEAT-AI-Lamarck build these structs with literals; I checked their `Develop`
   heads. The `downstream-consumers` check stays red for them until each adds
-  `frozen: None`. The pre-PR verifier proposes the phase-1 route
-  RELEASING.md describes: add `#[derive(Default)]` or constructors to the two
-  structs in a first PR, migrate each consumer's literals to
-  `..Default::default()`, and only then land this field. That route exists and
-  was not taken on this branch, so the three-phase finding stays open for the
-  reviewer: merge this as is with the consumers migrated in step, or split it. The issue line it rests on: "Persist `frozen` on the neuron
-  export and the synapse export."
+  `frozen: None`. The pre-PR verifier proposes the phase-1 route RELEASING.md
+  describes: add `#[derive(Default)]` or constructors to the two structs in a
+  first PR, migrate each consumer's literals to `..Default::default()`, and only
+  then land this field. That route exists and was not taken on this branch, so
+  the three-phase finding stays open for the reviewer: merge this as is with the
+  consumers migrated in step, or split it. The issue line it rests on: "Persist
+  `frozen` on the neuron export and the synapse export."
 
 ### Undiscoverable Facts
 
@@ -157,8 +157,8 @@ flowchart LR
   discard lost unrelated rewrites for `compact_creature_until`,
   `compact_creature_json`, `compact_creature_variants_until` and
   `score_verified_prune`'s safe compactions (pre-PR verifier finding 2) —
-  evidence: `neat-core/src/compact_creature.rs` (`frozen_gated`) — reason:
-  fixed in this diff; the five tests listed under Test Plan were red before it.
+  evidence: `neat-core/src/compact_creature.rs` (`frozen_gated`) — reason: fixed
+  in this diff; the five tests listed under Test Plan were red before it.
 - **clean** — "what" not "how" tests, independent oracles (hand-written JSON and
   literal values), and an unfrozen control beside every refusal; the
   `#[non_exhaustive]` claims in RELEASING.md are correct; the breaking signal
@@ -186,20 +186,20 @@ flowchart LR
   (unchanged) went red after the field landed (the converted orphan kept
   `frozen: true`). It is green again now that `cleanupOrphans` clears the struct
   mark too.
-- Five tests (`neat-core/tests/frozen_topology.rs`) pin the per-rewrite gate
-  and the callers the verifier named. Each one failed at `cb59afd`, the head
-  with the whole-pass discard (5 FAILED, checked in a scratch worktree), and
-  passes now:
+- Five tests (`neat-core/tests/frozen_topology.rs`) pin the per-rewrite gate and
+  the callers the verifier named. Each one failed at `cb59afd`, the head with
+  the whole-pass discard (5 FAILED, checked in a scratch worktree), and passes
+  now:
   - `a_frozen_neuron_does_not_hold_back_unrelated_safe_rewrites` covers `Safe`,
     `Aggressive` and `compact_creature_with_tags_until`;
   - `..._through_json` covers `compact_creature_json`;
   - `..._in_variants` covers both reports of `compact_creature_variants_until`;
   - `a_complement_beside_a_frozen_neuron_is_passed_over_and_the_next_is_bypassed`;
-  - `post_prune_cleanup_removes_an_unfrozen_dead_end_beside_a_frozen_one`.
-  Each asserts that the unrelated COMPLEMENT bypass, zero-weight prune or
-  dead-end removal ran and that `check_frozen_topology` holds against the input.
-  `score_verified_prune`'s safe compactions call the same
-  `compact_creature_with_tags_until`; no frozen-input test drives it directly.
+  - `post_prune_cleanup_removes_an_unfrozen_dead_end_beside_a_frozen_one`. Each
+    asserts that the unrelated COMPLEMENT bypass, zero-weight prune or dead-end
+    removal ran and that `check_frozen_topology` holds against the input.
+    `score_verified_prune`'s safe compactions call the same
+    `compact_creature_with_tags_until`; no frozen-input test drives it directly.
 - `cargo test --workspace < /dev/null`: no failures.
   `cargo clippy -p neat-core --all-targets -- -D warnings`: clean.
 - `CompactError::FrozenTopology` and `PruneError::FrozenTopology` are backstops.
