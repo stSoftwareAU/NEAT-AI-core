@@ -1,0 +1,381 @@
+//! Narrow exact-zero finalisation (Issue #967; NEAT-AI #4266).
+//!
+//! The `exactZero` compact mode runs exactly two rules and nothing else:
+//!
+//! 1. the narrow zero-weight prune — [`prune_zero_weight_synapses_with`]
+//!    under [`NarrowZeroWeightOptions`] with f32-underflow treated as exact
+//!    zero and the caller's probe edges marked — then
+//! 2. the Issue #894 fixed-point orphan cleanup —
+//!    [`cleanup_creature_with_tags`] followed by
+//!    [`prune_dead_subgraphs_validated`] — which converts or removes every
+//!    neuron the prune stranded, to a fixed point.
+//!
+//! It is the replacement for NEAT-AI `CreatureMutation.fix()`'s TypeScript
+//! exact-zero filter and random inbound repair: it removes redundant exact
+//! zeros, **never fabricates an edge** (Issue #908), keeps the `memetic`
+//! record (rows for removed edges are pruned, the record itself survives),
+//! and answers `noOp` on a clean creature. A refusal (a creature the cleanup
+//! cannot exactly repair) is reported to the caller, never papered over.
+//!
+//! The activation runtime stores weights as `f32` ([`crate::network`] hot
+//! weights), so a finite wire weight that underflows `f32` (for example
+//! `1e-46`) is functionally an exact zero here.
+
+use crate::compact_creature::{CompactRule, CompactStep, advance, same_content};
+use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
+use crate::compact_tags::CompactionTags;
+use crate::compact_zero_weight::{NarrowZeroWeightOptions, prune_zero_weight_synapses_with};
+use crate::creature::CreatureExport;
+use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
+
+/// What [`finalise_exact_zero`] produced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExactZeroFinalise {
+    /// The finalised creature. Equal to the input when `changed` is false.
+    pub creature: CreatureExport,
+    /// The steps the mode recorded (`zeroWeightPrune`, then `cleanup`).
+    pub steps: Vec<CompactStep>,
+    /// `true` when any rule changed the creature.
+    pub changed: bool,
+}
+
+/// Run the narrow exact-zero finalisation (Issue #967).
+///
+/// `probes` are the caller-marked temporary edges; a key matching no edge is
+/// ignored. The result is the input unchanged when nothing needed doing, and
+/// a `noOp` answer carries the original bytes.
+///
+/// # Errors
+///
+/// Returns the [`CleanupError`] when the cleanup cannot exactly repair the
+/// creature — a refusal the caller must surface, not skip.
+pub fn finalise_exact_zero(
+    creature: &CreatureExport,
+    probes: &[SynapseKey],
+    tags: &mut CompactionTags,
+) -> Result<ExactZeroFinalise, CleanupError> {
+    let mut current = creature.clone();
+    let mut steps = Vec::new();
+
+    let prune = prune_zero_weight_synapses_with(
+        &current,
+        &NarrowZeroWeightOptions {
+            f32_underflow_is_zero: true,
+            probe_edges: probes.to_vec(),
+        },
+    );
+    let mut changed = false;
+    if prune.changed() {
+        advance(
+            &mut steps,
+            CompactRule::ZeroWeightPrune,
+            &mut current,
+            prune.creature,
+            0,
+        );
+        changed = true;
+    }
+
+    // The Issue #894 fixed-point orphan cleanup, exactly as the canonical
+    // pipeline's final step runs it: orphan conversion/removal to a fixed
+    // point, then dead-subgraph removal over the validated result. A cleanup
+    // that only canonicalises the listing without removing anything is not a
+    // change: the answer then carries the input bytes unchanged.
+    let outcome = cleanup_creature_with_tags(&current, CleanupOptions::default(), tags)?;
+    let reachable = prune_dead_subgraphs_validated(&outcome.creature);
+    if !same_content(&current, &reachable) {
+        advance(&mut steps, CompactRule::Cleanup, &mut current, reachable, 0);
+        changed = true;
+    }
+
+    Ok(ExactZeroFinalise {
+        creature: if changed { current } else { creature.clone() },
+        steps,
+        changed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finalise_exact_zero;
+    use crate::compact_tags::CompactionTags;
+    use crate::creature::parse_creature_json;
+
+    /// A minimal two-input one-output creature with one hidden and no zero edges.
+    fn creature() -> crate::creature::CreatureExport {
+        parse_creature_json(
+            r#"{
+            "input":2,"output":1,"forwardOnly":true,
+            "neurons":[
+              {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+              {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+            ],
+            "synapses":[
+              {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
+              {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}
+            ]
+          }"#,
+        )
+        .expect("fixture parses")
+    }
+
+    /// The same creature with an exact-zero inbound edge on the hidden, kept
+    /// in canonical `(from, to, type)` order.
+    fn creature_with_zero_edge() -> crate::creature::CreatureExport {
+        let mut creature = creature();
+        creature.synapses.insert(
+            1,
+            crate::creature::SynapseExport {
+                from_uuid: "input-1".to_string(),
+                to_uuid: "h-1".to_string(),
+                weight: 0.0,
+                synapse_type: None,
+            },
+        );
+        creature
+    }
+
+    #[test]
+    fn clean_creature_is_no_op() {
+        let creature = creature();
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(!result.changed);
+        assert_eq!(result.creature, creature);
+        assert!(result.steps.is_empty());
+    }
+
+    #[test]
+    fn removes_exact_zeros_and_keeps_memetic() {
+        let mut creature = creature_with_zero_edge();
+        creature.memetic = Some(
+            serde_json::from_value(serde_json::json!({
+                "generation": 3,
+                "weights": [
+                    { "fromUUID": "input-0", "toUUID": "h-1", "weight": 1.0 },
+                    { "fromUUID": "input-1", "toUUID": "h-1", "weight": 0.0 }
+                ],
+            }))
+            .expect("memetic parses"),
+        );
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert_eq!(result.creature.synapses.len(), 2);
+        assert!(
+            result
+                .creature
+                .synapses
+                .iter()
+                .all(|s| s.weight != 0.0 && !(s.weight as f32 == 0.0))
+        );
+        let memetic = result.creature.memetic.as_ref().expect("record kept");
+        assert_eq!(memetic.extra["generation"], 3);
+    }
+
+    #[test]
+    fn f32_underflow_counts_as_exact_zero() {
+        let mut creature = creature_with_zero_edge();
+        creature.synapses[1].weight = 1e-46;
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert_eq!(result.creature.synapses.len(), 2);
+        assert!(
+            result
+                .creature
+                .synapses
+                .iter()
+                .all(|s| s.weight != 0.0 && !(s.weight as f32 == 0.0))
+        );
+    }
+
+    #[test]
+    fn idempotent_second_call() {
+        let creature = creature_with_zero_edge();
+        let mut tags = CompactionTags::default();
+        let once = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        let mut tags = CompactionTags::default();
+        let twice = finalise_exact_zero(&once.creature, &[], &mut tags).expect("finalises");
+        assert!(!twice.changed);
+        assert_eq!(twice.creature, once.creature);
+    }
+
+    #[test]
+    fn negative_zero_is_an_exact_zero() {
+        let mut creature = creature_with_zero_edge();
+        creature.synapses[1].weight = -0.0;
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert_eq!(result.creature.synapses.len(), 2);
+    }
+
+    #[test]
+    fn non_finite_weight_is_removed_as_repair() {
+        let mut creature = creature_with_zero_edge();
+        creature.synapses[1].weight = f64::INFINITY;
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert_eq!(result.creature.synapses.len(), 2);
+    }
+
+    /// An output whose only inbound edge is an exact zero keeps that edge
+    /// unless the caller marks it a probe — a zero term adds nothing to the
+    /// sum, so the caller-owned probe goes and the output reads its bias.
+    #[test]
+    fn probe_removes_output_last_inbound_zero() {
+        let mut creature = creature();
+        creature.synapses = vec![crate::creature::SynapseExport {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            weight: 0.0,
+            synapse_type: None,
+        }];
+        let mut tags = CompactionTags::default();
+        let guarded = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert_eq!(guarded.creature.synapses.len(), 1, "guard keeps the edge");
+        let probe = crate::prune_cleanup::SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "output-0".to_string(),
+            role: crate::SynapseType::Standard,
+        };
+        let mut tags = CompactionTags::default();
+        let probed = finalise_exact_zero(&creature, &[probe], &mut tags).expect("finalises");
+        assert!(probed.changed);
+        assert!(
+            probed.creature.synapses.is_empty(),
+            "marked probe goes even as the last inbound"
+        );
+    }
+
+    /// A zero term into a `MINIMUM` counts, so a marked probe there stays:
+    /// removing it would change the aggregate the accepted creature computes.
+    #[test]
+    fn probe_into_minimum_stays() {
+        let creature = parse_creature_json(
+            r#"{
+            "input":1,"output":1,"forwardOnly":true,
+            "neurons":[
+              {"type":"hidden","uuid":"h-1","bias":0.0,"squash":"MINIMUM"},
+              {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+            ],
+            "synapses":[
+              {"weight":0.0,"fromUUID":"input-0","toUUID":"h-1"},
+              {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}
+            ]
+          }"#,
+        )
+        .expect("fixture parses");
+        let probe = crate::prune_cleanup::SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "h-1".to_string(),
+            role: crate::SynapseType::Standard,
+        };
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[probe], &mut tags).expect("finalises");
+        assert_eq!(result.creature.synapses.len(), 2, "zero MINIMUM term stays");
+    }
+
+    /// The last edge of an `IF` role stays, probe or not — validation rule 12
+    /// requires one edge per role and the mode never returns an invalid creature.
+    #[test]
+    fn if_last_role_edge_stays() {
+        let creature = parse_creature_json(
+            r#"{
+            "input":1,"output":1,"forwardOnly":true,
+            "neurons":[
+              {"type":"hidden","uuid":"if-1","bias":0.0,"squash":"IF"},
+              {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+            ],
+            "synapses":[
+              {"weight":0.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+              {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"positive"},
+              {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+              {"weight":1.0,"fromUUID":"if-1","toUUID":"output-0"}
+            ]
+          }"#,
+        )
+        .expect("fixture parses");
+        let probe = crate::prune_cleanup::SynapseKey {
+            from_uuid: "input-0".to_string(),
+            to_uuid: "if-1".to_string(),
+            role: crate::SynapseType::Condition,
+        };
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[probe], &mut tags).expect("finalises");
+        assert_eq!(
+            result
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.synapse_type.as_deref() == Some("condition"))
+                .count(),
+            1,
+            "the last condition edge stays (rule 12)"
+        );
+    }
+
+    /// A multi-hop orphan cascade: pruning the zero edge leaves `h-1` with no
+    /// outward edge, and removing `h-1` deletes `h-0`'s only outward edge, so
+    /// the fixed-point cleanup removes `h-0` too — no edge is fabricated.
+    /// `h-2`, fed only by the pruned edge, becomes the canonical bias-1
+    /// support constant with its outward weight rescaled to `squash(bias)`.
+    #[test]
+    fn multi_hop_orphan_cascade() {
+        let creature = parse_creature_json(
+            r#"{
+            "input":2,"output":1,"forwardOnly":true,
+            "neurons":[
+              {"type":"hidden","uuid":"h-0","bias":0.0,"squash":"LOGISTIC"},
+              {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+              {"type":"hidden","uuid":"h-2","bias":0.2,"squash":"LOGISTIC"},
+              {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+            ],
+            "synapses":[
+              {"weight":1.0,"fromUUID":"input-0","toUUID":"h-0"},
+              {"weight":1.0,"fromUUID":"h-0","toUUID":"h-1"},
+              {"weight":0.0,"fromUUID":"h-1","toUUID":"h-2"},
+              {"weight":1.0,"fromUUID":"h-2","toUUID":"output-0"},
+              {"weight":1.0,"fromUUID":"input-1","toUUID":"output-0"}
+            ]
+          }"#,
+        )
+        .expect("fixture parses");
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert!(result.creature.synapses.iter().all(|s| s.weight != 0.0));
+        let uuids: Vec<&str> = result
+            .creature
+            .neurons
+            .iter()
+            .map(|n| n.uuid.as_str())
+            .collect();
+        assert!(
+            !uuids.contains(&"h-0"),
+            "h-0 lost its only outward edge via h-1's removal"
+        );
+        assert!(
+            !uuids.contains(&"h-1"),
+            "h-1 was stranded by the zero prune"
+        );
+        let h2 = result
+            .creature
+            .neurons
+            .iter()
+            .find(|n| n.uuid == "h-2")
+            .expect("h-2 survives as the support constant");
+        assert_eq!(h2.neuron_type, "constant");
+        assert_eq!(h2.bias, 1.0, "bias-1 support constant");
+        assert_eq!(
+            result
+                .steps
+                .iter()
+                .map(|s| s.rule.name())
+                .collect::<Vec<_>>(),
+            ["zeroWeightPrune", "cleanup"]
+        );
+    }
+}

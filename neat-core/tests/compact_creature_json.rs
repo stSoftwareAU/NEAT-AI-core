@@ -885,6 +885,145 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
         note: "a zero input width is refused as INVALID_CREATURE, not as malformed".to_string(),
         request: wire(request(&widthless, json!({}))),
     });
+
+    // Issue #967 — the narrow exact-zero finalisation mode (NEAT-AI #4266).
+    let creature_of = |fixture: Value| -> CreatureExport {
+        serde_json::from_value(fixture).expect("exactZero fixture parses")
+    };
+    let zero_edge = json!({"input":2,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
+            {"weight":0.0,"fromUUID":"input-1","toUUID":"h-1"},
+            {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/removes_plus_zero".to_string(),
+        note: "an exact +0 edge into a hidden goes; no edge is fabricated".to_string(),
+        request: wire(request(
+            &creature_of(zero_edge.clone()),
+            json!({"mode": "exactZero"}),
+        )),
+    });
+    let mut neg_zero = zero_edge.clone();
+    neg_zero["synapses"][1]["weight"] = json!(-0.0);
+    cases.push(GoldenCase {
+        name: "exactZero/removes_negative_zero".to_string(),
+        note: "an exact -0 edge is an exact zero too".to_string(),
+        request: wire(request(
+            &creature_of(neg_zero),
+            json!({"mode": "exactZero"}),
+        )),
+    });
+    let mut underflow = zero_edge.clone();
+    underflow["synapses"][1]["weight"] = json!(1e-46);
+    cases.push(GoldenCase {
+        name: "exactZero/removes_f32_underflow".to_string(),
+        note: "a finite weight that underflows f32 is functionally an exact zero".to_string(),
+        request: wire(request(
+            &creature_of(underflow),
+            json!({"mode": "exactZero"}),
+        )),
+    });
+    let cascade = json!({"input":2,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"hidden","uuid":"h-0","bias":0.0,"squash":"LOGISTIC"},
+            {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+            {"type":"hidden","uuid":"h-2","bias":0.2,"squash":"LOGISTIC"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":1.0,"fromUUID":"input-0","toUUID":"h-0"},
+            {"weight":1.0,"fromUUID":"h-0","toUUID":"h-1"},
+            {"weight":0.0,"fromUUID":"h-1","toUUID":"h-2"},
+            {"weight":1.0,"fromUUID":"h-2","toUUID":"output-0"},
+            {"weight":1.0,"fromUUID":"input-1","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/multi_hop_cascade".to_string(),
+        note: "stranded neurons cascade to the fixed point; the folded tail becomes a bias-1 support constant"
+            .to_string(),
+        request: wire(request(&creature_of(cascade), json!({"mode": "exactZero"}))),
+    });
+    let if_fixture = json!({"input":1,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"hidden","uuid":"if-1","bias":0.0,"squash":"IF"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":0.0,"fromUUID":"input-0","toUUID":"if-1","type":"condition"},
+            {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"positive"},
+            {"weight":1.0,"fromUUID":"input-0","toUUID":"if-1","type":"negative"},
+            {"weight":1.0,"fromUUID":"if-1","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/if_last_role_edge_kept".to_string(),
+        note: "the last edge of an IF role stays (rule 12)".to_string(),
+        request: wire(request(
+            &creature_of(if_fixture),
+            json!({"mode": "exactZero"}),
+        )),
+    });
+    let minimum = json!({"input":1,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"hidden","uuid":"h-1","bias":0.0,"squash":"MINIMUM"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":0.0,"fromUUID":"input-0","toUUID":"h-1"},
+            {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/minimum_zero_term_kept".to_string(),
+        note: "a zero term into MINIMUM counts, so it stays".to_string(),
+        request: wire(request(
+            &creature_of(minimum.clone()),
+            json!({"mode": "exactZero"}),
+        )),
+    });
+    let output_only_zero = json!({"input":1,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":0.0,"fromUUID":"input-0","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/probe_removes_output_last_inbound".to_string(),
+        note: "a caller-marked probe goes even as an output's last inbound; without the mark the guard keeps it"
+            .to_string(),
+        request: json!({"mode":"exactZero",
+            "probeSynapses":[{"fromUUID":"input-0","toUUID":"output-0"}],
+            "creature": output_only_zero}),
+    });
+    cases.push(GoldenCase {
+        name: "exactZero/probe_into_minimum_stays".to_string(),
+        note: "a marked probe into MINIMUM stays: the zero term counts".to_string(),
+        request: json!({"mode":"exactZero",
+            "probeSynapses":[{"fromUUID":"input-0","toUUID":"h-1"}],
+            "creature": minimum}),
+    });
+    let clean = json!({"input":2,"output":1,"forwardOnly":true,
+        "neurons":[
+            {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[
+            {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
+            {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}]});
+    cases.push(GoldenCase {
+        name: "exactZero/noop_on_clean_creature".to_string(),
+        note: "a clean creature answers noOp with the input unchanged".to_string(),
+        request: wire(request(&creature_of(clean), json!({"mode": "exactZero"}))),
+    });
+    cases.push(GoldenCase {
+        name: "exactZero/malformed_unknown_probe_role".to_string(),
+        note: "a probe key naming a role this crate does not carry is malformed".to_string(),
+        request: json!({"mode":"exactZero",
+            "probeSynapses":[{"fromUUID":"input-0","toUUID":"output-0","type":"bogus"}],
+            "creature": output_only_zero}),
+    });
+    cases.push(GoldenCase {
+        name: "exactZero/malformed_probes_elsewhere".to_string(),
+        note: "probeSynapses is read only in exactZero mode".to_string(),
+        request: json!({"mode":"safe",
+            "probeSynapses":[{"fromUUID":"input-0","toUUID":"output-0"}],
+            "creature": {"input":1,"output":1,
+                "neurons":[{"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.0}],
+                "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}}),
+    });
     cases
 }
 
