@@ -17,7 +17,7 @@ activation, scoring, backpropagation and pruning. It ships as a native `rlib`
   `prune_synapse`): creatures are pulled from shared repositories pushed by
   other machines in the fleet;
 - compiled-network `.bin` buffers (`CompiledNetwork::new`) and the byte-packed
-  `propagate_topological` / `creature_validate_packed` requests;
+  `creature_validate_packed` requests;
 - packed training corpora streamed by `training_bin_stream` and
   `training_data`;
 - every argument JavaScript passes to an export in
@@ -28,7 +28,7 @@ activation, scoring, backpropagation and pruning. It ships as a native `rlib`
 
 Most important: the `unsafe` SIMD kernels (`simd_native.rs`, `simd.rs`,
 `simd/scalar.rs`) and every validation that makes their unchecked indexing
-sound (`network.rs`, `creature_validate*.rs`, `propagate_codec.rs`); the packed
+sound (`network.rs`, `creature_validate*.rs`); the packed
 decoders; `batch_scoring.rs` and `loss.rs`.
 
 Lower priority: `prune_fixtures.rs` (test fixtures), `benches/`,

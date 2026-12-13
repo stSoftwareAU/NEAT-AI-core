@@ -16,6 +16,7 @@
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
+use neat_core::SynapseType;
 use neat_core::loss::mse_sum_batch_packed;
 use neat_core::network::SynapseData;
 use neat_core::simd::{
@@ -24,7 +25,7 @@ use neat_core::simd::{
 };
 use neat_core::squash::{SquashType, apply_squash};
 use neat_core::squash_simd::squash_x4;
-use neat_core::topological_backprop::{PropagateInput, propagate_topological_loop};
+use neat_core::topological_backprop::{PropagateInput, propagate_topological_loop_with_roles};
 use neat_core::topology_ops::{
     compute_reverse_topological_order, detect_cycles, scan_available_connections,
 };
@@ -143,11 +144,12 @@ fn bench_batched_scoring(c: &mut Criterion) {
     group.finish();
 }
 
-/// Backprop — one `propagate_topological_loop` step on representative sizes.
+/// Backprop — one `propagate_topological_loop_with_roles` step on representative sizes.
 fn bench_backprop(c: &mut Criterion) {
     let mut group = c.benchmark_group("backprop");
     for spec in &NETWORKS {
         let data = build_backprop_data(spec, 0x1357_9BDF);
+        let roles = vec![SynapseType::Standard; data.synapses.len()];
         group.throughput(Throughput::Elements(spec.num_neurons as u64));
         group.bench_function(BenchmarkId::from_parameter(spec.label), |b| {
             b.iter(|| {
@@ -164,7 +166,8 @@ fn bench_backprop(c: &mut Criterion) {
                     plank_constant: 1e-7,
                     normalise_gradients: false,
                 };
-                let out = propagate_topological_loop(black_box(&input));
+                let out = propagate_topological_loop_with_roles(black_box(&input), &roles)
+                    .expect("the bench network is well formed");
                 black_box(out);
             });
         });

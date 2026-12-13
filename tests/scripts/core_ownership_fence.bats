@@ -102,7 +102,7 @@ assert_states() {
 @test "the item pattern accepts the primitives core keeps" {
   local good
   for good in \
-    "pub fn propagate_topological_loop(input: &PropagateInput<'_>) -> PropagateOutput {" \
+    'pub fn propagate_topological_loop_with_roles(' \
     'pub fn mse_mean_streaming(' \
     'pub fn compute_reverse_topological_order(' \
     'pub struct TrainingDataConfig {' \
@@ -146,8 +146,7 @@ assert_states() {
 @test "the fence names the per-sample primitives core keeps" {
   local body
   body="$(section_body 'Ownership fence (Issue #544)')"
-  assert_states "$body" 'propagate_topological_loop' 'that the per-sample propagate loop stays'
-  assert_states "$body" 'propagate_codec' 'that the packed ABI codec stays'
+  assert_states "$body" 'propagate_topological_loop_with_roles' 'that the per-sample propagate loop stays'
   assert_states "$body" 'mse_mean_streaming' 'that the streaming MSE helper stays'
   assert_states "$body" 'training_data' 'that the training-data iterators stay'
   assert_states "$body" 'topology_ops' 'that the topology helpers stay'

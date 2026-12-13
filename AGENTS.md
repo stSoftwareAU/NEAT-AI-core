@@ -218,13 +218,15 @@ one of them: the **per-sample** primitives. **NEAT-AI-Backpropagation**
 accumulate, apply, MSE accept/rollback, journal — and calls in one sample at a
 time.
 
-**Stays here.** Backpropagation and NEAT-AI-scorer depend on these, so they are
-never deleted or narrowed as "unused":
+**Stays here.** Backpropagation, NEAT-AI-Lamarck and NEAT-AI-scorer depend on
+these, so they are never deleted or narrowed as "unused":
 
-- `propagate_topological_loop` (`neat-core/src/topological_backprop.rs`) and the
-  byte-packed ABI codec `propagate_codec` — pinned at the out-of-crate boundary
-  by `neat-core/tests/backprop_ffi_surface.rs`, which is what fails if either is
-  narrowed to `pub(crate)`.
+- `propagate_topological_loop_with_roles`
+  (`neat-core/src/topological_backprop.rs`) — pinned at the out-of-crate
+  boundary by `neat-core/tests/backprop_ffi_surface.rs`, which is what fails if
+  it is narrowed to `pub(crate)`. It is the one backprop entry point: NEAT-AI
+  #4240 removed the legacy loop, the byte-packed `propagate_codec` ABI and
+  `PropagateOutcome::Special` with the TypeScript trainer.
 - `mse_mean_streaming` (`neat-core/src/loss.rs`) over `training_bin_stream`
   (`neat-core/tests/mse_streaming_directory.rs`).
 - The training-data iterators (`training_data`, `training_state`) and the
@@ -258,7 +260,7 @@ flowchart LR
         T --> S
     end
     subgraph core["neat-core — per-sample primitives"]
-        P["propagate_topological_loop<br/>propagate_codec packed ABI"]
+        P["propagate_topological_loop_with_roles"]
         M["mse_mean_streaming<br/>training_bin_stream"]
         O["topology_ops / topology_export"]
     end
