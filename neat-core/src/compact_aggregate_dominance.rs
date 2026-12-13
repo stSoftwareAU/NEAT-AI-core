@@ -18,9 +18,12 @@
 //!
 //! Bounds come from the squash profile and constant neurons (exact for every
 //! input) and from caller [`ObservedRange`]s (true only on the caller's corpus).
-//! A candidate that used any caller range or trace is [`corpus_dependent`] and must go
-//! through [`score_dominated_aggregate_inputs`]; a drop proven by profile and
-//! constant bounds alone is exact but is still not part of the Safe pipeline.
+//! A candidate that used any caller range or trace is [`corpus_dependent`], and
+//! one whose Safe compaction rewrote anything may differ by rounding; either
+//! way [`requires_scoring`] is true and the candidate must go through
+//! [`score_dominated_aggregate_inputs`]. Only a drop proven by profile and
+//! constant bounds alone that leaves compaction nothing to do is exact on its
+//! own, and it is still not part of the Safe pipeline.
 //!
 //! # Trace route
 //!
@@ -38,12 +41,13 @@
 //! the trace route over the inputs that remain.
 //!
 //! [`corpus_dependent`]: AggregateDominanceDrop::corpus_dependent
+//! [`requires_scoring`]: AggregateDominanceDrop::requires_scoring
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::compact_creature::{
-    CompactError, CompactMode, CompactOptions, CompactOutcome, compact_creature_until,
+    CompactError, CompactMode, CompactOptions, CompactOutcome, CompactRule, compact_creature_until,
 };
 use crate::compact_observed_range::{
     ObservedRange, ObservedRangeError, activation_bound, listed_positions, validate_observed_ranges,
@@ -83,6 +87,15 @@ pub struct AggregateDominanceDrop {
     pub creature: CreatureExport,
     /// Every dropped input, in creature order.
     pub dropped: Vec<DroppedAggregateInput>,
+    /// Every compaction rule that changed the candidate after the drop, in order.
+    ///
+    /// Safe compaction is not exact on every record: the identity-chain fold and
+    /// the constant rewrites may move an `f32` term by an ulp even where the
+    /// drop itself is exact, and they also act on structure unrelated to the
+    /// drop. Any entry here therefore makes [`requires_scoring`] true.
+    ///
+    /// [`requires_scoring`]: AggregateDominanceDrop::requires_scoring
+    pub compaction: Vec<CompactRule>,
 }
 
 impl AggregateDominanceDrop {
@@ -94,6 +107,17 @@ impl AggregateDominanceDrop {
     /// Whether any drop used a caller range or trace, so only the caller's corpus vouches for it.
     pub fn corpus_dependent(&self) -> bool {
         self.dropped.iter().any(|d| d.corpus_dependent)
+    }
+
+    /// Whether the candidate may predict differently from the input, so it must
+    /// go through [`score_dominated_aggregate_inputs`] before it is kept.
+    ///
+    /// True when a drop is [`corpus_dependent`](Self::corpus_dependent) or when
+    /// Safe compaction rewrote anything after the drop (see
+    /// [`compaction`](Self::compaction)). Only a candidate that drops
+    /// profile-proven inputs and needs no compaction is exact on its own.
+    pub fn requires_scoring(&self) -> bool {
+        self.changed() && (self.corpus_dependent() || !self.compaction.is_empty())
     }
 }
 
@@ -424,6 +448,7 @@ fn drop_until(
         return Ok(AggregateDominanceDrop {
             creature: candidate,
             dropped,
+            compaction: Vec::new(),
         });
     }
     let options = CompactOptions {
@@ -435,6 +460,7 @@ fn drop_until(
     Ok(AggregateDominanceDrop {
         creature: report.creature,
         dropped,
+        compaction: report.steps.iter().map(|step| step.rule).collect(),
     })
 }
 
@@ -449,8 +475,9 @@ fn drop_until(
 /// inbound source and every record of the scorer's corpus.
 ///
 /// With no drop the creature is returned unchanged and compaction is not run.
-/// The result is corpus-dependent when [`AggregateDominanceDrop::corpus_dependent`]
-/// is true.
+/// Keep the result without scoring only when
+/// [`AggregateDominanceDrop::requires_scoring`] is false: a corpus-dependent
+/// drop, or any compaction rewrite after the drop, can change predictions.
 pub fn drop_dominated_aggregate_inputs(
     creature: &CreatureExport,
     ranges: &[ObservedRange],

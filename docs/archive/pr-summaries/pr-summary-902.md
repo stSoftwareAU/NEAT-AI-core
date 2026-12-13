@@ -44,8 +44,15 @@ Closes #902.
 - The rewrite is not added to the `CompactMode::Safe` pipeline. A drop proven by
   profile and constant bounds alone is exact for every input, but adding a Safe
   rule would change default compaction for every consumer. It stays a separate
-  entry point, and `AggregateDominanceDrop::corpus_dependent()` tells the caller
-  when the scored gate is required.
+  entry point, and `AggregateDominanceDrop::requires_scoring()` tells the caller
+  when the scored gate is required. It is true for a corpus-dependent drop
+  (`corpus_dependent()`) and also whenever the Safe compaction after the drop
+  rewrote anything (`compaction` lists the rules). Safe compaction is not
+  globally exact: the identity-chain fold and the constant rewrites can move an
+  `f32` term by an ulp, and they act on structure unrelated to the drop, so a
+  profile-proven drop alone does not make the candidate exact. The review
+  counterexample (a profile-only MAXIMUM drop beside an `IDENTITY` chain at
+  `input-0 = 8388608`) is now a test.
 - `ObservedRange` (new `compact_observed_range.rs`) is the range evidence
   #900/#904/#906 can reuse. No shared range type existed before this PR, and
   #899's `ObservedConstant` (a single value) is left as it is.
@@ -64,7 +71,7 @@ Closes #902.
 ## Evidence
 
 Backend/library change; no UI files touched. Behaviour is checked by
-`neat-core/tests/compact_aggregate_dominance.rs` (24 tests). Its independent
+`neat-core/tests/compact_aggregate_dominance.rs` (26 tests). Its independent
 oracle is the production forward pass: `compile_creature` + `activate` on the
 creature before and after the drop, compared bit for bit across every record in
 the claimed ranges or traces.
@@ -78,13 +85,13 @@ flowchart LR
     T -->|nothing dropped| N[input unchanged,<br/>no compaction]
     T -->|drops| S[remove synapses,<br/>clear memetic,<br/>Safe compaction]
     S --> D[AggregateDominanceDrop]
-    D --> G{corpus_dependent?}
+    D --> G{requires_scoring?}
     G -->|yes| SC[score_dominated_aggregate_inputs:<br/>keep only on strictly higher score]
 ```
 
 ## Test Plan
 
-- Added `neat-core/tests/compact_aggregate_dominance.rs` (24 tests). Each
+- Added `neat-core/tests/compact_aggregate_dominance.rs` (26 tests). Each
   expected edge set is derived by hand in a comment beside its fixture. The
   cases are:
   - bounds route:
@@ -97,7 +104,14 @@ flowchart LR
     - a negative weight flips the product bound
     - a hidden neuron is removed by Safe compaction after its only outward edge
       drops
-    - a profile-and-constant-only drop (`corpus_dependent == false`)
+    - a profile-and-constant-only drop (`corpus_dependent == false`); it orphans
+      a hidden neuron, so compaction runs and `requires_scoring` is true
+    - a profile-and-constant-only drop that orphans nothing: no compaction,
+      outputs bit-identical, `requires_scoring == false`
+    - a profile-only drop beside a rounding-sensitive `IDENTITY` chain:
+      compaction changes output-1 from about 0 to about 1 at
+      `input-0 = 8388608`, `requires_scoring` is true, and the scored gate with
+      a scorer that sees the output rejects the candidate
     - a backward read widened by the initial zero does not drop, with a forward
       control that does
   - trace route:
@@ -116,11 +130,12 @@ flowchart LR
     - an equal score keeps the original
     - nothing to drop scores the baseline once with `candidate: None`
     - a failing scorer returns no creature
-- No existing test was edited.
-- `cargo test -p neat-core --test compact_aggregate_dominance`: 24 passed on the
-  final code head (`05efb4b`).
-- `./quality.sh < /dev/null` on `05efb4b`: passed (exit 0). Across all suites
-  2,119 tests passed and 0 failed. Clippy `-D warnings`, rustdoc `-D warnings`,
+- One test added by this PR was tightened (`a_squash_profile_and_a_constant_alone_prove_a_drop_exactly`
+  now also asserts the compaction fields); no base test was edited.
+- `cargo test -p neat-core --test compact_aggregate_dominance`: 26 passed on the
+  final code.
+- `./quality.sh < /dev/null` on the final code: passed (exit 0). Across all suites
+  2,121 tests passed and 0 failed. Clippy `-D warnings`, rustdoc `-D warnings`,
   fmt, markdownlint and Mermaid all passed.
 - Docs: README gains the "Dominated MINIMUM / MAXIMUM inputs (Issue #902)"
   paragraph next to the #899 paragraph. No existing doc described this rewrite,

@@ -269,6 +269,10 @@ fn a_squash_profile_and_a_constant_alone_prove_a_drop_exactly() {
     assert_eq!(result.dropped[0].dominated_by.as_deref(), Some("c"));
     assert!(!result.dropped[0].corpus_dependent);
     assert!(!result.corpus_dependent());
+    // The drop orphans h and input-0 -> h, so Safe compaction rewrote the
+    // candidate and the unscored path is closed.
+    assert!(!result.compaction.is_empty());
+    assert!(result.requires_scoring());
     assert!(result.creature.synapses.iter().all(|s| s.from_uuid != "h"));
     for x in [-50.0_f32, -1.0, 0.0, 3.0, 50.0] {
         assert_eq!(run(&original, &[x, 0.0]), run(&result.creature, &[x, 0.0]));
@@ -627,4 +631,103 @@ fn a_scorer_that_prefers_fewer_synapses_keeps_a_trace_drop() {
     assert_eq!(report.creature.synapses.len(), 1);
     assert_eq!(report.dropped.len(), 1);
     assert_eq!(report.dropped[0].dominated_by, None);
+}
+
+/// Two outputs. Output-0 is MAXIMUM over constant 1 (weight 2) and LOGISTIC h (weight 1), so
+/// the h edge drops on profile and constant bounds alone. h also feeds output-1, so the
+/// drop orphans nothing (h reaches output-1 at a negligible 1e-20). Output-1 is a rounding-sensitive chain: a = 2 * input-0,
+/// b = a + 1 (IDENTITY hiddens), and output-1 = b - 16777216. At input-0 = 8388608 the
+/// f32 forward pass rounds b to 16777216, so output-1 is ~0; folding b into the output
+/// bias gives -16777215 + a = ~1.
+fn rounding_sensitive(with_chain: bool) -> CreatureExport {
+    let mut neurons = vec![
+        neuron("constant", "constant-0", 1.0, None),
+        neuron("hidden", "h", 0.0, Some("LOGISTIC")),
+        neuron("output", "output-0", 0.0, Some("MAXIMUM")),
+        neuron("output", "output-1", 0.0, Some("IDENTITY")),
+    ];
+    let mut synapses = vec![
+        synapse("input-0", "h", 1.0),
+        synapse("constant-0", "output-0", 2.0),
+        synapse("h", "output-0", 1.0),
+        synapse("h", "output-1", 1e-20),
+    ];
+    if with_chain {
+        neurons.insert(2, neuron("hidden", "a", 0.0, Some("IDENTITY")));
+        neurons.insert(3, neuron("hidden", "b", 1.0, Some("IDENTITY")));
+        neurons[5].bias = -16_777_216.0;
+        synapses.push(synapse("input-0", "a", 2.0));
+        synapses.push(synapse("a", "b", 1.0));
+        synapses.push(synapse("b", "output-1", 1.0));
+    }
+    let mut c = creature(1, neurons, synapses);
+    c.output = 2;
+    c
+}
+
+fn run_all(c: &CreatureExport, inputs: &[f32]) -> Vec<u32> {
+    compile_creature(c)
+        .unwrap()
+        .activate(inputs, c.output)
+        .iter()
+        .map(|v| v.to_bits())
+        .collect()
+}
+
+#[test]
+fn a_profile_only_drop_that_needs_no_compaction_is_exact_and_unscored() {
+    let original = rounding_sensitive(false);
+    let result = drop_dominated_aggregate_inputs(&original, &[], &[], false).unwrap();
+    assert_eq!(result.dropped.len(), 1);
+    assert_eq!(
+        (
+            result.dropped[0].from_uuid.as_str(),
+            result.dropped[0].to_uuid.as_str()
+        ),
+        ("h", "output-0")
+    );
+    assert!(!result.corpus_dependent());
+    assert!(result.compaction.is_empty(), "{:?}", result.compaction);
+    assert!(!result.requires_scoring());
+    for x in [-50.0_f32, 0.0, 3.0, 8_388_608.0] {
+        assert_eq!(run_all(&original, &[x]), run_all(&result.creature, &[x]));
+    }
+}
+
+#[test]
+fn a_profile_only_drop_cannot_smuggle_a_rounding_changing_rewrite_past_the_scorer() {
+    let original = rounding_sensitive(true);
+    let x = [8_388_608.0_f32];
+    // Original f32 path: b = 2*8388608 + 1 rounds to 16777216, so output-1 is ~0.
+    assert!(f32::from_bits(run_all(&original, &x)[1]).abs() < 0.5);
+
+    let result = drop_dominated_aggregate_inputs(&original, &[], &[], false).unwrap();
+    assert!(
+        !result.corpus_dependent(),
+        "the drop itself is profile-proven"
+    );
+    // Safe compaction folded the identity chain and changed output-1, so the
+    // result must say it needs scoring.
+    assert!((f32::from_bits(run_all(&result.creature, &x)[1]) - 1.0).abs() < 0.5);
+    assert!(!result.compaction.is_empty());
+    assert!(result.requires_scoring());
+
+    // Through the scored gate, a scorer that sees the changed prediction rejects it.
+    let report = score_dominated_aggregate_inputs(
+        &original,
+        &[],
+        &[],
+        false,
+        |c| {
+            let v = f32::from_bits(run_all(c, &x)[1]);
+            Ok::<_, Infallible>(CandidateScore {
+                score: -f64::from(v),
+                out_of_sample: None,
+            })
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(report.outcome, CompactOutcome::NoOp);
+    assert_eq!(report.creature, original);
 }
