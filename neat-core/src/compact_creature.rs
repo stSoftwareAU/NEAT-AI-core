@@ -1185,7 +1185,7 @@ fn cleanup_step_into(
 
 /// Whether two creatures hold the same neurons, synapses and memetic record,
 /// ignoring the order the lists are written in.
-fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
+pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
     canonical_order(a) == canonical_order(b)
 }
 
@@ -1276,7 +1276,7 @@ fn trace_dependent_pass(
 }
 
 /// Replace `current` with `next`, recording the step that did it.
-fn advance(
+pub(crate) fn advance(
     steps: &mut Vec<CompactStep>,
     rule: CompactRule,
     current: &mut CreatureExport,

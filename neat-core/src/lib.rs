@@ -32,6 +32,7 @@ pub mod compact_creature;
 pub mod compact_creature_json;
 pub mod compact_dead_subgraphs;
 pub mod compact_duplicate_synapses;
+pub mod compact_exact_zero;
 mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_identity_target;
@@ -198,8 +199,12 @@ pub use magnitude_penalty::{
 // Issue #777 — exact zero-weight synapse pruning from the safe compact pass;
 // Issue #893 — the role-aware exact-zero rule and its producer decision.
 pub use compact_zero_weight::{
-    ZeroEdgeSource, ZeroWeightPrune, prune_zero_weight_synapses, redundant_zero_role_edges,
+    NarrowZeroWeightOptions, ZeroEdgeSource, ZeroWeightPrune, prune_zero_weight_synapses,
+    prune_zero_weight_synapses_with, redundant_zero_role_edges, redundant_zero_role_edges_with,
 };
+// Issue #967 — the narrow exact-zero finalisation mode behind the `exactZero`
+// compact ABI mode (NEAT-AI #4266).
+pub use compact_exact_zero::{ExactZeroFinalise, finalise_exact_zero};
 // Issue #777 — exact COMPLEMENT bypass from the safe compact pass.
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.

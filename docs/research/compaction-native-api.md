@@ -196,6 +196,15 @@ without adding variants to the existing native `CompactMode` enum:
   semantics, including conversion to constant neurons.
 - `mode: "removeHidden"` requires `neuronUUID` and calls `remove_hidden_neuron`
   for deletion and the original orphan cascade, without bias compensation.
+- `mode: "exactZero"` accepts `probeSynapses: [{ "fromUUID", "toUUID", "type" }]`
+  and calls `compact_exact_zero::finalise_exact_zero` (Issue #967): the narrow
+  zero-weight prune with f32-underflow weights counted as exact zero and the
+  caller's temporary probes marked, followed by the Issue #894 fixed-point
+  orphan cleanup. It fabricates no edge (Issue #908), keeps the `memetic`
+  record, reports `zeroWeightPrune`/`cleanup` steps, and answers `noOp` on a
+  clean creature. A probe key matching no edge is ignored; a key with an
+  unknown role is malformed. This is the replacement for NEAT-AI `fix()`'s
+  TypeScript exact-zero filter and random inbound repair (NEAT-AI #4266).
 
 Ingestion callers may first call the additive WASM function
 `has_duplicate_synapses_indexed(from, to, roles, if_targets)`. It uses the same
