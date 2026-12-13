@@ -5,9 +5,7 @@
 //! cannot bind those directly, so this module wraps them in thin shims that:
 //!
 //! - take `u8` activation codes and convert to `SquashType`,
-//! - return `Vec<f32>` / `Vec<f64>` / `Vec<i32>` instead of tuples,
-//! - decode the byte-packed `propagate_topological` ABI mirrored from
-//!   NEAT-AI's `WasmTopologicalBackprop.ts`.
+//! - return `Vec<f32>` / `Vec<f64>` / `Vec<i32>` instead of tuples.
 //!
 //! All exports use `js_name` to match the canonical
 //! `wasm_activation/pkg/wasm_activation.d.ts` surface that NEAT-AI consumes.
@@ -24,13 +22,11 @@ use crate::creature_validate_packed::creature_validate_packed;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::fused_error::apply_fused_error_distribution;
-use crate::propagate_codec::{decode_propagate_buffer, encode_propagate_output};
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
 use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
-use crate::topological_backprop::propagate_topological_loop;
 use crate::unsquash::apply_unsquash;
 
 // ---------------------------------------------------------------------------
@@ -271,6 +267,98 @@ pub fn wasm_compact_creature(request: &str) -> String {
     compact_creature_json(request)
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// A JS `(creature: string) => string` scorer.
+    #[wasm_bindgen(typescript_type = "(creature: string) => string")]
+    pub type ScoreCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_scorer(
+        this: &ScoreCallback,
+        this_arg: &JsValue,
+        creature: &str,
+    ) -> Result<JsValue, JsValue>;
+
+    /// A JS `() => boolean` deadline poll.
+    #[wasm_bindgen(typescript_type = "() => boolean")]
+    pub type DeadlineCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_deadline(this: &DeadlineCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
+
+    /// Whatever a callback threw, read for its `message`.
+    type ThrownError;
+    ///
+    /// `catch`: reading a property can run a getter or a Proxy trap, and either
+    /// may throw. An uncaught throw here would escape the WASM call instead of
+    /// answering the structured `SCORER_FAILED`.
+    #[wasm_bindgen(method, structural, getter, catch)]
+    fn message(this: &ThrownError) -> Result<JsValue, JsValue>;
+}
+
+/// The text of a thrown value: the string itself, else an `Error`'s `message`.
+/// A value whose `message` read itself throws is named as such, never rethrown.
+fn thrown_text(thrown: &JsValue) -> String {
+    if let Some(text) = thrown.as_string() {
+        return text;
+    }
+    if thrown.is_object() {
+        match thrown.unchecked_ref::<ThrownError>().message() {
+            Ok(message) => {
+                if let Some(text) = message.as_string() {
+                    return text;
+                }
+            }
+            Err(_) => return UNREADABLE_MESSAGE.to_string(),
+        }
+    }
+    NOT_A_STRING_OR_ERROR.to_string()
+}
+
+/// The `SCORER_FAILED` text for a thrown value that is neither a string nor an
+/// `Error`. Pinned verbatim by the golden record.
+const NOT_A_STRING_OR_ERROR: &str =
+    "the scorer threw a value that is neither a string nor an Error";
+
+/// The `SCORER_FAILED` text for a thrown object whose `message` accessor itself
+/// throws. Pinned verbatim by the golden record.
+const UNREADABLE_MESSAGE: &str = "the scorer threw an object whose message could not be read";
+
+// Issue #895 — score-verified pruning, JSON in and JSON out, with the caller's scorer
+// and deadline as JS callbacks. A translation over `crate::score_verified_prune_json_until`.
+/// JS `score_verified_prune(request: string, scorer: (creature: string) => string,
+/// expired: () => boolean) -> string`.
+///
+/// The scorer must return a JSON string. A scorer that throws answers
+/// `SCORER_FAILED` carrying the thrown string or `Error.message` (an object whose
+/// `message` accessor throws answers `SCORER_FAILED` too); one that
+/// returns a non-string answers `SCORER_FAILED` too. A deadline callback that
+/// throws, or answers a non-boolean, stops the search exactly as an expired
+/// deadline does (`DEADLINE_EXCEEDED`, no creature, the caller keeps its own),
+/// so it can never promote a result. Nothing here panics.
+#[wasm_bindgen(js_name = score_verified_prune)]
+pub fn wasm_score_verified_prune(
+    request: &str,
+    scorer: &ScoreCallback,
+    expired: &DeadlineCallback,
+) -> String {
+    crate::compact_score_verified_json::score_verified_prune_json_until(
+        request,
+        |creature: &str| -> Result<String, String> {
+            match scorer.call_scorer(&JsValue::UNDEFINED, creature) {
+                Ok(value) => value.as_string().ok_or_else(|| {
+                    "the scorer returned a non-string value; it must return a JSON string"
+                        .to_string()
+                }),
+                Err(thrown) => Err(thrown_text(&thrown)),
+            }
+        },
+        || match expired.call_deadline(&JsValue::UNDEFINED) {
+            Ok(value) => value.as_bool().unwrap_or(true),
+            Err(_) => true,
+        },
+    )
+}
+
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.
 /// The host may skip JSON coalescing only when this answers false.
 #[wasm_bindgen(js_name = has_duplicate_synapses_indexed)]
@@ -335,56 +423,4 @@ pub fn wasm_apply_remove_neuron_compensation_rows(
 #[wasm_bindgen(js_name = version)]
 pub fn wasm_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
-}
-
-// ---------------------------------------------------------------------------
-// propagate_topological — byte-packed ABI mirror of
-// NEAT-AI's `WasmTopologicalBackprop.ts`. The decoder/encoder live in
-// `propagate_codec` so they can be unit-tested natively (Issue #2463).
-//
-// Buffer layout (mirrors the canonical TS contract from Issue #1954):
-//   Header (36 bytes):
-//     u32: neuron_count
-//     u32: input_count
-//     u32: output_count
-//     u32: synapse_count
-//     u32: order_length
-//     u32: total_inward_entries
-//     f64: plank_constant
-//     u8:  normalise_gradients
-//     [3 bytes padding]
-//   Per neuron (24 bytes each):
-//     u8 squash_type, u8 neuron_type, u8 propagate_needed, u8 update_needed,
-//     f32 hint_value, f32 range_low, f32 range_high, f32 adjusted_activation,
-//     f32 adjusted_bias
-//   Per synapse (20 bytes each):
-//     u32 from, u32 to, f32 original_weight, f32 adjusted_weight,
-//     u8 is_self_loop, [3 bytes padding]
-//   Inward mapping (8 bytes per neuron): u32 start, u32 count
-//   Inward indices (4 bytes each): u32 synapse_index
-//   Reverse topo order (4 bytes each): u32 neuron_index
-//   Expected outputs (4 bytes each): f32
-//
-// Output (Float64Array):
-//   Section 1 (neuron_count × 7 f64): per-neuron deltas with sentinel encoding:
-//     -Infinity in cached_activation → NoChange
-//     +Infinity in cached_activation → Special (target_activation in trace slot)
-//     finite → Standard or Skipped (Skipped has all NaN for cached/trace)
-//   Section 2 (synapse_count × 7 f64): per-synapse accumulator deltas.
-// ---------------------------------------------------------------------------
-
-/// JS `propagate_topological(data: Uint8Array) -> Float64Array`.
-///
-/// Decodes the byte-packed buffer, runs the reverse-topological backprop
-/// loop, and re-encodes the result with the TS↔WASM sentinel contract.
-#[wasm_bindgen(js_name = propagate_topological)]
-pub fn wasm_propagate_topological(data: &[u8]) -> Vec<f64> {
-    let Ok(decoded) = decode_propagate_buffer(data) else {
-        // Header too short or buffer truncated — return an empty
-        // Float64Array. The TS wrapper treats `undefined`/empty as a
-        // signal to fall back to the TS path.
-        return Vec::new();
-    };
-    let output = propagate_topological_loop(&decoded.as_input());
-    encode_propagate_output(&output)
 }

@@ -24,7 +24,7 @@ Several entry points still don't run the check (listed under Acceptance
 Criteria). Part of #964.
 
 This is a signalled breaking change: the commit carries a `BREAKING CHANGE:`
-footer, and RELEASING.md has a `0.38.0` breaking-change log entry.
+footer, and RELEASING.md has a `0.39.0` breaking-change log entry.
 
 ## Spec
 
@@ -140,7 +140,7 @@ flowchart LR
   `neat-core/src/creature.rs:161` — reason: required by #964. The issue asks for
   the field on the public export structs, and a field cannot be phased. The
   conflict and its consequence are recorded under Essential Design Decisions and
-  in the RELEASING.md `0.38.0` entry.
+  in the RELEASING.md `0.39.0` entry.
 - **violation** — doc claims must match code: wrong consumer-migration wording,
   and incomplete lists of entry points that skip the check — evidence:
   `RELEASING.md:233` — reason: fixed in this diff.

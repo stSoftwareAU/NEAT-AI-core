@@ -48,7 +48,6 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "compilednetwork_activate",
   "compilednetwork_activate_into",
   "compilednetwork_activate_and_trace",
-  "propagate_topological",
   "mse_sum_batch_packed",
   "squash",
   "unsquash",
@@ -60,7 +59,6 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
 /** Bindings the generated glue must re-export for the same surface. */
 export const REQUIRED_GLUE_EXPORTS: string[] = [
   "CompiledNetwork",
-  "propagate_topological",
   "mse_sum_batch_packed",
   "squash",
   "unsquash",

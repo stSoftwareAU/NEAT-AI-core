@@ -132,19 +132,19 @@ Deno.test("assertMemory64 accepts a genuine (memory i64 ...) artefact", () => {
 
 Deno.test("wasmExportNames lists every export declared by the module", () => {
   const names = wasmExportNames(
-    buildWasm32Module(["propagate_topological", "__wbindgen_malloc"]),
+    buildWasm32Module(["squash", "__wbindgen_malloc"]),
   );
   assertEquals(names.includes("memory"), true);
-  assertEquals(names.includes("propagate_topological"), true);
+  assertEquals(names.includes("squash"), true);
   assertEquals(names.includes("__wbindgen_malloc"), true);
   assertEquals(names.includes("compilednetwork_activate"), false);
 });
 
 Deno.test("glueExportNames picks up both function and class bindings", () => {
   const names = glueExportNames(
-    "export function propagate_topological(d) {}\nexport class CompiledNetwork {}\n",
+    "export function squash(t, v) {}\nexport class CompiledNetwork {}\n",
   );
-  assertEquals(names.sort(), ["CompiledNetwork", "propagate_topological"]);
+  assertEquals(names.sort(), ["CompiledNetwork", "squash"]);
 });
 
 Deno.test("glueExportNames sees only the bootstrap in the glue wasm-bindgen 0.2.108 emitted", () => {
@@ -201,14 +201,14 @@ Deno.test("assertBundleExportSurface fails loud when the wasm drops a required e
   );
 });
 
-Deno.test("the required surface covers the activation and backprop entry points", () => {
-  // Guards the list itself: dropping the network or propagate entry points
-  // would leave the gate green on a bundle NEAT-AI cannot use.
+Deno.test("the required surface covers the activation entry points", () => {
+  // Guards the list itself: dropping the network entry points would leave
+  // the gate green on a bundle NEAT-AI cannot use. (Backprop left the WASM
+  // surface with NEAT-AI #4240: training runs in NEAT-AI-Backpropagation.)
   for (
     const sym of [
       "compilednetwork_new",
       "compilednetwork_activate",
-      "propagate_topological",
     ]
   ) {
     assert(REQUIRED_WASM_EXPORTS.includes(sym), `${sym} must be gated`);

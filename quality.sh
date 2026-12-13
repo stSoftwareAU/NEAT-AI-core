@@ -115,6 +115,11 @@ deno test --allow-read tests/wasm_prune_parity_test.ts </dev/null
 echo "🌿 Checking the native/WASM compaction parity record..."
 deno test --allow-read tests/wasm_compact_parity_test.ts </dev/null
 
+# Native/WASM score-verified pruning parity record (Issue #895) — the sibling of
+# the compaction gate above; the end-to-end check runs in wasm-bundle.yml.
+echo "🌿 Checking the native/WASM score-verified pruning parity record..."
+deno test --allow-read tests/wasm_score_verified_parity_test.ts </dev/null
+
 # JSR supply-chain gate (Issue #603) — mirrors the CI typescript-gate step.
 # The committed `deno.json` quarantine (24h `minimumDependencyAge`) and the
 # frozen `deno.lock` are what keep every Deno gate off a freshly-published JSR

@@ -2,10 +2,9 @@
 //! (Issue #562).
 //!
 //! NEAT-AI calls the validator from TypeScript, so the rules need a wire form.
-//! The existing exports split between packed byte buffers
-//! (`propagate_topological`) and scalar arguments; neither fits a whole
-//! creature in and a structured failure out, so this one is **JSON in, JSON
-//! out** — the creature is already JSON on the host, and the failure is a
+//! The other exports take scalar arguments or flat arrays; neither fits a
+//! whole creature in and a structured failure out, so this one is **JSON in,
+//! JSON out** — the creature is already JSON on the host, and the failure is a
 //! record, not a number.
 //!
 //! # Request
