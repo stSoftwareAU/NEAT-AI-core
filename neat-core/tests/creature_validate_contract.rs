@@ -417,6 +417,7 @@ fn a_hand_built_creature_can_carry_the_extension() {
             uuid: "out-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            frozen: None,
         }],
         synapses: vec![],
         semantic_version: None,

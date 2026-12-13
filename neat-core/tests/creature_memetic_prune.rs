@@ -220,6 +220,7 @@ fn prune_follows_a_removed_neuron() {
         to_uuid: "o1".into(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
 
     host.prune_memetic();
@@ -253,6 +254,7 @@ fn prune_is_a_no_op_when_nothing_was_removed() {
         uuid: "h2".into(),
         bias: 0.0,
         squash: Some("IDENTITY".into()),
+        frozen: None,
     });
     host.prune_memetic();
 
@@ -345,12 +347,14 @@ fn wide_creature() -> CreatureExport {
             uuid: "o1".into(),
             bias: 0.0,
             squash: Some("IDENTITY".into()),
+            frozen: None,
         }],
         synapses: vec![SynapseExport {
             from_uuid: format!("input-{}", WIDE_INPUT - 1),
             to_uuid: "o1".into(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         }],
         semantic_version: None,
         forward_only: false,

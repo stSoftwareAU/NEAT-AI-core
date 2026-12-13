@@ -241,12 +241,14 @@ fn keeps_canonical_term_order(
 ///     uuid: uuid.to_string(),
 ///     bias: 0.0,
 ///     squash: Some("IDENTITY".to_string()),
+///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 1,
@@ -411,6 +413,7 @@ fn fold_identity_chain_impl(
                 to_uuid: to.uuid.clone(),
                 weight: combined,
                 synapse_type: None,
+                frozen: None,
             };
             if let Some(tags) = tags.as_deref_mut() {
                 tags.merge_synapses(&folded.synapses[out_index], &[incoming, outgoing]);
@@ -446,6 +449,7 @@ fn fold_identity_chain_impl(
             to_uuid: to.uuid.clone(),
             weight: combined,
             synapse_type: None,
+            frozen: None,
         });
         if let Some(tags) = tags.as_deref_mut() {
             tags.merge_synapses(

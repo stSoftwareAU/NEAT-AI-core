@@ -75,6 +75,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -84,6 +85,7 @@ fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     }
 }
 
@@ -343,6 +345,7 @@ fn constant_condition_if() -> CreatureExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     CreatureExport {
         input: 1,
@@ -354,6 +357,7 @@ fn constant_condition_if() -> CreatureExport {
                 uuid: "const-c".to_string(),
                 bias: 1.0,
                 squash: None,
+                frozen: None,
             },
             neuron("hidden", "if-0", 0.0, "IF"),
             neuron("output", "output-0", 0.0, "IDENTITY"),
@@ -412,6 +416,7 @@ fn constants_feeding_an_if_roles() -> CreatureExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -419,6 +424,7 @@ fn constants_feeding_an_if_roles() -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     CreatureExport {
         input: 1,
@@ -474,6 +480,7 @@ fn a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode(
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -481,6 +488,7 @@ fn a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode(
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -534,6 +542,7 @@ fn an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode()
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -541,6 +550,7 @@ fn an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode()
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -598,6 +608,7 @@ fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_i
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -605,6 +616,7 @@ fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_i
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -664,6 +676,7 @@ fn an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_saf
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -712,6 +725,7 @@ fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -719,6 +733,7 @@ fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -769,6 +784,7 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -776,6 +792,7 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     // `hidden-h` is effectively constant: the f64 route reads 0.36000001430511475
     // for it, the forward pass 0.35999998450279236, so against `const-c`
@@ -829,6 +846,7 @@ fn an_untyped_constant_feeding_an_if_condition_source_keeps_the_original_output_
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str, bias: f64| NeuronExport {
         id: None,
@@ -836,6 +854,7 @@ fn an_untyped_constant_feeding_an_if_condition_source_keeps_the_original_output_
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     };
     // `const-a` -> `hidden-h` is untyped, so the f64 constant fold may move its
     // product into `hidden-h`'s bias. The selector `hidden-h` - `const-c` is exactly
@@ -889,6 +908,7 @@ fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     // `hidden-h` is listed after `if-0`, so the condition edge is a back edge: a
     // fresh network reads the slot as 0 and takes the negative branch, although
@@ -903,6 +923,7 @@ fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode
                 uuid: "const-a".to_string(),
                 bias: 0.5,
                 squash: None,
+                frozen: None,
             },
             neuron("hidden", "if-0", 0.1, "IF"),
             neuron("hidden", "hidden-h", 0.0, "IDENTITY"),
@@ -947,6 +968,7 @@ fn constant_fed_hidden_behind_a_back_edge() -> CreatureExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     // Issue #815: `hidden-h` is listed after `if-0`, so the condition edge is a
     // back edge read one tick late (0 on a fresh network). `const-a -> hidden-h`
@@ -962,6 +984,7 @@ fn constant_fed_hidden_behind_a_back_edge() -> CreatureExport {
                 uuid: "const-a".to_string(),
                 bias: 0.5,
                 squash: None,
+                frozen: None,
             },
             neuron("hidden", "if-0", 0.1, "IF"),
             neuron("hidden", "hidden-h", 0.0, "IDENTITY"),
@@ -1278,6 +1301,7 @@ fn safe_compaction_keeps_a_std_inverse_neuron_fed_by_a_constant_at_its_jump() {
                 uuid: "c".to_string(),
                 bias: -0.1,
                 squash: None,
+                frozen: None,
             },
             neuron("hidden", "h", 0.3, "StdInverse"),
             neuron("output", "output-0", 0.0, "IDENTITY"),
@@ -1623,6 +1647,7 @@ fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> C
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     CreatureExport {
         input: 1,
@@ -1634,6 +1659,7 @@ fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> C
                 uuid: "const-a".to_string(),
                 bias: const_bias,
                 squash: None,
+                frozen: None,
             },
             neuron("hidden", "if-1", if_one_bias, "IF"),
             neuron("hidden", "if-0", 0.1, "IF"),
@@ -1877,6 +1903,7 @@ fn constant(uuid: &str, bias: f64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        frozen: None,
     }
 }
 
@@ -2039,6 +2066,7 @@ fn safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three() {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     let constant = |uuid: &str| NeuronExport {
         id: None,
@@ -2046,6 +2074,7 @@ fn safe_compaction_caps_constants_feeding_if_roles_and_a_mean_at_three() {
         uuid: uuid.to_string(),
         bias: 1.0,
         squash: None,
+        frozen: None,
     };
     let input = CreatureExport {
         input: 1,
@@ -2178,6 +2207,7 @@ fn if_condition_cancelling_constant_fixture() -> CreatureExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: Some(role.to_string()),
+        frozen: None,
     };
     step_creature(
         vec![

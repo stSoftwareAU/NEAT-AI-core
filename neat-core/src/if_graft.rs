@@ -1148,6 +1148,7 @@ fn build_grafted(
             uuid: constant.uuid.clone(),
             bias: constant.bias,
             squash: None,
+            frozen: None,
         });
     }
     neurons.extend_from_slice(&creature.neurons[constants_at..position]);
@@ -1157,6 +1158,7 @@ fn build_grafted(
         uuid: plan.uuid.to_string(),
         bias: plan.bias,
         squash: Some(squash_name_from(plan.squash).to_string()),
+        frozen: None,
     });
     neurons.extend_from_slice(&creature.neurons[position..]);
 
@@ -1168,6 +1170,7 @@ fn build_grafted(
             to_uuid: plan.uuid.to_string(),
             weight: edge.weight,
             synapse_type: synapse_type_name_from(*role).map(str::to_string),
+            frozen: None,
         });
     }
     for edge in plan.targets {
@@ -1176,6 +1179,7 @@ fn build_grafted(
             to_uuid: edge.uuid.clone(),
             weight: edge.weight,
             synapse_type: synapse_type_name_from(edge.role).map(str::to_string),
+            frozen: None,
         });
     }
 

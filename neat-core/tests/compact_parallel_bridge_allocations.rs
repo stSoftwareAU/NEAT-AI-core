@@ -85,6 +85,7 @@ fn neuron(kind: &str, uuid: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     }
 }
 
@@ -94,6 +95,7 @@ fn edge(from: &str, to: &str) -> SynapseExport {
         to_uuid: to.to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     }
 }
 

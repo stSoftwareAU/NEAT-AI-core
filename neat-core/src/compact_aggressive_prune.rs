@@ -153,6 +153,7 @@ impl std::error::Error for AggressivePruneError {}
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
+///         frozen: None,
 ///     }],
 ///     synapses: vec![
 ///         SynapseExport {
@@ -160,12 +161,14 @@ impl std::error::Error for AggressivePruneError {}
 ///             to_uuid: "output-0".to_string(),
 ///             weight: 1.0,
 ///             synapse_type: None,
+///             frozen: None,
 ///         },
 ///         SynapseExport {
 ///             from_uuid: "input-1".to_string(),
 ///             to_uuid: "output-0".to_string(),
 ///             weight: 1e-6,
 ///             synapse_type: None,
+///             frozen: None,
 ///         },
 ///     ],
 ///     semantic_version: None,

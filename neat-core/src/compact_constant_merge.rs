@@ -326,6 +326,7 @@ fn merge_redundant_constants_impl(
                 to_uuid: consumer_uuid.to_string(),
                 weight,
                 synapse_type: group.role.clone(),
+                frozen: None,
             };
             let trial_gone: Vec<usize> = gone.iter().chain(&group.members).copied().collect();
             taken.push(rewired.clone());
@@ -436,6 +437,7 @@ fn canonical_neuron(slot: usize) -> NeuronExport {
         uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),
         bias: CANONICAL_CONSTANT_BIAS,
         squash: None,
+        frozen: None,
     }
 }
 

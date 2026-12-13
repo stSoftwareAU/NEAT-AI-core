@@ -134,6 +134,7 @@ pub fn merge_affine_target(
                 to_uuid: edge.to_uuid.clone(),
                 weight: added,
                 synapse_type: None,
+                frozen: None,
             });
             (added, false)
         };

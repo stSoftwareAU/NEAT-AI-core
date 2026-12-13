@@ -20,6 +20,7 @@ fn neuron(uuid: &str, bias: f64) -> NeuronExport {
         neuron_type: "hidden".into(),
         squash: Some("MAXIMUM".into()),
         bias,
+        frozen: None,
     }
 }
 fn edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
@@ -28,6 +29,7 @@ fn edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport 
         to_uuid: to.into(),
         weight,
         synapse_type: role.map(str::to_owned),
+        frozen: None,
     }
 }
 

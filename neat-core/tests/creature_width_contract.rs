@@ -41,6 +41,7 @@ fn output_neuron() -> NeuronExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn creature_with_widths(input: usize, output: usize) -> CreatureExport {
             to_uuid: "output-0".to_string(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         }],
         semantic_version: None,
         forward_only: false,

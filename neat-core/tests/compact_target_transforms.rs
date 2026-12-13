@@ -224,6 +224,7 @@ fn ablation_permits_no_outgoing_and_ordinary_self_loops_as_the_replay_did() {
         to_uuid: "b".into(),
         weight: 2.0,
         synapse_type: None,
+        frozen: None,
     });
     let result = ablate_mean_target(&before, "b", 1.0).unwrap();
     assert!(result.neurons.iter().all(|n| n.uuid != "b"));

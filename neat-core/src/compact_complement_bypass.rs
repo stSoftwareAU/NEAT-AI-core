@@ -122,6 +122,7 @@ fn bypass_complement_impl(
                     to_uuid: out_conn.to_uuid.clone(),
                     weight: folded,
                     synapse_type: None,
+                    frozen: None,
                 });
                 if let Some(tags) = tags.as_deref_mut() {
                     tags.merge_synapses(

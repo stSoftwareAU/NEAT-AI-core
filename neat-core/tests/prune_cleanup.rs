@@ -179,6 +179,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "h-1".to_string(),
                 bias,
                 squash: Some(squash.to_string()),
+                frozen: None,
             },
             neat_core::NeuronExport {
                 id: None,
@@ -186,6 +187,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "output-0".to_string(),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                frozen: None,
             },
         ],
         synapses: vec![
@@ -194,12 +196,14 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 to_uuid: "output-0".to_string(),
                 weight: 1.0,
                 synapse_type: None,
+                frozen: None,
             },
             neat_core::SynapseExport {
                 from_uuid: "h-1".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: 2.0,
                 synapse_type: None,
+                frozen: None,
             },
         ],
         semantic_version: Some("4.0.0".to_string()),
@@ -969,6 +973,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
             uuid: format!("h-{i}"),
             bias: 0.1,
             squash: Some("LOGISTIC".to_string()),
+            frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
             from_uuid: if i == 0 {
@@ -979,6 +984,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
             to_uuid: format!("h-{i}"),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
     }
     creature.neurons.push(neat_core::NeuronExport {
@@ -987,18 +993,21 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: format!("h-{}", CHAIN - 1),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 0.5,
         synapse_type: None,
+        frozen: None,
     });
 
     let cut = without_neuron(&creature, &format!("h-{}", CHAIN - 1));
@@ -1038,12 +1047,14 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
             uuid: format!("h-{i}"),
             bias: 0.01 * i as f64,
             squash: Some("TANH".to_string()),
+            frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
             from_uuid: format!("h-{i}"),
             to_uuid: "output-0".to_string(),
             weight: 0.1,
             synapse_type: None,
+            frozen: None,
         });
     }
     creature.neurons.push(neat_core::NeuronExport {
@@ -1052,12 +1063,14 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
 
     let outcome = cleaned(&creature);
@@ -1623,6 +1636,7 @@ fn two_roles_into_an_aggregate_target_are_never_folded_together() {
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     let outcome = cleaned(&wired);
 
@@ -1740,6 +1754,7 @@ fn a_constant_with_an_inward_edge_is_refused_rather_than_repaired() {
         to_uuid: "c-1".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     match cleanup_creature(&broken) {
         Err(CleanupError::ConstantHasInward { uuid }) => assert_eq!(uuid, "c-1"),
@@ -1879,12 +1894,14 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     };
     let edge = |from: &str, to: &str| neat_core::SynapseExport {
         from_uuid: from.to_string(),
         to_uuid: to.to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     };
     let mut neurons = vec![hidden("h1", 0.0), hidden("h-z", 0.5)];
     if h_z_first {
@@ -1896,6 +1913,7 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     CreatureExport {
         input: 1,

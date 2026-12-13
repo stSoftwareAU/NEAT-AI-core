@@ -174,6 +174,7 @@ pub fn collapse_identity_target(
                     to_uuid: out.to_uuid.clone(),
                     weight: added,
                     synapse_type: None,
+                    frozen: None,
                 });
                 (added, false)
             };

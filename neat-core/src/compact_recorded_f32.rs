@@ -53,6 +53,7 @@ impl Synapse for SynapseExport {
             to_uuid,
             weight: f64::from(weight),
             synapse_type: None,
+            frozen: None,
         }
     }
 }

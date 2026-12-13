@@ -212,6 +212,7 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
 ///     to_uuid: "output-0".to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,
@@ -222,6 +223,7 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
+///         frozen: None,
 ///     }],
 ///     synapses: vec![edge("input-0", 1e-4), edge("input-1", 1e-5)],
 ///     semantic_version: None,
