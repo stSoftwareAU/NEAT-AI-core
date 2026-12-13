@@ -19,6 +19,7 @@
 // Core computation modules
 pub mod accumulate;
 pub mod batch_scoring;
+pub mod compact_aggregate_dominance;
 pub mod compact_aggressive_prune;
 pub mod compact_backward_synapse;
 // Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
@@ -36,6 +37,7 @@ pub mod compact_identity_chain;
 pub mod compact_identity_target;
 pub mod compact_if_collapse;
 pub mod compact_observed_constants;
+pub mod compact_observed_range;
 mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
 pub mod compact_recorded_f32;
@@ -99,6 +101,7 @@ pub mod training_bin_stream;
 pub mod training_data;
 pub mod training_state;
 pub mod unsquash;
+pub mod weighted_mse;
 
 // Issue #36 — WASM-only `#[wasm_bindgen]` shims that wrap apply_* helpers
 // and tuple returns. Native targets do not see this module.
@@ -205,6 +208,14 @@ pub use compact_observed_constants::{
     ObservedConstant, ObservedConstantError, ObservedFoldReport, ObservedFoldScoreError,
     fold_observed_constants, score_observed_constants,
 };
+// Issue #902 — drop a MINIMUM/MAXIMUM input that never changes the aggregate,
+// and the caller range evidence other corpus-dependent rewrites can reuse.
+pub use compact_aggregate_dominance::{
+    AggregateDominanceDrop, AggregateDominanceError, AggregateDominanceReport,
+    AggregateDominanceScoreError, AggregateTrace, DroppedAggregateInput,
+    drop_dominated_aggregate_inputs, score_dominated_aggregate_inputs,
+};
+pub use compact_observed_range::{ObservedRange, ObservedRangeError, validate_observed_ranges};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
 // Issue #779 — exact redundant-constant merge from the safe compact pass.
@@ -334,3 +345,6 @@ pub use training_state::{
     read_synapse_state, reset_training_state,
 };
 pub use unsquash::apply_unsquash;
+pub use weighted_mse::{
+    OutputWeightsError, validate_output_weights, weighted_mse_record, weighted_mse_sum_batch_packed,
+};
