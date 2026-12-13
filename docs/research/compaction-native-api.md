@@ -476,10 +476,8 @@ out_of_sample }`; higher is better.
   creature.
 - The result is approximate and never claimed exact.
 
-This is a native Rust API with a caller closure. It has no WASM ABI entry
-point yet: WASM-side callers keep using the `aggressive` and `variants` modes
-and score the variant themselves, or wait for a `wasm_exports.rs` shim over the
-JSON entry point below.
+This is a native Rust API with a caller closure. WASM-side callers reach it
+through the `score_verified_prune` export over the JSON entry point below.
 
 ### JSON entry point
 
@@ -510,8 +508,28 @@ Success:
 with reasons `MALFORMED_REQUEST` (`malformed` true), the compaction reasons
 shared with `compact_creature_json`, `SCORER_FAILED`, `MALFORMED_SCORE`,
 `NON_FINITE_SCORE` (unreachable over JSON) and `OUT_OF_SAMPLE_MISMATCH`. It is
-natively tested for parity with the Rust driver; no `wasm_bindgen` export
-exists yet.
+natively tested for parity with the Rust driver.
+
+WASM export: `score_verified_prune(request: string, scorer: (creature: string)
+=> string, expired: () => boolean) -> string`, a thin shim in
+`neat-core/src/wasm_exports.rs` over `score_verified_prune_json_until`. A string
+returned by `scorer` is its JSON answer; a non-string return or a throw becomes
+`SCORER_FAILED` (a thrown string, or an `Error`'s `message`, is the failure
+message). `expired` is polled exactly as the native driver polls it and `true`
+means expired; a callback that throws or answers a non-boolean stops the search
+as an expired deadline does: `DEADLINE_EXCEEDED`, no creature, and the caller
+keeps the creature it sent.
+
+The export is graded against native by the golden record
+`neat-core/tests/golden/score_verified_wasm_parity.json`, which holds requests,
+a deterministic scorer spec and native's answers (pinned natively by
+`neat-core/tests/score_verified_wasm_parity.rs`).
+`scripts/check_wasm_score_verified_parity.ts` replays it against freshly built
+wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml`,
+on every pull request and so before merge. `wasm-bundle.yml` does not replay it:
+its publish job keeps the identity, integrity and delivery checks.
+`tests/wasm_score_verified_parity_test.ts` (also run by `ci.yml`) pins the
+record and comparator.
 
 ### Benchmarks
 
