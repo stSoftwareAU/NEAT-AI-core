@@ -16,8 +16,8 @@ Closes #902.
 
 ### Intent and Rationale
 
-- The issue measured real gains on GRQ creatures from removing dominated MIN/MAX
-  inputs. Core must not scan a corpus, so the proof arrives as caller evidence
+- The issue measured real gains on production-trainer creatures from removing
+  dominated MIN/MAX inputs. Core must not scan a corpus, so the proof arrives as caller evidence
   (ranges or traces) and core only checks it.
 - Both proof routes run on `f32` products (`value * (weight as f32)`), the same
   width as the forward pass, so "never changes the aggregate" holds bit for bit
@@ -59,7 +59,7 @@ Closes #902.
   rewrite reads `ObservedRange` yet.
 - The issue's paired `rust_scorer` results (for example, score
   0.4366334774334972 → 0.4366336274088486 with error unchanged) were measured on
-  GRQ-sampler. They were not re-run here.
+  the private production sampler. They were not re-run here.
 
 ## Evidence
 
