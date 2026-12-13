@@ -17,8 +17,8 @@ Closes #902.
 ### Intent and Rationale
 
 - The issue measured real gains on production-trainer creatures from removing
-  dominated MIN/MAX inputs. Core must not scan a corpus, so the proof arrives as caller evidence
-  (ranges or traces) and core only checks it.
+  dominated MIN/MAX inputs. Core must not scan a corpus, so the proof arrives as
+  caller evidence (ranges or traces) and core only checks it.
 - Both proof routes run on `f32` products (`value * (weight as f32)`), the same
   width as the forward pass, so "never changes the aggregate" holds bit for bit
   and is not only approximately true.
