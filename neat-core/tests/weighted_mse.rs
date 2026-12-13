@@ -1,0 +1,160 @@
+//! Weighted MSE: a mean squared error that weights each output (NEAT-AI
+//! multi-horizon cost, replacing GRQ's CostFX).
+//!
+//! A model with several outputs on different scales (for example one forecast
+//! per horizon, where long horizons move far more than short ones) needs each
+//! output's squared error scaled so no output drowns the others out. Weighting
+//! output `i` by `1 / E[target_i²]` makes each term the error relative to
+//! predicting zero, which is the usual scale-free multi-output loss.
+
+use neat_core::{
+    OutputWeightsError, compile_creature, creature::CreatureExport, mse_record,
+    mse_sum_batch_packed, validate_output_weights, weighted_mse_record,
+    weighted_mse_sum_batch_packed,
+};
+
+const OUTPUTS: usize = 3;
+
+/// One input per output, wired straight through IDENTITY outputs, so each
+/// record's outputs equal its inputs.
+fn pass_through_creature() -> CreatureExport {
+    let neurons: Vec<String> = (0..OUTPUTS)
+        .map(|i| format!(r#"{{"type":"output","uuid":"o{i}","bias":0,"squash":"IDENTITY"}}"#))
+        .collect();
+    let synapses: Vec<String> = (0..OUTPUTS)
+        .map(|i| format!(r#"{{"fromUUID":"input-{i}","toUUID":"o{i}","weight":1}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"input":{n},"output":{n},"forwardOnly":true,"neurons":[{}],"synapses":[{}]}}"#,
+        neurons.join(","),
+        synapses.join(","),
+        n = OUTPUTS
+    );
+    serde_json::from_str(&json).unwrap()
+}
+
+/// `records` packed records `[outputs…, targets…]` with varied values.
+fn packed(records: usize) -> Vec<f32> {
+    let mut packed = Vec::new();
+    for r in 0..records {
+        for i in 0..OUTPUTS {
+            packed.push(((r * 7 + i * 3) % 11) as f32 * 0.05 - 0.2);
+        }
+        for i in 0..OUTPUTS {
+            packed.push(((r * 5 + i * 2) % 13) as f32 * 0.04 - 0.25);
+        }
+    }
+    packed
+}
+
+#[test]
+fn each_output_s_squared_error_is_scaled_by_its_weight() {
+    let targets = [0.1f32, 0.2, 0.4];
+    let outputs = [0.0f32, 0.0, 0.0];
+    let weights = [4.0f32, 1.0, 0.25];
+    // (4·0.01 + 1·0.04 + 0.25·0.16) / 3 = 0.12 / 3
+    let got = weighted_mse_record(&targets, &outputs, &weights);
+    assert!((got - 0.04).abs() < 1e-7, "got {got}");
+}
+
+#[test]
+fn unit_weights_give_plain_mse() {
+    let targets = [0.3f32, -0.2, 0.05];
+    let outputs = [0.1f32, 0.1, -0.05];
+    assert_eq!(
+        weighted_mse_record(&targets, &outputs, &[1.0; OUTPUTS]),
+        mse_record(&targets, &outputs)
+    );
+}
+
+#[test]
+fn a_perfect_prediction_costs_nothing() {
+    let t = [0.3f32, -0.2, 0.05];
+    assert_eq!(weighted_mse_record(&t, &t, &[2.0, 3.0, 0.5]), 0.0);
+}
+
+#[test]
+fn the_batch_sum_is_the_sum_of_the_per_record_costs() {
+    // 13 records exercises every record grouping a scan might use.
+    let records = 13;
+    let packed = packed(records);
+    let weights = [2.0f32, 0.5, 1.5];
+    let stride = OUTPUTS * 2;
+    let want: f64 = packed
+        .chunks(stride)
+        .map(|r| weighted_mse_record(&r[OUTPUTS..], &r[..OUTPUTS], &weights))
+        .sum();
+    for forward_only in [true, false] {
+        let mut network = compile_creature(&pass_through_creature()).unwrap();
+        let got = weighted_mse_sum_batch_packed(
+            &mut network,
+            &packed,
+            OUTPUTS,
+            OUTPUTS,
+            forward_only,
+            &weights,
+        )
+        .unwrap();
+        assert!(
+            (got - want).abs() <= 1e-12 * want.abs(),
+            "forward_only {forward_only}: got {got}, want {want}"
+        );
+    }
+}
+
+#[test]
+fn unit_weights_match_the_mse_batch_sum() {
+    let packed = packed(13);
+    let mut network = compile_creature(&pass_through_creature()).unwrap();
+    let plain = mse_sum_batch_packed(&mut network, &packed, OUTPUTS, OUTPUTS, true);
+    let weighted = weighted_mse_sum_batch_packed(
+        &mut network,
+        &packed,
+        OUTPUTS,
+        OUTPUTS,
+        true,
+        &[1.0; OUTPUTS],
+    )
+    .unwrap();
+    assert!(
+        (plain - weighted).abs() <= 1e-9 * plain.abs(),
+        "{plain} vs {weighted}"
+    );
+}
+
+#[test]
+fn weights_must_be_one_per_output() {
+    let err = validate_output_weights(&[1.0, 2.0], OUTPUTS).unwrap_err();
+    assert_eq!(
+        err,
+        OutputWeightsError::WrongCount {
+            weights: 2,
+            outputs: OUTPUTS
+        }
+    );
+    assert!(err.to_string().contains("2 output weights"), "{err}");
+    assert!(err.to_string().contains("3 outputs"), "{err}");
+
+    let mut network = compile_creature(&pass_through_creature()).unwrap();
+    assert_eq!(
+        weighted_mse_sum_batch_packed(&mut network, &packed(2), OUTPUTS, OUTPUTS, true, &[1.0])
+            .unwrap_err(),
+        OutputWeightsError::WrongCount {
+            weights: 1,
+            outputs: OUTPUTS
+        }
+    );
+}
+
+#[test]
+fn weights_must_be_positive_and_finite() {
+    for bad in [0.0f32, -1.0, f32::NAN, f32::INFINITY] {
+        let err = validate_output_weights(&[1.0, bad, 1.0], OUTPUTS).unwrap_err();
+        assert!(
+            matches!(err, OutputWeightsError::NotPositive { index: 1, .. }),
+            "{bad}: {err:?}"
+        );
+        assert!(err.to_string().contains("output weight 1"), "{err}");
+    }
+    assert!(validate_output_weights(&[0.5, 1.0, 1e6], OUTPUTS).is_ok());
+}
