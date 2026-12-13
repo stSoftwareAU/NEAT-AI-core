@@ -333,6 +333,14 @@ fn fold_identity_chain_impl(
         if incoming.from_uuid == neuron.uuid || outgoing.to_uuid == neuron.uuid {
             continue;
         }
+        // Issue #964: folding removes both edges and adds one between the
+        // neighbours, so a frozen neighbourhood is passed over.
+        if tags
+            .as_deref()
+            .is_some_and(|tags| tags.neighbourhood_frozen(neuron, [incoming, outgoing]))
+        {
+            continue;
+        }
         let Some(&to) = by_uuid.get(outgoing.to_uuid.as_str()) else {
             continue;
         };

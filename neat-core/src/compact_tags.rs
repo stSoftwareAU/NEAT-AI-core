@@ -2,7 +2,7 @@
 //!
 //! Rewrite owners update this sidecar at the same point they create or redirect
 //! edges. Consumers therefore never reconstruct a rewrite to recover its tags.
-use crate::creature::{CreatureExport, SynapseExport};
+use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +55,32 @@ impl CompactionTags {
         for synapse in creature.synapses.iter().filter(|s| s.is_frozen()) {
             self.frozen_synapses.insert(Self::synapse_key(synapse));
         }
+    }
+
+    /// Whether `synapse` is frozen, or touches a frozen neuron, under either
+    /// its own struct mark or these tags (Issue #964).
+    pub(crate) fn synapse_touches_frozen(&self, synapse: &SynapseExport) -> bool {
+        synapse.is_frozen()
+            || self.synapse_frozen(synapse)
+            || self.frozen_neurons.contains(&synapse.from_uuid)
+            || self.frozen_neurons.contains(&synapse.to_uuid)
+    }
+
+    /// Whether a rewrite of `centre` and the `edges` it removes or redirects
+    /// would touch frozen structure: the neuron itself, one of those edges, or
+    /// a neighbour at their far end (Issue #964). Single-candidate rules skip
+    /// such a candidate and move on to the next, so one frozen neighbourhood
+    /// does not hold back every other rewrite of the same rule.
+    pub(crate) fn neighbourhood_frozen<'a>(
+        &self,
+        centre: &NeuronExport,
+        edges: impl IntoIterator<Item = &'a SynapseExport>,
+    ) -> bool {
+        centre.is_frozen()
+            || self.frozen_neurons.contains(&centre.uuid)
+            || edges
+                .into_iter()
+                .any(|edge| self.synapse_touches_frozen(edge))
     }
 
     /// Write `frozen: Some(true)` onto every neuron and synapse in the frozen

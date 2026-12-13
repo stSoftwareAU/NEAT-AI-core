@@ -643,3 +643,191 @@ fn a_struct_marked_frozen_neuron_refuses_a_squash_trial() {
         other => panic!("expected Frozen, got {other:?}"),
     }
 }
+
+// ---- a frozen neighbourhood holds back only its own rewrites ---------------
+
+/// Frozen ReLU `h` fed by a zero-weight synapse from input-0; an unrelated
+/// COMPLEMENT pass-through `c` on input-1; and an unrelated ReLU `g` with a
+/// zero-weight synapse from input-1. Listed `c` first so the bypass, the
+/// zero-weight prune and the frozen synapse all meet in one safe pass.
+fn frozen_beside_unrelated_rewrites(h_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        2,
+        vec![
+            neuron("c", "hidden", "COMPLEMENT", None),
+            neuron("g", "hidden", "ReLU", None),
+            neuron("h", "hidden", "ReLU", h_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-1", "c", 1.0, None),
+            synapse("c", "output-0", 1.0, None),
+            synapse("input-0", "g", 1.0, None),
+            synapse("input-1", "g", 0.0, None),
+            synapse("g", "output-0", 1.0, None),
+            synapse("input-0", "h", 0.0, None),
+            synapse("input-0", "h", 0.5, None),
+            synapse("h", "output-0", 1.0, None),
+        ],
+    )
+}
+
+/// The rewrites unrelated to `h` happened: `c` bypassed, the zero-weight
+/// `input-1 -> g` pruned. The frozen neighbourhood is untouched.
+fn assert_unrelated_rewrites_ran_and_h_held(input: &CreatureExport, out: &CreatureExport) {
+    assert!(
+        !has_neuron(out, "c"),
+        "the unrelated COMPLEMENT is bypassed"
+    );
+    assert!(
+        !out.synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-1" && s.to_uuid == "g"),
+        "the unrelated zero-weight synapse is pruned"
+    );
+    assert!(has_neuron(out, "h"));
+    assert_eq!(mark_of(out, "h"), Some(true));
+    let into_h: Vec<f64> = out
+        .synapses
+        .iter()
+        .filter(|s| s.from_uuid == "input-0" && s.to_uuid == "h")
+        .map(|s| s.weight)
+        .collect();
+    assert_eq!(into_h, vec![0.0, 0.5], "both synapses into h are kept");
+    assert_eq!(check_frozen_topology(input, out), Ok(()));
+}
+
+#[test]
+fn a_frozen_neuron_does_not_hold_back_unrelated_safe_rewrites() {
+    let free = compact_creature(
+        &frozen_beside_unrelated_rewrites(None),
+        &CompactOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        !free
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-0" && s.to_uuid == "h" && s.weight == 0.0),
+        "control: unfrozen, the zero-weight synapse into h is pruned too"
+    );
+
+    let input = frozen_beside_unrelated_rewrites(Some(true));
+    let kept = compact_creature(&input, &CompactOptions::default()).unwrap();
+    assert_unrelated_rewrites_ran_and_h_held(&input, &kept.creature);
+
+    let aggressive = compact_creature(
+        &input,
+        &CompactOptions {
+            mode: CompactMode::Aggressive {
+                weight_threshold: 0.01,
+                frozen_synapses: Vec::new(),
+            },
+            ..CompactOptions::default()
+        },
+    )
+    .unwrap();
+    assert_unrelated_rewrites_ran_and_h_held(&input, &aggressive.creature);
+}
+
+#[test]
+fn a_frozen_neuron_does_not_hold_back_unrelated_rewrites_through_json() {
+    let input = frozen_beside_unrelated_rewrites(Some(true));
+    let answer = compact_json(&input);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let out: CreatureExport = serde_json::from_value(answer["creature"].clone()).unwrap();
+    assert_unrelated_rewrites_ran_and_h_held(&input, &out);
+}
+
+#[test]
+fn a_frozen_neuron_does_not_hold_back_unrelated_rewrites_in_variants() {
+    let input = frozen_beside_unrelated_rewrites(Some(true));
+    let variants = neat_core::compact_creature_variants_until(
+        &input,
+        false,
+        0.01,
+        &[],
+        None,
+        &CompactionTags::default(),
+        || false,
+    )
+    .unwrap();
+    assert_unrelated_rewrites_ran_and_h_held(&input, &variants.safe.creature);
+    let aggressive = variants.aggressive.expect("aggressive report");
+    assert_unrelated_rewrites_ran_and_h_held(&input, &aggressive.creature);
+}
+
+/// `a` is a COMPLEMENT feeding frozen `h`; `b` is an unrelated COMPLEMENT
+/// listed after it. A bypass of `a` would rewire synapses into `h`.
+fn complement_beside_frozen_then_free(h_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        2,
+        vec![
+            neuron("a", "hidden", "COMPLEMENT", None),
+            neuron("h", "hidden", "ReLU", h_frozen),
+            neuron("b", "hidden", "COMPLEMENT", None),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "a", 1.0, None),
+            synapse("a", "h", 1.0, None),
+            synapse("h", "output-0", 1.0, None),
+            synapse("input-1", "b", 1.0, None),
+            synapse("b", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn a_complement_beside_a_frozen_neuron_is_passed_over_and_the_next_is_bypassed() {
+    let free = compact_creature(
+        &complement_beside_frozen_then_free(None),
+        &CompactOptions::default(),
+    )
+    .unwrap();
+    assert!(!has_neuron(&free.creature, "a"), "control: a is bypassed");
+    assert!(!has_neuron(&free.creature, "b"), "control: b is bypassed");
+
+    let input = complement_beside_frozen_then_free(Some(true));
+    let kept = compact_creature(&input, &CompactOptions::default()).unwrap();
+    assert!(has_neuron(&kept.creature, "a"), "a touches frozen h");
+    assert!(has_synapse(&kept.creature, "a", "h"));
+    assert!(!has_neuron(&kept.creature, "b"), "b is still bypassed");
+    assert_eq!(check_frozen_topology(&input, &kept.creature), Ok(()));
+}
+
+/// Frozen dead-end `d` and an unfrozen dead-end `e`, both fed by input-0.
+fn two_dead_ends(d_frozen: Option<bool>) -> CreatureExport {
+    creature(
+        1,
+        vec![
+            neuron("d", "hidden", "ReLU", d_frozen),
+            neuron("e", "hidden", "ReLU", None),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![
+            synapse("input-0", "d", 1.0, None),
+            synapse("input-0", "e", 1.0, None),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn post_prune_cleanup_removes_an_unfrozen_dead_end_beside_a_frozen_one() {
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        ..CompactOptions::default()
+    };
+    let input = two_dead_ends(Some(true));
+    let out = compact_creature(&input, &options).unwrap();
+    assert!(has_neuron(&out.creature, "d"));
+    assert!(has_synapse(&out.creature, "input-0", "d"));
+    assert!(
+        !has_neuron(&out.creature, "e"),
+        "the unfrozen dead end goes"
+    );
+    assert!(!has_synapse(&out.creature, "input-0", "e"));
+    assert_eq!(check_frozen_topology(&input, &out.creature), Ok(()));
+}

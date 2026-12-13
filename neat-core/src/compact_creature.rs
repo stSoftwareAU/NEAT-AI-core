@@ -125,7 +125,10 @@ use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
 };
 use crate::compact_zero_weight::prune_zero_weight_synapses;
-use crate::creature::{CreatureError, CreatureExport, parse_synapse_type, validate_creature_width};
+use crate::creature::{
+    CreatureError, CreatureExport, NeuronExport, SynapseExport, parse_synapse_type,
+    validate_creature_width,
+};
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
 
@@ -803,20 +806,18 @@ fn safe_pass_to_stability(
 ) -> Result<CreatureExport, CompactError> {
     let mut mcmc = mcmc;
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        let frozen_reference = marked_reference(&current, tags);
-        if probe.is_none() && frozen_reference.is_none() {
+        // Issue #964: the frozen contract is enforced per rewrite inside
+        // `safe_pass` (see `frozen_gated`), so a rewrite that would touch
+        // frozen structure is skipped without holding back the rest of the
+        // pass. Only the exactness probe still judges the pass as a whole.
+        let Some(input) = probe else {
             return safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock);
-        }
+        };
         let saved_current = current.clone();
         let saved_tags = tags.clone();
         let step_start = steps.len();
         let next = safe_pass(current, feedback_loop, mcmc.take(), tags, steps, clock)?;
-        let probe_rejects = steps.len() > step_start
-            && probe.is_some_and(|input| !exact_behaviour_preserved(input, &next));
-        let frozen_rejects = frozen_reference
-            .as_ref()
-            .is_some_and(|reference| breaks_frozen(tags, reference, &next));
-        if probe_rejects || frozen_rejects {
+        if steps.len() > step_start && !exact_behaviour_preserved(input, &next) {
             // Rejected: hand back the pre-pass state so the loop sees no
             // content change, drops this pass's steps and stops.
             *tags = saved_tags;
@@ -865,19 +866,9 @@ fn cleanup_to_stability(
     clock: &mut Deadline<'_>,
     passes: &mut usize,
 ) -> Result<CreatureExport, CompactError> {
+    // Issue #964: `cleanup_step` enforces the frozen contract itself.
     iterate_to_stability(creature, steps, passes, |current, _, steps| {
-        let Some(reference) = marked_reference(&current, tags) else {
-            return cleanup_step(current, tags, steps, clock);
-        };
-        let saved_current = current.clone();
-        let saved_tags = tags.clone();
-        let next = cleanup_step(current, tags, steps, clock)?;
-        if breaks_frozen(tags, &reference, &next) {
-            // Rejected like a failed exactness probe: the loop sees no change.
-            *tags = saved_tags;
-            return Ok(saved_current);
-        }
-        Ok(next)
+        cleanup_step(current, tags, steps, clock)
     })
 }
 
@@ -1057,126 +1048,257 @@ fn safe_pass(
     // bypasses or relays then settles in one pass instead of K + 1 full passes
     // of the whole sequence. Every call removes a neuron, so each loop ends.
     // The deadline is consulted before every call; each rewrite is one step.
+    // Every rewrite passes through `frozen_gated` (Issue #964): one that would
+    // break the frozen contract is skipped, and the next rule still runs.
     loop {
         clock.check(steps)?;
-        let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
-        if !bypass.changed() {
+        let bypass = frozen_gated(tags, &current, |tags| {
+            let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
+            Ok(bypass.changed().then_some(bypass.creature))
+        })?;
+        let Some(next) = bypass else {
             break;
-        }
-        advance(
-            steps,
-            CompactRule::ComplementBypass,
-            &mut current,
-            bypass.creature,
-            0,
-        );
+        };
+        advance(steps, CompactRule::ComplementBypass, &mut current, next, 0);
     }
 
     loop {
         clock.check(steps)?;
-        let chain = fold_identity_chain_with_tags(&current, tags);
-        if !chain.changed() {
+        let chain = frozen_gated(tags, &current, |tags| {
+            let chain = fold_identity_chain_with_tags(&current, tags);
+            Ok(chain.changed().then_some(chain.creature))
+        })?;
+        let Some(next) = chain else {
             break;
-        }
-        advance(
-            steps,
-            CompactRule::IdentityChainFold,
-            &mut current,
-            chain.creature,
-            0,
-        );
+        };
+        advance(steps, CompactRule::IdentityChainFold, &mut current, next, 0);
     }
 
     clock.check(steps)?;
-    let collapsed = collapse_constant_if_with_tags(&current, tags);
-    if collapsed.changed() {
+    if let Some(next) = frozen_gated(tags, &current, |tags| {
+        let collapsed = collapse_constant_if_with_tags(&current, tags);
+        Ok(collapsed.changed().then_some(collapsed.creature))
+    })? {
         advance(
             steps,
             CompactRule::ConstantIfCollapse,
             &mut current,
-            collapsed.creature,
+            next,
             0,
         );
     }
 
     clock.check(steps)?;
-    let folded = fold_constants_with_tags(&current, tags);
-    if folded.changed() {
-        advance(
-            steps,
-            CompactRule::ConstantFold,
-            &mut current,
-            folded.creature,
-            0,
-        );
+    if let Some(next) = frozen_gated(tags, &current, |tags| {
+        let folded = fold_constants_with_tags(&current, tags);
+        Ok(folded.changed().then_some(folded.creature))
+    })? {
+        advance(steps, CompactRule::ConstantFold, &mut current, next, 0);
     }
 
     clock.check(steps)?;
-    let merged_constants = merge_redundant_constants_with_tags(&current, tags);
-    if merged_constants.changed() {
-        advance(
-            steps,
-            CompactRule::ConstantMerge,
-            &mut current,
-            merged_constants.creature,
-            0,
-        );
+    if let Some(next) = frozen_gated(tags, &current, |tags| {
+        let merged = merge_redundant_constants_with_tags(&current, tags);
+        Ok(merged.changed().then_some(merged.creature))
+    })? {
+        advance(steps, CompactRule::ConstantMerge, &mut current, next, 0);
     }
 
     clock.check(steps)?;
-    let merged =
-        merge_parallel_bridges_with_tags(&current, tags).map_err(CompactError::ParallelBridge)?;
-    if merged.removed_neurons > 0 {
+    if let Some(next) = frozen_gated(tags, &current, |tags| {
+        let merged = merge_parallel_bridges_with_tags(&current, tags)
+            .map_err(CompactError::ParallelBridge)?;
+        Ok((merged.removed_neurons > 0).then_some(merged.creature))
+    })? {
         advance(
             steps,
             CompactRule::ParallelBridgeMerge,
             &mut current,
-            merged.creature,
+            next,
             0,
         );
     }
 
     if !feedback_loop {
         clock.check(steps)?;
-        let backward = remove_backward_synapses(&current);
-        if backward.changed() {
+        if let Some(next) = frozen_gated(tags, &current, |_| {
+            let backward = remove_backward_synapses(&current);
+            Ok(backward.changed().then_some(backward.creature))
+        })? {
             advance(
                 steps,
                 CompactRule::BackwardSynapseRemoval,
                 &mut current,
-                backward.creature,
+                next,
                 0,
             );
         }
     }
 
     clock.check(steps)?;
-    let rescaled = simplify_large_weights(&current, mcmc);
-    if rescaled.changed() {
-        let count = rescaled.rescaled_neurons;
+    let mut rescaled_neurons = 0;
+    if let Some(next) = frozen_gated(tags, &current, |_| {
+        let rescaled = simplify_large_weights(&current, mcmc);
+        rescaled_neurons = rescaled.rescaled_neurons;
+        Ok(rescaled.changed().then_some(rescaled.creature))
+    })? {
         advance(
             steps,
             CompactRule::SimplifyLargeWeights,
             &mut current,
-            rescaled.creature,
-            count,
+            next,
+            rescaled_neurons,
         );
     }
 
     clock.check(steps)?;
-    let zero = prune_zero_weight_synapses(&current);
-    if zero.changed() {
-        advance(
-            steps,
-            CompactRule::ZeroWeightPrune,
-            &mut current,
-            zero.creature,
-            0,
-        );
+    if let Some(next) = frozen_gated(tags, &current, |_| {
+        let zero = prune_zero_weight_synapses(&current);
+        Ok(zero.changed().then_some(zero.creature))
+    })? {
+        advance(steps, CompactRule::ZeroWeightPrune, &mut current, next, 0);
     }
 
     cleanup_step_into(&mut current, tags, steps, clock)?;
     Ok(current)
+}
+
+/// Run one compaction rule under the frozen-topology contract (Issue #964).
+///
+/// `rule` returns the rewritten creature, or `None` when it changed nothing.
+/// With nothing frozen the rule runs as is, at no extra cost. Otherwise its
+/// rewrite is admitted only when [`check_frozen_topology`] still holds against
+/// `current`. A rewrite that only *removed* synapses is narrowed first: the
+/// removals that touch frozen structure are put back and the rest are kept
+/// (see [`restore_frozen_synapses`]). A rewrite that still breaks the rule is
+/// skipped — `None`, with `tags` restored — and the caller moves on to its
+/// next rule, so one frozen neighbourhood never holds back unrelated rewrites.
+fn frozen_gated(
+    tags: &mut CompactionTags,
+    current: &CreatureExport,
+    rule: impl FnOnce(&mut CompactionTags) -> Result<Option<CreatureExport>, CompactError>,
+) -> Result<Option<CreatureExport>, CompactError> {
+    let Some(reference) = marked_reference(current, tags) else {
+        return rule(tags);
+    };
+    let saved_tags = tags.clone();
+    let Some(next) = rule(tags)? else {
+        return Ok(None);
+    };
+    if !breaks_frozen(tags, &reference, &next) {
+        return Ok(Some(next));
+    }
+    *tags = saved_tags;
+    let restored = restore_frozen_synapses(tags, current, &next)
+        .or_else(|| restore_frozen_neurons(tags, current, &next))
+        .filter(|restored| !breaks_frozen(tags, &reference, restored))
+        .filter(|restored| !same_content(current, restored));
+    if let Some(restored) = &restored {
+        tags.retain_for(restored);
+    }
+    Ok(restored)
+}
+
+/// `next` with every frozen neuron it removed from `current` put back, with
+/// the synapses into them (Issue #964). Used for a cleanup step, which removes
+/// whole dead neurons and reorders the lists.
+///
+/// Admitted only when nothing that survived changes value: every synapse put
+/// back must end at a frozen neuron and start at an input or a neuron present
+/// in the result, and a forward-only creature keeps every such edge forwards.
+/// A frozen neuron removed with an outward synapse to a survivor cannot be put
+/// back this way, so the caller's check rejects the rewrite instead.
+fn restore_frozen_neurons(
+    tags: &CompactionTags,
+    current: &CreatureExport,
+    next: &CreatureExport,
+) -> Option<CreatureExport> {
+    let survivors: HashSet<&str> = next.neurons.iter().map(|n| n.uuid.as_str()).collect();
+    let is_frozen =
+        |neuron: &NeuronExport| neuron.is_frozen() || tags.frozen_neurons.contains(&neuron.uuid);
+    let missing: Vec<&NeuronExport> = current
+        .neurons
+        .iter()
+        .filter(|n| is_frozen(n) && !survivors.contains(n.uuid.as_str()))
+        .collect();
+    let mut restored = next.clone();
+    for neuron in &missing {
+        // Before the first surviving neuron that followed it in `current`.
+        let after = current
+            .neurons
+            .iter()
+            .skip_while(|n| n.uuid != neuron.uuid)
+            .skip(1)
+            .find_map(|n| restored.neurons.iter().position(|r| r.uuid == n.uuid));
+        let at = after.unwrap_or(restored.neurons.len());
+        restored.neurons.insert(at, (*neuron).clone());
+    }
+    let present: HashSet<String> = restored.neurons.iter().map(|n| n.uuid.clone()).collect();
+    let frozen_target = |uuid: &str| {
+        restored
+            .neurons
+            .iter()
+            .any(|n| n.uuid == uuid && is_frozen(n))
+    };
+    let mut pending: Vec<&SynapseExport> = Vec::new();
+    let mut unmatched: Vec<&SynapseExport> = next.synapses.iter().collect();
+    for synapse in &current.synapses {
+        if let Some(found) = unmatched.iter().position(|kept| *kept == synapse) {
+            unmatched.swap_remove(found);
+        } else if tags.synapse_touches_frozen(synapse) {
+            pending.push(synapse);
+        }
+    }
+    if missing.is_empty() && pending.is_empty() {
+        return None;
+    }
+    let position = |uuid: &str| restored.neurons.iter().position(|n| n.uuid == uuid);
+    for synapse in &pending {
+        let from_input = !current.neurons.iter().any(|n| n.uuid == synapse.from_uuid);
+        if !frozen_target(&synapse.to_uuid) || !(from_input || present.contains(&synapse.from_uuid))
+        {
+            return None;
+        }
+        if restored.forward_only
+            && !from_input
+            && position(&synapse.from_uuid) >= position(&synapse.to_uuid)
+        {
+            return None;
+        }
+    }
+    restored.synapses.extend(pending.into_iter().cloned());
+    Some(restored)
+}
+
+/// `next` with every synapse it removed from `current` that touches frozen
+/// structure put back, in `current`'s order (Issue #964).
+///
+/// Applies only to a removal-only rewrite: the same neurons, and `next`'s
+/// synapses an in-order subsequence of `current`'s. Anything else is `None`.
+fn restore_frozen_synapses(
+    tags: &CompactionTags,
+    current: &CreatureExport,
+    next: &CreatureExport,
+) -> Option<CreatureExport> {
+    if current.neurons != next.neurons {
+        return None;
+    }
+    let mut remaining = next.synapses.iter().peekable();
+    let mut synapses = Vec::with_capacity(current.synapses.len());
+    for synapse in &current.synapses {
+        if remaining.peek().is_some_and(|kept| *kept == synapse) {
+            remaining.next();
+            synapses.push(synapse.clone());
+        } else if tags.synapse_touches_frozen(synapse) {
+            synapses.push(synapse.clone());
+        }
+    }
+    if remaining.next().is_some() {
+        return None;
+    }
+    let mut restored = next.clone();
+    restored.synapses = synapses;
+    Some(restored)
 }
 
 /// The aggressive pass: low-weight pruning over the safe result, then cleanup.
@@ -1255,11 +1377,32 @@ fn cleanup_step_into(
     clock: &mut Deadline<'_>,
 ) -> Result<(), CompactError> {
     clock.check(steps)?;
-    let outcome = cleanup_creature_with_tags(current, CleanupOptions::default(), tags)
-        .map_err(CompactError::Cleanup)?;
+    let source: &CreatureExport = current;
     // The frozen step 10 comprises orphan cleanup followed by dead-subgraph
     // removal. Keep one deadline boundary and one report for that whole rule.
-    let reachable = prune_dead_subgraphs_validated(&outcome.creature);
+    let whole = frozen_gated(tags, source, |tags| {
+        let outcome = cleanup_creature_with_tags(source, CleanupOptions::default(), tags)
+            .map_err(CompactError::Cleanup)?;
+        Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
+    })?;
+    // Issue #964: when the whole step would break the frozen contract, each
+    // half is admitted on its own, so the half that leaves frozen structure
+    // alone still runs.
+    let reachable = match whole {
+        Some(reachable) => reachable,
+        None => {
+            let orphans = frozen_gated(tags, source, |tags| {
+                cleanup_creature_with_tags(source, CleanupOptions::default(), tags)
+                    .map(|outcome| Some(outcome.creature))
+                    .map_err(CompactError::Cleanup)
+            })?
+            .unwrap_or_else(|| source.clone());
+            frozen_gated(tags, &orphans, |_| {
+                Ok(Some(prune_dead_subgraphs_validated(&orphans)))
+            })?
+            .unwrap_or(orphans)
+        }
+    };
     if !same_content(current, &reachable) {
         advance(steps, CompactRule::Cleanup, current, reachable, 0);
     } else {

@@ -243,8 +243,8 @@ Three breaks: two of **signature** and one of **documented behaviour**.
   an exhaustive `match` stops compiling.
 - **Frozen structure is now kept.** Compaction used to rewrite a neuron or
   synapse marked `frozen: true` on the struct alone (only `CompactionTags`
-  protected it); it now seeds the tags from the marks, discards a pass that would
-  break them and returns `CompactError::FrozenTopology` if a result still does.
+  protected it); it now seeds the tags from the marks, skips or narrows each rewrite
+  that would break them (unrelated rewrites in the same pass still run) and returns `CompactError::FrozenTopology` if a result still does.
   `prune_neuron` and `prune_synapse` refuse a frozen target, or one touching a
   frozen neuron. Direct `cleanup_creature*` calls and the `graft_*` functions do
   not run the check. `score_verified_prune` is covered in part: its safe

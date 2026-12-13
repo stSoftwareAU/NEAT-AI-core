@@ -62,7 +62,7 @@ fn bypass_complement_impl(
     feedback_loop: bool,
     mut tags: Option<&mut crate::compact_tags::CompactionTags>,
 ) -> ComplementBypass {
-    let Some(candidate) = first_candidate(creature) else {
+    let Some(candidate) = first_candidate(creature, tags.as_deref()) else {
         return ComplementBypass {
             creature: creature.clone(),
             removed_neuron: None,
@@ -149,7 +149,10 @@ fn bypass_complement_impl(
     }
 }
 
-fn first_candidate(creature: &CreatureExport) -> Option<usize> {
+fn first_candidate(
+    creature: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+) -> Option<usize> {
     creature.neurons.iter().position(|neuron| {
         if neuron.neuron_type != "hidden" || neuron.squash.as_deref() != Some("COMPLEMENT") {
             return false;
@@ -171,6 +174,14 @@ fn first_candidate(creature: &CreatureExport) -> Option<usize> {
             .iter()
             .any(|synapse| !target_accepts(creature, synapse))
         {
+            return false;
+        }
+        // Issue #964: bypassing removes every edge of the candidate and adds
+        // edges into its targets, so a candidate with a frozen neighbourhood
+        // is passed over, not bypassed.
+        if tags.is_some_and(|tags| {
+            tags.neighbourhood_frozen(neuron, inbound.iter().chain(&outbound).copied())
+        }) {
             return false;
         }
         let loops = inbound

@@ -319,8 +319,13 @@ takes one finite value that is also finite as an `f32`.
 Where it is enforced:
 
 - **Compaction** seeds `CompactionTags` from the struct marks
-  (`absorb_frozen_marks`), discards a safe or cleanup pass that would break the
-  rule, keeps frozen synapses and synapses touching frozen neurons out of the
+  (`absorb_frozen_marks`) and admits each rule's rewrite through
+  `frozen_gated` (`compact_creature.rs`): a rewrite that would break the rule
+  is narrowed (removed synapses or dead frozen neurons touching frozen structure
+  are put back) or skipped, and the next rule still runs, so a frozen
+  neighbourhood never holds back unrelated rewrites. The complement bypass and
+  identity-chain fold pass over a candidate whose neighbourhood is frozen
+  (`CompactionTags::neighbourhood_frozen`). It keeps frozen synapses and synapses touching frozen neurons out of the
   aggressive prune, writes the marks back onto the result
   (`apply_frozen_marks`), and returns `CompactError::FrozenTopology` as a
   backstop if a finished result still breaks it. This covers
