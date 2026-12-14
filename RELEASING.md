@@ -258,19 +258,26 @@ Five registered consumers build these structs with literals: NEAT-AI-scorer,
 NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck.
 NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. The `downstream-consumers`
 gate compiles each registered consumer's `Develop` with the candidate core
-patched in over its git-tag pin, so it is red for those five until each names
-`frozen: None` (and the new error arms, if it matches exhaustively). A consumer
-cannot add the field before a core that has it exists, so each consumer's
-migration lands together with its pin move to this release.
+patched in over its git-tag pin, so it stays green only once each consumer has
+moved its literals to `..Default::default()` (phase 2, after the phase-1
+`Default` derives below) and added the new error arms, if it matches
+exhaustively.
 
-**Migration:** add the field to every literal.
+**Migration:** end every literal with `..Default::default()`.
 
 ```rust
-NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: None, frozen: None }
+NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: None, ..Default::default() }
 ```
 
 A consumer matching exhaustively on `CompactError` or `PruneError` adds the new
 arms.
+
+### Phase-1 note — `Default` derives on `NeuronExport` and `SynapseExport` (Issue #964)
+
+Additive only; no consumer behaviour changes. The `frozen` field (phase 3,
+Issue #964) lands after every registered consumer has migrated its struct
+literals to `..Default::default()` in its own PR, so the downstream-consumers
+gate stays green through the whole flow.
 
 ### `0.38.0` — one backprop entry point; `PropagateOutcome::Special` and the WASM propagate ABI removed (NEAT-AI #4240)
 
