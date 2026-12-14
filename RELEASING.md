@@ -230,6 +230,13 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### Phase-1 note — `Default` derives on `NeuronExport` and `SynapseExport` (Issue #964)
+
+Additive only; no consumer behaviour changes. The `frozen` field (phase 3,
+Issue #964) lands after every registered consumer has migrated its struct
+literals to `..Default::default()` in its own PR, so the downstream-consumers
+gate stays green through the whole flow.
+
 ### `0.38.0` — one backprop entry point; `PropagateOutcome::Special` and the WASM propagate ABI removed (NEAT-AI #4240)
 
 Phase 3 of Issue #930 for the backprop loop, and the core step of
