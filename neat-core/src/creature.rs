@@ -129,7 +129,13 @@ pub struct CreatureExport {
 }
 
 /// Neuron export format matching the TypeScript `NeuronExport` interface.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+///
+/// `Default` is the phase-1 half of the three-phase flow for the `frozen`
+/// field (Issue #964): a registered consumer constructs these structs with
+/// literals, and `..Default::default()` in those literals compiles against
+/// both a core without the field and a core with it. Each consumer migrates
+/// in its own PR (phase 2) before the field lands (phase 3).
+#[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 pub struct NeuronExport {
     /// Runtime integer neuron id — Issue #559 (NEAT-AI #1958).
     ///
@@ -165,7 +171,7 @@ pub struct NeuronExport {
 /// the conversion. The analysis, the twelve public items that carry the pair,
 /// and the fail-loud gap it did uncover are recorded in
 /// `docs/research/uuid-endpoint-newtypes.md`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
 pub struct SynapseExport {
     /// UUID of the source neuron (e.g. "input-0" for input neurons).
     #[serde(rename = "fromUUID")]
