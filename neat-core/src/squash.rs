@@ -42,8 +42,9 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 /// Codes 35, 36 and 37 are retired: the `Hypotenuse` and `HypotenuseV2`
 /// variants (Issues #829, #831, #832) and the `Mean` variant (Issues #976,
 /// #977, #978) no longer exist, and a compiled network declaring any of those
-/// codes is rejected at load. The gate is a doctest pair per retired variant,
-/// beside a passing doctest of the same shape naming `If`. A
+/// codes is rejected at load. The gate is a doctest pair per retired variant:
+/// the passing half names a surviving aggregate (`Minimum`, `Maximum`, `If`)
+/// and is otherwise identical, line for line, to the failing half. A
 /// doctest compiles as its own crate linking `neat_core`, so it is an
 /// out-of-crate caller: the `compile_fail` half must not compile because the
 /// variant is gone, while the passing half must, so a broken fixture cannot
@@ -51,26 +52,26 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 ///
 /// ```
 /// use neat_core::squash::SquashType;
-/// let squash = SquashType::If;
-/// assert_eq!(squash as u8, 34);
+/// let squash = SquashType::Minimum;
+/// assert_eq!(squash as u8, 32);
 /// ```
 ///
 /// ```compile_fail
-/// #![allow(deprecated)] // Issue #829: the variant was deprecated before this removal
 /// use neat_core::squash::SquashType;
 /// let squash = SquashType::Hypotenuse;
+/// assert_eq!(squash as u8, 35);
 /// ```
 ///
 /// ```
 /// use neat_core::squash::SquashType;
-/// let squash = SquashType::If;
-/// assert_eq!(squash as u8, 34);
+/// let squash = SquashType::Maximum;
+/// assert_eq!(squash as u8, 33);
 /// ```
 ///
 /// ```compile_fail
-/// #![allow(deprecated)] // Issue #829: the variant was deprecated before this removal
 /// use neat_core::squash::SquashType;
 /// let squash = SquashType::HypotenuseV2;
+/// assert_eq!(squash as u8, 36);
 /// ```
 ///
 /// ```
@@ -80,9 +81,9 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 /// ```
 ///
 /// ```compile_fail
-/// #![allow(deprecated)] // Issue #976: the variant was deprecated before this removal
 /// use neat_core::squash::SquashType;
 /// let squash = SquashType::Mean;
+/// assert_eq!(squash as u8, 37);
 /// ```
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq)]

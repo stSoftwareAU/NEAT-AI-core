@@ -1007,6 +1007,9 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     // forward pass, so a fold that trusted it computed the wrong constant for
     // them. The oracle is the network itself: fold a stranded
     // neuron of every squash at several biases and demand the same outputs.
+    // The extremes matter: they are where a raw activation leaves the
+    // squash's own output range and the forward pass clamps it.
+    const BIASES: [f64; 7] = [-1.0e6, -1.5, -0.5, 0.0, 0.7, 3.0, 1.0e6];
     let mut checked = 0;
     for code in 0u8..=37 {
         // Codes 35 and 36 are retired (Issue #832): `From<u8>` now maps them
@@ -1017,9 +1020,7 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
         }
         let squash = SquashType::from(code);
         let name = neat_core::squash_name_from(squash);
-        // The extremes matter: they are where a raw activation leaves the
-        // squash's own output range and the forward pass clamps it.
-        for bias in [-1.0e6f64, -1.5, -0.5, 0.0, 0.7, 3.0, 1.0e6] {
+        for bias in BIASES {
             let before = stranded_hidden_creature(name, bias);
             let outcome = cleanup_creature(&before)
                 .unwrap_or_else(|e| panic!("{name} at bias {bias}: cleanup failed: {e}"));
@@ -1032,9 +1033,17 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
             checked += 1;
         }
     }
+    // Expected count: every live squash code times every bias. `From<u8>` maps
+    // each unknown or retired code to `Identity`, so only a live variant's own
+    // code round-trips. This reuses neither the sweep's range nor its skip
+    // list: narrowing the sweep or skipping another code turns the test red,
+    // and a new squash variant past code 37 does too until the sweep reaches it.
+    let live_codes = (0u8..=u8::MAX)
+        .filter(|&code| SquashType::from(code) as u8 == code)
+        .count();
     assert_eq!(
         checked,
-        (38 - 3) * 7,
+        live_codes * BIASES.len(),
         "every squash and bias must be exercised"
     );
 }
