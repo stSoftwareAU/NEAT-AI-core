@@ -412,7 +412,7 @@ fn packed_record_scan(
 }
 
 /// [`packed_record_scan`] for loss modules outside this file, such as
-/// [`crate::cost_fx`], so every loss shares one per-record scan.
+/// [`crate::weighted_mse`], so every loss shares one per-record scan.
 pub(crate) fn scan_packed_records(
     network: &mut CompiledNetwork,
     records: &[f32],
