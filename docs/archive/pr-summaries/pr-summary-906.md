@@ -20,7 +20,7 @@ inward terms into each consumer.
 - **Composition:** each inward source gets an edge into the consumer with weight
   `f32(f32(o·k)·w)`, and the consumer bias gains `f32(f32(o·k)·bias)`. Both go
   through #905's `compose_affine`, so there is no second composition helper.
-  When `k = ±1` this is the issue's `f32(outWeight · sign · inWeight)`. Several
+  When `k = ±1` this is the issue's `f32(out-weight · sign · inWeight)`. Several
   inward terms are supported.
 - **Guards:** consumers must be untyped, forward, hidden or output, and must not
   be IF, MINIMUM, MAXIMUM or discontinuous (STEP, BIPOLAR and the rest). A hard
@@ -75,7 +75,7 @@ Closes #906.
   delivered by this issue. Classified **actionable**. The dependencies #905
   (merged as a89b0c1) and #908 are closed.
 - The owner's check-in hashes (`1def6ab5bd`, `67d81f5fe9`, `5221ad78d9` and the
-  GRQ-sampler commits) belong to the owner's own experiments, not to this
+  private sampler commits) belong to the owner's own experiments, not to this
   repository.
 - SELU's positive side is `f32(λ·x)` on both the scalar path (`squash.rs`) and
   the lane path (`squash_simd.rs`). Leaky ReLU's negative side is `f32(α·x)` on
