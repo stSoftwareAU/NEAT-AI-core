@@ -7,7 +7,14 @@
 //! own bias is added to the *chosen branch* only; it is not part of the
 //! predicate. A constant neuron's activation is its bias
 //! (`network.rs`, `if neuron.is_constant`), so a condition edge from a constant
-//! contributes `weight * bias`.
+//! neuron with a finite bias contributes `weight * bias` (0 for a zero-bias
+//! constant). A constant with a non-finite bias counts as a plain weight, as
+//! does any non-constant source.
+//!
+//! Normalisation divides every term (constants included) by the largest
+//! absolute coefficient of the non-constant terms, so a constant (threshold)
+//! term may exceed magnitude 1. Only when that scale is zero or non-finite
+//! does it fall back to the largest absolute coefficient over all terms.
 //!
 //! The grid is zero-anchored: the representable values are `k * factor` for
 //! integer `k`. Only the convention lives here; callers decide when to snap.
@@ -37,9 +44,10 @@ pub fn validate_condition_factor(f: f64) -> Result<(), String> {
 }
 
 /// Rounds `x` to the nearest `k * factor` (ties away from zero, as
-/// [`f64::round`]). Non-finite input is returned unchanged.
+/// [`f64::round`]). `x` is returned unchanged when it is non-finite or when
+/// `factor` is non-finite or not greater than zero.
 pub fn round_to_condition_grid(x: f64, factor: f64) -> f64 {
-    if !x.is_finite() {
+    if !x.is_finite() || !factor.is_finite() || factor <= 0.0 {
         return x;
     }
     let k = (x / factor).round() as i64;
@@ -51,30 +59,56 @@ pub fn on_condition_grid(x: f64, factor: f64) -> bool {
     (x - round_to_condition_grid(x, factor)).abs() <= 1e-9 * x.abs().max(1.0)
 }
 
+/// Whether `n` counts as a constant condition source: a `"constant"` neuron
+/// with a finite bias.
+fn is_finite_constant(n: &crate::creature::NeuronExport) -> bool {
+    n.neuron_type == "constant" && n.bias.is_finite()
+}
+
 /// Effective coefficients of the IF neuron's condition inputs, as
-/// `(source uuid, coefficient)` in synapse order. A constant-neuron source has
-/// its weight multiplied by the constant's bias; the IF neuron's own bias is
-/// excluded because it is not part of the predicate.
+/// `(source uuid, coefficient)` in synapse order. A source counts as a
+/// constant only when its `neuron_type` is `"constant"` and its bias is
+/// finite; its term is then `weight * bias` (0 for a zero-bias constant). Any
+/// other source, including a constant with a non-finite bias, contributes its
+/// plain `weight`. The IF neuron's own bias is excluded because it is not part
+/// of the predicate.
 pub fn condition_terms(creature: &CreatureExport, neuron_uuid: &str) -> Vec<(String, f64)> {
+    condition_terms_flagged(creature, neuron_uuid)
+        .into_iter()
+        .map(|(u, c, _)| (u, c))
+        .collect()
+}
+
+/// Like [`condition_terms`], with a flag marking finite-bias constant sources.
+fn condition_terms_flagged(
+    creature: &CreatureExport,
+    neuron_uuid: &str,
+) -> Vec<(String, f64, bool)> {
     creature
         .synapses
         .iter()
         .filter(|s| s.to_uuid == neuron_uuid && s.synapse_type.as_deref() == Some("condition"))
         .map(|s| {
-            let scale = creature
+            let constant = creature
                 .neurons
                 .iter()
-                .find(|n| n.uuid == s.from_uuid && n.neuron_type == "constant")
-                .map_or(1.0, |n| n.bias);
-            (s.from_uuid.clone(), s.weight * scale)
+                .find(|n| n.uuid == s.from_uuid && is_finite_constant(n));
+            match constant {
+                Some(n) => (s.from_uuid.clone(), s.weight * n.bias, true),
+                None => (s.from_uuid.clone(), s.weight, false),
+            }
         })
         .collect()
 }
 
-/// [`condition_terms`] divided by the largest absolute coefficient. A positive
-/// scale preserves the sign of the predicate sum. Returns `None` when the
-/// neuron is not an IF neuron, has no condition terms, or the scale is zero or
-/// non-finite.
+/// [`condition_terms`] divided by a positive scale, which preserves the sign
+/// of the predicate sum. The scale is the largest absolute coefficient of the
+/// non-constant terms (constant as in [`condition_terms`]); only when that is
+/// zero or non-finite does it fall back to the largest absolute coefficient
+/// over all terms. Every term, constants included, is divided by the scale, so
+/// a constant (threshold) term may exceed magnitude 1. Returns `None` when the
+/// neuron is missing, is not an IF neuron, has no condition terms, or the
+/// (fallback) scale is still zero or non-finite.
 pub fn normalised_condition(
     creature: &CreatureExport,
     neuron_uuid: &str,
@@ -83,15 +117,24 @@ pub fn normalised_condition(
     if neuron.squash.as_deref() != Some("IF") {
         return None;
     }
-    let terms = condition_terms(creature, neuron_uuid);
+    let terms = condition_terms_flagged(creature, neuron_uuid);
     if terms.is_empty() {
         return None;
     }
-    let scale = terms.iter().fold(0.0_f64, |m, (_, c)| m.max(c.abs()));
+    let max_abs = |non_constant_only: bool| {
+        terms
+            .iter()
+            .filter(|(_, _, k)| !(non_constant_only && *k))
+            .fold(0.0_f64, |m, (_, c, _)| m.max(c.abs()))
+    };
+    let mut scale = max_abs(true);
+    if !scale.is_finite() || scale <= 0.0 {
+        scale = max_abs(false);
+    }
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
-    Some(terms.into_iter().map(|(u, c)| (u, c / scale)).collect())
+    Some(terms.into_iter().map(|(u, c, _)| (u, c / scale)).collect())
 }
 
 #[cfg(test)]
@@ -106,6 +149,7 @@ mod tests {
             bias,
             squash: squash.map(str::to_string),
             id: None,
+            frozen: None,
         }
     }
 
@@ -115,6 +159,7 @@ mod tests {
             to_uuid: to.to_string(),
             weight,
             synapse_type: kind.map(str::to_string),
+            frozen: None,
         }
     }
 
@@ -235,5 +280,122 @@ mod tests {
         let mut inf = sample();
         inf.synapses = vec![syn("a", "if", f64::INFINITY, Some("condition"))];
         assert!(normalised_condition(&inf, "if").is_none());
+    }
+
+    fn if_creature(neurons: Vec<NeuronExport>, synapses: Vec<SynapseExport>) -> CreatureExport {
+        let mut all = neurons;
+        all.push(neuron("hidden", "if", 0.0, Some("IF")));
+        CreatureExport {
+            neurons: all,
+            synapses,
+            input: 0,
+            output: 0,
+            semantic_version: None,
+            forward_only: false,
+            memetic: None,
+        }
+    }
+
+    fn assert_pairs(actual: &[(String, f64)], expected: &[(&str, f64)]) {
+        assert_eq!(actual.len(), expected.len());
+        for ((u, c), (eu, ec)) in actual.iter().zip(expected) {
+            assert_eq!(u, eu);
+            assert!((c - ec).abs() <= 1e-12, "{u}: {c} != {ec}");
+        }
+    }
+
+    #[test]
+    fn rounding_ignores_invalid_factor() {
+        assert_eq!(round_to_condition_grid(0.3, 0.0), 0.3);
+        assert_eq!(round_to_condition_grid(0.3, -0.1), 0.3);
+        assert_eq!(round_to_condition_grid(0.3, f64::NAN), 0.3);
+    }
+
+    #[test]
+    fn zero_bias_constant_term_is_zero() {
+        let c = if_creature(
+            vec![
+                neuron("hidden", "a", 0.0, None),
+                neuron("hidden", "b", 0.0, None),
+                neuron("constant", "c", 0.0, None),
+            ],
+            vec![
+                syn("a", "if", 0.5, Some("condition")),
+                syn("b", "if", 0.3, Some("condition")),
+                syn("c", "if", 2.0, Some("condition")),
+            ],
+        );
+        assert_pairs(
+            &condition_terms(&c, "if"),
+            &[("a", 0.5), ("b", 0.3), ("c", 0.0)],
+        );
+        assert_pairs(
+            &normalised_condition(&c, "if").unwrap(),
+            &[("a", 1.0), ("b", 0.6), ("c", 0.0)],
+        );
+    }
+
+    #[test]
+    fn threshold_may_exceed_one() {
+        let c = if_creature(
+            vec![
+                neuron("hidden", "a", 0.0, None),
+                neuron("constant", "c", 1.0, None),
+            ],
+            vec![
+                syn("a", "if", 0.5, Some("condition")),
+                syn("c", "if", 3.75, Some("condition")),
+            ],
+        );
+        assert_pairs(
+            &normalised_condition(&c, "if").unwrap(),
+            &[("a", 1.0), ("c", 7.5)],
+        );
+    }
+
+    #[test]
+    fn constants_only_falls_back_to_all_terms() {
+        let c = if_creature(
+            vec![
+                neuron("constant", "k1", 1.0, None),
+                neuron("constant", "k2", 2.0, None),
+            ],
+            vec![
+                syn("k1", "if", 2.0, Some("condition")),
+                syn("k2", "if", -0.5, Some("condition")),
+            ],
+        );
+        assert_pairs(
+            &normalised_condition(&c, "if").unwrap(),
+            &[("k1", 1.0), ("k2", -0.5)],
+        );
+    }
+
+    #[test]
+    fn only_zero_bias_constant_is_none() {
+        let c = if_creature(
+            vec![neuron("constant", "c", 0.0, None)],
+            vec![syn("c", "if", 2.0, Some("condition"))],
+        );
+        assert!(normalised_condition(&c, "if").is_none());
+    }
+
+    #[test]
+    fn non_finite_bias_constant_counts_as_plain_weight() {
+        let c = if_creature(
+            vec![
+                neuron("hidden", "a", 0.0, None),
+                neuron("constant", "k", f64::NAN, None),
+            ],
+            vec![
+                syn("a", "if", 0.2, Some("condition")),
+                syn("k", "if", 0.4, Some("condition")),
+            ],
+        );
+        assert_pairs(&condition_terms(&c, "if"), &[("a", 0.2), ("k", 0.4)]);
+        assert_pairs(
+            &normalised_condition(&c, "if").unwrap(),
+            &[("a", 0.5), ("k", 1.0)],
+        );
     }
 }
