@@ -4,9 +4,10 @@
 //! one flat side of its squash for every record gives one constant. An inward
 //! synapse can be removed when the preactivation without it still lies on a flat
 //! side and gives the same constant. The proof is the Issue #900 machinery,
-//! [`flat_constant`], run on the full inward set and again on each trial subset,
-//! so the dropped neuron's activation is the same `f32` constant bit for bit
-//! before and after: the rewrite is exact wherever the evidence holds.
+//! `flat_constant` (in `compact_flat_squash.rs`), run on the full inward set and
+//! again on each trial subset, so the dropped neuron's activation is the same
+//! `f32` constant bit for bit before and after: the rewrite is exact wherever
+//! the evidence holds.
 //!
 //! A drop whose proof used a caller [`ObservedRange`] is corpus-dependent: the
 //! caller keeps it only on a strictly higher paired authoritative score. A drop
