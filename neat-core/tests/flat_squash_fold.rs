@@ -553,3 +553,64 @@ fn a_product_that_overflows_in_f32_is_not_proven_flat() {
     let ranges = [range("input-0", a, a), range("input-1", b, b)];
     assert_unchanged(&original, &ranges);
 }
+
+#[test]
+fn selu_on_its_negative_tail_folds_its_f32_constant() {
+    let original = pair("SELU", 0.0, 1.0, 0.5);
+    let folded = fold(&original, &[range("input-0", -60.0, -30.0)]);
+    assert!(!has_neuron(&folded.creature, "r"));
+    assert!(!has_edge(&folded.creature, "r", "c"));
+    // 0.25 + 0.5 * -1.7580993175506592, the f32 SELU tail.
+    assert!((bias_of(&folded.creature, "c") - -0.629_049_658_775_329_6).abs() < 1e-9);
+    assert_same_outputs(&original, &folded.creature, &[(-60.0, -30.0), (-1.0, 2.0)]);
+}
+
+#[test]
+fn elu_on_its_negative_tail_folds_minus_one() {
+    let original = pair("ELU", 0.0, 1.0, 0.5);
+    let folded = fold(&original, &[range("input-0", -60.0, -30.0)]);
+    assert!(!has_neuron(&folded.creature, "r"));
+    // 0.25 + 0.5 * -1.
+    assert_eq!(bias_of(&folded.creature, "c"), -0.25);
+    assert_same_outputs(&original, &folded.creature, &[(-60.0, -30.0), (-1.0, 2.0)]);
+}
+
+#[test]
+fn logistic_on_its_positive_tail_folds_one() {
+    let original = pair("LOGISTIC", 0.0, 1.0, 0.5);
+    let folded = fold(&original, &[range("input-0", 30.0, 60.0)]);
+    assert!(!has_neuron(&folded.creature, "r"));
+    // 0.25 + 0.5 * 1.
+    assert_eq!(bias_of(&folded.creature, "c"), 0.75);
+    assert_same_outputs(&original, &folded.creature, &[(30.0, 60.0), (-1.0, 2.0)]);
+}
+
+#[test]
+fn a_smooth_tail_bound_that_reaches_minus_28_is_kept() {
+    let original = pair("SELU", 0.0, 1.0, 0.5);
+    // The rounding margin widens the bound above -28, so it is not provably flat.
+    assert_unchanged(&original, &[range("input-0", -60.0, -28.0)]);
+    let folded = fold(&original, &[range("input-0", -60.0, -28.01)]);
+    assert!(!has_neuron(&folded.creature, "r"));
+}
+
+#[test]
+fn the_negative_logistic_tail_is_kept() {
+    // The scalar exp overflows to 0 while the vectorised path clamps, so no
+    // single constant exists.
+    let original = pair("LOGISTIC", 0.0, 1.0, 0.5);
+    assert_unchanged(&original, &[range("input-0", -60.0, -30.0)]);
+}
+
+#[test]
+fn a_far_gaussian_tail_is_kept() {
+    // The scalar result is 0 while the vectorised one is tiny and nonzero.
+    let original = pair("GAUSSIAN", 0.0, 1.0, 0.5);
+    assert_unchanged(&original, &[range("input-0", 20.0, 40.0)]);
+}
+
+#[test]
+fn a_smooth_tail_short_of_28_is_kept() {
+    let original = pair("ELU", 0.0, 1.0, 0.5);
+    assert_unchanged(&original, &[range("input-0", -20.0, -10.0)]);
+}

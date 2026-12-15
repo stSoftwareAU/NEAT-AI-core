@@ -7,20 +7,29 @@
 //! strictly higher paired authoritative score. Core scans no corpus and scores
 //! nothing.
 //!
-//! Saturated smooth tails (SELU, ELU, logistic, Gaussian) are declined: the
-//! scorer's batched path uses the vectorised approximations in `squash_simd.rs`,
-//! and their `f32` flatness is not proven here.
+//! Saturated smooth tails are folded where every scorer path gives one `f32`
+//! constant: SELU and ELU at or below -`SMOOTH_TAIL` (28), LOGISTIC at or above
+//! it. There the exponential term is below 2^-25, under half an ulp of the
+//! constant, so the scalar squash (libm, sub-ulp accurate) and the vectorised
+//! `squash_simd` approximation (whose argument is clamped, every reachable input
+//! swept by `neat-core/tests/flat_squash_tails.rs`) both round to it. GAUSSIAN
+//! and the LOGISTIC negative tail are declined: the scalar exponential
+//! underflows to 0 while the vectorised one clamps to a tiny nonzero value, so
+//! no single constant exists.
 
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::batch_scoring::inline_squash;
 use crate::compact_constant_fold::{ConstantFold, fold_observed, untyped};
 use crate::compact_observed_range::{
     ObservedRange, ObservedRangeError, activation_bound, listed_positions, validate_observed_ranges,
 };
 use crate::creature::{CreatureExport, compile_creature, parse_squash_name};
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
-use crate::squash::{SquashType, apply_squash};
+use crate::range::{apply_get_range, apply_limit_range_bounds};
+use crate::squash::SquashType;
+use crate::squash_simd::squash_xn;
 
 /// Why a flat-squash fold was refused.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,7 +65,10 @@ impl std::error::Error for FlatSquashError {
     }
 }
 
-/// The squash types that have a provably flat part, as a closed set.
+/// Distance past zero beyond which a smooth tail is one f32 constant on every scorer path (Issue #900).
+const SMOOTH_TAIL: f64 = 28.0;
+
+/// The squash types that have a provably flat part on every scorer path, as a closed set; GAUSSIAN is left out because its far tail differs between paths.
 fn is_flat_capable(squash: SquashType) -> bool {
     matches!(
         squash,
@@ -65,6 +77,9 @@ fn is_flat_capable(squash: SquashType) -> bool {
             | SquashType::HardTanh
             | SquashType::Step
             | SquashType::Bipolar
+            | SquashType::Selu
+            | SquashType::Elu
+            | SquashType::Logistic
     )
 }
 
@@ -75,8 +90,21 @@ fn on_flat_side(squash: SquashType, low: f64, high: f64) -> bool {
         SquashType::Relu6 => high <= 0.0 || low >= 6.0,
         SquashType::HardTanh => high <= -1.0 || low >= 1.0,
         SquashType::Step | SquashType::Bipolar => high <= 0.0 || low > 0.0,
+        SquashType::Selu | SquashType::Elu => high <= -SMOOTH_TAIL,
+        SquashType::Logistic => low >= SMOOTH_TAIL,
         _ => false,
     }
+}
+
+/// The activation the scorer gives preactivation `x`, when its paths agree:
+/// the scalar inline dispatch and the vectorised lane squash, each through the
+/// range clamp. `None` when they differ bit for bit.
+fn scorer_activation(squash: SquashType, x: f32) -> Option<f32> {
+    let (low, high) = apply_get_range(squash);
+    let scalar = apply_limit_range_bounds(low, high, inline_squash(squash as u8, squash, x));
+    let lanes =
+        squash_xn(squash, [x]).map_or(scalar, |[value]| apply_limit_range_bounds(low, high, value));
+    (scalar.to_bits() == lanes.to_bits()).then_some(scalar)
 }
 
 /// The constant value of `uuid` when its preactivation provably lies on a flat
@@ -154,9 +182,11 @@ fn prove_flat(
     if !on_flat_side(squash, wide_low, wide_high) {
         return None;
     }
-    // The scorer's own value at both widened ends; they must agree bit for bit.
-    let at_low = apply_squash(squash, wide_low as f32);
-    let at_high = apply_squash(squash, wide_high as f32);
+    // The scorer's own activation at both widened ends, on every path; they must
+    // agree bit for bit. On a smooth tail the value in between is the same
+    // constant because the exponential term is absorbed (see `SMOOTH_TAIL`).
+    let at_low = scorer_activation(squash, wide_low as f32)?;
+    let at_high = scorer_activation(squash, wide_high as f32)?;
     if at_low.to_bits() != at_high.to_bits() || !at_low.is_finite() {
         return None;
     }
@@ -180,8 +210,14 @@ fn prove_flat(
 /// - HARD_TANH: at or below -1 (value -1), or at or above 1 (value 1).
 /// - STEP: at or below 0 (value 0), or strictly above 0 (value 1).
 /// - BIPOLAR: at or below 0 (value -1), or strictly above 0 (value 1).
+/// - SELU: at or below -28 (value: -(SELU_ALPHA * SELU_LAMBDA) rounded to f32).
+/// - ELU: at or below -28 (value -1).
+/// - LOGISTIC: at or above 28 (value 1).
 ///
-/// Any other squash, and any frozen neuron, is left alone.
+/// Any other squash (GAUSSIAN included, whose far tail differs between the scalar
+/// and vectorised paths), and any frozen neuron, is left alone. The value is the
+/// scorer's activation at both widened ends, on the scalar and the vectorised
+/// path through the range clamp, and all must agree bit for bit.
 ///
 /// The proven value is folded through the Issue #899 corpus fold: each plain
 /// consumer's bias gains `weight * value` and the edge goes; a zero product is
