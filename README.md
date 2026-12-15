@@ -2128,7 +2128,7 @@ The NEAT-AI project is split across seven public repositories. Each focuses on o
 | [NEAT-AI-core](https://github.com/stSoftwareAU/NEAT-AI-core) | Shared native Rust library (`neat-core`) with numerics, topology helpers, and the chunked `.bin` training stream. |
 | [NEAT-AI-Discovery](https://github.com/stSoftwareAU/NEAT-AI-Discovery) | Rust discovery module invoked by NEAT-AI via Deno FFI to search architectures and hyper-parameters. |
 | [NEAT-AI-Snapshot](https://github.com/stSoftwareAU/NEAT-AI-Snapshot) | Creature/genome snapshot format and fixtures produced by NEAT-AI and consumed by downstream tools. |
-| [NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer) | Production forward-only scoring application built on `neat-core` via a path dependency. |
+| [NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer) | Production forward-only scoring application built on `neat-core` through a pinned release tag. |
 | [NEAT-AI-Explore](https://github.com/stSoftwareAU/NEAT-AI-Explore) | Visualiser for creatures that reads NEAT-AI-Snapshot data. |
 | [NEAT-AI-Examples](https://github.com/stSoftwareAU/NEAT-AI-Examples) | Worked examples and tutorials that depend on NEAT-AI. |
 
@@ -2146,7 +2146,7 @@ graph TD
 
     Main -->|Deno FFI| Discovery
     Main -->|produces| Snapshot
-    Scorer -->|path dependency| Core
+    Scorer -->|release tag pin| Core
     Explore -->|reads| Snapshot
     Examples -->|depends on| Main
 ```
@@ -2158,10 +2158,10 @@ next pull request raised in a consumer repository — no manual SHA bump is
 required. The two consumer paths differ in mechanism but share the same Vibe
 Coder hook (`bump-deps.sh` runs on every PR; the CI `quality` job then applies
 the same gates `quality.sh` runs locally). The flow is guarded in the other
-direction too: every pull request here compiles each registered
-path-dependency consumer against the candidate core (the `downstream-consumers`
-job, Issue #644), so a change that would break one cannot merge before that
-consumer is migrated — see
+direction too: every pull request here compiles each registered consumer
+against the candidate core, overriding its release-tag pin (the
+`downstream-consumers` job, Issue #644), so a change that would break one cannot
+merge before that consumer is migrated — see
 [`RELEASING.md`](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow).
 
 ### NEAT-AI (Deno + WASM consumer)
@@ -2203,19 +2203,23 @@ consumer is migrated — see
   bundle's *shape*; the attestation proves its *origin*, closing the
   published-artefact-substitution attack class.
 
-### NEAT-AI-scorer (Rust + path dependency)
+### NEAT-AI-scorer (Rust + release tag pin)
 
 - NEAT-AI-scorer is one of the registered consumers in
   [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) —
-  with NEAT-AI-Backpropagation, NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham
+  with NEAT-AI-Backpropagation, NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham,
   NEAT-AI-Lamarck and NEAT-AI-Discovery — that the `downstream-consumers` gate compiles against
   every pull request here before it can merge (Issue #644).
-- NEAT-AI-scorer's CI uses `actions/checkout` to clone
-  `stSoftwareAU/NEAT-AI-core@Develop` into the workspace on every PR.
-- `rust_scorer/Cargo.toml`'s `path = "../../NEAT-AI-core/neat-core"` resolves
-  against that fresh clone, so the next PR build always compiles against the
-  current tip of `Develop`.
-- No SHA pin or release artefact is involved on this path.
+- Like every other registered Rust consumer, `rust_scorer/Cargo.toml` pins a
+  release tag:
+  `neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v<semver>" }`
+  (Issue #630). A consumer picks up a new core only when its own PR moves the
+  pin with [`scripts/family-pins.sh`](scripts/family-pins.sh)
+  ([Canonical `family-pins.sh`](#canonical-family-pinssh-issue-681)).
+- A bad release is rolled back by re-pinning the last known-good tag.
+- The `downstream-consumers` gate does not trust the pin: it appends a
+  `[patch]` that points the pinned URL at the candidate core, so every pull
+  request here compiles the consumer against the change it carries.
 
 ### End-to-end flow
 
@@ -2239,8 +2243,8 @@ sequenceDiagram
     Main->>Rel: gh attestation verify (origin proof)
     Note over Main: deno.json neatCore.rev advances
     Dev->>Scorer: open PR
-    Scorer->>Core: actions/checkout @Develop
-    Note over Scorer: path dep resolves fresh clone
+    Scorer->>Core: family-pins.sh moves the release tag pin
+    Note over Scorer: neat-core resolves the pinned tag
 ```
 
 ### Wiring reference
@@ -2249,7 +2253,7 @@ sequenceDiagram
 |----------|---------|-------------------|
 | NEAT-AI-core | push to `Develop` | [`.github/workflows/wasm-bundle.yml`](.github/workflows/wasm-bundle.yml) |
 | NEAT-AI | PR opened (Vibe Coder hook) | `NEAT-AI/bump-deps.sh` → `NEAT-AI/build.sh` |
-| NEAT-AI-scorer | PR opened (CI) | `NEAT-AI-scorer/.github/workflows/ci.yml` (`actions/checkout` of `NEAT-AI-core@Develop`) |
+| NEAT-AI-scorer | PR opened | `NEAT-AI-scorer/scripts/family-pins.sh` (moves the `neat-core` release tag pin) |
 
 ### Race window
 
