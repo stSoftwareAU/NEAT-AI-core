@@ -2,8 +2,8 @@
 
 ## Summary
 
-A MINIMUM or MAXIMUM with one inward synapse computes `w_in · x + bias`. The
-new host-driven rewrite `bypass_single_input_aggregates`
+A MINIMUM or MAXIMUM with one inward synapse computes `w_in · x + bias`. The new
+host-driven rewrite `bypass_single_input_aggregates`
 (`neat-core/src/compact_aggregate_bypass.rs`) removes it and wires each of its
 consumers straight to its source.
 
@@ -12,19 +12,19 @@ consumers straight to its source.
   source in place, so its slot, weight and role stay the same, and no bias
   changes.
 - **`AggregateBypassScope::Candidates`** also applies the rounding-changing
-  affine case into untyped sum consumers. The new edge weight is
-  `f32(out · in)` and the consumer bias gains `f32(out · bias)`. If the consumer
-  already has an untyped edge from the source, the two weights are added; when
-  they cancel exactly, the edge is dropped rather than left at zero weight
-  (#908). Core scores nothing: the caller keeps this result only on a strictly
-  higher paired authoritative score, one batched score for the whole result.
+  affine case into untyped sum consumers. The new edge weight is `f32(out · in)`
+  and the consumer bias gains `f32(out · bias)`. If the consumer already has an
+  untyped edge from the source, the two weights are added; when they cancel
+  exactly, the edge is dropped rather than left at zero weight (#908). Core
+  scores nothing: the caller keeps this result only on a strictly higher paired
+  authoritative score, one batched score for the whole result.
 - `compose_affine(out_weight, scale, offset)` is the one affine composition
-  helper, written so #906 can reuse it (for example `scale = -w`,
-  `offset = -b` for ABSOLUTE's negative side).
-- Neither scope touches an IF, MINIMUM or MAXIMUM consumer. The Candidates
-  scope also leaves every discontinuous consumer alone, STEP and BIPOLAR
-  included. Back edges, frozen structure and multi-input aggregates are
-  declined. The aggregate is removed through the #894 orphan cascade, and
+  helper, written so #906 can reuse it (for example `scale = -w`, `offset = -b`
+  for ABSOLUTE's negative side).
+- Neither scope touches an IF, MINIMUM or MAXIMUM consumer. The Candidates scope
+  also leaves every discontinuous consumer alone, STEP and BIPOLAR included.
+  Back edges, frozen structure and multi-input aggregates are declined. The
+  aggregate is removed through the #894 orphan cascade, and
   `check_frozen_topology` checks the result against the input as a backstop.
 
 Closes #905.
@@ -33,13 +33,13 @@ Closes #905.
 
 ### Intent and Rationale
 
-- The owner's paired full-corpus runs showed these neurons are pure overhead
-  (5 affine and 2 identity removals, with the complexity saving larger than any
+- The owner's paired full-corpus runs showed these neurons are pure overhead (5
+  affine and 2 identity removals, with the complexity saving larger than any
   error change). One implementation serves both the identity and the affine
   case, with separate exactness checks, as the issue asks.
 - This follows the existing host-driven rewrite pattern (`fold_flat_squashes`):
   core proves or composes, the caller scores. It is not wired into
-  `compact_creature`'s Safe pipeline. The issue says exact rewrites *may* use
+  `compact_creature`'s Safe pipeline. The issue says exact rewrites _may_ use
   the safe contract, and adding a compaction rule would also change the
   pipeline's step parity.
 
@@ -65,10 +65,9 @@ Closes #905.
   issue's "leave a step or bipolar consumer alone".
 - **Each pass applies the first eligible neuron in listing order, then
   re-plans** on the updated creature, so interacting bypasses (a shared
-  consumer, a collision) are judged against the state they actually change.
-  Each pass is O(N + S), using lookups built once per pass. Candidates also
-  declines two outward edges to the same consumer, and a typed edge from the
-  same source.
+  consumer, a collision) are judged against the state they actually change. Each
+  pass is O(N + S), using lookups built once per pass. Candidates also declines
+  two outward edges to the same consumer, and a typed edge from the same source.
 
 ### Undiscoverable Facts
 
@@ -87,9 +86,8 @@ Closes #905.
 ## Evidence
 
 Library change, additive public API, no UI files. README gains a "Single-input
-MINIMUM / MAXIMUM bypass (Issue #905)" paragraph. The AGENTS.md
-**Host-driven rewrites** list names the new function and its frozen-topology
-error.
+MINIMUM / MAXIMUM bypass (Issue #905)" paragraph. The AGENTS.md **Host-driven
+rewrites** list names the new function and its frozen-topology error.
 
 ```mermaid
 flowchart LR
@@ -107,10 +105,10 @@ flowchart LR
 
 ## Test Plan
 
-`neat-core/tests/aggregate_bypass.rs` adds 16 tests. The output oracle
-compiles the original and the result with `compile_creature` and activates
-both, on inputs including -0, 0, a subnormal, negatives and 1e30. Expected
-weights and biases are literals.
+`neat-core/tests/aggregate_bypass.rs` adds 16 tests. The output oracle compiles
+the original and the result with `compile_creature` and activates both, on
+inputs including -0, 0, a subnormal, negatives and 1e30. Expected weights and
+biases are literals.
 
 - **Composition:** `compose_affine_multiplies_weight_and_offset` and
   `compose_affine_declines_zero_non_finite_and_overflow`.
@@ -120,8 +118,8 @@ weights and biases are literals.
   `identity_into_a_sole_inbound_step_consumer_is_exact`.
 - **Exact refused, candidate allowed:**
   - `positive_zero_bias_into_a_negative_zero_consumer_bias_is_only_a_candidate`
-    asserts that the candidate's output on -0 really does differ in sign, so
-    the refusal discriminates.
+    asserts that the candidate's output on -0 really does differ in sign, so the
+    refusal discriminates.
   - `identity_into_a_fan_in_consumer_is_only_a_candidate`.
 - **Affine and collisions:**
   `affine_minimum_is_composed_into_the_consumer_under_candidates_only`,
@@ -136,8 +134,8 @@ weights and biases are literals.
   - `frozen_structure_is_never_bypassed`;
   - `an_invalid_creature_is_refused`.
 - **Batch:** `independent_aggregates_are_bypassed_in_listing_order`.
-- **Red run:** the test file was written first and failed to compile
-  (`E0432`, unresolved imports for the new API) before the module existed.
+- **Red run:** the test file was written first and failed to compile (`E0432`,
+  unresolved imports for the new API) before the module existed.
 - No existing test was edited.
 - `./quality.sh < /dev/null` exited 0 on the implementation commit `c3aed90`:
   fmt, clippy `-D warnings`, the full test suite, docs and the release build.
