@@ -15,8 +15,9 @@
 //   * both inline-squash tiers: Identity/ReLU/Logistic/Tanh (branched inline)
 //     and Gelu (deferred to `apply_squash`);
 //   * the aggregate squashes that bypass the lane-vectorised path entirely —
-//     Minimum, Maximum and Mean (HYPOT code 35 left the fixture with Issue
-//     #831's load-time rejection);
+//     Minimum and Maximum, each as a hidden neuron and one as an output (HYPOT
+//     code 35 left the fixture with Issue #831's load-time rejection, and Mean
+//     code 37 with Issue #977's);
 //   * a mixed-sign input distribution, so a lane or stride slip cannot cancel.
 
 /** Squash-type ids, mirroring `SquashType::from_u8` in `neat-core/src/squash.rs`. */
@@ -28,7 +29,6 @@ export const SQUASH = {
   GELU: 13,
   MINIMUM: 32,
   MAXIMUM: 33,
-  MEAN: 37,
 } as const;
 
 /** Inputs consumed by the fixture network. */
@@ -79,9 +79,9 @@ function fixtureNeurons(): Neuron[] {
     // 5 synapses under an aggregate squash — bypasses the lane-vectorised path.
     { bias: 0.0, squash: SQUASH.MINIMUM, synapses: span(0, 5, 4) },
     { bias: 0.0, squash: SQUASH.MAXIMUM, synapses: span(4, 6, 5) },
-    // Mean reads the no-bias kernel, twice: once as a hidden aggregate, once
-    // as an output.
-    { bias: 0.75, squash: SQUASH.MEAN, synapses: span(1, 9, 6) },
+    // A 9-synapse aggregate span, and (below) an aggregate output. These were
+    // Mean until Issue #977 retired squash code 37.
+    { bias: 0.75, squash: SQUASH.MINIMUM, synapses: span(1, 9, 6) },
   ];
   const hiddenBase = NUM_INPUTS;
   const outputs: Neuron[] = [
@@ -97,7 +97,7 @@ function fixtureNeurons(): Neuron[] {
     },
     {
       bias: 0.4,
-      squash: SQUASH.MEAN,
+      squash: SQUASH.MAXIMUM,
       synapses: span(hiddenBase, hidden.length, 9),
     },
   ];

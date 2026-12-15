@@ -1,5 +1,5 @@
 //! The squash names core no longer recognises, and the frozen-capture records
-//! that name them (Issue #830).
+//! that name them (Issue #830; `MEAN` since Issue #977).
 //!
 //! Included by path (`#[path = "common/retired_squash.rs"] mod retired_squash;`),
 //! like `golden_fixture.rs`, so no target compiles a helper it does not use. The
@@ -7,28 +7,42 @@
 
 use serde_json::Value;
 
-/// Squash names core rejects on load since Issue #830.
+/// Squash names core rejects on load: `HYPOT` and `HYPOTv2` since Issue #830,
+/// `MEAN` since Issue #977.
 #[allow(dead_code)]
-pub const RETIRED_SQUASH_NAMES: [&str; 2] = ["HYPOT", "HYPOTv2"];
+pub const RETIRED_SQUASH_NAMES: [&str; 3] = ["HYPOT", "HYPOTv2", "MEAN"];
 
 /// The one named list of frozen-capture records that name a retired squash and
 /// so are no longer replayed, as `(capture file, record names)`.
 ///
 /// The captures under `neat-core/tests/golden/` record the frozen TypeScript
 /// implementation and stay byte-identical. Core rejects `HYPOT` / `HYPOTv2` on
-/// load since Issue #830 (the migration is NEAT-AI's `upgradeTwo`), so a record
-/// naming either cannot be replayed through core.
+/// load since Issue #830 (the migration is NEAT-AI's `upgradeTwo`), and `MEAN`
+/// since Issue #977, so a record naming any of them cannot be replayed through
+/// core.
 #[allow(dead_code)]
 pub const RETIRED_RECORDS: &[(&str, &[&str])] = &[
     (
         "compact_legacy_simplify.json",
-        &["mean_hypot", "supported_HYPOT", "supported_HYPOTv2"],
+        &[
+            "mean_hypot",
+            "supported_HYPOT",
+            "supported_HYPOTv2",
+            "supported_MEAN",
+        ],
     ),
     (
         "compact_legacy_metadata.json",
-        &["constant_branch_HYPOT", "constant_branch_HYPOTv2"],
+        &[
+            "constant_branch_HYPOT",
+            "constant_branch_HYPOTv2",
+            "constant_branch_MEAN",
+        ],
     ),
-    ("compact_legacy_unity.json", &["unity_overflow"]),
+    (
+        "compact_legacy_unity.json",
+        &["unity_feeder_cascade", "unity_overflow"],
+    ),
 ];
 
 /// Is `record_name` in `capture` one of the retired records?

@@ -8,13 +8,18 @@
 //! disagreed would route an aggregate down the weighted-sum path and silently
 //! produce numbers that differ from `activate()`.
 //!
+//! The set still lists `Mean` until Issue #978 removes the deprecated variant,
+//! but squash code 37 (`MEAN`) is refused on load since Issue #977, as are 35
+//! and 36 since Issue #831, so the tests that build a network skip every
+//! retired code.
+//!
 //! These are "what" tests: they call [`SquashType::is_aggregate`] and the
 //! public activation, scoring and unsquash entry points and assert on the
 //! observable results, so a drifted membership list fails here regardless of
 //! how the set is spelled.
 
 use neat_core::range::apply_limit_range;
-use neat_core::squash::{SquashType, apply_squash};
+use neat_core::squash::{SquashType, apply_squash, is_retired_squash_code};
 use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
@@ -29,6 +34,11 @@ const AGGREGATES: [SquashType; 4] = [
 
 /// Highest discriminant currently defined on `SquashType` (`Mean = 37`).
 const MAX_SQUASH_ID: u8 = 37;
+
+/// Whether a network can be built with `squash` (it is not a retired code).
+fn loadable(squash: &SquashType) -> bool {
+    !is_retired_squash_code(*squash as u8)
+}
 
 const INPUT_SIZE: usize = 6;
 
@@ -124,11 +134,12 @@ fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
 fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
-    // Codes 35 and 36 are retired (Issue #831) and cannot be loaded.
-    for squash in all_squash_types()
-        .into_iter()
-        .filter(|s| !matches!(*s as u8, 35 | 36))
-    {
+    // Retired codes cannot be loaded. `SquashType::from` already maps 35 and
+    // 36 to `Identity` (Issue #832), so only `Mean` (37, Issue #977) is
+    // skipped here.
+    let mut scored = 0;
+    for squash in all_squash_types().into_iter().filter(loadable) {
+        scored += 1;
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
@@ -144,13 +155,19 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
             );
         }
     }
+    // Derivation: discriminants 0..=MAX_SQUASH_ID are MAX_SQUASH_ID + 1 types,
+    // less the one (`Mean`) whose code a network refuses on load. Guards a
+    // filter that drops everything from passing vacuously.
+    assert_eq!(scored, MAX_SQUASH_ID as usize + 1 - 1);
 }
 
 #[test]
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
-    for squash in AGGREGATES {
+    let mut ran = 0;
+    for squash in AGGREGATES.into_iter().filter(loadable) {
+        ran += 1;
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].
@@ -163,6 +180,8 @@ fn traced_hint_equals_activation_for_aggregate_squashes() {
             );
         }
     }
+    // Derivation: four aggregates less `Mean` (code 37, retired) = three.
+    assert_eq!(ran, 3);
 }
 
 #[test]

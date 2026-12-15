@@ -43,7 +43,8 @@
 //!
 //! 1. TypeScript's aggregation list lacks `MEAN`. A `MEAN` target averages its
 //!    inputs, so replacing two synapses by one is not exact; core refuses it
-//!    because `is_aggregate` includes `MEAN`.
+//!    because `is_aggregate` includes `MEAN`. Core rejects the `MEAN` name
+//!    since Issue #977, so such a target now takes departure 2 instead.
 //! 2. A target whose squash name core cannot parse is refused: the pass cannot
 //!    prove such a target sums its inputs. TypeScript treats a missing squash
 //!    as non-aggregate, and so does this port (`None` is accepted).
@@ -365,8 +366,8 @@ pub(crate) fn activation_position(
 }
 
 /// `true` when folding two synapses into one would not be exact for a target
-/// with this squash: an aggregate (including `MEAN`) or a name core cannot
-/// parse. A missing squash is accepted, as in TypeScript.
+/// with this squash: an aggregate or a name core cannot parse (which includes
+/// `MEAN` since Issue #977). A missing squash is accepted, as in TypeScript.
 pub(crate) fn target_is_not_a_plain_sum(squash: Option<&str>) -> bool {
     match squash {
         None => false,

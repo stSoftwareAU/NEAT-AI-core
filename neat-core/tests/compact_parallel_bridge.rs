@@ -214,11 +214,13 @@ fn two_bridges(target_squash: &str, out_w: f64, in_w: f64) -> CreatureExport {
 }
 
 #[test]
-fn a_mean_target_is_refused_but_an_identity_target_merges() {
-    let mean = two_bridges("MEAN", 2.0, 3.0);
-    let refused = merge_parallel_bridges(&mean).unwrap();
+fn an_aggregate_target_is_refused_but_an_identity_target_merges() {
+    // A `MAXIMUM` since Issue #977 made the `MEAN` name unknown (an unknown
+    // name has its own refusal test below).
+    let aggregate = two_bridges("MAXIMUM", 2.0, 3.0);
+    let refused = merge_parallel_bridges(&aggregate).unwrap();
     assert_eq!(refused.removed_neurons, 0);
-    assert_eq!(refused.creature, mean);
+    assert_eq!(refused.creature, aggregate);
 
     // Positive control: only the target squash differs.
     let sum = two_bridges("IDENTITY", 2.0, 3.0);

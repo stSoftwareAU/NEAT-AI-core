@@ -440,7 +440,8 @@ fn an_input_relay_into_an_aggregate_consumer_is_not_folded() {
             ]),
         )
     };
-    assert_fold_refused(&make("MEAN"));
+    // A `MAXIMUM` here since Issue #977 made the `MEAN` name unknown.
+    assert_fold_refused(&make("MAXIMUM"));
     assert_eq!(
         fold_identity_chain(&make("IDENTITY"))
             .removed_neuron

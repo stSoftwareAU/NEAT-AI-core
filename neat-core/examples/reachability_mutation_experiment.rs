@@ -337,7 +337,7 @@ fn generated_teacher(workload: Workload, rng: &mut Rng) -> Res<CreatureExport> {
     for h in 0..workload.hidden() {
         let id = format!("h{h}");
         let squash = if workload == Workload::Mixed {
-            ["TANH", "LOGISTIC", "MEAN", "MAXIMUM"][h % 4]
+            ["TANH", "LOGISTIC", "MINIMUM", "MAXIMUM"][h % 4]
         } else {
             "TANH"
         };

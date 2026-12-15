@@ -186,7 +186,7 @@ fn extended_workloads_retain_bias_paths_and_typed_aggregate_semantics() {
                 p.parent
                     .neurons
                     .iter()
-                    .filter(|n| n.squash.as_deref() == Some("MEAN"))
+                    .filter(|n| n.squash.as_deref() == Some("MINIMUM"))
                     .count(),
                 workload.hidden() / 4
             );

@@ -230,6 +230,36 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.43.0` — core rejects the `MEAN` squash by name and by code (Issue #977)
+
+No public item's signature changed except one addition: this is a
+**documented runtime behaviour** break, the same pair of steps `HYPOT` took in
+`0.31.0` (#830) and `0.33.0` (#831), taken together for `MEAN`.
+
+- `parse_squash_name` answers `CreatureError::UnknownSquash` for `"MEAN"`, so a
+  creature naming it is refused by `compile_creature`,
+  `validate_creature_topology`, `prune_neuron`, `prune_synapse` and
+  `cleanup_creature`, and every compaction pass treats it like any unknown
+  squash.
+- `CompiledNetwork::new` and `CompiledNetwork::from_parts` refuse a neuron whose
+  squash byte is 37 with `NetworkError::RetiredSquashCode`, as they already did
+  for 35 and 36.
+- New: `squash::RETIRED_SQUASH_CODES` (`[35, 36, 37]`) and
+  `squash::is_retired_squash_code`, the one home of the retired set (#944) that
+  the loader and packed validation both ask.
+
+**Decision** — core rejects and does not migrate. NEAT-AI stopped offering
+`MEAN` and no longer loads it, and the owner confirmed no production creature
+still uses it.
+
+**Migration:**
+
+- stop naming `MEAN` in creatures and fixtures; use `MINIMUM`, `MAXIMUM` or a
+  summing squash instead;
+- `SquashType::Mean` (deprecated since `0.42.1`, #976) remains until Issue #978
+  removes it with its no-bias weighted-sum kernels. NEAT-AI-Ockham names it
+  and moves off it before then.
+
 ### `0.42.0` — `cost_fx` removed; FX creatures train on `weighted_mse`
 
 A **signature** break: the `cost_fx` module and its re-exports
