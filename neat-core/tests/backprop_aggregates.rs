@@ -404,6 +404,7 @@ fn if_with_no_carrying_link_still_trains_its_bias() {
 }
 
 #[test]
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn mean_trains_every_inward_link() {
     let creature = single_aggregate(
         SquashType::Mean,
@@ -421,6 +422,7 @@ fn mean_trains_every_inward_link() {
 /// inputs 0,1,2 → hidden 3 = MINIMUM(0,1), hidden 4 = MEAN(1,2) → output 5 =
 /// MAXIMUM(3,4). Hidden 3 wins the output, so only it is blamed, and the
 /// blame reaches its own winning link.
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn aggregate_chain() -> Creature {
     Creature {
         neurons: vec![
@@ -457,6 +459,7 @@ fn a_chain_of_aggregates_carries_blame_down_the_winning_path() {
 
 /// A mixed creature: standard hidden neurons upstream and downstream of every
 /// aggregate kind, a self-loop on an aggregate, and an untyped IF link.
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn mixed_creature() -> Creature {
     Creature {
         neurons: vec![

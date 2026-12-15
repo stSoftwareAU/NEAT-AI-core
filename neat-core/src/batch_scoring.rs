@@ -322,6 +322,7 @@ pub(crate) fn neuron_activation_scalar(
                 negative_sum + neuron.bias
             }
         }
+        #[allow(deprecated)] // #978: batch-scoring arm for the deprecated Mean variant
         SquashType::Mean => {
             let n = (end - start) as f32;
             if n <= 0.0 {

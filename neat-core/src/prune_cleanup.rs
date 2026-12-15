@@ -920,6 +920,7 @@ fn merge_rule(squash: SquashType) -> MergeRule {
     match squash {
         SquashType::Minimum => MergeRule::MinWeight,
         SquashType::Maximum => MergeRule::MaxWeight,
+        #[allow(deprecated)] // #978: merge rule for the deprecated Mean variant
         SquashType::Mean => MergeRule::Never,
         _ => MergeRule::Sum,
     }
@@ -1577,6 +1578,8 @@ impl Engine {
             {
                 // A merge must not change the protected edge already at its
                 // destination. A MEAN merge rescales all of that target's edges.
+                #[allow(deprecated)]
+                // #978: MEAN merges rescale, so the deprecated Mean variant is checked here
                 let target_is_mean = squashes.get(&moved.to_uuid) == Some(&SquashType::Mean);
                 if self.creature.synapses.iter().any(|existing| {
                     existing.to_uuid == moved.to_uuid
@@ -1622,6 +1625,8 @@ impl Engine {
             // moving edge on the same key is judged against the running sum.
             landing.insert(key, existing.map_or(added, |e| e + added));
             if collides && merge_rule(*target_squash) == MergeRule::Never {
+                #[allow(deprecated)]
+                // #978: only the deprecated Mean variant can rescale a collision
                 let rescalable =
                     mean == MeanCollision::Rescale && *target_squash == SquashType::Mean;
                 if !rescalable {
@@ -1721,6 +1726,7 @@ impl Engine {
     /// several `MEAN`s stays exact. An edge into a `MEAN` that `onto` does not
     /// feed is simply re-pointed, with no rescale.
     /// Everything else is left for [`Engine::repoint_outward`].
+    #[allow(deprecated)] // #978: this merge exists only for the deprecated Mean variant
     fn merge_onto_mean_rescaled(
         &mut self,
         from: &str,
@@ -2528,6 +2534,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
     let bias = bias as f32;
     let raw = match squash {
+        #[allow(deprecated)] // #978: zero-input rule for the deprecated Mean variant
         SquashType::Minimum | SquashType::Maximum | SquashType::Mean | SquashType::If => bias,
         _ => apply_squash(squash, bias),
     };

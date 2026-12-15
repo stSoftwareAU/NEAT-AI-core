@@ -2114,6 +2114,7 @@ mod interleaved_mse_parity {
         let values_per_record = input_size + 1;
         // Codes 35 and 36 are retired (Issue #831): a HYPOT network cannot be
         // loaded, so the dispatch sweep covers the four loadable aggregates.
+        #[allow(deprecated)] // #978: the dispatch sweep covers the deprecated Mean variant
         for squash in [
             SquashType::Minimum,
             SquashType::Maximum,

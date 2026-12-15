@@ -19,6 +19,7 @@ use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 /// The four aggregate squashes.
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 const AGGREGATES: [SquashType; 4] = [
     SquashType::Minimum,
     SquashType::Maximum,

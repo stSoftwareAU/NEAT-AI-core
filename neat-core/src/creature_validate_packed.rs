@@ -636,6 +636,7 @@ fn declared_type_for(kind: NeuronKind) -> &'static str {
 /// 15 asks whether a constant carries one at all, and JavaScript's truthiness
 /// test makes an empty string no activation — so an unknown code takes a name
 /// that is deliberately not one [`parse_squash_name`] accepts.
+#[allow(deprecated)] // #978: the highest squash code is the deprecated Mean variant
 fn squash_name_for(code: u8) -> &'static str {
     // Codes 35 and 36 are retired (Issue #832): `SquashType::from` maps them to
     // `Identity` now, so they must not read back as `IDENTITY`.

@@ -17,6 +17,7 @@ use neat_core::{SquashType, SynapseType};
 /// retired `HYPOT` / `HYPOTv2` names are excluded: their variants were removed
 /// in Issue #832 and the names have been rejected since Issue #830; see
 /// `retired_squash_names_are_rejected`.
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,

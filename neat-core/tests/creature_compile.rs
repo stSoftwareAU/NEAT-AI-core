@@ -7,6 +7,7 @@ use neat_core::{
 };
 
 #[test]
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn test_parse_squash_names() {
     // Standard activations
     assert_eq!(parse_squash_name("IDENTITY").unwrap(), SquashType::Identity);
@@ -665,6 +666,7 @@ fn test_parse_creature_json_ignores_extra_fields() {
 }
 
 #[test]
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn compile_creature_accepts_the_mean_aggregate_by_name() {
     // `MEAN` is an aggregate squash that core still parses by name.
     let json = r#"{

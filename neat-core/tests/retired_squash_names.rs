@@ -96,6 +96,7 @@ fn retired_names_no_longer_parse() {
 }
 
 #[test]
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn live_names_still_parse() {
     // Each live name maps to its own variant, not merely to some `Ok`: a
     // retirement that shifted or collapsed arms would land on the wrong one.

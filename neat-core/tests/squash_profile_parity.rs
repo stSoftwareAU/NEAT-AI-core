@@ -38,6 +38,7 @@ const ALL_SQUASH: [SquashType; 36] = {
     all
 };
 
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 const fn squash_from_index(i: usize) -> SquashType {
     match i {
         0 => SquashType::Identity,
@@ -87,6 +88,7 @@ const fn squash_from_index(i: usize) -> SquashType {
 // an untouched second route to the same numbers.
 // ---------------------------------------------------------------------------
 
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn reference_get_range(squash_type: SquashType) -> (f32, f32) {
     match squash_type {
         // Unbounded functions: use large f32 values
@@ -199,6 +201,7 @@ fn reference_bounded_safe_zone(
 /// * `raw_input` - The raw input value before squashing
 /// * `error` - The error value from backpropagation
 /// * `weight` - The synapse weight (used by some activation functions)
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn reference_safe_zone_adjustment(
     squash_type: SquashType,
     raw_input: f32,

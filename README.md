@@ -597,8 +597,23 @@ deleted here.
   `upgradeTwo`, which rewrites it into `SQUARE`, `SQRT` and `IDENTITY` neurons,
   because core has no exact single-neuron stand-in for a `HYPOT` over two or
   more edges.
-- `SquashType::Mean` stays; the aggregate set is the four —
-  `MINIMUM`, `MAXIMUM`, `IF`, `MEAN`.
+- `SquashType::Mean` outlived them, and is now deprecated too (see below).
+
+### `MEAN` squash is deprecated (Issue #976)
+
+`SquashType::Mean` (`MEAN`, code 37) is marked `#[deprecated]`: phase 1 of
+its removal under Issue #975, following the
+[three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow)
+that `HYPOT` took. Nothing changes at run time yet: a creature that names
+`MEAN` still loads, scores and trains exactly as before. NEAT-AI no longer
+offers `MEAN`, so no new creature should carry it.
+
+- A caller that names the variant gets a deprecation warning, which fails a
+  build under `-D warnings`. Classify aggregates with
+  `SquashType::is_aggregate()` instead of listing them.
+- Phase 2 (Issue #977) will refuse the name `"MEAN"` on JSON load and squash
+  code 37 in a compiled network. Phase 3 (Issue #978) deletes the variant and
+  the no-bias weighted-sum kernels that only it uses.
 
 ### Flat record input (Issue #386)
 
