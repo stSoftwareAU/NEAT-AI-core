@@ -123,7 +123,7 @@ fn island(island_mark: &str, edge_mark: &str) -> CreatureExport {
           "neurons":[
             {{"type":"hidden","uuid":"live","squash":"LOGISTIC","bias":-1}},
             {{"type":"hidden","uuid":"dead","squash":"LOGISTIC","bias":0.5}},
-            {{"type":"hidden","uuid":"island","squash":"MEAN","bias":-0.25{island_mark}}},
+            {{"type":"hidden","uuid":"island","squash":"MAXIMUM","bias":-0.25{island_mark}}},
             {{"type":"output","uuid":"output-0","squash":"LOGISTIC","bias":0}}
           ],
           "synapses":[

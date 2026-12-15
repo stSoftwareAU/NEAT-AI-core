@@ -35,10 +35,11 @@
 //!   caller policy. The choice of neuron is ported as
 //!   [`crate::compact_unused_choice::choose_unused_neuron`]; this function only
 //!   rewrites;
-//! - the **constant branch**: when any outward target is an `IF`, `MINIMUM`,
-//!   `MAXIMUM` or `MEAN` neuron (the aggregates whose names core still parses;
-//!   `HYPOT` and `HYPOTv2` are unknown names since Issue #830 and take the bias
-//!   fold like any other unknown squash), TypeScript rewires through a
+//! - the **constant branch**: when any outward target is an `IF`, `MINIMUM`
+//!   or `MAXIMUM` neuron (the aggregates whose names core still parses;
+//!   `HYPOT` and `HYPOTv2` are unknown names since Issue #830, and `MEAN`
+//!   since Issue #977, and take the bias fold like any other unknown squash),
+//!   TypeScript rewires through a
 //!   reusable constant neuron keyed on the
 //!   `compact-unity-slot` neuron tag.
 //!   [`crate::creature::NeuronExport`] carries no tags, so this function still
@@ -179,8 +180,9 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// for an input or output, [`RemoveNeuronError::DanglingTarget`] for an
 /// outward synapse into no listed neuron, and
 /// [`RemoveNeuronError::ConstantBranchNotPorted`] for an
-/// `IF`/`MINIMUM`/`MAXIMUM`/`MEAN` target (a `HYPOT`/`HYPOTv2` name is unknown
-/// since Issue #830, so it takes the bias fold instead).
+/// `IF`/`MINIMUM`/`MAXIMUM` target (a `HYPOT`/`HYPOTv2` name is unknown
+/// since Issue #830, and `MEAN` since Issue #977, so it takes the bias fold
+/// instead).
 ///
 /// # Examples
 ///

@@ -100,7 +100,8 @@
 //!    `(Σ weight · value) / n`, so summing two constant edges into one would
 //!    change `n` and the average. Here a `MEAN` consumer is per-synapse, which
 //!    keeps the average exact. `compact_parallel_bridge.rs` makes the same
-//!    departure for the same reason.
+//!    departure for the same reason. Core rejects the `MEAN` name since Issue
+//!    #977, so a `MEAN` consumer now takes departure 2 instead.
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.

@@ -599,21 +599,23 @@ deleted here.
   more edges.
 - `SquashType::Mean` outlived them, and is now deprecated too (see below).
 
-### `MEAN` squash is deprecated (Issue #976)
+### `MEAN` squash is rejected on load (Issues #976, #977)
 
 `SquashType::Mean` (`MEAN`, code 37) is marked `#[deprecated]`: phase 1 of
 its removal under Issue #975, following the
 [three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow)
-that `HYPOT` took. Nothing changes at run time yet: a creature that names
-`MEAN` still loads, scores and trains exactly as before. NEAT-AI no longer
-offers `MEAN`, so no new creature should carry it.
+that `HYPOT` took. Since `0.43.0` (Issue #977, phase 2) core no longer loads
+it: `parse_squash_name` answers `CreatureError::UnknownSquash` for `"MEAN"`, and
+a compiled network declaring squash code 37 is refused with
+`NetworkError::RetiredSquashCode`, like codes 35 and 36. NEAT-AI no longer
+offers `MEAN` either.
 
 - A caller that names the variant gets a deprecation warning, which fails a
   build under `-D warnings`. Classify aggregates with
   `SquashType::is_aggregate()` instead of listing them.
-- Phase 2 (Issue #977) will refuse the name `"MEAN"` on JSON load and squash
-  code 37 in a compiled network. Phase 3 (Issue #978) deletes the variant and
-  the no-bias weighted-sum kernels that only it uses.
+- `squash::RETIRED_SQUASH_CODES` is the one list of retired codes (35, 36, 37).
+- Phase 3 (Issue #978) deletes the variant and the no-bias weighted-sum
+  kernels that only it uses.
 
 ### Flat record input (Issue #386)
 

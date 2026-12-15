@@ -2112,15 +2112,10 @@ mod interleaved_mse_parity {
     fn aggregate_dispatch_stays_on_scattered_path() {
         let input_size = 6;
         let values_per_record = input_size + 1;
-        // Codes 35 and 36 are retired (Issue #831): a HYPOT network cannot be
-        // loaded, so the dispatch sweep covers the four loadable aggregates.
-        #[allow(deprecated)] // #978: the dispatch sweep covers the deprecated Mean variant
-        for squash in [
-            SquashType::Minimum,
-            SquashType::Maximum,
-            SquashType::If,
-            SquashType::Mean,
-        ] {
+        // Codes 35 and 36 (Issue #831) and 37 (`MEAN`, Issue #977) are
+        // retired: such a network cannot be loaded, so the dispatch sweep
+        // covers the three loadable aggregates.
+        for squash in [SquashType::Minimum, SquashType::Maximum, SquashType::If] {
             let mut net = build_network(input_size, squash);
             assert!(
                 net.has_aggregate_squash(),

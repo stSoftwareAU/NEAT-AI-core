@@ -4,9 +4,9 @@
 //! (`src/compact/SynapsePruning.ts`) into this crate. A synapse whose weight
 //! is exactly `0` (including `-0`) does not change a summed forward pass, so
 //! dropping it is an algebraic no-op there. It does change an aggregate that
-//! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term,
-//! and `MEAN` divides by the inward edge count. A zero synapse into one of
-//! those is kept (Issue #823). The other
+//! counts its terms: `MINIMUM` and `MAXIMUM` take the extreme over a zero term.
+//! A zero synapse into one of those is kept (Issue #823). (`MEAN`, which
+//! divides by the inward edge count, is an unknown name since Issue #977.) The other
 //! guards below are the existing TypeScript ones; this pass does not invent a
 //! threshold or a new removal.
 //!
@@ -204,7 +204,7 @@ impl ZeroWeightPrune {
 ///
 /// The untyped rule removes a synapse whose weight is finite and exactly zero,
 /// whose target is not an `IF` neuron or an aggregate whose result depends on
-/// a zero term (`MINIMUM`, `MAXIMUM`, `MEAN`; Issue #823). Further
+/// a zero term (`MINIMUM`, `MAXIMUM`; Issue #823). Further
 /// guards keep a row that would otherwise qualify:
 ///
 /// - a zero edge into one of those aggregates stays, because the forward pass
@@ -286,7 +286,7 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 /// temporary probes: a marked untyped edge still at zero is removed even when
 /// the output / late-read last-inbound guard kept it, because a zero term adds
 /// nothing to a sum and the caller declared the edge temporary. A marked edge
-/// into an aggregate that counts zero terms (`MINIMUM` / `MAXIMUM` / `MEAN`)
+/// into an aggregate that counts zero terms (`MINIMUM` / `MAXIMUM`)
 /// stays — removing it would change the aggregate — and a typed edge stays:
 /// role edges are the role rule's alone (`0 × ±∞` is `NaN`, and rule 12 keeps
 /// the last edge of each role). A probe key matching no edge is ignored.
@@ -519,8 +519,8 @@ pub(crate) fn prune_zero_weight_synapses_with_unchecked(
 }
 
 /// TypeScript `shouldAlwaysKeep`: non-zero, typed, or targeting an `IF`, plus
-/// targeting a `MINIMUM`, `MAXIMUM` or `MEAN` neuron (`HYPOTv2` is an unknown
-/// name since Issue #830).
+/// targeting a `MINIMUM` or `MAXIMUM` neuron (`HYPOTv2` is an unknown name
+/// since Issue #830, `MEAN` since Issue #977).
 ///
 /// A typed `±0.0` edge into an `IF` may still go: the role-aware rule
 /// (Issue #893) drops it by the shared [`redundant_zero_role_edges`]

@@ -5,9 +5,10 @@
 //! a single-record scalar tail. Every group size must compute a neuron's
 //! activation by the same rule as the single-record reference
 //! ([`CompiledNetwork::activate_into`], reached with `forward_only = false`),
-//! including the aggregate squashes — `Minimum`, `Maximum`, `If` and `Mean` —
-//! which are not a weighted sum. (`Hypotenuse` / `HypotenuseV2` left the set
-//! with Issue #831's load-time rejection of squash codes 35 and 36.)
+//! including the aggregate squashes — `Minimum`, `Maximum` and `If` — which
+//! are not a weighted sum. (`Hypotenuse` / `HypotenuseV2` left the set with
+//! Issue #831's load-time rejection of squash codes 35 and 36, and `Mean` with
+//! Issue #977's rejection of code 37.)
 //!
 //! These are "what" tests: they score a real aggregate-squash network through
 //! the public packed entry points at record counts that leave a non-empty tail
@@ -24,15 +25,10 @@ use neat_core::squash::SquashType;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 /// The aggregate squashes a compiled network may still declare. Issue #831
-/// rejects squash codes 35 and 36 (`HYPOT` / `HYPOTv2`) at load, so the tail
-/// parity below covers the four loadable aggregates.
-#[allow(deprecated)] // #978: exercises the deprecated Mean variant
-const AGGREGATES: [SquashType; 4] = [
-    SquashType::Minimum,
-    SquashType::Maximum,
-    SquashType::If,
-    SquashType::Mean,
-];
+/// rejects squash codes 35 and 36 (`HYPOT` / `HYPOTv2`) at load, and Issue
+/// #977 code 37 (`MEAN`), so the tail parity below covers the three loadable
+/// aggregates.
+const AGGREGATES: [SquashType; 3] = [SquashType::Minimum, SquashType::Maximum, SquashType::If];
 
 /// Record counts with a non-empty scalar tail: 5/6/7 exercise the 4-way group
 /// plus tail, 9 and 13 the 8-way group plus (4-way plus) tail.

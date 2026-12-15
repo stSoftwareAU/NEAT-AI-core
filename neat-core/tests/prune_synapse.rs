@@ -1470,12 +1470,17 @@ fn aggregate_json(squash: &str, bias: f64) -> String {
 
 /// The same fixture with a third inward edge into `h-agg`, so cutting
 /// `h-1 → h-agg` leaves **two** and nothing is rewritten.
+///
+/// `h-1` carries a bias of `-1.0` so its term `0.5·(x₀ − 1)` is the smallest
+/// of the three on most probes: cutting it then moves a `MINIMUM`, which the
+/// two-edge test relies on. (With a `MEAN` any cut moved the answer; that name
+/// is unknown since Issue #977.)
 fn aggregate_three_edges_json(squash: &str, bias: f64) -> String {
     format!(
         r#"{{
       "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
       "neurons":[
-        {{"type":"hidden","uuid":"h-1","bias":0.1,"squash":"IDENTITY"}},
+        {{"type":"hidden","uuid":"h-1","bias":-1.0,"squash":"IDENTITY"}},
         {{"type":"hidden","uuid":"h-agg","bias":{bias},"squash":"{squash}"}},
         {{"type":"output","uuid":"output-0","bias":0.3,"squash":"IDENTITY"}}
       ],
@@ -1548,8 +1553,8 @@ fn expected_single_edge_output(squash: &str, bias: f64, probe: &[f32]) -> f64 {
     let x1 = f64::from(probe[1]);
     let term = 0.75 * x1;
     let aggregate = match squash {
-        // The extreme of one term is that term; a mean over one term is it too.
-        "MINIMUM" | "MAXIMUM" | "MEAN" => term + bias,
+        // The extreme of one term is that term.
+        "MINIMUM" | "MAXIMUM" => term + bias,
         other => panic!("no derivation for {other}"),
     };
     0.3 + 2.0 * (x0 + 0.1) + aggregate
@@ -1570,8 +1575,9 @@ fn assert_computes(name: &str, creature: &CreatureExport, expected: impl Fn(&[f3
 }
 
 #[test]
-fn a_minimum_maximum_or_mean_left_with_one_edge_becomes_identity() {
-    for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
+fn a_minimum_or_maximum_left_with_one_edge_becomes_identity() {
+    // `MEAN` left this table with Issue #977: its name is unknown to core.
+    for squash in ["MINIMUM", "MAXIMUM"] {
         let json = aggregate_json(squash, 0.2);
         let result = pruned(
             &creature(&json),
@@ -1696,7 +1702,7 @@ fn a_converted_target_folds_its_last_edge_exactly() {
 
 #[test]
 fn an_aggregate_left_with_two_edges_keeps_its_squash_and_reports_the_dropped_term() {
-    let json = aggregate_three_edges_json("MEAN", 0.2);
+    let json = aggregate_three_edges_json("MINIMUM", 0.2);
     let stats = mean_only(0.6);
     let result = pruned(
         &creature(&json),
@@ -1707,7 +1713,7 @@ fn an_aggregate_left_with_two_edges_keeps_its_squash_and_reports_the_dropped_ter
     assert_valid("two_edges", &result.creature);
     assert_eq!(
         squash_of(&result.creature, "h-agg"),
-        "MEAN",
+        "MINIMUM",
         "an aggregate still reducing two terms was rewritten"
     );
     assert!(
@@ -1726,7 +1732,7 @@ fn an_aggregate_left_with_two_edges_keeps_its_squash_and_reports_the_dropped_ter
     let entry = &result.uncompensated[0];
     assert_eq!(entry.target_uuid, "h-agg");
     assert_eq!(entry.reason, UncompensatedReason::AggregateTarget);
-    assert_eq!(entry.squash, "MEAN");
+    assert_eq!(entry.squash, "MINIMUM");
     assert_close("the weight it carried", entry.weight_sum, 0.5);
     // `w · μ` — what the scorer is being asked to judge, not a refusal.
     assert_close(
@@ -1738,8 +1744,9 @@ fn an_aggregate_left_with_two_edges_keeps_its_squash_and_reports_the_dropped_ter
     );
     assert_eq!(result.transform, TransformClass::Approximate);
 
-    // The term really is gone: a `MEAN` over two terms is not a `MEAN` over
-    // three, so the creature no longer computes what it did.
+    // The term really is gone: the dropped term is the smallest of the three on
+    // most probes, so a `MINIMUM` over the two left is not the `MINIMUM` over
+    // three, and the creature no longer computes what it did.
     assert_different_function(
         "the dropped term changed the answer",
         &creature(&json),
@@ -1824,7 +1831,7 @@ fn no_dropped_magnitude_refuses_a_prune() {
     );
 
     let aggregate = pruned(
-        &creature(&aggregate_three_edges_json("MEAN", 0.2)),
+        &creature(&aggregate_three_edges_json("MINIMUM", 0.2)),
         &key("h-1", "h-agg", SynapseType::Standard),
         Some(&huge),
     );
@@ -1844,7 +1851,7 @@ fn no_dropped_magnitude_refuses_a_prune() {
 fn unusable_statistics_still_refuse_an_aggregate_prune() {
     // No magnitude refuses a prune, but statistics this crate cannot make sense
     // of still do — on an aggregate target exactly as anywhere else.
-    let before = creature(&aggregate_three_edges_json("MEAN", 0.2));
+    let before = creature(&aggregate_three_edges_json("MINIMUM", 0.2));
     let edge = key("h-1", "h-agg", SynapseType::Standard);
 
     match prune_synapse(&before, &edge, Some(&mean_only(f64::INFINITY))) {
@@ -1952,7 +1959,7 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
 
 // --- a target left with no inward edge takes the fold (Ockham #196) ----------
 //
-// A zero-edge `MINIMUM`, `MAXIMUM` or `MEAN` evaluates to its bias in the
+// A zero-edge `MINIMUM` or `MAXIMUM` evaluates to its bias in the
 // forward pass, so the fold each of them is owed is derived here from that
 // forward-pass form rather than read back out of the code under test.
 
@@ -1981,8 +1988,8 @@ const HIDDEN_AGGREGATE_LAST_EDGE_JSON: &str = r#"{
 
 /// The removed term's weight and the mean the caller measured for its source,
 /// shared by the aggregate cases below. The removed
-/// term is each aggregate's only term, and `MINIMUM`, `MAXIMUM` and `MEAN` all
-/// read one term as `w·a + bias`, so each case folds `w·μ` into the bias.
+/// term is each aggregate's only term, and `MINIMUM` and `MAXIMUM` both read
+/// one term as `w·a + bias`, so each case folds `w·μ` into the bias.
 const AGG_WEIGHT: f64 = -2.0;
 const AGG_MEAN: f64 = 0.6;
 const AGG_BIAS: f64 = 0.25;
@@ -2103,10 +2110,10 @@ fn an_output_left_with_no_inward_edge_folds_an_observation_source() {
 
 #[test]
 fn a_summing_aggregate_output_left_with_no_inward_edge_takes_the_fold() {
-    // `MINIMUM`, `MAXIMUM` and `MEAN` all read a single inward term as
-    // `w·a + bias`, and all evaluate to `bias` with none, so all three take
-    // the ordinary `bias += w·μ`.
-    for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
+    // `MINIMUM` and `MAXIMUM` both read a single inward term as `w·a + bias`,
+    // and both evaluate to `bias` with none, so both take the ordinary
+    // `bias += w·μ`. (`MEAN` did too; its name is unknown since Issue #977.)
+    for squash in ["MINIMUM", "MAXIMUM"] {
         let json = aggregate_output_json(squash);
         let before = creature(&json);
         let result = pruned(
@@ -2257,7 +2264,7 @@ fn a_bare_aggregate_reports_the_residual_its_form_can_justify() {
         variance: Some(variance),
         proxy: None,
     };
-    let json = aggregate_output_json("MEAN");
+    let json = aggregate_output_json("MINIMUM");
     let summing = pruned(
         &creature(&json),
         &key("h-1", "output-0", SynapseType::Standard),

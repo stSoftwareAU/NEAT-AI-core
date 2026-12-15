@@ -1,5 +1,5 @@
 //! Core no longer recognises the squash names `HYPOT` and `HYPOTv2`
-//! (Issue #830).
+//! (Issue #830), nor `MEAN` (Issue #977).
 //!
 //! Each entry point that reads a squash name is asked about a creature naming
 //! a retired squash, beside a control naming a live one, so a refusal cannot
@@ -96,7 +96,6 @@ fn retired_names_no_longer_parse() {
 }
 
 #[test]
-#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn live_names_still_parse() {
     // Each live name maps to its own variant, not merely to some `Ok`: a
     // retirement that shifted or collapsed arms would land on the wrong one.
@@ -105,7 +104,6 @@ fn live_names_still_parse() {
         ("ABSOLUTE", SquashType::Absolute),
         ("MINIMUM", SquashType::Minimum),
         ("MAXIMUM", SquashType::Maximum),
-        ("MEAN", SquashType::Mean),
     ] {
         match parse_squash_name(name) {
             Ok(got) => assert_eq!(got, expected, "{name}"),
@@ -249,14 +247,14 @@ fn zero_fed(squash: &str) -> CreatureExport {
 #[test]
 fn prune_zero_weight_synapses_treats_a_retired_squash_as_unknown() {
     let expected = prune_zero_weight_synapses(&zero_fed(NOT_A_SQUASH));
-    let known = prune_zero_weight_synapses(&zero_fed("MEAN"));
+    let known = prune_zero_weight_synapses(&zero_fed("MINIMUM"));
     assert_eq!(
         expected.removed_zero_synapses, 1,
         "an unknown squash does not count a zero term"
     );
     assert_eq!(
         known.removed_zero_synapses, 0,
-        "control: MEAN keeps the zero edge"
+        "control: MINIMUM keeps the zero edge"
     );
 
     for name in RETIRED_SQUASH_NAMES {
@@ -419,5 +417,6 @@ fn names_retired_squash_reads_only_squash_keys() {
     let nested = json!({"input": {"neurons": [{"squash": "ABSOLUTE"}, {"squash": "HYPOTv2"}]}});
     assert!(names_retired_squash(&nested));
     assert!(names_retired_squash(&json!({"squash": "HYPOT"})));
+    assert!(names_retired_squash(&json!({"squash": "MEAN"})));
     assert!(!names_retired_squash(&json!({"squash": "HYPOTENUSE"})));
 }

@@ -200,10 +200,11 @@ fn boundary_parts(
 }
 
 #[test]
-fn the_loaders_refuse_retired_squash_codes_35_and_36() {
+fn the_loaders_refuse_retired_squash_codes_35_to_37() {
     // Issue #831 - a stored HYPOT / HYPOTv2 network must fail loudly at load
-    // rather than silently computing the `IDENTITY` fallback.
-    for code in [35u8, 36] {
+    // rather than silently computing the `IDENTITY` fallback. Issue #977 - a
+    // stored MEAN (37) network is refused the same way.
+    for code in [35u8, 36, 37] {
         let Err(err) = CompiledNetwork::new(&boundary_buffer(code, [0, 0], [0.5, 0.5])) else {
             panic!("code {code} must be refused by the deserialiser");
         };
@@ -222,35 +223,31 @@ fn the_loaders_refuse_retired_squash_codes_35_and_36() {
 }
 
 #[test]
-fn codes_34_and_37_still_load_and_activate_to_the_forward_formula() {
-    // Boundary: IF (34) and MEAN (37) remain loadable, and the activation is
-    // the value the forward formula derives. Input a = 0.5, bias 0.25.
+fn code_34_still_loads_and_activates_to_the_forward_formula() {
+    // Boundary: IF (34), the code just below the retired range, remains
+    // loadable, and the activation is the value the forward formula derives.
+    // Input a = 0.5, bias 0.25. (MEAN, 37, was the upper boundary until Issue
+    // #977 retired it; its refusal is pinned above.)
     //
     // IF: synapse 1 is the condition (0.5 · 2.0 = 1.0 > 0), synapse 2 is
     // positive (0.5 · 0.5 = 0.25), so the positive branch plus bias is
-    // 0.25 + 0.25 = 0.5.
-    // MEAN: (0.5 · 2.0 + 0.5 · 1.0) / 2 + 0.25 = 0.75 + 0.25 = 1.0.
-    // Both squashes have an UNBOUNDED output range, so the limit clamp is a
-    // no-op at these values.
-    let cases: [(u8, [u8; 2], [f32; 2], f32); 2] = [
-        (34, [1, 3], [2.0, 0.5], 0.5), // IF: Condition then Positive
-        (37, [0, 0], [2.0, 1.0], 1.0), // MEAN: two Standard edges
-    ];
-    for (code, types, weights, expected) in cases {
-        let mut net = CompiledNetwork::new(&boundary_buffer(
-            code,
-            types,
-            [weights[0] as f64, weights[1] as f64],
-        ))
-        .unwrap_or_else(|e| panic!("code {code} must remain loadable, got {e}"));
-        let out = net.activate(&[0.5], 1);
-        assert_eq!(out.len(), 1);
-        assert!(
-            (out[0] - expected).abs() < 1e-6,
-            "code {code}: activation {} diverged from the derived {expected}",
-            out[0]
-        );
-    }
+    // 0.25 + 0.25 = 0.5. IF has an UNBOUNDED output range, so the limit clamp
+    // is a no-op at this value.
+    let (code, types, weights, expected): (u8, [u8; 2], [f32; 2], f32) =
+        (34, [1, 3], [2.0, 0.5], 0.5); // IF: Condition then Positive
+    let mut net = CompiledNetwork::new(&boundary_buffer(
+        code,
+        types,
+        [weights[0] as f64, weights[1] as f64],
+    ))
+    .unwrap_or_else(|e| panic!("code {code} must remain loadable, got {e}"));
+    let out = net.activate(&[0.5], 1);
+    assert_eq!(out.len(), 1);
+    assert!(
+        (out[0] - expected).abs() < 1e-6,
+        "code {code}: activation {} diverged from the derived {expected}",
+        out[0]
+    );
 }
 
 #[test]

@@ -31,9 +31,10 @@
 //! "optional field" convention (absent key rather than explicit `null`).
 //!
 //! The inverse helpers [`squash_name_from`] and [`synapse_type_name_from`]
-//! provide a 1:1 inverse of [`parse_squash_name`] and [`parse_synapse_type`]
-//! respectively, for callers constructing `NeuronExport` / `SynapseExport`
-//! values in Rust from enum variants.
+//! provide a 1:1 inverse of [`parse_squash_name`] (except `Mean`, whose name it
+//! rejects since Issue #977) and [`parse_synapse_type`] respectively, for
+//! callers constructing `NeuronExport` / `SynapseExport` values in Rust from
+//! enum variants.
 //!
 //! **Observation-width contract (Issue #550).** The top-level `input` /
 //! `output` counts are the width contract for the whole fleet: `input` is the
@@ -588,6 +589,9 @@ pub(crate) fn canonical_input_index(uuid: &str) -> Option<usize> {
 /// `HYPOT` and `HYPOTv2` are rejected as unknown since Issue #830; a stored
 /// creature naming either is migrated by NEAT-AI's `upgradeTwo` (SQUARE + SQRT
 /// + IDENTITY neurons), not by core.
+///
+/// `MEAN` is rejected the same way since Issue #977 (part of #975); NEAT-AI no
+/// longer offers it.
 pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
     match name {
         "IDENTITY" => Ok(SquashType::Identity),
@@ -629,8 +633,6 @@ pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
         "MINIMUM" => Ok(SquashType::Minimum),
         "MAXIMUM" => Ok(SquashType::Maximum),
         "IF" => Ok(SquashType::If),
-        #[allow(deprecated)] // #978: name parsing for the deprecated Mean variant
-        "MEAN" => Ok(SquashType::Mean),
         _ => Err(CreatureError::UnknownSquash(name.to_string())),
     }
 }
@@ -650,8 +652,10 @@ pub fn parse_synapse_type(type_str: Option<&str>) -> SynapseType {
 
 /// Canonical activation name for a [`SquashType`].
 ///
-/// This is the 1:1 inverse of [`parse_squash_name`]:
-/// `parse_squash_name(squash_name_from(v)) == Ok(v)` holds for every variant.
+/// This is the 1:1 inverse of [`parse_squash_name`] for every variant except
+/// `Mean`: `parse_squash_name(squash_name_from(v)) == Ok(v)` holds for the
+/// rest. `Mean` still emits `"MEAN"`, but `parse_squash_name` rejects that name
+/// since Issue #977 (the variant remains until #978 removes it).
 /// Where [`parse_squash_name`] accepts aliases (e.g. `"ReLU"` and `"RELU"`
 /// both map to [`SquashType::Relu`]), this function returns the canonical
 /// variant used by the TypeScript emitter.

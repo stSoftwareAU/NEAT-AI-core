@@ -16,8 +16,9 @@ use neat_core::{SquashType, SynapseType};
 /// Every variant `parse_squash_name` accepts the canonical name of. The
 /// retired `HYPOT` / `HYPOTv2` names are excluded: their variants were removed
 /// in Issue #832 and the names have been rejected since Issue #830; see
-/// `retired_squash_names_are_rejected`.
-#[allow(deprecated)] // #978: exercises the deprecated Mean variant
+/// `retired_squash_names_are_rejected`. `Mean` is excluded too: its name is
+/// rejected since Issue #977, though the variant remains until #978; see
+/// `the_mean_variant_no_longer_roundtrips_through_name_helpers`.
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
@@ -55,7 +56,6 @@ fn all_squash_variants() -> &'static [SquashType] {
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::If,
-        SquashType::Mean,
     ]
 }
 
@@ -194,14 +194,30 @@ fn every_squash_variant_roundtrips_through_name_helpers() {
 fn retired_squash_names_are_rejected() {
     // The names keep failing after the variants that carried them are gone
     // (Issue #832): a stored creature written before the retirement still
-    // loads, only to be refused with the named error from Issue #830.
-    for name in ["HYPOT", "HYPOTv2"] {
+    // loads, only to be refused with the named error from Issue #830. `MEAN`
+    // is refused the same way since Issue #977.
+    for name in ["HYPOT", "HYPOTv2", "MEAN"] {
         let result = parse_squash_name(name);
         assert!(
             matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == name),
             "expected UnknownSquash({name:?}), got {result:?}"
         );
     }
+}
+
+#[test]
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
+fn the_mean_variant_no_longer_roundtrips_through_name_helpers() {
+    // Issue #977: `squash_name_from` still names the deprecated variant
+    // `MEAN` until #978 removes it, but `parse_squash_name` refuses that name,
+    // so the variant is the one exception to the 1:1 inverse.
+    let name = squash_name_from(SquashType::Mean);
+    assert_eq!(name, "MEAN");
+    let result = parse_squash_name(name);
+    assert!(
+        matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == name),
+        "expected UnknownSquash({name:?}), got {result:?}"
+    );
 }
 
 #[test]

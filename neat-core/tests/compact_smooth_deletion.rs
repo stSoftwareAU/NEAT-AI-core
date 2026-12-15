@@ -171,7 +171,6 @@ fn only_continuous_weighted_sum_destinations_are_candidates() {
         "MINIMUM",
         "MAXIMUM",
         "IF",
-        "MEAN",
         "TAN",
         "StdInverse",
         "Exponential",

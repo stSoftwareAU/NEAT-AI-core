@@ -610,22 +610,22 @@ fn a_downgraded_if_list_still_crosses_under_its_wire_name() {
 }
 
 /// `h-agg` is a `MINIMUM` reading `input-1` and `h-x`, so removing `h-x` leaves
-/// it one edge; `h-mean` reads three sources and keeps two.
+/// it one edge; `h-max` (a `MAXIMUM`) reads three sources and keeps two.
 const AGGREGATE_WIRE_JSON: &str = r#"{"input":2,"output":1,"forwardOnly":true,
     "neurons":[
       {"type":"hidden","uuid":"h-x","bias":0.1,"squash":"IDENTITY"},
       {"type":"hidden","uuid":"h-agg","bias":0.2,"squash":"MINIMUM"},
-      {"type":"hidden","uuid":"h-mean","bias":0.3,"squash":"MEAN"},
+      {"type":"hidden","uuid":"h-max","bias":0.3,"squash":"MAXIMUM"},
       {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],
     "synapses":[
       {"weight":1.0,"fromUUID":"input-0","toUUID":"h-x"},
       {"weight":0.75,"fromUUID":"input-1","toUUID":"h-agg"},
       {"weight":0.5,"fromUUID":"h-x","toUUID":"h-agg"},
-      {"weight":0.75,"fromUUID":"input-0","toUUID":"h-mean"},
-      {"weight":0.25,"fromUUID":"input-1","toUUID":"h-mean"},
-      {"weight":2.0,"fromUUID":"h-x","toUUID":"h-mean"},
+      {"weight":0.75,"fromUUID":"input-0","toUUID":"h-max"},
+      {"weight":0.25,"fromUUID":"input-1","toUUID":"h-max"},
+      {"weight":2.0,"fromUUID":"h-x","toUUID":"h-max"},
       {"weight":1.0,"fromUUID":"h-agg","toUUID":"output-0"},
-      {"weight":1.0,"fromUUID":"h-mean","toUUID":"output-0"}]}"#;
+      {"weight":1.0,"fromUUID":"h-max","toUUID":"output-0"}]}"#;
 
 #[test]
 fn a_conversion_and_a_dropped_magnitude_both_cross_the_wire() {
@@ -649,16 +649,14 @@ fn a_conversion_and_a_dropped_magnitude_both_cross_the_wire() {
     assert_eq!(conversion.from, "MINIMUM");
     assert_eq!(conversion.to, "IDENTITY");
 
-    // `MEAN` keeps two terms, so it keeps its squash and reports what it lost.
-    let mean = response
+    // `MAXIMUM` keeps two terms, so it keeps its squash and reports what it lost.
+    let max = response
         .uncompensated
         .iter()
-        .find(|u| u.target_uuid == "h-mean")
-        .expect("the MEAN target is named");
-    assert_eq!(mean.squash, "MEAN");
-    let dropped = mean
-        .dropped_mean
-        .expect("a supplied mean names a magnitude");
+        .find(|u| u.target_uuid == "h-max")
+        .expect("the MAXIMUM target is named");
+    assert_eq!(max.squash, "MAXIMUM");
+    let dropped = max.dropped_mean.expect("a supplied mean names a magnitude");
     assert!((dropped - 2.0 * 0.5).abs() < 1e-12, "{dropped}");
 }
 
@@ -676,7 +674,7 @@ fn a_report_with_no_conversion_and_no_magnitude_omits_both_keys() {
     let bare = prune_synapse_json(
         &serde_json::json!({
             "creature": creature,
-            "synapse": { "fromUUID": "input-0", "toUUID": "h-mean" },
+            "synapse": { "fromUUID": "input-0", "toUUID": "h-max" },
         })
         .to_string(),
     );
@@ -1054,9 +1052,9 @@ fn corner_case_10_an_aggregate_left_with_two_edges_reports_the_dropped_term() {
         "{:?}",
         response.converted_neurons
     );
-    assert_eq!(squash_of(&creature, "h-mean"), "MEAN");
+    assert_eq!(squash_of(&creature, "h-max"), "MAXIMUM");
     let entry = &response.uncompensated[0];
-    assert_eq!(entry.target_uuid, "h-mean");
+    assert_eq!(entry.target_uuid, "h-max");
     assert_eq!(entry.reason, "AGGREGATE_TARGET");
     let dropped = entry
         .dropped_mean
@@ -1077,7 +1075,6 @@ fn corner_case_11_every_aggregate_left_with_no_inward_edge_takes_the_fold() {
     for (uuid, squash, delta) in [
         ("output-0", "MINIMUM", summed),
         ("output-1", "MAXIMUM", summed),
-        ("output-2", "MEAN", summed),
     ] {
         assert_fold(&response, uuid, delta);
         assert_eq!(squash_of(&creature, uuid), squash, "{uuid}: squash");

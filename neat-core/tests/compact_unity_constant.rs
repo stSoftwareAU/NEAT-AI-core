@@ -211,12 +211,14 @@ fn if_target_fixture() -> CreatureExport {
 
 #[test]
 fn frozen_unity_captures_replay_exactly() {
-    const REPLAYED: [&str; 5] = [
+    // `unity_feeder_cascade` names `MEAN`, which core rejects since Issue #977,
+    // so it is not replayed; its shape is rebuilt on a live aggregate in
+    // `a_hidden_feeder_of_the_removed_neuron_cascades_away`.
+    const REPLAYED: [&str; 4] = [
         "unity_if",
         "unity_mixed_targets",
         "unity_two_roles",
         "unity_after_existing_constants",
-        "unity_feeder_cascade",
     ];
     let mut replayed = Vec::new();
     for name in REPLAYED {
@@ -329,6 +331,99 @@ fn frozen_unity_captures_replay_exactly() {
         replayed.push(name);
     }
     assert_eq!(replayed, REPLAYED);
+}
+
+#[test]
+fn a_hidden_feeder_of_the_removed_neuron_cascades_away() {
+    // The frozen `unity_feeder_cascade` capture names a retired squash (Issue
+    // #977), so it is not replayed; the same shape is built on a live aggregate
+    // (`MINIMUM`, which takes the same constant branch) with the captured
+    // activation. `hidden-a` feeds only the removed `hidden-0`, so the orphan
+    // cascade removes it too, and the constant's edge carries the outward
+    // weight times the activation: 2 * 0.3.
+    let record = golden_record("unity_feeder_cascade");
+    assert!(retired_squash::is_retired(
+        "compact_legacy_unity.json",
+        "unity_feeder_cascade"
+    ));
+    let activation = record["activation"].as_f64().unwrap();
+    assert_eq!(activation, 0.3);
+    let fixture = creature(
+        2,
+        vec![
+            neuron("hidden", "hidden-a", Some("IDENTITY"), 0.3),
+            neuron("hidden", "hidden-0", Some("IDENTITY"), 0.0),
+            neuron("output", "output-0", Some("MINIMUM"), 0.0),
+        ],
+        vec![
+            edge("input-0", "hidden-a", 1.0),
+            edge("hidden-a", "hidden-0", 1.0),
+            edge("hidden-0", "output-0", 2.0),
+            edge("input-1", "output-0", 1.0),
+        ],
+    );
+
+    let mints = Cell::new(0_u64);
+    let removal = remove_neuron(&fixture, "hidden-0", activation, &[], || {
+        mints.set(mints.get() + 1);
+        fresh_uuid()
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(mints.get(), 1);
+    assert_eq!(
+        removal.unity_constant,
+        Some(UnitySlot {
+            uuid: "unity-constant-0".to_string(),
+            slot: 0,
+        })
+    );
+
+    let neurons: Vec<(&str, &str, Option<&str>, u64)> = removal
+        .creature
+        .neurons
+        .iter()
+        .map(|n| {
+            (
+                n.neuron_type.as_str(),
+                n.uuid.as_str(),
+                n.squash.as_deref(),
+                n.bias.to_bits(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        neurons,
+        [
+            ("constant", "unity-constant-0", None, 1.0_f64.to_bits()),
+            ("output", "output-0", Some("MINIMUM"), 0.0_f64.to_bits()),
+        ]
+    );
+    let synapses: Vec<(&str, &str, u64, Option<&str>)> = removal
+        .creature
+        .synapses
+        .iter()
+        .map(|s| {
+            (
+                s.from_uuid.as_str(),
+                s.to_uuid.as_str(),
+                s.weight.to_bits(),
+                s.synapse_type.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        synapses,
+        [
+            ("input-1", "output-0", 1.0_f64.to_bits(), None),
+            (
+                "unity-constant-0",
+                "output-0",
+                (2.0 * 0.3_f64).to_bits(),
+                None
+            ),
+        ]
+    );
 }
 
 #[test]

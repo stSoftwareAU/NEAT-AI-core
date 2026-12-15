@@ -1441,7 +1441,7 @@ mod cache_tests {
           "neurons":[{"uuid":"a","type":"constant","bias":0.5},
            {"uuid":"c","type":"hidden","bias":0.125,"squash":"TANH"},
            {"uuid":"v","type":"hidden","bias":0.25,"squash":"TANH"},
-           {"uuid":"m","type":"hidden","bias":0.0,"squash":"MEAN"},
+           {"uuid":"m","type":"hidden","bias":0.0,"squash":"MAXIMUM"},
            {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
           "synapses":[{"fromUUID":"a","toUUID":"c","weight":0.75},
            {"fromUUID":"input-0","toUUID":"v","weight":0.25},

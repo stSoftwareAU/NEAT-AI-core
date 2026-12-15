@@ -432,9 +432,3 @@ fn an_exact_zero_into_a_minimum_stays_and_the_output_is_unchanged() {
     // min(1 * 1, 0 * 5) = min(1, 0) = 0; dropping the zero term would give 1.
     assert_zero_kept("MINIMUM", 0.0, &[1.0, 5.0], 0.0);
 }
-
-#[test]
-fn an_exact_zero_into_a_mean_stays_and_the_output_is_unchanged() {
-    // (2 + 0) / 2 inward edges = 1; dropping the zero term would give 2.
-    assert_zero_kept("MEAN", 0.0, &[2.0, 5.0], 1.0);
-}

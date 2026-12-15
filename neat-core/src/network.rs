@@ -88,17 +88,20 @@ pub enum NetworkError {
         /// Number of synapses actually present.
         len: usize,
     },
-    /// A neuron declares a retired squash code, 35 (`HYPOT`) or 36 (`HYPOTv2`).
+    /// A neuron declares a retired squash code, one of
+    /// [`crate::squash::RETIRED_SQUASH_CODES`]: 35 (`HYPOT`), 36 (`HYPOTv2`)
+    /// or 37 (`MEAN`).
     ///
-    /// Issue #831 - those codes name the squash variants removed by Issue #817,
+    /// Issue #831 - 35 and 36 name the squash variants removed by Issue #817,
     /// and `SquashType::from` maps every unassigned code to `Identity`. A stored
-    /// compiled network carrying either must fail loudly here rather than
+    /// compiled network carrying one must fail loudly here rather than
     /// silently computing `IDENTITY`; NEAT-AI reaches core through this numeric
-    /// form, so the rejection has to live on the byte itself.
+    /// form, so the rejection has to live on the byte itself. Issue #977 adds
+    /// 37, ahead of the `Mean` variant's removal under #978.
     RetiredSquashCode {
         /// Index of the offending neuron within the non-input neuron list.
         neuron: usize,
-        /// The retired squash code the neuron declared (35 or 36).
+        /// The retired squash code the neuron declared.
         code: u8,
     },
 }
@@ -402,10 +405,10 @@ impl CompiledNetwork {
     /// - every neuron's `start_synapse + num_synapses` is within the synapse
     ///   table ([`NetworkError::InvalidSynapseSpan`]), so the span walk is.
     ///
-    /// A neuron declaring a retired squash code (35 or 36) is refused with
-    /// [`NetworkError::RetiredSquashCode`], so a stored `HYPOT` / `HYPOTv2`
-    /// network fails loudly instead of computing the `IDENTITY` fallback
-    /// (Issue #831).
+    /// A neuron declaring a retired squash code (35, 36 or 37) is refused with
+    /// [`NetworkError::RetiredSquashCode`], so a stored `HYPOT`, `HYPOTv2` or
+    /// `MEAN` network fails loudly instead of computing a squash core no longer
+    /// offers (Issues #831, #977).
     ///
     /// A node count past [`MAX_NODE_COUNT`] is rejected with
     /// [`NetworkError::TooManyNodes`], as in [`Self::new`].
@@ -428,12 +431,11 @@ impl CompiledNetwork {
             });
         }
         for (neuron, data) in neurons.iter().enumerate() {
-            // Issue #831 - codes 35 (HYPOT) and 36 (HYPOTv2) are retired: a
-            // stored network carrying either must not silently compute the
-            // `IDENTITY` fallback `SquashType::from` maps an unknown code to.
-            // `Self::new` delegates to this function, so both loaders share
-            // this one check.
-            if matches!(data.squash_type, 35 | 36) {
+            // Issues #831, #977 - codes 35 (HYPOT), 36 (HYPOTv2) and 37 (MEAN)
+            // are retired: a stored network carrying one must not silently
+            // compute a squash core no longer offers. `Self::new` delegates to
+            // this function, so both loaders share this one check.
+            if crate::squash::is_retired_squash_code(data.squash_type) {
                 return Err(NetworkError::RetiredSquashCode {
                     neuron,
                     code: data.squash_type,
