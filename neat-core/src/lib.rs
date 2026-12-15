@@ -45,6 +45,7 @@ mod compact_orphan_activation;
 pub mod compact_parallel_bridge;
 pub mod compact_recorded_f32;
 pub mod compact_remove_neuron;
+pub mod compact_saturated_input;
 pub mod compact_score_verified;
 pub mod compact_score_verified_json;
 pub mod compact_signature_merge;
@@ -234,6 +235,9 @@ pub use compact_aggregate_dominance::{
 };
 pub use compact_flat_squash::{FlatSquashError, fold_flat_squashes};
 pub use compact_observed_range::{ObservedRange, ObservedRangeError, validate_observed_ranges};
+pub use compact_saturated_input::{
+    DroppedSaturatedInput, SaturatedInputDrop, SaturatedInputError, drop_saturated_inputs,
+};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
 // Issue #779 — exact redundant-constant merge from the safe compact pass.
