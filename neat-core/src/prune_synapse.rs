@@ -257,10 +257,7 @@ pub fn prune_synapse(
             invariant_value,
             effective_stats,
         )? {
-            TargetOutcome::Folded(fold, conversion) => {
-                bias_folds.push(fold);
-                converted_neurons.extend(conversion);
-            }
+            TargetOutcome::Folded(fold) => bias_folds.push(fold),
             TargetOutcome::Uncompensated(entry) => uncompensated.push(entry),
         }
     } else if let Some(compensation) = compensate(invariant_value, effective_stats, weight_sum) {

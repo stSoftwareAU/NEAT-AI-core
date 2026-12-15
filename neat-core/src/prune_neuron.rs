@@ -720,10 +720,7 @@ pub fn prune_neuron(
                 invariant_value,
                 stats,
             )? {
-                TargetOutcome::Folded(fold, conversion) => {
-                    bias_folds.push(fold);
-                    converted_neurons.extend(conversion);
-                }
+                TargetOutcome::Folded(fold) => bias_folds.push(fold),
                 TargetOutcome::Uncompensated(entry) => uncompensated.push(entry),
             }
             continue;
@@ -991,9 +988,9 @@ pub(crate) fn dropped_mean(
 ///
 /// - A **point-wise** squash computes `squash(bias + Σ w·a)`, so the bias is
 ///   exactly where the removed term sat. Always foldable.
-/// - An **aggregate** reads its inward terms as a set — the smallest, the
-///   largest, the mean, the root of the sum of squares — and no number in its
-///   bias stands in for one of them while the set is non-empty. With
+/// - An **aggregate** reads its inward terms as a set — the smallest or the
+///   largest — and no number in its bias stands in for one of them while the
+///   set is non-empty. With
 ///   `remaining_inward_edges == 0` the forward pass evaluates it from its bias
 ///   alone (`prune_cleanup::zero_inward_activation`), which is a
 ///   point-wise reading again, so the fold is the closest creature there is.
@@ -1028,15 +1025,8 @@ pub(crate) fn inward_edge_count(creature: &CreatureExport, uuid: &str) -> usize 
 /// refusal on [`PruneResult::uncompensated`], so nothing a target lost is ever
 /// silent.
 pub(crate) enum TargetOutcome {
-    /// The fold that was applied, and the squash rewrite it needed to be
-    /// readable at all — always `None` since Issue #832 removed the
-    /// `HYPOTv2` target that needed one.
-    ///
-    /// The rewrite is reported for the same reason
-    /// [`crate::prune_rewrite::convert_single_edge_aggregates`] reports its
-    /// own: a caller must never have to *discover* that the squash it sent in
-    /// is not the squash it got back.
-    Folded(BiasFold, Option<SquashConversion>),
+    /// The fold that was applied.
+    Folded(BiasFold),
     /// The target that got nothing, and why.
     Uncompensated(UncompensatedTarget),
 }
@@ -1099,20 +1089,14 @@ pub(crate) fn fold_bare_aggregate(
     // The fold is linear in the summed terms: the residual keeps the `W² σ²`
     // shape, and the squash reads the folded bias exactly as it read the
     // original term's.
-    let bias_delta = compensation.bias_delta;
-    let residual_variance = compensation.residual_variance;
-
-    add_to_bias(cut, target_uuid, bias_delta)?;
-    Ok(TargetOutcome::Folded(
-        BiasFold {
-            target_uuid: target_uuid.to_string(),
-            weight_sum,
-            delta: bias_delta,
-            exact: compensation.exact,
-            residual_variance,
-        },
-        None,
-    ))
+    add_to_bias(cut, target_uuid, compensation.bias_delta)?;
+    Ok(TargetOutcome::Folded(BiasFold {
+        target_uuid: target_uuid.to_string(),
+        weight_sum,
+        delta: compensation.bias_delta,
+        exact: compensation.exact,
+        residual_variance: compensation.residual_variance,
+    }))
 }
 
 /// Add `delta` to `uuid`'s bias, or refuse.
