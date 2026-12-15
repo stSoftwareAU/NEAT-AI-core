@@ -1,0 +1,196 @@
+# Zero-edge acceptance record for Issue #909, 2026-12-15
+
+This is the acceptance record for
+[Issue #909](https://github.com/stSoftwareAU/NEAT-AI-core/issues/909),
+"Enforce family-wide zero-edge prevention and automatic recursive compaction at
+release boundaries". It follows the method of the
+[2026-12-12 family snapshot](compaction-family-evidence-2026-12-12.md): `gh`
+API reads plus fresh `Develop` clones of all fourteen repositories (nothing run
+from them). Core `Develop` was at `b63daf4` (v0.44.5). Source data:
+`/tmp/909-family.md`, gathered 2026-12-15.
+
+## 1. Purpose and scope
+
+Issue #909 is a post-migration acceptance tracker. It owns no
+implementation: #780 owns the migration, #908 owns zero-edge prevention, and
+recursive cleanup to a fixed point belongs to #894. Near-zero removal follows #895 and
+stays score-gated. Measured numbers for the boundary are in
+[zero-edge-boundary-measurements.md](zero-edge-boundary-measurements.md); they
+are not repeated here. This record does not itself declare the tracker closed.
+
+## 2. Dependency issues
+
+| Issue | State / reason | Closing PR(s) | Merge SHA |
+| --- | --- | --- | --- |
+| core #908 | CLOSED / COMPLETED | core #935 (no `closedBy` link; found by search); follow-up #968 (`exactZero` mode) | `692f1c5` (= v0.34.0); `83b97ed` (= v0.38.1) |
+| core #893 | CLOSED / COMPLETED | core #932 | `ab0da51` (= v0.31.12) |
+| core #894 | CLOSED / COMPLETED | core #934 | `8317a39` (= v0.32.0) |
+| core #895 | CLOSED / COMPLETED | core #948, #951, #954 (no `closedBy` link) | `50138133`, `7ec879a5`, `6b84835` (= v0.37.10) |
+| NEAT-AI #4208 | CLOSED / COMPLETED | NEAT-AI #4254; follow-ups #4271, #4269, #4270 | `89bd685`; `e9ea156`, `bdddbb5`, `c46bfa0` |
+| Forests #160 | CLOSED / COMPLETED | Forests #175 | `1f542e5` |
+| Lamarck #301 | CLOSED / COMPLETED | Lamarck #316 | `b65aec4` |
+| Rebase #150 | CLOSED / COMPLETED | Rebase #160 | `e1c6bd5` |
+| Ockham #304 | CLOSED / COMPLETED | Ockham #326 (no `closedBy` link) | `c18d447` |
+| Discovery #2590 | CLOSED / COMPLETED | Discovery #2605 | `434ed5b` |
+| Backpropagation #220 | CLOSED / NOT_PLANNED | none, by design | n/a |
+
+NEAT-AI #4266 was closed on 2026-12-15 by a bot "Already Complete" comment
+citing `bdddbb5` / #4269; it has no dedicated PR.
+
+Backpropagation #220 is not planned because backpropagation is not a
+structural producer. The owner triage comment on #909 says it changes weights
+and biases only, never topology, and that removing zeroed synapses stays with
+Ockham. The source at Backpropagation `39ff513` agrees:
+
+- `README.md:531` says it "moves values rather than topology", and
+  `README.md:545-547` says `validate::TrainedTopology` pins the source
+  creature's neuron and synapse counts, so the check proves training preserved
+  the topology.
+- No `compact_creature`, `prune_*` or `cleanup_creature` call exists in `src`,
+  and no non-test code edits a creature's neurons or synapses.
+- NEAT-AI's in-process backprop commit is finalised by #4270
+  (`finaliseExactZero` in
+  `src/architecture/training/TrainingTeardown.ts`).
+
+## 3. First core release containing #908
+
+The fix is `692f1c5`. `compare/v0.34.0...692f1c5` is `identical` and
+`compare/v0.33.0...692f1c5` is `ahead 1`, so the first release is **v0.34.0**.
+The narrow `exactZero` mode (#967) first ships in v0.38.1 (`83b97ed`). The
+first NEAT-AI release with a #908 bundle is v9.1.4 (`e9ea156`, `neatCore.rev`
+`8de7623`, core v0.38.0); that `>= 9.1.4` JSR requirement is inferred from tag
+order, and its presence on JSR was not verified.
+
+Resolved pins at each consumer's `Develop` head:
+
+| Consumer | Resolved core | Includes #908 |
+| --- | --- | --- |
+| NEAT-AI | `83b97ed` (v0.38.1), `deno.json:6-10` | yes |
+| Backpropagation | v0.44.0, `backpropagation/Cargo.toml:31` | yes |
+| Discovery | v0.38.0, `Cargo.toml:20` | yes |
+| Forests | v0.40.0, `forests/Cargo.toml:41` | yes |
+| Lamarck | v0.44.2, `lamarck/Cargo.toml:34` | yes |
+| Ockham | v0.43.0, `ockham/Cargo.toml:28` | yes |
+| Rebase | v0.40.0, `rebase/Cargo.toml:29` | yes |
+| scorer | v0.39.0, `rust_scorer/Cargo.toml:84` | yes |
+| Predict (Rust) | v0.30.2, `Cargo.toml:27` | no (35 commits behind) |
+| Predict (parity harness) | JSR NEAT-AI 7.0.48, `parity/deno.json:5` | no |
+| Examples | JSR NEAT-AI 8.0.4 (core v0.30.2), `deno.json:30` | no |
+| Refinery (parity harness) | JSR NEAT-AI 7.0.16, `parity/deno.lock:13` | no |
+| Explore, Snapshot | no core dependency | n/a |
+
+Predict and Refinery resolve a pre-#908 core but are read-only for creatures
+(section 4). Examples is the exception: it produces creatures on a pre-#908
+core.
+
+## 4. Producer audit
+
+| Repository | Role | Evidence | Covered by shared finalisation |
+| --- | --- | --- | --- |
+| Refinery `6627c18` | Read-only (corpus transformer) | `README.md` scope; `docs/compaction-audit.md`; `parity/evolve_dir.ts:85-99` writes no creature | n/a |
+| Explore `1c6e163` | Read-only (static viewer) | `README.md`; `docs/shared/snapshot_loader.js` only parses | n/a |
+| scorer `5a7e1b7` | Read-only scorer | `compact_creature` only in `rust_scorer/src/bin/compaction_bench.rs:36,205` and `compaction_parity.rs:617-620` | n/a |
+| Predict `ff3142b` | Read-only scorer | `src/engine.rs:42-43` parses and compiles only; writes predictions | n/a |
+| Snapshot `1f52c48` | Data only | `README.md`: no compaction; data produced upstream | n/a |
+| Examples `ffa9624` | Producer (demo artefacts) | see below | **No** |
+| NEAT-AI, Forests, Lamarck, Rebase, Ockham, Discovery, Backpropagation | Producers (or, for Backpropagation, weights only) | their own dependency issues in section 2 | Yes, per those issues |
+
+Snapshot's published creature (`meta.discoveryVersion` 0.74.382) holds 346
+exact-zero-weight synapses, all typed IF role edges (186 `negative`, 160
+`positive`, none `-0.0`). Every one is the sole edge of its role into its IF
+target, which is the semantically required zero that #909 allows, not
+redundant residue. A further 16 synapses have `0 < |w| < 1e-7`.
+
+NEAT-AI-Examples is **not covered**. Only `neuron_pruning/neuron_pruning.ts`
+(`:51,473`) calls shared core (`foldTracedConstantsIndexed`). The local
+topology producers have no `compact`, `compactCreature` or `finaliseExactZero`
+call:
+
+- `synthetic_synapse/synthetic_synapse_example.ts:311-337` adds weight-0
+  synthetic edges, then `:352-375` removes those under a threshold with
+  `disconnect`; the champion goes to `champion.json` (`:688-690`).
+- `crossover/crossover_example.ts:419-598` blends shared-edge weights
+  `(a+b)/2` (`:563`), which can cancel to exact 0; offspring are written
+  (`:752-765`) after only `Creature.fromJSON` and `validate()`.
+- `crispr_injection/crispr_injection.ts:307-384` grafts a gene locally and
+  writes the result (`:715-752`).
+- `discovery_at_scale/discovery_at_scale.ts:263-325` zeroes incoming weights of
+  dormant neurons deliberately, as fixture construction.
+
+All NEAT-AI calls there run on JSR 8.0.4, whose core is v0.30.2 (pre-#908).
+No zero-edge issue exists in NEAT-AI-Examples (`gh issue list` finds only #899,
+the earlier compaction audit). This run's GitHub writes are confined to
+NEAT-AI-core, so one could not be filed from here. It must be filed in
+`stSoftwareAU/NEAT-AI-Examples` before #909 closes, per the tracker's own rule.
+
+## 5. WASM / native parity
+
+`.github/workflows/wasm-bundle.yml` runs, before the per-commit release is
+published: `scripts/check_wasm_arch_parity.ts` (`:198`),
+`scripts/check_wasm_prune_parity.ts` on wasm32 and wasm64 (`:216-217`), and
+`scripts/check_wasm_compact_parity.ts` on wasm32 and wasm64 (`:231-232`). The
+compaction golden `neat-core/tests/golden/compact_wasm_parity.json` holds 118
+cases, 10 of them `exactZero`; native tests read the same file
+(`neat-core/tests/compact_creature_json.rs`).
+
+The latest `wasm-bundle.yml` run on Develop is
+[49610738043](https://github.com/stSoftwareAU/NEAT-AI-core/actions/runs/49610738043)
+at `b63daf4`: success, with the pruning, compaction and numeric parity steps
+all passing. NEAT-AI's pinned bundle (`83b97ed`) came from run 49155400028,
+where the same steps passed.
+
+Not verified: whether NEAT-AI's `assetSha256` (`a5007258…`) equals the release's
+`.sha256` sidecar. `gh release download` returned `Forbidden` in this sandbox.
+
+## 6. Core regression guard added for #909
+
+`neat-core/tests/zero_edge_acceptance.rs` maps the issue's fixture list to
+tests:
+
+| Fixture | Test |
+| --- | --- |
+| Signed zero | `positive_and_negative_zero_edges_are_removed_identically`, `json_abi_returns_the_same_creature_as_the_native_entry_point` |
+| Near-zero effective precision | `tiny_nonzero_edge_is_kept_by_safe_mode_and_removed_only_by_aggressive`, `f32_underflow_weights_never_become_a_zero_weight_edge` |
+| Same-edge cancellation | `cancelling_duplicate_rows_are_refused_rather_than_merged_to_zero` (refused with `CleanupError::InexactMerge`) |
+| IF negative, positive, condition and last role | `zero_if_role_edges_are_removed_while_each_role_keeps_a_real_edge`, `the_last_zero_edge_of_each_if_role_stays` |
+| MIN/MAX aggregate counterexamples | `an_exact_zero_into_minimum_and_maximum_stays` |
+| Constant and multi-hop orphan cascades | `a_zero_edge_that_strands_a_constant_removes_it_with_its_edges`, `a_multi_hop_orphan_chain_is_removed_in_one_call_and_shared_upstream_survives` |
+| Cache invalidation | `score_components_follow_the_compacted_creature_and_stale_memetic_is_cleared` |
+| Actual scorer fitness | `compaction_raises_the_score_by_exactly_the_complexity_penalty_removed`, `removing_only_zero_edges_raises_the_score_by_a_tenth_of_growth_per_synapse` (via `neat_core::score::calculate_score`) |
+
+Repeat compaction being a no-op and no fabricated edges are asserted for every
+fixture by the shared `assert_acceptance` helper.
+
+`neat-core/tests/compact_no_zero_manufacture.rs`, test
+`every_remaining_public_rewrite_manufactures_no_zero_edge`, extends the #908
+invariant to every remaining public rewrite. It found the IDENTITY splice
+(`plan_splice` in `neat-core/src/prune_cleanup.rs`) manufacturing exact-zero
+edges from a `±0.0` relay edge or an underflowing product. The routes were
+`simplify_creature`, `collapse_identity_target`, `prune_synapse`,
+`cleanup_creature_with` (splice) and the JSON `simplify` mode. This change fixes
+it by declining the splice.
+
+Primitives not swept, and why:
+
+- `fold_traced_constants` (direct), `fold_observed_constants`,
+  `score_observed_constants`, `flatten_corpus_decided_ifs`,
+  `score_dominated_aggregate_inputs`, `delete_smooth_synapse` and
+  `score_smooth_synapse_deletions` need traces, a corpus or a range table.
+- `merge_affine_target`, `substitute_constant_target` and `ablate_mean_target`
+  take a host-chosen target and value.
+- `squash_trial` performs no weight rewrite.
+- `graft_*` take host-chosen weights (the #160 / #893 producer helper is
+  `redundant_zero_role_edges`).
+- `discovery_compensation` is row operations only.
+- The `traceDependent` and variants JSON modes need recorded traces.
+
+## 7. Open items before closure
+
+- File the zero-edge producer issue in `stSoftwareAU/NEAT-AI-Examples`
+  (section 4).
+- Private consumers validate separately; no private data was read here (none
+  of the fourteen repositories is private).
+- Consumer pins moving to a post-#908 release (Predict, Examples, Refinery's
+  harness) is per-repository family-sync work.
+- The `.sha256` comparison and JSR availability of NEAT-AI v9.1.4+ remain
+  unverified.

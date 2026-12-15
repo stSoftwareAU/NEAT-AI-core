@@ -94,6 +94,9 @@ impl std::error::Error for IdentityTargetError {
 /// # Errors
 /// Refuses invalid widths, non-hidden/non-IDENTITY targets, typed incident edges,
 /// aggregate or missing consumers, bypass self-loops, and typed parallel edges.
+/// Also refuses, as [`IdentityTargetError::Invalid`], a bypass whose product is
+/// exactly zero (including `-0.0` or underflow) and a merge that would cancel an
+/// existing parallel edge to exactly zero (Issue #909, the #908 invariant).
 /// Returns [`IdentityTargetError::FrozenTopology`] when the collapse would
 /// remove a frozen neuron, or remove or rewire a synapse touching one, or a
 /// frozen synapse (Issue #964); a frozen target is therefore always refused.
@@ -169,10 +172,23 @@ pub fn collapse_identity_target(
         bias_updates.push((out.to_uuid.clone(), before, target.bias));
         for src in &incoming {
             let added = src.weight * out.weight;
+            // Issue #909: the #908 no-new-exact-zero invariant; refuse rather than write a 0 edge.
+            if added == 0.0 {
+                return Err(Invalid(format!(
+                    "bypass would create an exact-zero edge {} -> {}",
+                    src.from_uuid, out.to_uuid
+                )));
+            }
             let existing = working.synapses.iter_mut().find(|s| {
                 s.from_uuid == src.from_uuid && s.to_uuid == out.to_uuid && s.synapse_type.is_none()
             });
             let (weight_after, merged) = if let Some(existing) = existing {
+                if existing.weight + added == 0.0 {
+                    return Err(Invalid(format!(
+                        "bypass would cancel {} -> {} to an exact-zero weight",
+                        src.from_uuid, out.to_uuid
+                    )));
+                }
                 existing.weight += added;
                 (existing.weight, true)
             } else {
