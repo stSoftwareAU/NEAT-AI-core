@@ -378,6 +378,8 @@ Where it is enforced:
   result its self-guard refuses comes back unchanged), `fold_observed_constants`
   (`ObservedConstantError::FrozenTopology`; `score_observed_constants` surfaces
   it as `ObservedFoldScoreError::Observation(..)` before any score),
+  `fold_flat_squashes` (`FlatSquashError::FrozenTopology`, checked on the
+  result against the input; a frozen neuron is never proven flat),
   `drop_dominated_aggregate_inputs` / `score_dominated_aggregate_inputs`
   (`AggregateDominanceError::FrozenTopology`, checked after the drop and its
   Safe compaction; the score function wraps it in

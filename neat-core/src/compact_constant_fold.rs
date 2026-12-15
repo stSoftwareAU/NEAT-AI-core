@@ -62,6 +62,14 @@
 //! edge onto a `constant` neuron when the term stays bit-identical; see
 //! `route_into_if`. The decision guard applies unchanged. Plain
 //! [`fold_constants`] passes no observation and does none of this.
+//!
+//! Flat squashes (Issue #900): `fold_flat_squashes` passes hidden neurons a
+//! caller-proved range shows sit on a flat part of their squash. Their value is
+//! the proven constant, never re-read from the forward pass; a neuron fed by one
+//! is not treated as constant through it; and a zero flat value drops `IF` edges
+//! the same way an observed zero does. `is_current_edge` stays keyed on the
+//! observed inputs only, so a back edge from a flat neuron (read one tick late)
+//! is never folded.
 
 use std::collections::{HashMap, HashSet};
 
@@ -152,6 +160,9 @@ fn fold_constants_impl(
 pub(crate) struct Observed<'a> {
     values: &'a HashMap<String, f64>,
     inputs: &'a [f32],
+    /// Hidden neurons a caller-proved range shows sit on a flat part of their
+    /// squash, with that constant value (Issue #900). Empty everywhere else.
+    flat: &'a HashMap<String, f64>,
     /// The corpus-specific entry point (`fold_observed_constants`): also folds a
     /// neuron whose every inbound weight is zero, and routes constant terms into
     /// an `IF` through a constant neuron. Plain folding leaves this `false`.
@@ -184,11 +195,13 @@ fn is_current_edge(
 pub(crate) fn fold_observed(
     creature: &CreatureExport,
     observed_values: &HashMap<String, f64>,
+    flat: &HashMap<String, f64>,
     inputs: &[f32],
 ) -> ConstantFold {
     let observed = Observed {
         values: observed_values,
         inputs,
+        flat,
         corpus: true,
     };
     fold_constants_observed(creature, None, false, observed)
@@ -200,9 +213,11 @@ fn fold_constants_cached(
     reuse_unaffected: bool,
 ) -> ConstantFold {
     let empty = HashMap::new();
+    let empty_flat = HashMap::new();
     let observed = Observed {
         values: &empty,
         inputs: &[],
+        flat: &empty_flat,
         corpus: false,
     };
     fold_constants_observed(creature, tags, reuse_unaffected, observed)
@@ -307,9 +322,11 @@ fn constant_values_indexed(
     lookup: Option<&FoldIndex>,
 ) -> (HashMap<String, f64>, bool) {
     let empty = HashMap::new();
+    let empty_flat = HashMap::new();
     let observed = Observed {
         values: &empty,
         inputs: &[],
+        flat: &empty_flat,
         corpus: false,
     };
     constant_values_observed(creature, unique_edges_certified, lookup, observed)
@@ -345,6 +362,7 @@ fn constant_values_observed(
             values.insert(neuron.uuid.clone(), neuron.bias);
         }
     }
+    values.extend(observed.flat.iter().map(|(k, v)| (k.clone(), *v)));
 
     loop {
         let mut added = false;
@@ -381,6 +399,12 @@ fn constant_values_observed(
                     break;
                 };
                 if !is_current_edge(position, synapse, observed) {
+                    all_constant = false;
+                    break;
+                }
+                // A flat neuron's probe activation is not its corpus value, so
+                // nothing downstream is read off the forward pass through it.
+                if observed.flat.contains_key(&synapse.from_uuid) {
                     all_constant = false;
                     break;
                 }
@@ -440,7 +464,10 @@ fn read_forward_pass_values(
     let activations = network.activations();
     let mut replaced: Vec<(String, f64)> = Vec::new();
     for (index, neuron) in creature.neurons.iter().enumerate() {
-        if neuron.neuron_type != "hidden" || !values.contains_key(&neuron.uuid) {
+        if neuron.neuron_type != "hidden"
+            || !values.contains_key(&neuron.uuid)
+            || observed.flat.contains_key(&neuron.uuid)
+        {
             continue;
         }
         let Some(&activation) = activations.get(creature.input + index) else {
@@ -989,7 +1016,7 @@ fn fold_one(
             }
         }
 
-        if is_observed && value == 0.0 {
+        if (is_observed || observed.flat.contains_key(&producer_uuid)) && value == 0.0 {
             let zero_rows = zero_if_drops(
                 creature,
                 &producer_uuid,

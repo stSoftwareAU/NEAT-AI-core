@@ -119,7 +119,7 @@ pub fn fold_observed_constants(
         );
         inputs[constant.input] = constant.value;
     }
-    let fold = fold_observed(creature, &values, &inputs);
+    let fold = fold_observed(creature, &values, &HashMap::new(), &inputs);
     check_frozen_topology(creature, &fold.creature)
         .map_err(ObservedConstantError::FrozenTopology)?;
     Ok(fold)
