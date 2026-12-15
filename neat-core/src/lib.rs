@@ -56,6 +56,7 @@ pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
 pub mod compact_zero_weight;
+pub mod condition_quantise;
 pub mod cost_fx;
 pub mod creature;
 pub mod creature_validate;
@@ -144,6 +145,10 @@ pub use creature_validate_runtime::{
     RuntimeCreature, RuntimeNeuron, RuntimeSynapse, creature_validate_runtime,
 };
 // Issue #555 — canonical IF decision-tree fixtures and the graft helper.
+pub use condition_quantise::{
+    CONDITION_QUANTISE_FACTORS, CONDITION_QUANTISE_SCHEME, condition_terms, normalised_condition,
+    on_condition_grid, round_to_condition_grid, validate_condition_factor,
+};
 pub use decision_tree::{
     DecisionCase, depth2_tree_creature, linear_base_creature, residual_correction_creature,
     stump_creature,
