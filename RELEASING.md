@@ -230,6 +230,44 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.44.0` — the `Mean` variant and the no-bias kernels are removed (Issue #978)
+
+A **signature** break: the last phase of the `MEAN` removal under #975
+(deprecation `0.42.1` #976, name and load rejection `0.43.0` #977), the same
+step `HYPOT` took in `0.35.0` (#832, #833), taken together for `MEAN`.
+
+- `SquashType::Mean` (37) no longer exists. Every `match` arm, name mapping
+  (`squash_name_from`, `squash_name`), derivative/error/profile row,
+  forward-pass and batch-scoring arm (including the 4-way `process_mean_4way`
+  helper) and pruning rule that named it is deleted. Code 37 stays in
+  `squash::RETIRED_SQUASH_CODES` beside 35 and 36 and is never reused:
+  `SquashType::from` maps it to `Identity` as it maps every unassigned code,
+  but a compiled network declaring it is rejected at load before that mapping
+  runs (#977), and `squash_name_for` in the packed validator reads it back as
+  `UNKNOWN_SQUASH`.
+- `SquashType::is_aggregate` now names **three** aggregates: `Minimum`,
+  `Maximum`, `If`. Dispatch, hint semantics and the pruning rules that read
+  the set follow it.
+- `prune_cleanup` loses the rules that existed only for `MEAN`: `merge_rule`'s
+  `MergeRule::Never`, the `MeanCollision` choice in `can_repoint_onto`, and the
+  constant cap's `(n - 1) / n` rescale onto a `MEAN` target
+  (`merge_onto_mean_rescaled`, Issue #810). The `MEAN` rows go from
+  `prune_rewrite`'s single-edge conversion table and from
+  `zero_inward_activation`.
+- Deleted public kernels, which only the `MEAN` arms called:
+  `simd::weighted_sum_no_bias_simd` and
+  `simd::weighted_sum_no_bias_simd_unchecked` (wasm in `simd.rs`, native in
+  `simd_native.rs`) and the reference kernel `simd::scalar::weighted_sum_no_bias`.
+  The benchmark example and the `hot_paths` bench drop their no-bias cases.
+
+**Migration:** a consumer that names `SquashType::Mean` stops compiling —
+remove the arm or classify through `SquashType::is_aggregate()`. A consumer
+calling a no-bias kernel passes a bias of `0.0` to `weighted_sum_simd` /
+`scalar::weighted_sum` instead. Stored creatures and compiled networks were
+already refused by #977, so no data change rides with this release.
+NEAT-AI-Ockham named `SquashType::Mean` and moves off it before this release
+is taken; no registered consumer called the no-bias kernels.
+
 ### `0.43.0` — core rejects the `MEAN` squash by name and by code (Issue #977)
 
 No public item's signature changed except one addition: this is a

@@ -10,7 +10,7 @@
 
 use neat_core::network::SynapseData;
 use neat_core::simd::scalar;
-use neat_core::simd::{weighted_sum_no_bias_simd, weighted_sum_simd};
+use neat_core::simd::weighted_sum_simd;
 
 fn synapse(from_index: u16, weight: f32) -> SynapseData {
     SynapseData {
@@ -63,20 +63,12 @@ fn reference_kernels_return_their_seed_for_a_reversed_range() {
         scalar::weighted_sum(&synapses, &activations, 9, 4, 0.25),
         0.25
     );
-    assert_eq!(
-        scalar::weighted_sum_no_bias(&synapses, &activations, 9, 4),
-        0.0
-    );
 }
 
 #[test]
 fn public_kernels_survive_a_reversed_range() {
     let (synapses, activations) = fixture();
     assert_eq!(weighted_sum_simd(&synapses, &activations, 9, 4, 0.25), 0.25);
-    assert_eq!(
-        weighted_sum_no_bias_simd(&synapses, &activations, 9, 4),
-        0.0
-    );
 }
 
 /// Below the SIMD threshold the public kernels *are* the reference scalar
@@ -90,11 +82,6 @@ fn small_counts_are_bit_identical_to_the_reference_kernels() {
             weighted_sum_simd(&synapses, &activations, 0, end, 0.25).to_bits(),
             scalar::weighted_sum(&synapses, &activations, 0, end, 0.25).to_bits(),
             "weighted_sum_simd drifted from the reference at count {count}"
-        );
-        assert_eq!(
-            weighted_sum_no_bias_simd(&synapses, &activations, 0, end).to_bits(),
-            scalar::weighted_sum_no_bias(&synapses, &activations, 0, end).to_bits(),
-            "weighted_sum_no_bias_simd drifted from the reference at count {count}"
         );
     }
 }
@@ -141,9 +128,5 @@ fn reference_kernels_compute_the_documented_formulas() {
     assert_eq!(
         scalar::weighted_sum(&synapses, &activations, 0, 2, 1.0),
         1.0 + 2.0 - 6.0
-    );
-    assert_eq!(
-        scalar::weighted_sum_no_bias(&synapses, &activations, 0, 2),
-        2.0 - 6.0
     );
 }

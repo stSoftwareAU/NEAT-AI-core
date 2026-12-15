@@ -636,11 +636,10 @@ fn declared_type_for(kind: NeuronKind) -> &'static str {
 /// 15 asks whether a constant carries one at all, and JavaScript's truthiness
 /// test makes an empty string no activation — so an unknown code takes a name
 /// that is deliberately not one [`parse_squash_name`] accepts.
-#[allow(deprecated)] // #978: the highest squash code is the deprecated Mean variant
 fn squash_name_for(code: u8) -> &'static str {
-    // Retired codes (Issues #832, #977) must not read back as a live name:
-    // `SquashType::from` maps 35 and 36 to `Identity`, and 37 is refused at load.
-    if code <= SquashType::Mean as u8 && !crate::squash::is_retired_squash_code(code) {
+    // Retired codes (Issues #832, #977, #978) must not read back as a live
+    // name: `SquashType::from` maps 35, 36 and 37 to `Identity`.
+    if code <= SquashType::If as u8 && !crate::squash::is_retired_squash_code(code) {
         crate::creature::squash_name_from(SquashType::from(code))
     } else {
         "UNKNOWN_SQUASH"
@@ -1072,8 +1071,8 @@ mod tests {
     /// Retired codes must read back as the unknown name, never a live
     /// squash's name: `SquashType::from` maps an unassigned code to
     /// `Identity`, so once the `HYPOT` arms are removed the range walk must
-    /// not silently name either code `IDENTITY` (Issue #832), and `MEAN` (37)
-    /// no longer loads (Issue #977).
+    /// not silently name either code `IDENTITY` (Issue #832); the same holds
+    /// for `MEAN` (37), refused at load since Issue #977 and removed in #978.
     #[test]
     fn retired_squash_codes_read_back_as_the_unknown_name() {
         for code in [35u8, 36, 37] {

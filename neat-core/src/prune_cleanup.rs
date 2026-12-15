@@ -65,16 +65,11 @@
 //! terms (every point-wise squash, and an `IF` within one role). A
 //! `MINIMUM` / `MAXIMUM` target instead takes the smaller / larger of the two
 //! constant terms, which is exact because a constant contributes the same term
-//! on every record; a `MEAN` divides by its edge **count**, so a plain
-//! merge there would change the value and cleanup refuses to do it — it keeps
-//! the constants apart instead, and never trades
-//! correctness for the constant budget. The one exception is the constant cap
-//! (Issue #810): it merges onto a `MEAN` by summing the two edges and scaling
-//! every inward weight of that `MEAN` by `(n - 1) / n`, which is exact in real
-//! arithmetic. A sum merge into a target whose value reaches a decision, or into
-//! an `IF` condition, is made only when the two edges are that sum's only terms
-//! and the target's bias-seeded `f32` sum is bit-identical either way (Issue
-//! #826); otherwise the constants stay apart too.
+//! on every record. A sum merge into a target whose value reaches a decision,
+//! or into an `IF` condition, is made only when the two edges are that sum's
+//! only terms and the target's bias-seeded `f32` sum is bit-identical either
+//! way (Issue #826); otherwise cleanup keeps the constants apart instead, and
+//! never trades correctness for the constant budget.
 //!
 //! # Constants are support nodes
 //!
@@ -222,9 +217,8 @@ pub struct CleanupOutcome {
     /// Empty in the canonical case. It fills where a surplus constant lands on a
     /// target where one edge cannot carry what two did — cleanup keeps the
     /// constants apart rather than change what the creature computes, and says
-    /// so here. A `MEAN` no longer fills it: the cap merges there and rescales
-    /// the `MEAN`'s inward weights (Issue #810). It also fills when a constant
-    /// kept at its own bias (Issue #819) cannot be merged at scale one.
+    /// so here. It also fills when a constant kept at its own bias (Issue #819)
+    /// cannot be merged at scale one.
     pub surplus_constants: Vec<String>,
     /// `IF` neurons downgraded to `IDENTITY` because a required role was gone.
     ///
@@ -902,26 +896,12 @@ enum MergeRule {
     /// `MAXIMUM`, by the same argument as [`MergeRule::MinWeight`] with the
     /// two orderings swapped.
     MaxWeight,
-    /// The target reads its inward **count** (`MEAN`), so no single edge
-    /// carries the same value.
-    Never,
-}
-
-/// How [`Engine::can_repoint_onto`] treats a second edge landing on a `MEAN`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MeanCollision {
-    /// Refuse: a fold or rewire has no way to restore the divisor.
-    Refuse,
-    /// Allow: the caller merges with a `(n - 1) / n` rescale (Issue #810).
-    Rescale,
 }
 
 fn merge_rule(squash: SquashType) -> MergeRule {
     match squash {
         SquashType::Minimum => MergeRule::MinWeight,
         SquashType::Maximum => MergeRule::MaxWeight,
-        #[allow(deprecated)] // #978: merge rule for the deprecated Mean variant
-        SquashType::Mean => MergeRule::Never,
         _ => MergeRule::Sum,
     }
 }
@@ -1382,8 +1362,8 @@ impl Engine {
     /// not a fold: the neuron is not listed on `folded_neurons`, and no public
     /// record list names it.
     ///
-    /// The one-term repair is exact for the scalar squashes and for `MINIMUM`,
-    /// `MAXIMUM` and `MEAN`, which compute `bias` from `1 · 0` just as they do
+    /// The one-term repair is exact for the scalar squashes and for `MINIMUM`
+    /// and `MAXIMUM`, which compute `bias` from `1 · 0` just as they do
     /// from no terms (see [`zero_inward_activation`]). `IF`, which needs its
     /// three roles, cannot be kept exact with one term, but it never reaches
     /// here: `repair_if_neurons` runs first in every pass and both `IfRepair`
@@ -1521,7 +1501,7 @@ impl Engine {
             .collect();
 
         for candidate in candidates {
-            if self.can_repoint_onto(uuid, &candidate, &squashes, MeanCollision::Refuse, scale) {
+            if self.can_repoint_onto(uuid, &candidate, &squashes, scale) {
                 return Ok(Some(candidate));
             }
         }
@@ -1545,11 +1525,6 @@ impl Engine {
 
     /// Would moving every outward edge of `from` onto `onto` stay exact?
     ///
-    /// A second edge landing on a `MEAN` is refused under
-    /// [`MeanCollision::Refuse`] and allowed under [`MeanCollision::Rescale`],
-    /// where the caller then makes the merge exact with
-    /// [`Engine::merge_onto_mean_rescaled`] (Issue #810).
-    ///
     /// `scale` is the factor each moved weight is multiplied by on arrival: `1.0`
     /// for the constant cap, the neuron's value for a fold. A collision at a
     /// summing target is also refused when the merged term matters to a decision
@@ -1563,7 +1538,6 @@ impl Engine {
         from: &str,
         onto: &str,
         squashes: &HashMap<String, SquashType>,
-        mean: MeanCollision,
         scale: f64,
     ) -> bool {
         if !self.constant_rewrite_allowed(from) {
@@ -1577,15 +1551,12 @@ impl Engine {
                 .filter(|s| s.from_uuid == from)
             {
                 // A merge must not change the protected edge already at its
-                // destination. A MEAN merge rescales all of that target's edges.
-                #[allow(deprecated)]
-                // #978: MEAN merges rescale, so the deprecated Mean variant is checked here
-                let target_is_mean = squashes.get(&moved.to_uuid) == Some(&SquashType::Mean);
+                // destination.
                 if self.creature.synapses.iter().any(|existing| {
                     existing.to_uuid == moved.to_uuid
                         && tags.synapse_frozen(existing)
-                        && (target_is_mean
-                            || (existing.from_uuid == onto && role_of(existing) == role_of(moved)))
+                        && existing.from_uuid == onto
+                        && role_of(existing) == role_of(moved)
                 }) {
                     return false;
                 }
@@ -1620,19 +1591,9 @@ impl Engine {
             let key = (synapse.to_uuid.clone(), role);
             let added = synapse.weight * scale;
             let existing = landing.get(&key).copied();
-            let collides = existing.is_some();
             // Track the weight the key holds after this edge lands, so a second
             // moving edge on the same key is judged against the running sum.
             landing.insert(key, existing.map_or(added, |e| e + added));
-            if collides && merge_rule(*target_squash) == MergeRule::Never {
-                #[allow(deprecated)]
-                // #978: only the deprecated Mean variant can rescale a collision
-                let rescalable =
-                    mean == MeanCollision::Rescale && *target_squash == SquashType::Mean;
-                if !rescalable {
-                    return false;
-                }
-            }
             if let Some(existing) = existing
                 && merge_rule(*target_squash) == MergeRule::Sum
                 && (reaching.contains(&synapse.to_uuid) || role == SynapseType::Condition)
@@ -1713,93 +1674,6 @@ impl Engine {
             target.bias as f32
         };
         sum_merge_is_exact(seed, existing, added)
-    }
-
-    /// Merge `from`'s edges into `MEAN` targets onto `onto`, exactly (Issue #810).
-    ///
-    /// A `MEAN` computes `Σ w·a / n + bias` with `n` its inward edge count.
-    /// Where both constants already feed one `MEAN`, the two edges become one
-    /// (their weights add, the constants being equal at bias 1), so `n` drops by
-    /// one; multiplying every inward weight by `(n - 1) / n` restores the
-    /// divisor's effect, and the output is unchanged in real arithmetic. Edges
-    /// are handled one at a time, recounting `n` for each, so a `from` feeding
-    /// several `MEAN`s stays exact. An edge into a `MEAN` that `onto` does not
-    /// feed is simply re-pointed, with no rescale.
-    /// Everything else is left for [`Engine::repoint_outward`].
-    #[allow(deprecated)] // #978: this merge exists only for the deprecated Mean variant
-    fn merge_onto_mean_rescaled(
-        &mut self,
-        from: &str,
-        onto: &str,
-        squashes: &HashMap<String, SquashType>,
-    ) -> Result<(), CleanupError> {
-        loop {
-            let Some(index) = self.creature.synapses.iter().position(|s| {
-                s.from_uuid == from && squashes.get(&s.to_uuid) == Some(&SquashType::Mean)
-            }) else {
-                return Ok(());
-            };
-            let target = self.creature.synapses[index].to_uuid.clone();
-            let host = self
-                .creature
-                .synapses
-                .iter()
-                .position(|s| s.from_uuid == onto && s.to_uuid == target);
-            let Some(host) = host else {
-                let original = self
-                    .tags
-                    .as_ref()
-                    .map(|_| self.creature.synapses[index].clone());
-                self.creature.synapses[index].from_uuid = onto.to_string();
-                if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
-                    tags.merge_synapses(&self.creature.synapses[index], &[original]);
-                }
-                continue;
-            };
-
-            let n = self
-                .creature
-                .synapses
-                .iter()
-                .filter(|s| s.to_uuid == target)
-                .count();
-            let moved = self.creature.synapses[index].weight;
-            let summed = self.creature.synapses[host].weight + moved;
-            if !summed.is_finite() {
-                return Err(CleanupError::NonFiniteWeight {
-                    from_uuid: onto.to_string(),
-                    to_uuid: target,
-                    weight: summed,
-                });
-            }
-            if let Some(tags) = self.tags.as_mut() {
-                tags.merge_synapses(
-                    &self.creature.synapses[host],
-                    &[&self.creature.synapses[index]],
-                );
-            }
-            self.creature.synapses[host].weight = summed;
-            let removed = self.creature.synapses.remove(index);
-            // Reported under the host's key, as `insert_edge` reports every
-            // other cap merge: the edge it names is the one the merge absorbed.
-            self.removed_synapses.push(SynapseKey {
-                from_uuid: onto.to_string(),
-                to_uuid: target.clone(),
-                role: canonical_role(SquashType::Mean, role_of(&removed)),
-            });
-
-            // `n >= 2` (both constants feed the target), so the factor lies in
-            // `[1/2, 1)`: a finite weight stays finite and no guard is needed.
-            let factor = (n - 1) as f64 / n as f64;
-            for synapse in self
-                .creature
-                .synapses
-                .iter_mut()
-                .filter(|s| s.to_uuid == target)
-            {
-                synapse.weight *= factor;
-            }
-        }
     }
 
     /// Multiply every outward weight of `uuid` by `scale`.
@@ -1938,9 +1812,9 @@ impl Engine {
     ///
     /// | Refusal | Why |
     /// |---|---|
-    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM`/`MEAN` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
+    /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
     /// | an `IF` target and a bias, in a creature carrying no support constant | the `IF` adds its bias to **whichever** branch runs, so the relay's constant has to ride a role-scoped edge instead of the target's bias — and minting a node to retire one is no gain |
-    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: a `MEAN` reads its inward count, so one row cannot say what two said |
+    /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: an extreme merge needs a constant source, and an exact-zero sum is never manufactured |
     /// | a product, bias fold or merged weight the forward pass cannot carry ([`representable`]) | the compiled network computes in `f32`, so a value past that range reaches it as an infinity |
     /// | more than [`MAX_NET_NEW_SYNAPSES_PER_SPLICE`] net new synapses | the score's 10:1 neuron-to-synapse ratio: past nine, the trade stops paying |
     ///
@@ -2234,13 +2108,6 @@ impl Engine {
     /// bias-1 constants alone, so a kept constant listed anywhere never stops an
     /// exact merge between two support constants.
     ///
-    /// Where both constants already feed one `MEAN`, the merge sums the two
-    /// edges and multiplies every inward weight of that `MEAN` by `(n - 1) / n`
-    /// (`n` its inward count before the merge), which is exact in real
-    /// arithmetic (Issue #810); `f32` may drift by a few ulps. The guard is
-    /// `compact_creature`'s Safe exactness probe (Issue #814), which runs when the
-    /// input carries a role-typed `IF` or a discontinuous squash; a direct
-    /// cleanup or prune call runs no probe and accepts the drift.
     /// A merge that cannot be made exactly — a sum into a
     /// target that reaches a decision (or into an `IF` condition) whose
     /// bias-seeded `f32` sum is not provably bit-identical (Issue #826) — is skipped: the next host
@@ -2278,11 +2145,9 @@ impl Engine {
             let mut merged = false;
             'surplus: for surplus in supports.iter().skip(host_slots) {
                 for host in supports.iter().take(host_slots) {
-                    if !self.can_repoint_onto(surplus, host, &squashes, MeanCollision::Rescale, 1.0)
-                    {
+                    if !self.can_repoint_onto(surplus, host, &squashes, 1.0) {
                         continue;
                     }
-                    self.merge_onto_mean_rescaled(surplus, host, &squashes)?;
                     self.repoint_outward(surplus, host, 1.0)?;
                     self.creature.neurons.retain(|n| &n.uuid != *surplus);
                     self.merged_constants.push((*surplus).clone());
@@ -2518,7 +2383,6 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 /// | Squash | Empty-input activation | Why |
 /// |---|---|---|
 /// | `MINIMUM` / `MAXIMUM` | `bias` | no terms, so the extreme falls back to the bias |
-/// | `MEAN` | `bias` | `n == 0`, so the division is skipped |
 /// | `IF` | `bias` | the condition sum is `0`, so the empty negative branch is taken |
 /// | anything else | `squash(bias)` | the ordinary weighted-sum path with a sum of zero |
 ///
@@ -2534,8 +2398,7 @@ fn sum_merge_is_exact(seed: f32, existing: f64, added: f64) -> bool {
 pub(crate) fn zero_inward_activation(squash: SquashType, bias: f64) -> f32 {
     let bias = bias as f32;
     let raw = match squash {
-        #[allow(deprecated)] // #978: zero-input rule for the deprecated Mean variant
-        SquashType::Minimum | SquashType::Maximum | SquashType::Mean | SquashType::If => bias,
+        SquashType::Minimum | SquashType::Maximum | SquashType::If => bias,
         _ => apply_squash(squash, bias),
     };
     apply_limit_range(squash, raw)
@@ -2933,7 +2796,6 @@ fn merge_weights(
             Some(_) => existing.min(added),
             None => return Err(inexact()),
         },
-        MergeRule::Never => return Err(inexact()),
     };
     // Issue #908: a merge that cancels to an exact-zero weight must not be
     // manufactured; the splice keeps the two separate edges instead.

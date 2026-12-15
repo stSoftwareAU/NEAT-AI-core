@@ -1,6 +1,7 @@
 //! Native replay of the frozen `mergeParallelBridges` captures (Issue #777),
-//! plus hand-derived tests for the two deliberate, stricter departures
-//! (`MEAN` and unparsable targets), the failure and memetic contracts, and
+//! plus hand-derived tests for the deliberate, stricter departures (aggregate
+//! and unparsable targets; `MEAN` is one of the latter since Issue #977), the
+//! failure and memetic contracts, and
 //! how a wire UUID resolves to its place in activation order.
 //!
 //! The oracle is the TypeScript output frozen at revision

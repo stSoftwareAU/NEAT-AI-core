@@ -84,8 +84,7 @@
 //! - An additive consumer sums the synapses that share a role. An untyped edge
 //!   forms its own group, keyed `""`.
 //! - An aggregate consumer reads each inbound value separately, so each synapse is
-//!   its own group. The aggregate set is [`SquashType::is_aggregate`], which
-//!   includes `MEAN` (see the departures below).
+//!   its own group. The aggregate set is [`SquashType::is_aggregate`].
 //!
 //! Each consumer has three canonical slots. A slot already feeding the consumer
 //! from an existing canonical constant is not free. Each group takes the first
@@ -96,12 +95,12 @@
 //!
 //! # Departures from the TypeScript (stricter only)
 //!
-//! 1. TypeScript's aggregate list lacks `MEAN`. A `MEAN` consumer averages
+//! 1. TypeScript's aggregate list lacks `MEAN`, which averages
 //!    `(Σ weight · value) / n`, so summing two constant edges into one would
-//!    change `n` and the average. Here a `MEAN` consumer is per-synapse, which
-//!    keeps the average exact. `compact_parallel_bridge.rs` makes the same
-//!    departure for the same reason. Core rejects the `MEAN` name since Issue
-//!    #977, so a `MEAN` consumer now takes departure 2 instead.
+//!    change `n` and the average. This pass used to treat a `MEAN` consumer as
+//!    per-synapse for that reason. Core rejects the `MEAN` name since Issue
+//!    #977 and removed the variant in Issue #978, so a `MEAN` consumer now
+//!    takes departure 2 instead.
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.

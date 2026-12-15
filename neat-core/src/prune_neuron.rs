@@ -84,8 +84,8 @@
 //! A point-wise squash computes `squash(bias + Σ w·a)`, so moving `W · μ` into
 //! the bias puts the mean term back where the removed one was. An **aggregate**
 //! that still has something to aggregate does not: a `MINIMUM` takes the
-//! smallest inward term, a `MEAN` divides by its inward **count**, and an
-//! `IF` reads its condition sum to choose a branch.
+//! smallest inward term, and an `IF` reads its condition sum to choose a
+//! branch.
 //! Folding into their bias would be a number the caller could not justify, so
 //! no fold is attempted there and the target is named on
 //! [`PruneResult::uncompensated`] instead — reported, never silent. The same
@@ -99,7 +99,7 @@
 //!
 //! | What the cut left the aggregate | What comes back |
 //! |---|---|
-//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
+//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM` to `IDENTITY` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
 //! | **two or more** inward edges | the squash stands: it is still reducing a range, and no point-wise form says the same thing |
 //! | either way | the target is named on [`PruneResult::uncompensated`] carrying [`UncompensatedTarget::dropped_mean`] — the magnitude `W · μ` of the term that went, where a statistic or the creature's own structure proves one |
 //!
@@ -121,7 +121,7 @@
 //!
 //! | Squash | one inward term | no inward term | the fold |
 //! |---|---|---|---|
-//! | `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
+//! | `MINIMUM` / `MAXIMUM` | `W·a + bias` | `bias` | `bias += W·μ` |
 //!
 //! For every squash creature JSON can name, a zero-edge fold never rewrites the
 //! squash: the folded bias is read by the same squash as before, so nothing the
@@ -1058,8 +1058,8 @@ pub(crate) enum TargetOutcome {
 /// none. The proxy is still *checked* — a request this crate cannot make sense
 /// of is refused whether or not the compensation would have used it.
 ///
-/// `W` is a **sum** over the readable key, which is what `MINIMUM`, `MAXIMUM`
-/// and `MEAN` read: each takes `w·a` per term, so one term written as two rows
+/// `W` is a **sum** over the readable key, which is what `MINIMUM` and
+/// `MAXIMUM` read: each takes `w·a` per term, so one term written as two rows
 /// is the same term twice.
 ///
 /// # Errors

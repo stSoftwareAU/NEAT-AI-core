@@ -9,7 +9,7 @@
 //! NEAT-AI #4240 removed the TypeScript back-propagation path, and with it
 //! the legacy entry points, the byte-packed WASM `propagate_topological`
 //! shim and `PropagateOutcome::Special`: aggregate neurons (IF, MINIMUM,
-//! MAXIMUM, MEAN) are trained inside the loop, so nothing is handed back to a
+//! MAXIMUM) are trained inside the loop, so nothing is handed back to a
 //! caller to train.
 //!
 //! Upstream context:
@@ -458,7 +458,6 @@ impl std::error::Error for PropagateError {}
 /// - `IF` keeps the taken branch: positive and standard links when the
 ///   condition links sum above zero, negative links otherwise. Condition links
 ///   gate the branch and never carry its error.
-/// - `MEAN` keeps every inward link.
 ///
 /// Self-loops never carry an aggregate's error. An aggregate left with no
 /// carrying link still accumulates its bias; nothing propagates upstream from
@@ -569,7 +568,8 @@ fn select_carrying_links(
                 SynapseType::Positive | SynapseType::Standard => take_positive,
             });
         }
-        // MEAN reduces the whole set, so every link carries.
+        // Only aggregates reach here (the caller asks `is_aggregate` first),
+        // and every aggregate has its own arm above.
         _ => {}
     }
     Ok(())

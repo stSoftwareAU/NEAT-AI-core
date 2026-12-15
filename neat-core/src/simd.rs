@@ -4,14 +4,15 @@
 //! of synapse activations. Issue #1178, #1197, #1202, #1209.
 //!
 //! The sum-of-squares kernels that implemented the retired `Hypotenuse` /
-//! `HypotenuseV2` squashes were removed (Issue #833). The gate is a doctest
-//! pair: the `compile_fail` half must not compile because the kernel no longer
-//! exists, while the passing half of the same shape naming a kernel that stays
-//! must, so a broken fixture cannot satisfy the failing half for the wrong
-//! reason.
+//! `HypotenuseV2` squashes were removed (Issue #833), and the no-bias kernel
+//! that implemented the retired `Mean` squash was removed (Issue #978). The
+//! gate is a doctest pair per removed kernel: the `compile_fail` half must not
+//! compile because the kernel no longer exists, while the passing half of the
+//! same shape naming a kernel that stays must, so a broken fixture cannot
+//! satisfy the failing half for the wrong reason.
 //!
 //! ```
-//! use neat_core::simd::weighted_sum_no_bias_simd as kernel;
+//! use neat_core::simd::weighted_sum_simd as kernel;
 //! let _ = kernel;
 //! ```
 //!
@@ -20,21 +21,30 @@
 //! let _ = kernel;
 //! ```
 //!
+//! ```
+//! use neat_core::simd::weighted_sum_simd as kernel;
+//! let _ = kernel;
+//! ```
+//!
+//! ```compile_fail
+//! use neat_core::simd::weighted_sum_no_bias_simd as kernel;
+//! let _ = kernel;
+//! ```
+//!
 //! ## Optimisation strategies
 //!
 //! - **Dual accumulator**: [`weighted_sum_simd`] uses two independent SIMD
 //!   accumulators to hide FMA latency by allowing out-of-order execution of
-//!   independent multiply-add chains. The other single-record kernel runs
-//!   a single accumulator in chunks of four.
+//!   independent multiply-add chains.
 //! - **FMA (fused multiply-add)**: Uses `f32x4_relaxed_madd` from relaxed-simd to
 //!   perform multiply and add in a single instruction with better precision.
 //! - **Multi-record batching**: Processes the same neuron across 4 or 8 input records
 //!   in parallel, amortising weight loads across records.
 //! - **Native (`not(wasm32)`)**: `simd_native.rs` uses **AVX2** (8-wide) and **FMA+SSE** (4-wide)
 //!   on `x86_64`, **NEON** on `aarch64`; otherwise scalar (same numerics as the old fallback).
-//! - **SIMD aggregate helper**: `weighted_sum_no_bias_simd` for Mean
-//!   activation functions. The sum-of-squares kernels that served the retired
-//!   `Hypotenuse` / `HypotenuseV2` squashes were removed (Issue #833).
+//! - **No aggregate kernels**: the sum-of-squares kernels that served the
+//!   retired `Hypotenuse` / `HypotenuseV2` squashes were removed (Issue #833),
+//!   and the no-bias kernel that served the retired `Mean` squash (Issue #978).
 //! - **ISA-neutral scalar layer**: the reference scalar kernels and the
 //!   small-count guard live once in [`scalar`] (Issue #447) and are shared by
 //!   the wasm and native paths.
@@ -281,71 +291,6 @@ pub unsafe fn weighted_sum_simd_unchecked(
     // load-time validation in `CompiledNetwork::new` (`AGENTS.md`,
     // "Unsafe & SIMD invariants") is `tail_sum`'s stated precondition.
     unsafe { scalar::tail_sum(synapses, activations, i, end, scalar_sum) }
-}
-
-/// Issue #1178 - SIMD-optimised weighted sum for Mean activation.
-///
-/// Computes the plain weighted sum (without bias) using SIMD, intended for
-/// the Mean squash: sum / n + bias. Omits the bias to keep the division clean.
-///
-/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
-/// out-of-bounds span is refused with a panic, never read unchecked, and it
-/// panics on the same conditions. Validated callers should use [`weighted_sum_no_bias_simd_unchecked`].
-///
-#[cfg(target_family = "wasm")]
-#[target_feature(enable = "simd128", enable = "relaxed-simd")]
-#[inline]
-pub fn weighted_sum_no_bias_simd(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
-        bounds::reject_span("weighted_sum_no_bias_simd");
-    }
-    // SAFETY: `span_in_bounds` has just established the kernel's index
-    // precondition for this span.
-    unsafe { weighted_sum_no_bias_simd_unchecked(synapses, activations, start, end) }
-}
-
-/// [`weighted_sum_no_bias_simd`] without the [`bounds`] pre-pass.
-///
-/// Shares the chunk-walk scaffold ([`gather4`], [`reduce4`], the seed-taking
-/// tail) with the other single-record kernels, but runs a **single**
-/// accumulator over chunks of four — the Issue #1197 dual-accumulator form is
-/// on [`weighted_sum_simd_unchecked`] only.
-///
-/// # Safety
-/// Same contract as [`weighted_sum_simd_unchecked`].
-#[cfg(target_family = "wasm")]
-#[target_feature(enable = "simd128", enable = "relaxed-simd")]
-#[inline]
-pub unsafe fn weighted_sum_no_bias_simd_unchecked(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    let count = scalar::synapse_count(start, end);
-    if count < scalar::SINGLE_RECORD_SIMD_MIN {
-        return scalar::weighted_sum_no_bias(synapses, activations, start, end);
-    }
-
-    let mut acc = f32x4_splat(0.0);
-    let chunks = count / 4;
-
-    for chunk in 0..chunks {
-        let (weights, acts) = gather4(synapses, activations, start + chunk * 4);
-        acc = f32x4_relaxed_madd(weights, acts, acc);
-    }
-
-    let scalar_sum = reduce4(acc);
-    let remainder_start = start + chunks * 4;
-
-    // SAFETY: same contract as `weighted_sum_simd`'s tail — load-time index
-    // validation in `CompiledNetwork::new`.
-    unsafe { scalar::tail_sum(synapses, activations, remainder_start, end, scalar_sum) }
 }
 
 /// Issue #1202 - SIMD-optimised weighted sum for 4 records simultaneously.
@@ -741,8 +686,7 @@ mod simd_native;
 pub use simd_native::{
     MAX_INTERLEAVED_LANES, avx2_fma_kernels_enabled, weighted_sum_interleaved,
     weighted_sum_interleaved_8, weighted_sum_interleaved_8_unchecked,
-    weighted_sum_interleaved_unchecked, weighted_sum_no_bias_simd,
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
+    weighted_sum_interleaved_unchecked, weighted_sum_simd, weighted_sum_simd_4records,
     weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records,
     weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
 };

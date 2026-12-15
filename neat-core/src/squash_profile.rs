@@ -246,7 +246,5 @@ pub(crate) const fn squash_profile(squash_type: SquashType) -> SquashProfile {
         SquashType::Minimum => constant(UNBOUNDED, 0.0),
         SquashType::Maximum => constant(UNBOUNDED, 0.0),
         SquashType::If => constant(UNBOUNDED, 0.0),
-        #[allow(deprecated)] // #978: profile for the deprecated Mean variant
-        SquashType::Mean => constant(UNBOUNDED, 0.0),
     }
 }

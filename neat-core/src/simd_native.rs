@@ -4,8 +4,7 @@
 //! `wasm32` uses `simd128` in `simd.rs`. Here **`x86_64`** uses **AVX2** (`__m256` + FMA) for
 //! 8-wide and **FMA + SSE** for 4-wide; **`aarch64`** uses **NEON** (`float32x4` pairs for 8-wide).
 //!
-//! The **single-record** primitives (`weighted_sum_simd`, `weighted_sum_no_bias_simd`)
-//! run on the primary
+//! The **single-record** primitive (`weighted_sum_simd`) runs on the primary
 //! `activate()` forward-pass hot path. They vectorise along the synapse dimension —
 //! gathering 4 indexed activations per step, FMA-accumulating, then horizontally
 //! reducing — with FMA+SSE on `x86_64`, NEON on `aarch64`, and scalar elsewhere and
@@ -1007,67 +1006,6 @@ pub unsafe fn weighted_sum_simd_unchecked(
     scalar::weighted_sum(synapses, activations, start, end, bias)
 }
 
-/// Single-record weighted sum without bias (Mean): `sum(activation[from] * weight)`.
-///
-/// Bounds-validating entry point (Issue #613) — see [`weighted_sum_simd`]: an
-/// out-of-bounds span is refused with a panic, never read unchecked. Validated
-/// callers should use [`weighted_sum_no_bias_simd_unchecked`].
-///
-/// # Panics
-/// On the same conditions as [`weighted_sum_simd`].
-#[inline]
-pub fn weighted_sum_no_bias_simd(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    if !bounds::span_in_bounds(synapses, start, end, activations.len()) {
-        bounds::reject_span("weighted_sum_no_bias_simd");
-    }
-    // SAFETY: `span_in_bounds` has just established the kernel's index
-    // precondition for this span.
-    unsafe { weighted_sum_no_bias_simd_unchecked(synapses, activations, start, end) }
-}
-
-/// [`weighted_sum_no_bias_simd`] without the [`bounds`] pre-pass — the
-/// forward-pass hot-path form. Reuses the bias-carrying kernel with `bias = 0`
-/// so the SIMD path is shared. AVX2/FMA on x86_64, NEON on aarch64, scalar elsewhere.
-///
-/// # Safety
-/// Same contract as [`weighted_sum_simd_unchecked`].
-#[inline]
-pub unsafe fn weighted_sum_no_bias_simd_unchecked(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    if scalar::synapse_count(start, end) >= scalar::SINGLE_RECORD_SIMD_MIN {
-        #[cfg(target_arch = "x86_64")]
-        {
-            if std::arch::is_x86_feature_detected!("fma") {
-                // SAFETY: the `is_x86_feature_detected!("fma")` guard above proves
-                // the `#[target_feature(enable = "fma")]` precondition on
-                // `weighted_sum_fma` holds.
-                return unsafe { x86::weighted_sum_fma(synapses, activations, start, end, 0.0) };
-            }
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            if std::arch::is_aarch64_feature_detected!("neon") {
-                // SAFETY: the `is_aarch64_feature_detected!("neon")` guard above
-                // proves the `#[target_feature(enable = "neon")]` precondition on
-                // `weighted_sum_neon` holds.
-                return unsafe {
-                    aarch64::weighted_sum_neon(synapses, activations, start, end, 0.0)
-                };
-            }
-        }
-    }
-    scalar::weighted_sum_no_bias(synapses, activations, start, end)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1150,14 +1088,6 @@ mod tests {
         let (syn, acts) = six_synapses();
         let s = scalar::weighted_sum(&syn, &acts, 0, 6, 0.25);
         let n = weighted_sum_simd(&syn, &acts, 0, 6, 0.25);
-        close(n, s);
-    }
-
-    #[test]
-    fn weighted_sum_no_bias_simd_matches_scalar() {
-        let (syn, acts) = six_synapses();
-        let s = scalar::weighted_sum_no_bias(&syn, &acts, 0, 6);
-        let n = weighted_sum_no_bias_simd(&syn, &acts, 0, 6);
         close(n, s);
     }
 }
