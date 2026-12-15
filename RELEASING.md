@@ -267,7 +267,11 @@ no registered consumer naming `CleanupError`, `GraftError`, `RemoveNeuronError`,
 (NEAT-AI-Forests and NEAT-AI-Ockham define their own types of the same name).
 
 **Still not covered:** the single-rule compaction primitives re-exported from
-`lib.rs` when called directly (compaction composes them under `frozen_gated`),
+`lib.rs` when called directly (compaction composes some under `frozen_gated`;
+`collapse_identity_target`, `merge_shared_signature_neurons`,
+`fold_observed_constants`, `drop_dominated_aggregate_inputs`,
+`delete_smooth_synapse` and `flatten_corpus_decided_ifs` are host-driven and
+unchecked, the last only in its own IF flattening),
 `fold_traced_constants_indexed` (buffers, no creature), the `compact_recorded_f32`
 replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`, whose
 `()` return cannot carry a refusal without a three-phase signature change) and

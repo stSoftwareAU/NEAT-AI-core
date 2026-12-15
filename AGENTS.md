@@ -365,18 +365,21 @@ Where it is enforced:
   against the input as a backstop.
 
 Not covered: the single-rule compaction primitives re-exported from `lib.rs`,
-when called directly, do **not** run `check_frozen_topology`: `fold_constants`,
-`bypass_complement`, `fold_identity_chain`, `collapse_identity_target`,
-`merge_parallel_bridges`, `merge_shared_signature_neurons`, `aggressive_prune`
-(it reads only the indices it is given), `prune_zero_weight_synapses*`,
-`remove_backward_synapses`, `merge_redundant_constants*`, `collapse_constant_if`,
-`simplify_large_weights`, `fold_observed_constants`,
+when called directly, do **not** run `check_frozen_topology`. Compaction
+composes these under `frozen_gated`: `fold_constants`, `bypass_complement`,
+`fold_identity_chain`, `merge_parallel_bridges`, `aggressive_prune` (it reads
+only the indices it is given), `prune_zero_weight_synapses*`,
+`remove_backward_synapses`, `merge_redundant_constants*`, `collapse_constant_if`
+and `simplify_large_weights`. These host-driven rewrites are **not** called by
+compaction and do not run the check themselves: `collapse_identity_target`,
+`merge_shared_signature_neurons`, `fold_observed_constants`,
 `drop_dominated_aggregate_inputs`, `delete_smooth_synapse` (it reads the tags
-only) and `flatten_corpus_decided_ifs`. Some of these take `CompactionTags` or
-frozen sets and honour them as documented on each; compaction composes them all
-under `frozen_gated`. Also not covered: `fold_traced_constants_indexed` (it works
-on buffers, with no creature); the `compact_recorded_f32` replays
-(`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`), whose `()`
+only; `score_smooth_synapse_deletions` uses it) and `flatten_corpus_decided_ifs`
+(its cleanup stage runs `cleanup_creature_with`, which refuses a frozen break,
+but its own IF flattening is not checked). Some of these take `CompactionTags`
+or frozen sets and honour them as documented on each. Also not covered:
+`fold_traced_constants_indexed` (it works on buffers, with no creature); the
+`compact_recorded_f32` replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`), whose `()`
 return cannot carry a refusal without a three-phase signature change
 (NEAT-AI-Discovery calls `fold_recorded_constant_f32`); and the
 `discovery_compensation` row operations.
