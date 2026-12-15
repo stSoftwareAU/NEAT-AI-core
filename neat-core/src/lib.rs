@@ -57,7 +57,6 @@ pub mod compact_unused_choice;
 pub mod compact_unused_tags;
 pub mod compact_zero_weight;
 pub mod condition_quantise;
-pub mod cost_fx;
 pub mod creature;
 pub mod creature_validate;
 pub mod creature_validate_json;
@@ -69,6 +68,7 @@ pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
+pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
 pub mod loss;
@@ -144,11 +144,12 @@ pub use creature_validate_packed::{
 pub use creature_validate_runtime::{
     RuntimeCreature, RuntimeNeuron, RuntimeSynapse, creature_validate_runtime,
 };
-// Issue #555 — canonical IF decision-tree fixtures and the graft helper.
+// NEAT-AI-Lamarck #320 — shared IF-condition quantisation convention.
 pub use condition_quantise::{
     CONDITION_QUANTISE_FACTORS, CONDITION_QUANTISE_SCHEME, condition_terms, normalised_condition,
     on_condition_grid, round_to_condition_grid, validate_condition_factor,
 };
+// Issue #555 — canonical IF decision-tree fixtures and the graft helper.
 pub use decision_tree::{
     DecisionCase, depth2_tree_creature, linear_base_creature, residual_correction_creature,
     stump_creature,
@@ -267,6 +268,10 @@ pub use prune_neuron::{
     BiasFold, ProtectedKind, ProxyStats, PruneError, PruneResult, PruneStats, TransformClass,
     UncompensatedReason, UncompensatedTarget, WeightShare, prune_neuron,
 };
+// Issue #964 — frozen topology.
+pub use frozen_topology::{
+    FrozenRefitError, FrozenTopologyError, check_frozen_topology, has_frozen, refit_frozen_synapse,
+};
 // Issue #918 — Intelligent Design squash trial and paired-error verdict.
 pub use squash_trial::{
     NotComparable, ScoreContext, ScoredError, SquashTrial, SquashTrialError, TrialEvidence,
@@ -303,7 +308,6 @@ pub use accumulate::{
     accumulate_weight_batch_8way_checked, calculate_bias, calculate_bias_batch_4way_checked,
     calculate_weight, calculate_weight_batch_4way_checked,
 };
-pub use cost_fx::{COST_FX_OUTPUTS, CostFxShapeError, cost_fx_record, cost_fx_sum_batch_packed};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.

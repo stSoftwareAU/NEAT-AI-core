@@ -1,11 +1,12 @@
 //! Chunk-walk scaffold parity (Issue #448).
 //!
-//! The two single-record weighted-sum kernels share one walk over a synapse
-//! span: gather four synapses into lanes, fold, reduce the lanes, then finish
-//! the 0..3 remainder from the running accumulator. This file pins the
-//! observable consequence of that walk — **every** kernel reproduces its
+//! The single-record weighted-sum kernel walks a synapse span through the
+//! shared scaffold: gather four synapses into lanes, fold, reduce the lanes,
+//! then finish the 0..3 remainder from the running accumulator. This file pins
+//! the observable consequence of that walk — the kernel reproduces its
 //! reference scalar result at **every** offset and count, not just at
-//! `start == 0`.
+//! `start == 0`. (The no-bias kernel that shared the walk went with the
+//! retired `MEAN` squash, Issue #978.)
 //!
 //! `simd_weighted_sums.rs` sweeps counts from `start == 0`; the offset sweep
 //! here is what catches a scaffold that computes its chunk base from the chunk
@@ -18,7 +19,7 @@
 
 use neat_core::network::SynapseData;
 use neat_core::simd::scalar;
-use neat_core::simd::{weighted_sum_no_bias_simd, weighted_sum_simd};
+use neat_core::simd::weighted_sum_simd;
 
 /// Widest span the sweep builds: two dual-accumulator chunks of eight, a
 /// trailing chunk of four, and a 1..3 scalar remainder, from any offset.
@@ -67,11 +68,6 @@ fn every_kernel_matches_its_reference_from_any_offset() {
                 scalar::weighted_sum(&synapses, &activations, start, end, bias),
                 &format!("weighted_sum_simd {at}"),
             );
-            assert_close(
-                weighted_sum_no_bias_simd(&synapses, &activations, start, end),
-                scalar::weighted_sum_no_bias(&synapses, &activations, start, end),
-                &format!("weighted_sum_no_bias_simd {at}"),
-            );
         }
     }
 }
@@ -85,20 +81,10 @@ fn the_remainder_continues_the_span_rather_than_restarting_it() {
     let bias = 0.8f32;
     let start = 3usize;
 
-    let body_only = weighted_sum_no_bias_simd(&synapses, &activations, start, start + 8);
-    let with_tail = weighted_sum_no_bias_simd(&synapses, &activations, start, start + 11);
-    let tail_contribution =
-        scalar::weighted_sum_no_bias(&synapses, &activations, start + 8, start + 11);
-    assert_close(
-        with_tail,
-        body_only + tail_contribution,
-        "no_bias tail continues the span",
-    );
-
     let body_only = weighted_sum_simd(&synapses, &activations, start, start + 8, bias);
     let with_tail = weighted_sum_simd(&synapses, &activations, start, start + 11, bias);
     let tail_contribution =
-        scalar::weighted_sum_no_bias(&synapses, &activations, start + 8, start + 11);
+        scalar::weighted_sum(&synapses, &activations, start + 8, start + 11, 0.0);
     assert_close(
         with_tail,
         body_only + tail_contribution,
@@ -117,10 +103,6 @@ fn an_empty_or_reversed_span_is_the_kernel_seed() {
         assert_eq!(
             weighted_sum_simd(&synapses, &activations, start, end, bias),
             bias
-        );
-        assert_eq!(
-            weighted_sum_no_bias_simd(&synapses, &activations, start, end),
-            0.0
         );
     }
 }

@@ -22,7 +22,7 @@ use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 const IDENTITY: u8 = 0;
 const TANH: u8 = 7;
-const MEAN: u8 = 37;
+const MAXIMUM: u8 = 33;
 
 /// Every batched loss entry point shares the packed signature.
 type PackedEntry = fn(&mut CompiledNetwork, &[f32], usize, usize, bool) -> f64;
@@ -96,10 +96,11 @@ fn standard_network(hidden_squash: u8) -> CompiledNetwork {
     network(num_inputs, neurons, synapses)
 }
 
-/// Same topology with an aggregate (`MEAN`) hidden neuron, which routes the
-/// batch through the scattered per-lane kernels instead.
+/// Same topology with an aggregate (`MAXIMUM`) hidden neuron, which routes the
+/// batch through the scattered per-lane kernels instead. (It was `MEAN` until
+/// Issue #977 retired code 37; any aggregate takes the same route.)
 fn aggregate_network() -> CompiledNetwork {
-    standard_network(MEAN)
+    standard_network(MAXIMUM)
 }
 
 /// Packed `[inputs…, targets…]` records with distinct per-record values, so a

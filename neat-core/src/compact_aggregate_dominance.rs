@@ -54,6 +54,7 @@ use crate::compact_observed_range::{
 };
 use crate::compact_score_verified::{CandidateScore, ScoreVerifiedError, improves, score_trial};
 use crate::creature::{CreatureExport, compile_creature, parse_squash_name};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::squash::SquashType;
 
 /// One dropped aggregate input.
@@ -132,6 +133,10 @@ pub enum AggregateDominanceError {
     Trace(String),
     /// Safe compaction of the candidate failed.
     Compact(CompactError),
+    /// The candidate would break the frozen-topology contract (Issue #964): a
+    /// frozen synapse, or a synapse touching a frozen neuron, was dropped.
+    /// Nothing was returned.
+    FrozenTopology(FrozenTopologyError),
 }
 
 impl fmt::Display for AggregateDominanceError {
@@ -141,11 +146,21 @@ impl fmt::Display for AggregateDominanceError {
             Self::Range(e) => write!(f, "{e}"),
             Self::Trace(message) => write!(f, "invalid trace: {message}"),
             Self::Compact(e) => write!(f, "compaction failed: {e}"),
+            Self::FrozenTopology(e) => {
+                write!(f, "dominance drop would break the frozen topology: {e}")
+            }
         }
     }
 }
 
-impl std::error::Error for AggregateDominanceError {}
+impl std::error::Error for AggregateDominanceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FrozenTopology(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 /// A product bound plus whether it relied on a caller range.
 #[derive(Clone, Copy)]
@@ -457,6 +472,10 @@ fn drop_until(
     };
     let report = compact_creature_until(&candidate, &options, expired)
         .map_err(AggregateDominanceError::Compact)?;
+    // The drop is not part of compaction, so nothing narrowed it: refuse a
+    // result (drop plus Safe compaction) that breaks a frozen mark.
+    check_frozen_topology(creature, &report.creature)
+        .map_err(AggregateDominanceError::FrozenTopology)?;
     Ok(AggregateDominanceDrop {
         creature: report.creature,
         dropped,
@@ -475,7 +494,10 @@ fn drop_until(
 /// inbound source and every record of the scorer's corpus.
 ///
 /// With no drop the creature is returned unchanged and compaction is not run.
-/// Keep the result without scoring only when
+/// A drop that would remove a frozen synapse, or one touching a frozen neuron,
+/// or any other change that breaks the frozen-topology contract (checked on the
+/// result after compaction), is [`AggregateDominanceError::FrozenTopology`]
+/// and nothing is returned (Issue #964). Keep the result without scoring only when
 /// [`AggregateDominanceDrop::requires_scoring`] is false: a corpus-dependent
 /// drop, or any compaction rewrite after the drop, can change predictions.
 pub fn drop_dominated_aggregate_inputs(
@@ -505,7 +527,7 @@ pub struct AggregateDominanceReport {
 /// Why [`score_dominated_aggregate_inputs`] returned no creature.
 #[derive(Debug)]
 pub enum AggregateDominanceScoreError<E> {
-    /// The ranges, traces, creature or compaction were refused.
+    /// The ranges, traces, creature, compaction or frozen topology refused it.
     Dominance(AggregateDominanceError),
     /// The deadline, the scorer or a score was refused.
     Score(ScoreVerifiedError<E>),

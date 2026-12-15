@@ -94,12 +94,40 @@ impl ConstantFold {
 }
 
 /// Fold constant producers into their plain consumers until nothing else can.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        fold_constants_impl(creature, tags.as_deref())
+    })
+}
+
+/// [`fold_constants`] without the direct-call frozen check, for callers that
+/// already gate the result themselves (Issue #964).
+pub(crate) fn fold_constants_unchecked(creature: &CreatureExport) -> ConstantFold {
     fold_constants_impl(creature, None)
 }
 
 /// Fold constants using the existing frozen producer, consumer and edge contract.
+///
+/// Honours the frozen-topology rule like [`fold_constants`], over the tags'
+/// frozen sets as well as the struct marks.
 pub fn fold_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantFold {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| match tags {
+        Some(tags) => fold_constants_with_tags_unchecked(creature, tags),
+        None => fold_constants_impl(creature, None),
+    })
+}
+
+/// [`fold_constants_with_tags`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn fold_constants_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> ConstantFold {
@@ -1294,6 +1322,20 @@ fn zero_if_drops(
     drops
 }
 
+impl crate::compact_creature::DirectRewrite for ConstantFold {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neurons: 0,
+            removed_synapses: 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod cache_tests {
     use super::*;
@@ -1399,7 +1441,7 @@ mod cache_tests {
           "neurons":[{"uuid":"a","type":"constant","bias":0.5},
            {"uuid":"c","type":"hidden","bias":0.125,"squash":"TANH"},
            {"uuid":"v","type":"hidden","bias":0.25,"squash":"TANH"},
-           {"uuid":"m","type":"hidden","bias":0.0,"squash":"MEAN"},
+           {"uuid":"m","type":"hidden","bias":0.0,"squash":"MAXIMUM"},
            {"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
           "synapses":[{"fromUUID":"a","toUUID":"c","weight":0.75},
            {"fromUUID":"input-0","toUUID":"v","weight":0.25},
@@ -1417,6 +1459,7 @@ mod cache_tests {
             to_uuid: "a".into(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
         compare(&creature); // Explicit constant inward edges require the full graph.
         creature.synapses.pop();
@@ -1489,6 +1532,7 @@ mod cache_tests {
             to_uuid: "c0".into(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
         assert!(constant_compilation_view(&inward, &expected, &position).is_none());
         let mut nonfinite = creature.clone();
@@ -1526,6 +1570,7 @@ mod cache_tests {
                 to_uuid: if missing_source { "h" } else { "missing" }.into(),
                 weight: 0.125,
                 synapse_type: None,
+                frozen: None,
             });
             compare(&creature);
         }

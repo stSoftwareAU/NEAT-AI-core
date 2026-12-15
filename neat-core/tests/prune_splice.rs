@@ -226,12 +226,12 @@ fn colliding_aggregate_json(squash: &str) -> String {
     )
 }
 
-/// One inward edge and bias `0` into a `MEAN`: the whole term moves.
-const ONE_EDGE_INTO_MEAN: &str = r#"{
+/// One inward edge and bias `0` into a `MINIMUM`: the whole term moves.
+const ONE_EDGE_INTO_MINIMUM: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.0,"squash":"IDENTITY"},
-    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MEAN"},
+    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MINIMUM"},
     {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
   ],
   "synapses":[
@@ -242,13 +242,13 @@ const ONE_EDGE_INTO_MEAN: &str = r#"{
   ]
 }"#;
 
-/// Two inward edges into a `MEAN`: one edge cannot carry two terms.
-const TWO_EDGES_INTO_MEAN: &str = r#"{
+/// Two inward edges into a `MINIMUM`: one edge cannot carry two terms.
+const TWO_EDGES_INTO_MINIMUM: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.0,"squash":"IDENTITY"},
     {"type":"hidden","uuid":"h-b","bias":0.1,"squash":"TANH"},
-    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MEAN"},
+    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MINIMUM"},
     {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
   ],
   "synapses":[
@@ -261,12 +261,12 @@ const TWO_EDGES_INTO_MEAN: &str = r#"{
   ]
 }"#;
 
-/// One inward edge but a bias into a `MEAN`: the bias has nowhere exact to go.
-const BIASED_EDGE_INTO_MEAN: &str = r#"{
+/// One inward edge but a bias into a `MINIMUM`: the bias has nowhere exact to go.
+const BIASED_EDGE_INTO_MINIMUM: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.4,"squash":"IDENTITY"},
-    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MEAN"},
+    {"type":"hidden","uuid":"h-m","bias":0.2,"squash":"MINIMUM"},
     {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
   ],
   "synapses":[
@@ -442,9 +442,12 @@ fn a_rewired_edge_that_collides_at_a_summing_target_merges_by_sum() {
 
 #[test]
 fn a_rewired_edge_that_would_merge_inexactly_keeps_its_relay() {
-    // `MEAN` is the squash cleanup's own `merge_weights` refuses: it reads its
-    // inward count, so one row cannot say what two said.
-    let squash = "MEAN";
+    // Cleanup's own `merge_weights` merges two rows into a `MINIMUM` only when
+    // they come from one constant, whose fixed sign says which weight wins;
+    // `input-0` takes either sign, so one row cannot say what two said. (This
+    // pinned a `MEAN`, which reads its inward count, until Issue #977 made
+    // that name unknown.)
+    let squash = "MINIMUM";
     let before = creature(&colliding_aggregate_json(squash));
     let outcome = spliced(&before);
 
@@ -462,7 +465,7 @@ fn a_rewired_edge_that_would_merge_inexactly_keeps_its_relay() {
 
 #[test]
 fn one_unbiased_edge_into_an_aggregate_target_is_spliced() {
-    let before = creature(ONE_EDGE_INTO_MEAN);
+    let before = creature(ONE_EDGE_INTO_MINIMUM);
     let outcome = spliced(&before);
 
     assert_eq!(outcome.spliced_neurons, vec!["h-1".to_string()]);
@@ -473,40 +476,40 @@ fn one_unbiased_edge_into_an_aggregate_target_is_spliced() {
         weight(&outcome.creature, "input-0", "h-m"),
         6.0,
     );
-    assert_same_function("one_edge_into_mean", &before, &outcome.creature);
-    assert_valid("one_edge_into_mean", &outcome.creature);
+    assert_same_function("one_edge_into_minimum", &before, &outcome.creature);
+    assert_valid("one_edge_into_minimum", &outcome.creature);
 }
 
 #[test]
 fn two_edges_into_an_aggregate_target_keep_their_relay() {
-    let before = creature(TWO_EDGES_INTO_MEAN);
+    let before = creature(TWO_EDGES_INTO_MINIMUM);
     let outcome = spliced(&before);
 
     assert!(
         outcome.spliced_neurons.is_empty(),
-        "two terms cannot become one at a MEAN: {:?}",
+        "two terms cannot become one at a MINIMUM: {:?}",
         outcome.spliced_neurons
     );
     assert!(has_neuron(&outcome.creature, "h-1"));
     assert_eq!(outcome.creature.neurons.len(), before.neurons.len());
     assert_eq!(outcome.creature.synapses.len(), before.synapses.len());
-    assert_same_function("two_edges_into_mean", &before, &outcome.creature);
+    assert_same_function("two_edges_into_minimum", &before, &outcome.creature);
 }
 
 #[test]
 fn a_biased_relay_into_an_aggregate_target_is_kept() {
-    let before = creature(BIASED_EDGE_INTO_MEAN);
+    let before = creature(BIASED_EDGE_INTO_MINIMUM);
     let outcome = spliced(&before);
 
     assert!(
         outcome.spliced_neurons.is_empty(),
-        "a MEAN does not sum, so the bias has nowhere exact to go: {:?}",
+        "a MINIMUM does not sum, so the bias has nowhere exact to go: {:?}",
         outcome.spliced_neurons
     );
     assert!(has_neuron(&outcome.creature, "h-1"));
     assert_eq!(outcome.creature.neurons.len(), before.neurons.len());
     assert_eq!(outcome.creature.synapses.len(), before.synapses.len());
-    assert_same_function("biased_edge_into_mean", &before, &outcome.creature);
+    assert_same_function("biased_edge_into_minimum", &before, &outcome.creature);
 }
 
 #[test]
@@ -922,6 +925,7 @@ fn both_pruning_entry_points_splice_and_report_it() {
             uuid: "h-drop".to_string(),
             bias: 0.0,
             squash: Some("TANH".to_string()),
+            frozen: None,
         },
     );
     with_extra.synapses.push(neat_core::SynapseExport {
@@ -929,12 +933,14 @@ fn both_pruning_entry_points_splice_and_report_it() {
         to_uuid: "h-drop".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     with_extra.synapses.push(neat_core::SynapseExport {
         from_uuid: "h-drop".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
 
     let by_neuron = prune_neuron(&with_extra, "h-drop", None).expect("the neuron prune succeeds");

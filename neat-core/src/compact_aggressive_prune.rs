@@ -153,6 +153,7 @@ impl std::error::Error for AggressivePruneError {}
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
+///         frozen: None,
 ///     }],
 ///     synapses: vec![
 ///         SynapseExport {
@@ -160,12 +161,14 @@ impl std::error::Error for AggressivePruneError {}
 ///             to_uuid: "output-0".to_string(),
 ///             weight: 1.0,
 ///             synapse_type: None,
+///             frozen: None,
 ///         },
 ///         SynapseExport {
 ///             from_uuid: "input-1".to_string(),
 ///             to_uuid: "output-0".to_string(),
 ///             weight: 1e-6,
 ///             synapse_type: None,
+///             frozen: None,
 ///         },
 ///     ],
 ///     semantic_version: None,
@@ -177,6 +180,10 @@ impl std::error::Error for AggressivePruneError {}
 /// assert_eq!(pruned.creature.synapses.len(), 1);
 /// assert_eq!(pruned.creature.synapses[0].weight, 1.0);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// synapse marked `frozen`, or touching a `frozen` neuron, is pinned as if its
+/// index were in `frozen_synapses`.
 pub fn aggressive_prune(
     creature: &CreatureExport,
     weight_threshold: f64,
@@ -192,7 +199,25 @@ pub fn aggressive_prune(
             synapses: synapse_count,
         });
     }
-    let frozen: HashSet<usize> = frozen_synapses.iter().copied().collect();
+    // Frozen structure is pinned as well as the caller's indices (Issue #964):
+    // a synapse with its own `frozen` mark, or touching a frozen neuron, stays,
+    // through the one predicate compaction and `score_verified_prune` share.
+    let no_tags = crate::compact_tags::CompactionTags::default();
+    let frozen_neurons = crate::compact_creature::frozen_neuron_set(creature, &no_tags);
+    let frozen: HashSet<usize> = frozen_synapses
+        .iter()
+        .copied()
+        .chain(
+            creature
+                .synapses
+                .iter()
+                .enumerate()
+                .filter(|(_, synapse)| {
+                    crate::compact_creature::pinned_by_frozen(&no_tags, &frozen_neurons, synapse)
+                })
+                .map(|(index, _)| index),
+        )
+        .collect();
 
     let if_targets: HashSet<&str> = creature
         .neurons

@@ -16,7 +16,8 @@ use neat_core::{SquashType, SynapseType};
 /// Every variant `parse_squash_name` accepts the canonical name of. The
 /// retired `HYPOT` / `HYPOTv2` names are excluded: their variants were removed
 /// in Issue #832 and the names have been rejected since Issue #830; see
-/// `retired_squash_names_are_rejected`.
+/// `retired_squash_names_are_rejected`. So is `MEAN`, whose name has been
+/// rejected since Issue #977 and whose variant was removed in Issue #978.
 fn all_squash_variants() -> &'static [SquashType] {
     &[
         SquashType::Identity,
@@ -54,7 +55,6 @@ fn all_squash_variants() -> &'static [SquashType] {
         SquashType::Minimum,
         SquashType::Maximum,
         SquashType::If,
-        SquashType::Mean,
     ]
 }
 
@@ -150,12 +150,14 @@ fn camelcase_field_names_are_symmetric_on_output() {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            frozen: None,
         }],
         synapses: vec![SynapseExport {
             from_uuid: "input-0".to_string(),
             to_uuid: "output-0".to_string(),
             weight: 1.0,
             synapse_type: Some("condition".to_string()),
+            frozen: None,
         }],
         semantic_version: Some("1.2.3".to_string()),
         forward_only: true,
@@ -191,8 +193,10 @@ fn every_squash_variant_roundtrips_through_name_helpers() {
 fn retired_squash_names_are_rejected() {
     // The names keep failing after the variants that carried them are gone
     // (Issue #832): a stored creature written before the retirement still
-    // loads, only to be refused with the named error from Issue #830.
-    for name in ["HYPOT", "HYPOTv2"] {
+    // loads, only to be refused with the named error from Issue #830. `MEAN`
+    // is refused the same way since Issue #977, and keeps failing after its
+    // variant went in Issue #978.
+    for name in ["HYPOT", "HYPOTv2", "MEAN"] {
         let result = parse_squash_name(name);
         assert!(
             matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == name),
@@ -228,12 +232,14 @@ fn optional_fields_absent_when_none() {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: None,
+            frozen: None,
         }],
         synapses: vec![SynapseExport {
             from_uuid: "input-0".to_string(),
             to_uuid: "output-0".to_string(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         }],
         semantic_version: None,
         forward_only: false,

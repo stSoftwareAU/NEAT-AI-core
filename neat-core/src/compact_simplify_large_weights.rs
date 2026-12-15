@@ -32,7 +32,7 @@ use crate::creature::CreatureExport;
 use crate::magnitude_penalty::mean_magnitude_penalty;
 
 /// Squash names whose scale-homogeneity this pass relies on (exact strings).
-const CANDIDATE_SQUASHES: [&str; 8] = [
+const CANDIDATE_SQUASHES: [&str; 7] = [
     "ABSOLUTE",
     "IDENTITY",
     "ReLU",
@@ -40,7 +40,6 @@ const CANDIDATE_SQUASHES: [&str; 8] = [
     "MAXIMUM",
     "MINIMUM",
     "IF",
-    "MEAN",
 ];
 
 /// Only neurons whose in/out scales differ by more than this are tried.
@@ -118,12 +117,14 @@ fn js_max(a: f64, b: f64) -> f64 {
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some(squash.to_string()),
+///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 1,
@@ -143,7 +144,23 @@ fn js_max(a: f64, b: f64) -> f64 {
 /// assert_eq!(result.creature.synapses[0].weight, 1.0);
 /// assert_eq!(result.creature.synapses[1].weight, 1.0);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// rewrite that would break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn simplify_large_weights(
+    creature: &CreatureExport,
+    mcmc: Option<McmcAcceptance<'_>>,
+) -> SimplifiedLargeWeights {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |_| {
+        simplify_large_weights_unchecked(creature, mcmc)
+    })
+}
+
+/// [`simplify_large_weights`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn simplify_large_weights_unchecked(
     creature: &CreatureExport,
     mut mcmc: Option<McmcAcceptance<'_>>,
 ) -> SimplifiedLargeWeights {
@@ -272,5 +289,18 @@ pub fn simplify_large_weights(
     SimplifiedLargeWeights {
         creature: work,
         rescaled_neurons,
+    }
+}
+
+impl crate::compact_creature::DirectRewrite for SimplifiedLargeWeights {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            rescaled_neurons: 0,
+        }
     }
 }

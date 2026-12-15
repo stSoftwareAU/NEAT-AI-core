@@ -2,11 +2,11 @@
 //!
 //! The `exactZero` compact mode runs exactly two rules and nothing else:
 //!
-//! 1. the narrow zero-weight prune — [`prune_zero_weight_synapses_with`]
+//! 1. the narrow zero-weight prune — [`prune_zero_weight_synapses_with`](crate::compact_zero_weight::prune_zero_weight_synapses_with)
 //!    under [`NarrowZeroWeightOptions`] with f32-underflow treated as exact
 //!    zero and the caller's probe edges marked — then
 //! 2. the Issue #894 fixed-point orphan cleanup —
-//!    [`cleanup_creature_with_tags`] followed by the validated
+//!    `cleanup_creature_with_tags_unchecked` followed by the validated
 //!    dead-subgraph removal (`prune_dead_subgraphs_validated`, crate-private)
 //!    — which converts or removes every
 //!    neuron the prune stranded, to a fixed point.
@@ -22,12 +22,18 @@
 //! weights), so a finite wire weight that underflows `f32` (for example
 //! `1e-46`) is functionally an exact zero here.
 
-use crate::compact_creature::{CompactRule, CompactStep, advance, same_content};
+use crate::compact_creature::{
+    CompactRule, CompactStep, advance, frozen_gated_with_error, same_content,
+};
 use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
 use crate::compact_tags::CompactionTags;
-use crate::compact_zero_weight::{NarrowZeroWeightOptions, prune_zero_weight_synapses_with};
+use crate::compact_zero_weight::{
+    NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
+};
 use crate::creature::CreatureExport;
-use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
+use crate::prune_cleanup::{
+    CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
+};
 
 /// What [`finalise_exact_zero`] produced.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,36 +63,58 @@ pub fn finalise_exact_zero(
 ) -> Result<ExactZeroFinalise, CleanupError> {
     let mut current = creature.clone();
     let mut steps = Vec::new();
+    tags.absorb_frozen_marks(creature);
 
-    let prune = prune_zero_weight_synapses_with(
-        &current,
-        &NarrowZeroWeightOptions {
-            f32_underflow_is_zero: true,
-            probe_edges: probes.to_vec(),
-        },
-    );
+    let prune = frozen_gated_with_error::<CleanupError>(tags, &current, |_| {
+        let prune = prune_zero_weight_synapses_with_unchecked(
+            &current,
+            &NarrowZeroWeightOptions {
+                f32_underflow_is_zero: true,
+                probe_edges: probes.to_vec(),
+            },
+        );
+        Ok(prune.changed().then_some(prune.creature))
+    })?;
     let mut changed = false;
-    if prune.changed() {
+    if let Some(next) = prune {
         advance(
             &mut steps,
             CompactRule::ZeroWeightPrune,
             &mut current,
-            prune.creature,
+            next,
             0,
         );
         changed = true;
     }
 
-    // The Issue #894 fixed-point orphan cleanup, exactly as the canonical
-    // pipeline's final step runs it: orphan conversion/removal to a fixed
-    // point, then dead-subgraph removal over the validated result. A cleanup
-    // that only canonicalises the listing without removing anything is not a
-    // change: the answer then carries the input bytes unchanged.
-    let outcome = cleanup_creature_with_tags(&current, CleanupOptions::default(), tags)?;
-    let reachable = prune_dead_subgraphs_validated(&outcome.creature);
+    // Use the same frozen gate as canonical compaction. A frozen
+    // neighbourhood must not prevent unrelated orphan/dead-subgraph cleanup.
+    let whole = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
+        let outcome =
+            cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)?;
+        Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
+    })?;
+    let reachable = match whole {
+        Some(reachable) => reachable,
+        None => {
+            let orphans = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
+                cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)
+                    .map(|outcome| Some(outcome.creature))
+            })?
+            .unwrap_or_else(|| current.clone());
+            frozen_gated_with_error::<CleanupError>(tags, &orphans, |_| {
+                Ok(Some(prune_dead_subgraphs_validated(&orphans)))
+            })?
+            .unwrap_or(orphans)
+        }
+    };
     if !same_content(&current, &reachable) {
         advance(&mut steps, CompactRule::Cleanup, &mut current, reachable, 0);
         changed = true;
+    }
+    if changed {
+        tags.apply_frozen_marks(&mut current);
+        tags.retain_for(&current);
     }
 
     Ok(ExactZeroFinalise {
@@ -131,6 +159,7 @@ mod tests {
                 to_uuid: "h-1".to_string(),
                 weight: 0.0,
                 synapse_type: None,
+                frozen: None,
             },
         );
         creature
@@ -203,6 +232,51 @@ mod tests {
     }
 
     #[test]
+    fn frozen_zero_probe_stays_while_unfrozen_zero_is_removed() {
+        let creature = parse_creature_json(
+            r#"{
+                "input":3,"output":1,"forwardOnly":true,
+                "neurons":[
+                    {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
+                    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+                ],
+                "synapses":[
+                    {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
+                    {"weight":0.0,"fromUUID":"input-1","toUUID":"h-1","frozen":true},
+                    {"weight":0.0,"fromUUID":"input-2","toUUID":"h-1"},
+                    {"weight":1.0,"fromUUID":"h-1","toUUID":"output-0"}
+                ]
+            }"#,
+        )
+        .expect("fixture parses");
+        let probe = crate::prune_cleanup::SynapseKey {
+            from_uuid: "input-1".to_string(),
+            to_uuid: "h-1".to_string(),
+            role: crate::SynapseType::Standard,
+        };
+        let mut tags = CompactionTags::default();
+        let result = finalise_exact_zero(&creature, &[probe], &mut tags).expect("finalises");
+        assert!(result.changed);
+        assert_eq!(result.creature.synapses.len(), 3);
+        assert!(
+            result
+                .creature
+                .synapses
+                .iter()
+                .any(|s| s.from_uuid == "input-1" && s.is_frozen())
+        );
+        assert!(
+            !result
+                .creature
+                .synapses
+                .iter()
+                .any(|s| s.from_uuid == "input-2")
+        );
+        crate::frozen_topology::check_frozen_topology(&creature, &result.creature)
+            .expect("frozen topology stays");
+    }
+
+    #[test]
     fn negative_zero_is_an_exact_zero() {
         let mut creature = creature_with_zero_edge();
         creature.synapses[1].weight = -0.0;
@@ -233,6 +307,7 @@ mod tests {
             to_uuid: "output-0".to_string(),
             weight: 0.0,
             synapse_type: None,
+            frozen: None,
         }];
         let mut tags = CompactionTags::default();
         let guarded = finalise_exact_zero(&creature, &[], &mut tags).expect("finalises");

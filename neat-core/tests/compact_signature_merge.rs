@@ -37,6 +37,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     }
 }
 
@@ -365,7 +367,8 @@ fn a_zero_weight_against_a_non_zero_weight_is_not_proportional() {
 fn removed_neuron_feeding_an_aggregate_target_is_declined() {
     let control = dead_end(BASE, scaled(2.0, 2.0), "IDENTITY", "hidden");
     assert_merges_one(&control, "control: IDENTITY target");
-    for aggregate in ["MAXIMUM", "MINIMUM", "MEAN"] {
+    // `MEAN` left this list with Issue #977: its name is unknown to core.
+    for aggregate in ["MAXIMUM", "MINIMUM"] {
         assert_declined(&dead_end(BASE, scaled(2.0, 2.0), aggregate, "hidden"));
     }
 }
@@ -1153,6 +1156,7 @@ fn if_target_pair_with(role: &str, constants: &[(&str, f64)], b_bias: f64) -> Cr
             uuid: (*uuid).to_string(),
             bias: *bias,
             squash: None,
+            frozen: None,
         })
         .collect();
     neurons.push(neuron("hidden", "h-a", 0.1, "IDENTITY"));
@@ -1425,6 +1429,7 @@ fn add_late_constant(c: &mut CreatureExport, uuid: &str, bias: f64) {
             uuid: uuid.to_string(),
             bias,
             squash: None,
+            frozen: None,
         },
     );
     c.synapses.push(edge(uuid, "output-0", 0.1));

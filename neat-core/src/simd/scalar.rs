@@ -8,9 +8,9 @@
 //!
 //! Two layers, deliberately distinct:
 //!
-//! - **Reference kernels** ([`weighted_sum`], [`weighted_sum_no_bias`]) seed
-//!   their own accumulator and index the activation buffer safely. They are
-//!   what a below-threshold count falls back to on every target.
+//! - **Reference kernels** ([`weighted_sum`]) seed their own accumulator and
+//!   index the activation buffer safely. They are what a below-threshold count
+//!   falls back to on every target.
 //! - **Seed-taking tail helpers** ([`tail_sum`]) take the caller's *running*
 //!   accumulator, so a SIMD kernel's 0..3 remainder continues the same f32
 //!   rounding order rather than starting a second sum. They index with
@@ -49,21 +49,6 @@ pub fn weighted_sum(
     bias: f32,
 ) -> f32 {
     let mut sum = bias;
-    for synapse in synapses.iter().take(end).skip(start) {
-        sum += activations[synapse.from_index as usize] * synapse.weight;
-    }
-    sum
-}
-
-/// Reference kernel: `sum(activation[from] * weight)`, no bias (Mean).
-#[inline]
-pub fn weighted_sum_no_bias(
-    synapses: &[SynapseData],
-    activations: &[f32],
-    start: usize,
-    end: usize,
-) -> f32 {
-    let mut sum = 0.0f32;
     for synapse in synapses.iter().take(end).skip(start) {
         sum += activations[synapse.from_index as usize] * synapse.weight;
     }

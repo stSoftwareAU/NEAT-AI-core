@@ -229,6 +229,7 @@ mod tests {
             uuid: uuid.to_string(),
             bias: 0.0,
             squash: squash.map(str::to_string),
+            frozen: None,
         }
     }
 
@@ -238,6 +239,7 @@ mod tests {
             to_uuid: to.to_string(),
             weight: 1.0,
             synapse_type: synapse_type.map(str::to_string),
+            frozen: None,
         }
     }
 

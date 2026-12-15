@@ -1,12 +1,16 @@
 //! Behavioural coverage for the aggregate-squash set (Issue #446).
 //!
 //! One rule decides *which squash types are aggregates* — `Minimum`,
-//! `Maximum`, `If` and `Mean`: the four that
+//! `Maximum` and `If`: the three that
 //! cannot be lane-vectorised and must take the exact single-record kernel.
 //! That one rule drives both dispatch (scalar kernel vs SIMD lane path) and
 //! hint semantics, and every consumer must agree with it — a site that
 //! disagreed would route an aggregate down the weighted-sum path and silently
 //! produce numbers that differ from `activate()`.
+//!
+//! The retired codes 35 (`HYPOT`), 36 (`HYPOTv2`) and 37 (`MEAN`) sit above
+//! the highest live discriminant, so the sweeps below never reach them; a
+//! network declaring one is refused on load (Issues #831, #977).
 //!
 //! These are "what" tests: they call [`SquashType::is_aggregate`] and the
 //! public activation, scoring and unsquash entry points and assert on the
@@ -18,16 +22,11 @@ use neat_core::squash::{SquashType, apply_squash};
 use neat_core::unsquash::apply_unsquash;
 use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
-/// The four aggregate squashes.
-const AGGREGATES: [SquashType; 4] = [
-    SquashType::Minimum,
-    SquashType::Maximum,
-    SquashType::If,
-    SquashType::Mean,
-];
+/// The three aggregate squashes.
+const AGGREGATES: [SquashType; 3] = [SquashType::Minimum, SquashType::Maximum, SquashType::If];
 
-/// Highest discriminant currently defined on `SquashType` (`Mean = 37`).
-const MAX_SQUASH_ID: u8 = 37;
+/// Highest discriminant currently defined on `SquashType` (`If = 34`).
+const MAX_SQUASH_ID: u8 = 34;
 
 const INPUT_SIZE: usize = 6;
 
@@ -108,7 +107,7 @@ fn build_inputs(num_records: usize) -> Vec<f32> {
 }
 
 #[test]
-fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
+fn is_aggregate_holds_for_exactly_the_three_aggregate_squashes() {
     for squash in all_squash_types() {
         let expected = AGGREGATES.contains(&squash);
         assert_eq!(
@@ -123,11 +122,9 @@ fn is_aggregate_holds_for_exactly_the_four_aggregate_squashes() {
 fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
     let inputs = build_inputs(RECORD_COUNT);
 
-    // Codes 35 and 36 are retired (Issue #831) and cannot be loaded.
-    for squash in all_squash_types()
-        .into_iter()
-        .filter(|s| !matches!(*s as u8, 35 | 36))
-    {
+    let mut scored = 0;
+    for squash in all_squash_types() {
+        scored += 1;
         let batched = build_network(squash).score_records_flat(&inputs, INPUT_SIZE, 1);
         assert_eq!(batched.len(), RECORD_COUNT);
 
@@ -143,13 +140,18 @@ fn batched_scoring_matches_single_record_activation_for_every_squash_type() {
             );
         }
     }
+    // Derivation: discriminants 0..=MAX_SQUASH_ID are MAX_SQUASH_ID + 1 types.
+    // Guards a sweep that drops everything from passing vacuously.
+    assert_eq!(scored, MAX_SQUASH_ID as usize + 1);
 }
 
 #[test]
 fn traced_hint_equals_activation_for_aggregate_squashes() {
     let inputs = build_inputs(1);
 
+    let mut ran = 0;
     for squash in AGGREGATES {
+        ran += 1;
         let mut net = build_network(squash);
         let result = net.activate_and_trace(&inputs, 1);
         // Layout: [outputs, non-input activations, hint values, trace data].
@@ -162,6 +164,8 @@ fn traced_hint_equals_activation_for_aggregate_squashes() {
             );
         }
     }
+    // Derivation: the three aggregates, each run once.
+    assert_eq!(ran, 3);
 }
 
 #[test]

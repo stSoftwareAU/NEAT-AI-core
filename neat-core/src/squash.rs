@@ -34,10 +34,11 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 
 /// Squash function identifiers - must match TypeScript enum
 ///
-/// Codes 35 and 36 are retired (Issues #829, #831, #832): the `Hypotenuse` and
-/// `HypotenuseV2` variants no longer exist, and a compiled network declaring
-/// either code is rejected at load. The gate is a doctest pair per retired
-/// variant, beside a passing doctest of the same shape naming `Mean`. A
+/// Codes 35, 36 and 37 are retired: the `Hypotenuse` and `HypotenuseV2`
+/// variants (Issues #829, #831, #832) and the `Mean` variant (Issues #976,
+/// #977, #978) no longer exist, and a compiled network declaring any of those
+/// codes is rejected at load. The gate is a doctest pair per retired variant,
+/// beside a passing doctest of the same shape naming `If`. A
 /// doctest compiles as its own crate linking `neat_core`, so it is an
 /// out-of-crate caller: the `compile_fail` half must not compile because the
 /// variant is gone, while the passing half must, so a broken fixture cannot
@@ -45,8 +46,8 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 ///
 /// ```
 /// use neat_core::squash::SquashType;
-/// let squash = SquashType::Mean;
-/// assert_eq!(squash as u8, 37);
+/// let squash = SquashType::If;
+/// assert_eq!(squash as u8, 34);
 /// ```
 ///
 /// ```compile_fail
@@ -57,14 +58,26 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 ///
 /// ```
 /// use neat_core::squash::SquashType;
-/// let squash = SquashType::Mean;
-/// assert_eq!(squash as u8, 37);
+/// let squash = SquashType::If;
+/// assert_eq!(squash as u8, 34);
 /// ```
 ///
 /// ```compile_fail
 /// #![allow(deprecated)] // Issue #829: the variant was deprecated before this removal
 /// use neat_core::squash::SquashType;
 /// let squash = SquashType::HypotenuseV2;
+/// ```
+///
+/// ```
+/// use neat_core::squash::SquashType;
+/// let squash = SquashType::If;
+/// assert_eq!(squash as u8, 34);
+/// ```
+///
+/// ```compile_fail
+/// #![allow(deprecated)] // Issue #976: the variant was deprecated before this removal
+/// use neat_core::squash::SquashType;
+/// let squash = SquashType::Mean;
 /// ```
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,8 +157,31 @@ pub enum SquashType {
     // `Hypotenuse` / `HypotenuseV2` squashes, whose variants were deprecated
     // in #829, whose names were rejected in #830, and whose compiled networks
     // were rejected at load in #831. The codes are never reused.
-    /// Deprecated: mean of the weighted inputs, then add bias.
-    Mean = 37, // MEAN: (sum of weighted_inputs) / n + bias
+    //
+    // Code 37 is retired (Issue #978, part of #975): it named the `Mean`
+    // squash, whose variant was deprecated in #976 and whose name and
+    // compiled networks were rejected in #977. The code is never reused.
+}
+
+/// Squash codes a compiled network may no longer declare: 35 (`HYPOT`) and
+/// 36 (`HYPOTv2`) since Issue #831, and 37 (`MEAN`) since Issue #977.
+///
+/// The single home of the retired set (Issue #944): the loader
+/// ([`crate::network::CompiledNetwork::from_parts`]) and packed validation both
+/// ask [`is_retired_squash_code`], so retiring another code is a one-line
+/// change that neither can miss. A retired code is never reused.
+pub const RETIRED_SQUASH_CODES: [u8; 3] = [35, 36, 37];
+
+/// Is `code` one of the [`RETIRED_SQUASH_CODES`]?
+///
+/// ```
+/// use neat_core::squash::is_retired_squash_code;
+/// assert!(is_retired_squash_code(37));
+/// assert!(!is_retired_squash_code(34));
+/// ```
+#[must_use]
+pub fn is_retired_squash_code(code: u8) -> bool {
+    RETIRED_SQUASH_CODES.contains(&code)
 }
 
 /// The aggregate squash variants as an or-pattern — the single home of the
@@ -159,14 +195,13 @@ macro_rules! aggregate_squash_patterns {
         $crate::squash::SquashType::Minimum
             | $crate::squash::SquashType::Maximum
             | $crate::squash::SquashType::If
-            | $crate::squash::SquashType::Mean
     };
 }
 pub(crate) use aggregate_squash_patterns;
 
 impl SquashType {
-    /// True for the four **aggregate** squashes — `Minimum`, `Maximum`, `If`
-    /// and `Mean` (Issue #446).
+    /// True for the three **aggregate** squashes — `Minimum`, `Maximum` and
+    /// `If` (Issue #446).
     ///
     /// These reduce a neuron's whole synapse range at once rather than
     /// squashing a weighted sum, so they cannot be lane-vectorised: every
@@ -179,7 +214,7 @@ impl SquashType {
     ///
     /// ```
     /// use neat_core::squash::SquashType;
-    /// assert!(SquashType::Mean.is_aggregate());
+    /// assert!(SquashType::Minimum.is_aggregate());
     /// assert!(!SquashType::Relu.is_aggregate());
     /// ```
     #[must_use]
@@ -258,10 +293,10 @@ impl From<u8> for SquashType {
             32 => SquashType::Minimum,
             33 => SquashType::Maximum,
             34 => SquashType::If,
-            // Codes 35 and 36 are retired (Issue #832): they fall through to
-            // the `Identity` fallback, but a compiled network declaring either
-            // is rejected at load before this mapping runs (Issue #831).
-            37 => SquashType::Mean,
+            // Codes 35, 36 and 37 are retired (Issues #832, #978): they fall
+            // through to the `Identity` fallback, but a compiled network
+            // declaring any of them is rejected at load before this mapping
+            // runs (Issues #831, #977).
             _ => SquashType::Identity,
         }
     }
@@ -446,6 +481,5 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         // neuron activation loop and don't use the standard sum-then-squash pattern.
         // Return identity as a fallback if they're ever called directly.
         SquashType::Minimum | SquashType::Maximum | SquashType::If => x,
-        SquashType::Mean => x,
     }
 }

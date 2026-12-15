@@ -123,6 +123,7 @@ fn neuron(kind: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -132,6 +133,7 @@ fn edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport 
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -335,7 +337,7 @@ fn generated_teacher(workload: Workload, rng: &mut Rng) -> Res<CreatureExport> {
     for h in 0..workload.hidden() {
         let id = format!("h{h}");
         let squash = if workload == Workload::Mixed {
-            ["TANH", "LOGISTIC", "MEAN", "MAXIMUM"][h % 4]
+            ["TANH", "LOGISTIC", "MINIMUM", "MAXIMUM"][h % 4]
         } else {
             "TANH"
         };

@@ -179,6 +179,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "h-1".to_string(),
                 bias,
                 squash: Some(squash.to_string()),
+                frozen: None,
             },
             neat_core::NeuronExport {
                 id: None,
@@ -186,6 +187,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "output-0".to_string(),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                frozen: None,
             },
         ],
         synapses: vec![
@@ -194,12 +196,14 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 to_uuid: "output-0".to_string(),
                 weight: 1.0,
                 synapse_type: None,
+                frozen: None,
             },
             neat_core::SynapseExport {
                 from_uuid: "h-1".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: 2.0,
                 synapse_type: None,
+                frozen: None,
             },
         ],
         semantic_version: Some("4.0.0".to_string()),
@@ -306,27 +310,28 @@ const FIVE_CONSTANTS_JSON: &str = r#"{
   ]
 }"#;
 
-/// A `MEAN` target divides by its inward **count**, so two folded constants
-/// must stay two edges; a `MINIMUM` target takes the smallest term, so they may
-/// merge to the smaller weight.
+/// A `MAXIMUM` target takes the largest term and a `MINIMUM` target the
+/// smallest, so two folded constants into either may merge to the larger or
+/// smaller weight. (The first target was a `MEAN`, which reads its inward
+/// count, until Issue #977 made that name unknown.)
 const AGGREGATE_TARGETS_JSON: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-a","bias":0.3,"squash":"LOGISTIC"},
     {"type":"hidden","uuid":"h-b","bias":-0.2,"squash":"TANH"},
-    {"type":"hidden","uuid":"mean-1","bias":0.05,"squash":"MEAN"},
+    {"type":"hidden","uuid":"max-1","bias":0.05,"squash":"MAXIMUM"},
     {"type":"hidden","uuid":"min-1","bias":0.0,"squash":"MINIMUM"},
     {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
   ],
   "synapses":[
     {"weight":1.0,"fromUUID":"input-0","toUUID":"h-a"},
-    {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"},
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"max-1"},
     {"weight":1.0,"fromUUID":"input-0","toUUID":"min-1"},
-    {"weight":2.0,"fromUUID":"h-a","toUUID":"mean-1"},
+    {"weight":2.0,"fromUUID":"h-a","toUUID":"max-1"},
     {"weight":3.0,"fromUUID":"h-a","toUUID":"min-1"},
-    {"weight":-1.5,"fromUUID":"h-b","toUUID":"mean-1"},
+    {"weight":-1.5,"fromUUID":"h-b","toUUID":"max-1"},
     {"weight":0.5,"fromUUID":"h-b","toUUID":"min-1"},
-    {"weight":1.0,"fromUUID":"mean-1","toUUID":"output-0"},
+    {"weight":1.0,"fromUUID":"max-1","toUUID":"output-0"},
     {"weight":1.0,"fromUUID":"min-1","toUUID":"output-0"}
   ]
 }"#;
@@ -504,215 +509,6 @@ fn no_creature_comes_back_with_more_than_three_constants() {
             "{}: reported a surplus it did not have",
             scenario.name
         );
-    }
-}
-
-#[test]
-fn surplus_constants_on_a_mean_merge_and_rescale_its_inward_weights() {
-    // Issue #810. Five constants and input-0 all read one MEAN, so n = 6 and the
-    // MEAN computes (x + 0.1 + 0.2 + 0.3 + 0.4 + 0.5) / 6 = (x + 1.5) / 6.
-    // Hosts are c-1..c-3 (positional), so c-4 then c-5 merge onto c-1:
-    //   merge c-4 (n = 6): c-1 = 0.1 + 0.4 = 0.5, then every weight x 5/6;
-    //   merge c-5 (n = 5): c-1 = 0.5 * 5/6 + 0.5 * 5/6 = 5/6 (c-5 was also
-    //     scaled by 5/6), then every weight x 4/5.
-    // Overall factor 5/6 * 4/5 = 2/3, so: input-0 = 2/3, c-1 = 1.0 * 2/3,
-    // c-2 = 0.2 * 2/3, c-3 = 0.3 * 2/3, and four edges remain (n = 4):
-    // (2/3)(x + 1.0 + 0.2 + 0.3) / 4 = (x + 1.5) / 6, the original value.
-    let five_on_a_mean = creature(
-        r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {"type":"constant","uuid":"c-1","bias":1.0},
-        {"type":"constant","uuid":"c-2","bias":1.0},
-        {"type":"constant","uuid":"c-3","bias":1.0},
-        {"type":"constant","uuid":"c-4","bias":1.0},
-        {"type":"constant","uuid":"c-5","bias":1.0},
-        {"type":"hidden","uuid":"mean-1","bias":0.0,"squash":"MEAN"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"},
-        {"weight":0.1,"fromUUID":"c-1","toUUID":"mean-1"},
-        {"weight":0.2,"fromUUID":"c-2","toUUID":"mean-1"},
-        {"weight":0.3,"fromUUID":"c-3","toUUID":"mean-1"},
-        {"weight":0.4,"fromUUID":"c-4","toUUID":"mean-1"},
-        {"weight":0.5,"fromUUID":"c-5","toUUID":"mean-1"},
-        {"weight":1.0,"fromUUID":"mean-1","toUUID":"output-0"}
-      ]
-    }"#,
-    );
-    let outcome = cleaned(&five_on_a_mean);
-    let out = &outcome.creature;
-
-    assert_eq!(
-        constants(out).len(),
-        3,
-        "the cap was not enforced on a MEAN"
-    );
-    for constant in constants(out) {
-        assert_eq!(constant.bias, 1.0, "constant {} lost bias 1", constant.uuid);
-    }
-    assert_eq!(
-        outcome.merged_constants,
-        vec!["c-4".to_string(), "c-5".to_string()]
-    );
-    assert!(
-        outcome.surplus_constants.is_empty(),
-        "a MEAN merge must no longer leave a surplus: {:?}",
-        outcome.surplus_constants
-    );
-    assert_eq!(inward(out, "mean-1"), 4);
-    let two_thirds = 2.0 / 3.0;
-    let close = |a: f64, b: f64, what: &str| {
-        assert!((a - b).abs() <= 1e-12, "{what}: {a} vs {b}");
-    };
-    close(weight(out, "input-0", "mean-1"), two_thirds, "input-0");
-    close(weight(out, "c-1", "mean-1"), two_thirds, "c-1");
-    close(weight(out, "c-2", "mean-1"), 0.2 * two_thirds, "c-2");
-    close(weight(out, "c-3", "mean-1"), 0.3 * two_thirds, "c-3");
-
-    // The MEAN value (x + 1.5) / 6 at x = 0.75 is 0.375, read from the cleaned net.
-    let at = outputs(out, &[0.75])[0];
-    assert!(
-        (f64::from(at) - 0.375).abs() <= 1e-6,
-        "MEAN value moved: {at}"
-    );
-    assert_same_function("five_on_a_mean", &five_on_a_mean, out);
-
-    let again = cleaned(out);
-    assert!(!again.changed, "the rewrite is not a fixed point");
-}
-
-#[test]
-fn a_surplus_constant_feeding_two_means_rescales_only_the_one_its_host_feeds() {
-    // Issue #810. Four constants, so c-4 is the one surplus and merges onto c-1
-    // (hosts are c-1..c-3, positional). c-4 feeds two MEANs:
-    //   mean-a reads input-0 (1.0) and c-4 (0.4); c-1 does not feed it, so the
-    //     edge is re-pointed to c-1 unchanged and n = 2 stays: (x + 0.4) / 2.
-    //   mean-b reads input-0 (1.0), c-1 (0.1) and c-4 (0.5), n = 3, so the two
-    //     constant edges become c-1 = 0.1 + 0.5 = 0.6, then every inward weight
-    //     is scaled by 2/3: input-0 = 2/3, c-1 = 0.4, n = 2, and
-    //     (2/3 x + 0.4) / 2 = (x + 0.6) / 3, the original value.
-    // c-2 and c-3 feed the output directly, so they stay as hosts. The absorbed
-    // c-4 -> mean-b edge carries a stray `positive` role, which a MEAN does not
-    // read, so it must be reported as `standard`.
-    // At x = 0.75: (0.75 + 0.4) / 2 + (0.75 + 0.6) / 3 + 0.2 + 0.3
-    //   = 0.575 + 0.45 + 0.5 = 1.525.
-    let two_means = creature(
-        r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {"type":"constant","uuid":"c-1","bias":1.0},
-        {"type":"constant","uuid":"c-2","bias":1.0},
-        {"type":"constant","uuid":"c-3","bias":1.0},
-        {"type":"constant","uuid":"c-4","bias":1.0},
-        {"type":"hidden","uuid":"mean-a","bias":0.0,"squash":"MEAN"},
-        {"type":"hidden","uuid":"mean-b","bias":0.0,"squash":"MEAN"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-a"},
-        {"weight":0.4,"fromUUID":"c-4","toUUID":"mean-a"},
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-b"},
-        {"weight":0.1,"fromUUID":"c-1","toUUID":"mean-b"},
-        {"weight":0.5,"fromUUID":"c-4","toUUID":"mean-b","type":"positive"},
-        {"weight":0.2,"fromUUID":"c-2","toUUID":"output-0"},
-        {"weight":0.3,"fromUUID":"c-3","toUUID":"output-0"},
-        {"weight":1.0,"fromUUID":"mean-a","toUUID":"output-0"},
-        {"weight":1.0,"fromUUID":"mean-b","toUUID":"output-0"}
-      ]
-    }"#,
-    );
-    let outcome = cleaned(&two_means);
-    let out = &outcome.creature;
-
-    assert_eq!(outcome.merged_constants, vec!["c-4".to_string()]);
-    assert!(outcome.surplus_constants.is_empty());
-    assert_eq!(constants(out).len(), 3);
-    assert!(!has_neuron(out, "c-4"));
-
-    let close = |a: f64, b: f64, what: &str| {
-        assert!((a - b).abs() <= 1e-12, "{what}: {a} vs {b}");
-    };
-    // mean-a: re-pointed only, no rescale.
-    assert_eq!(inward(out, "mean-a"), 2);
-    close(weight(out, "input-0", "mean-a"), 1.0, "input-0 -> mean-a");
-    close(weight(out, "c-1", "mean-a"), 0.4, "c-1 -> mean-a");
-    // mean-b: merged and rescaled by 2/3.
-    assert_eq!(inward(out, "mean-b"), 2);
-    close(
-        weight(out, "input-0", "mean-b"),
-        2.0 / 3.0,
-        "input-0 -> mean-b",
-    );
-    close(
-        weight(out, "c-1", "mean-b"),
-        0.6 * 2.0 / 3.0,
-        "c-1 -> mean-b",
-    );
-
-    // The absorbed edge is reported under the host's key, as every other cap
-    // merge is; the re-pointed mean-a edge was moved, not absorbed.
-    let absorbed: Vec<_> = outcome
-        .removed_synapses
-        .iter()
-        .filter(|k| k.to_uuid == "mean-a" || k.to_uuid == "mean-b")
-        .collect();
-    assert_eq!(
-        absorbed.len(),
-        1,
-        "removed_synapses: {:?}",
-        outcome.removed_synapses
-    );
-    assert_eq!(absorbed[0].from_uuid, "c-1");
-    assert_eq!(absorbed[0].to_uuid, "mean-b");
-    assert_eq!(absorbed[0].role, SynapseType::Standard);
-
-    let at = outputs(out, &[0.75])[0];
-    assert!((f64::from(at) - 1.525).abs() <= 1e-6, "output moved: {at}");
-    assert_same_function("two_means", &two_means, out);
-    assert!(!cleaned(out).changed, "the rewrite is not a fixed point");
-}
-
-#[test]
-fn a_mean_merge_whose_summed_weight_overflows_is_refused() {
-    // Issue #810. c-1 and c-4 both feed mean-1 with weight f64::MAX / 1.5, so
-    // their sum (4/3 of f64::MAX) is an f64 infinity: the cap must name the
-    // edge rather than write a non-finite weight.
-    let big = f64::MAX / 1.5;
-    let json = format!(
-        r#"{{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {{"type":"constant","uuid":"c-1","bias":1.0}},
-        {{"type":"constant","uuid":"c-2","bias":1.0}},
-        {{"type":"constant","uuid":"c-3","bias":1.0}},
-        {{"type":"constant","uuid":"c-4","bias":1.0}},
-        {{"type":"hidden","uuid":"mean-1","bias":0.0,"squash":"MEAN"}},
-        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}}
-      ],
-      "synapses":[
-        {{"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"}},
-        {{"weight":{big:e},"fromUUID":"c-1","toUUID":"mean-1"}},
-        {{"weight":{big:e},"fromUUID":"c-4","toUUID":"mean-1"}},
-        {{"weight":0.2,"fromUUID":"c-2","toUUID":"output-0"}},
-        {{"weight":0.3,"fromUUID":"c-3","toUUID":"output-0"}},
-        {{"weight":1.0,"fromUUID":"mean-1","toUUID":"output-0"}}
-      ]
-    }}"#
-    );
-    match cleanup_creature(&creature(&json)) {
-        Err(CleanupError::NonFiniteWeight {
-            from_uuid,
-            to_uuid,
-            weight,
-        }) => {
-            assert_eq!(from_uuid, "c-1");
-            assert_eq!(to_uuid, "mean-1");
-            // Two positive finite weights summing past f64::MAX: +infinity.
-            assert_eq!(weight, f64::INFINITY);
-        }
-        other => panic!("expected a non-finite merged weight, got {other:?}"),
     }
 }
 
@@ -969,6 +765,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
             uuid: format!("h-{i}"),
             bias: 0.1,
             squash: Some("LOGISTIC".to_string()),
+            frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
             from_uuid: if i == 0 {
@@ -979,6 +776,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
             to_uuid: format!("h-{i}"),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
     }
     creature.neurons.push(neat_core::NeuronExport {
@@ -987,18 +785,21 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: format!("h-{}", CHAIN - 1),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 0.5,
         synapse_type: None,
+        frozen: None,
     });
 
     let cut = without_neuron(&creature, &format!("h-{}", CHAIN - 1));
@@ -1038,12 +839,14 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
             uuid: format!("h-{i}"),
             bias: 0.01 * i as f64,
             squash: Some("TANH".to_string()),
+            frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
             from_uuid: format!("h-{i}"),
             to_uuid: "output-0".to_string(),
             weight: 0.1,
             synapse_type: None,
+            frozen: None,
         });
     }
     creature.neurons.push(neat_core::NeuronExport {
@@ -1052,12 +855,14 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
 
     let outcome = cleaned(&creature);
@@ -1206,7 +1011,8 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     for code in 0u8..=37 {
         // Codes 35 and 36 are retired (Issue #832): `From<u8>` now maps them
         // to `Identity`, so they must be skipped by number rather than name.
-        if code == 35 || code == 36 {
+        // Code 37 (`MEAN`) is retired too: its name is unknown since #977.
+        if neat_core::squash::is_retired_squash_code(code) {
             continue;
         }
         let squash = SquashType::from(code);
@@ -1228,7 +1034,7 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     }
     assert_eq!(
         checked,
-        (38 - 2) * 7,
+        (38 - 3) * 7,
         "every squash and bias must be exercised"
     );
 }
@@ -1329,26 +1135,6 @@ fn a_constant_carrying_its_value_in_its_bias_is_rescaled_into_its_weights() {
 }
 
 // --- aggregate targets ------------------------------------------------------
-
-#[test]
-fn a_mean_target_keeps_one_edge_per_folded_source() {
-    let before = without_synapse(
-        &creature(AGGREGATE_TARGETS_JSON),
-        "input-0",
-        "h-a",
-        SynapseType::Standard,
-    );
-    let outcome = cleaned(&before);
-
-    // MEAN divides by its inward count, so the two folded sources must stay
-    // two edges — merging them would change what the neuron computes.
-    assert_eq!(
-        inward(&outcome.creature, "mean-1"),
-        3,
-        "a MEAN target lost an inward edge to a merge"
-    );
-    assert_same_function("aggregate_targets", &before, &outcome.creature);
-}
 
 #[test]
 fn a_minimum_target_merges_two_constant_terms_to_the_smaller_weight() {
@@ -1597,83 +1383,6 @@ fn a_maximum_target_merges_two_constant_terms_to_the_larger_weight() {
 }
 
 #[test]
-fn two_roles_into_an_aggregate_target_are_never_folded_together() {
-    // The role is only readable at an `IF`; at a MEAN both edges are the same
-    // key, and merging them would change the divisor. So the second fold must
-    // not land on the first fold's support constant.
-    let before = creature(
-        r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {"type":"hidden","uuid":"h-a","bias":0.3,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"h-b","bias":0.7,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"mean-1","bias":0.0,"squash":"MEAN"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"},
-        {"weight":2.0,"fromUUID":"h-a","toUUID":"mean-1","type":"positive"},
-        {"weight":4.0,"fromUUID":"h-b","toUUID":"mean-1","type":"negative"}
-      ]
-    }"#,
-    );
-    let mut wired = before.clone();
-    wired.synapses.push(neat_core::SynapseExport {
-        from_uuid: "mean-1".to_string(),
-        to_uuid: "output-0".to_string(),
-        weight: 1.0,
-        synapse_type: None,
-    });
-    let outcome = cleaned(&wired);
-
-    assert_eq!(
-        inward(&outcome.creature, "mean-1"),
-        3,
-        "the two roles were folded onto one constant and the divisor moved"
-    );
-    assert_eq!(constants(&outcome.creature).len(), 2);
-    assert_same_function("two_roles_into_mean", &wired, &outcome.creature);
-}
-
-#[test]
-fn a_fold_will_not_reuse_a_constant_the_target_cannot_tell_it_apart_from() {
-    // `c-1` already feeds the MEAN under `positive` and the stranded `h-b`
-    // under `negative`. The MEAN cannot read either role, so both edges are the
-    // same key there — reusing `c-1` would collapse two terms into one and move
-    // the divisor. The fold must mint its own support node instead.
-    let before = creature(
-        r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
-      "neurons":[
-        {"type":"constant","uuid":"c-1","bias":1.0},
-        {"type":"hidden","uuid":"h-b","bias":0.7,"squash":"IDENTITY"},
-        {"type":"hidden","uuid":"mean-1","bias":0.0,"squash":"MEAN"},
-        {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
-      ],
-      "synapses":[
-        {"weight":1.0,"fromUUID":"input-0","toUUID":"mean-1"},
-        {"weight":2.0,"fromUUID":"c-1","toUUID":"mean-1","type":"positive"},
-        {"weight":4.0,"fromUUID":"h-b","toUUID":"mean-1","type":"negative"},
-        {"weight":1.0,"fromUUID":"mean-1","toUUID":"output-0"}
-      ]
-    }"#,
-    );
-    let outcome = cleaned(&before);
-
-    assert_eq!(
-        constants(&outcome.creature).len(),
-        2,
-        "the fold reused a constant the MEAN cannot tell apart from it"
-    );
-    assert_eq!(
-        inward(&outcome.creature, "mean-1"),
-        3,
-        "the MEAN divisor moved"
-    );
-    assert_same_function("reuse_blocked_at_mean", &before, &outcome.creature);
-}
-
-#[test]
 fn a_surviving_if_comes_back_with_its_roles_in_canonical_order() {
     // The role is the third leg of the `(from, to, role)` key (Issue #577), so
     // `h-b`'s two edges must come back negative (2) before positive (3) even
@@ -1740,6 +1449,7 @@ fn a_constant_with_an_inward_edge_is_refused_rather_than_repaired() {
         to_uuid: "c-1".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     match cleanup_creature(&broken) {
         Err(CleanupError::ConstantHasInward { uuid }) => assert_eq!(uuid, "c-1"),
@@ -1879,12 +1589,14 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     };
     let edge = |from: &str, to: &str| neat_core::SynapseExport {
         from_uuid: from.to_string(),
         to_uuid: to.to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     };
     let mut neurons = vec![hidden("h1", 0.0), hidden("h-z", 0.5)];
     if h_z_first {
@@ -1896,6 +1608,7 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     CreatureExport {
         input: 1,
@@ -1988,12 +1701,13 @@ fn zero_inward_read_late_with(squash: &str) -> CreatureExport {
 
 #[test]
 fn an_aggregate_zero_inward_hidden_behind_a_back_edge_keeps_its_outputs() {
-    // MINIMUM, MAXIMUM and MEAN read `bias` from no terms, and `bias`
+    // MINIMUM and MAXIMUM read `bias` from no terms, and `bias`
     // again from the single unit-weight zero-valued term `1.0 · 0.0`
-    // (Issue #908), so the repair is exact.
+    // (Issue #908), so the repair is exact. (`MEAN` did too; its name is
+    // unknown since Issue #977.)
     // Fresh network, h-z (bias 0.5) read one tick late: 0.75 + 0, then
     // 0.75 + 0.5 once h-z has run, and so on tick for tick.
-    for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
+    for squash in ["MINIMUM", "MAXIMUM"] {
         let original = zero_inward_read_late_with(squash);
         assert!((outputs(&original, &[0.75])[0] - 0.75).abs() <= ACTIVATION_TOL);
 

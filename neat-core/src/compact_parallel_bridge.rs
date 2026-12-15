@@ -42,8 +42,9 @@
 //! # Deliberate departures from the TypeScript (stricter only)
 //!
 //! 1. TypeScript's aggregation list lacks `MEAN`. A `MEAN` target averages its
-//!    inputs, so replacing two synapses by one is not exact; core refuses it
-//!    because `is_aggregate` includes `MEAN`.
+//!    inputs, so replacing two synapses by one is not exact. Core rejects the
+//!    `MEAN` name since Issue #977 and removed the variant in Issue #978, so
+//!    such a target takes departure 2 instead.
 //! 2. A target whose squash name core cannot parse is refused: the pass cannot
 //!    prove such a target sums its inputs. TypeScript treats a missing squash
 //!    as non-aggregate, and so does this port (`None` is accepted).
@@ -133,12 +134,14 @@ impl std::error::Error for ParallelBridgeMergeError {}
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some("IDENTITY".to_string()),
+///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,
@@ -170,14 +173,35 @@ impl std::error::Error for ParallelBridgeMergeError {}
 /// assert_eq!(merged.creature.synapses[1].weight, 2.0);
 /// assert_eq!(merged.creature.synapses[2].weight, 1.0);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn merge_parallel_bridges(
     creature: &CreatureExport,
 ) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
-    merge_parallel_bridges_impl(creature, None)
+    crate::compact_creature::frozen_direct(creature, None, |tags| {
+        merge_parallel_bridges_impl(creature, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`merge_parallel_bridges`], over the
+/// tags' frozen sets as well as the struct marks.
 pub fn merge_parallel_bridges_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
+    crate::compact_creature::frozen_direct(creature, Some(tags), |tags| {
+        merge_parallel_bridges_impl(creature, tags)
+    })
+}
+
+/// [`merge_parallel_bridges_with_tags`] without the direct-call frozen check,
+/// for compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn merge_parallel_bridges_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> Result<ParallelBridgeMerge, ParallelBridgeMergeError> {
@@ -342,8 +366,8 @@ pub(crate) fn activation_position(
 }
 
 /// `true` when folding two synapses into one would not be exact for a target
-/// with this squash: an aggregate (including `MEAN`) or a name core cannot
-/// parse. A missing squash is accepted, as in TypeScript.
+/// with this squash: an aggregate or a name core cannot parse (which includes
+/// `MEAN` since Issue #977). A missing squash is accepted, as in TypeScript.
 pub(crate) fn target_is_not_a_plain_sum(squash: Option<&str>) -> bool {
     match squash {
         None => false,
@@ -473,4 +497,17 @@ fn merge_group(
         creature: merged,
         removed_neurons: removed.len(),
     })
+}
+
+impl crate::compact_creature::DirectRewrite for ParallelBridgeMerge {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neurons: 0,
+        }
+    }
 }

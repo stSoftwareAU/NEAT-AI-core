@@ -52,7 +52,7 @@
 //!   "removedNeuron": "h-1", "removedSynapses": [ … ], "cascadeNeurons": [ … ],
 //!   "biasFolds": [ … ], "weightShares": [ … ],
 //!   "uncompensated": [ { "targetUUID": "h-agg", "type": "standard",
-//!                        "weightSum": 0.5, "squash": "MEAN",
+//!                        "weightSum": 0.5, "squash": "MAXIMUM",
 //!                        "reason": "AGGREGATE_TARGET", "droppedMean": 0.3 } ],
 //!   "convertedNeurons": [ { "uuid": "h-agg", "from": "MINIMUM", "to": "IDENTITY" } ] }
 //! ```
@@ -151,6 +151,13 @@ pub mod reason {
     pub const INCONSISTENT_COVARIANCE: &str = "INCONSISTENT_COVARIANCE";
     /// The proxy does not already feed a target the removal costs.
     pub const MISSING_PROXY_EDGE: &str = "MISSING_PROXY_EDGE";
+    /// The neuron, or a neuron joined to it by a synapse the removal would
+    /// delete, is frozen.
+    pub const FROZEN_NEURON: &str = "FROZEN_NEURON";
+    /// The synapse, or one of its endpoint neurons, is frozen.
+    pub const FROZEN_SYNAPSE: &str = "FROZEN_SYNAPSE";
+    /// The result would have broken the frozen-topology contract.
+    pub const FROZEN_TOPOLOGY: &str = "FROZEN_TOPOLOGY";
     /// What remained could not be cleaned into a valid canonical creature.
     pub const CLEANUP_FAILED: &str = "CLEANUP_FAILED";
     /// The payload never reached the rewrite — see [`super::MALFORMED_REQUEST`].
@@ -575,6 +582,9 @@ impl PruneResponse {
             PruneError::DegenerateProxy { .. } => reason::DEGENERATE_PROXY,
             PruneError::InconsistentCovariance { .. } => reason::INCONSISTENT_COVARIANCE,
             PruneError::MissingProxyEdge { .. } => reason::MISSING_PROXY_EDGE,
+            PruneError::Frozen { .. } => reason::FROZEN_NEURON,
+            PruneError::FrozenSynapse { .. } => reason::FROZEN_SYNAPSE,
+            PruneError::FrozenTopology(_) => reason::FROZEN_TOPOLOGY,
             PruneError::Cleanup(_) => reason::CLEANUP_FAILED,
         };
         Self {
@@ -883,16 +893,17 @@ mod golden {
             response: serde_json::Value::Null,
         });
 
-        // The same creature's `MEAN` keeps two terms, so it keeps its squash and
-        // the report is the dropped magnitude alone.
+        // The same creature's `MAXIMUM` keeps two terms, so it keeps its squash
+        // and the report is the dropped magnitude alone. (It was a `MEAN` until
+        // Issue #977 made that name unknown.)
         cases.push(PruneGoldenCase {
             name: "aggregate_keeps_its_squash_with_two_edges".to_string(),
-            note: "a MEAN still reducing two terms keeps its squash and reports what it lost"
+            note: "a MAXIMUM still reducing two terms keeps its squash and reports what it lost"
                 .to_string(),
             op: PruneOp::Synapse,
             request: serde_json::json!({
                 "creature": aggregates,
-                "synapse": { "fromUUID": "h-x", "toUUID": "h-mean" },
+                "synapse": { "fromUUID": "h-x", "toUUID": "h-max" },
                 "stats": { "meanActivation": 0.5 },
             }),
             response: serde_json::Value::Null,
@@ -1106,24 +1117,25 @@ mod golden {
     }"#;
 
     /// `h-agg` is a `MINIMUM` reading `input-1` and `h-x`, so removing `h-x`
-    /// leaves it a single term; `h-mean` reads three sources and keeps two.
+    /// leaves it a single term; `h-max` (a `MAXIMUM`) reads three sources and
+    /// keeps two.
     const SINGLE_EDGE_AGGREGATE: &str = r#"{
       "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
       "neurons":[
         {"type":"hidden","uuid":"h-x","bias":0.1,"squash":"IDENTITY"},
         {"type":"hidden","uuid":"h-agg","bias":0.2,"squash":"MINIMUM"},
-        {"type":"hidden","uuid":"h-mean","bias":0.3,"squash":"MEAN"},
+        {"type":"hidden","uuid":"h-max","bias":0.3,"squash":"MAXIMUM"},
         {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
       ],
       "synapses":[
         {"weight":1.0,"fromUUID":"input-0","toUUID":"h-x"},
         {"weight":0.75,"fromUUID":"input-1","toUUID":"h-agg"},
         {"weight":0.5,"fromUUID":"h-x","toUUID":"h-agg"},
-        {"weight":0.75,"fromUUID":"input-0","toUUID":"h-mean"},
-        {"weight":0.25,"fromUUID":"input-1","toUUID":"h-mean"},
-        {"weight":2.0,"fromUUID":"h-x","toUUID":"h-mean"},
+        {"weight":0.75,"fromUUID":"input-0","toUUID":"h-max"},
+        {"weight":0.25,"fromUUID":"input-1","toUUID":"h-max"},
+        {"weight":2.0,"fromUUID":"h-x","toUUID":"h-max"},
         {"weight":1.0,"fromUUID":"h-agg","toUUID":"output-0"},
-        {"weight":1.0,"fromUUID":"h-mean","toUUID":"output-0"}
+        {"weight":1.0,"fromUUID":"h-max","toUUID":"output-0"}
       ]
     }"#;
 
@@ -1243,18 +1255,16 @@ mod golden {
     /// squash, so a single removal leaves **every** aggregate form with
     /// nothing to aggregate.
     const ZERO_EDGE_AGGREGATES: &str = r#"{
-      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":3,
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":2,
       "neurons":[
         {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
         {"type":"output","uuid":"output-0","bias":0.25,"squash":"MINIMUM"},
-        {"type":"output","uuid":"output-1","bias":0.25,"squash":"MAXIMUM"},
-        {"type":"output","uuid":"output-2","bias":0.25,"squash":"MEAN"}
+        {"type":"output","uuid":"output-1","bias":0.25,"squash":"MAXIMUM"}
       ],
       "synapses":[
         {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
         {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-0"},
-        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-1"},
-        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-2"}
+        {"weight":-2.0,"fromUUID":"h-1","toUUID":"output-1"}
       ]
     }"#;
 

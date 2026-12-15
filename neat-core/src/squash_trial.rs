@@ -7,7 +7,7 @@
 //! topology operation only: no scoring, scanning, candidate choice or fitness
 //! policy.
 
-use crate::compact_duplicate_synapses::repair_inward_synapses;
+use crate::compact_duplicate_synapses::repair_inward_synapses_unchecked;
 use crate::compact_tags::CompactionTags;
 use crate::creature::{
     CreatureError, CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
@@ -120,7 +120,8 @@ impl std::error::Error for SquashTrialError {}
 ///
 /// Refusals, in order: invalid declared width; unknown neuron; a neuron that
 /// is not `hidden` or `output` (constants never change squash); a frozen
-/// neuron; an unknown squash name; a no-op (the neuron already uses that
+/// neuron (marked `frozen: true` on the creature or named in `tags`, Issue
+/// #964); an unknown squash name; a no-op (the neuron already uses that
 /// [`SquashType`], so it is not a trial — an alias rename such as `RELU` to
 /// `ReLU`, `CLIPPED` to `HARD_TANH` or `SOFTMAX` to `LOGISTIC` compiles to the
 /// same network and is refused too; a `SOFTMAX` loss-intent change is the
@@ -157,7 +158,7 @@ pub fn squash_trial(
             neuron_type: neuron.neuron_type.clone(),
         });
     }
-    if tags.frozen_neurons.contains(uuid) {
+    if neuron.is_frozen() || tags.frozen_neurons.contains(uuid) {
         return Err(SquashTrialError::Frozen {
             uuid: uuid.to_string(),
         });
@@ -205,8 +206,8 @@ pub fn squash_trial(
         let rows = (0..candidate.synapses.len()).map(|i| vec![i]).collect();
         (candidate, Vec::new(), rows)
     } else {
-        let repair =
-            repair_inward_synapses(&candidate, uuid, true).map_err(SquashTrialError::Repair)?;
+        let repair = repair_inward_synapses_unchecked(&candidate, uuid, true)
+            .map_err(SquashTrialError::Repair)?;
         let rewritten = repair
             .cleared_rows
             .iter()
@@ -220,7 +221,9 @@ pub fn squash_trial(
                     .flatten()
                     .copied(),
             )
-            .filter(|&i| tags.synapse_frozen(&creature.synapses[i]))
+            .filter(|&i| {
+                creature.synapses[i].is_frozen() || tags.synapse_frozen(&creature.synapses[i])
+            })
             .min();
         if let Some(i) = rewritten {
             let edge = &creature.synapses[i];

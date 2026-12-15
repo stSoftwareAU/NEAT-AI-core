@@ -20,6 +20,7 @@ fn fixture() -> CreatureExport {
             uuid: "output-0".to_string(),
             bias: 0.5,
             squash: Some("IDENTITY".to_string()),
+            frozen: None,
         }],
         synapses: ["input-0", "input-1"]
             .iter()
@@ -28,6 +29,7 @@ fn fixture() -> CreatureExport {
                 to_uuid: "output-0".to_string(),
                 weight: 2.0,
                 synapse_type: None,
+                frozen: None,
             })
             .collect(),
         semantic_version: None,

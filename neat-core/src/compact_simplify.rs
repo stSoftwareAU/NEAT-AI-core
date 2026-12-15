@@ -17,31 +17,56 @@
 use crate::compact_behaviour_guard::{
     exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
-use crate::compact_constant_fold::fold_constants;
+use crate::compact_constant_fold::fold_constants_unchecked;
 use crate::creature::{CreatureExport, NeuronExport, parse_squash_name, validate_creature_width};
+use crate::frozen_topology::check_frozen_topology;
 use crate::prune_cleanup::{
-    CleanupOptions, check_references, cleanup_creature_with, splice_selected_identity,
+    CleanupError, CleanupOptions, check_references, cleanup_creature_with, splice_selected_identity,
 };
 use crate::range::apply_get_range;
 use crate::squash::SquashType;
 
 /// Why the simplification request could not be executed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SimplifyError {
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum SimplifyError {
     /// Actionable validation or argument failure.
-    pub reason: String,
+    Refused {
+        /// What was wrong with the request or the topology.
+        reason: String,
+    },
+    /// The simplified result would break a frozen mark the input carries
+    /// (Issue #964); no candidate is returned.
+    FrozenTopology(crate::frozen_topology::FrozenTopologyError),
 }
 
 impl std::fmt::Display for SimplifyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.reason)
+        match self {
+            Self::Refused { reason } => f.write_str(reason),
+            Self::FrozenTopology(error) => write!(f, "frozen topology: {error}"),
+        }
     }
 }
-impl std::error::Error for SimplifyError {}
+impl std::error::Error for SimplifyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Refused { .. } => None,
+            Self::FrozenTopology(error) => Some(error),
+        }
+    }
+}
 
 fn failure(error: impl std::fmt::Display) -> SimplifyError {
-    SimplifyError {
+    SimplifyError::Refused {
         reason: error.to_string(),
+    }
+}
+
+fn cleanup_failure(error: CleanupError) -> SimplifyError {
+    match error {
+        CleanupError::FrozenTopology(frozen) => SimplifyError::FrozenTopology(frozen),
+        other => failure(other),
     }
 }
 
@@ -54,7 +79,9 @@ fn failure(error: impl std::fmt::Display) -> SimplifyError {
 /// guards, and constant folds retain core's precision/aggregate guards.
 ///
 /// # Errors
-/// Returns an error for an invalid selection draw, width, or malformed topology.
+/// Returns an error for an invalid selection draw, width, or malformed topology,
+/// and [`SimplifyError::FrozenTopology`] when the candidate would break a frozen
+/// mark of `creature` (Issue #964).
 pub fn simplify_creature(
     creature: &CreatureExport,
     selection_draw: f64,
@@ -107,7 +134,7 @@ pub fn simplify_creature(
             spliced_known_sign = true;
         }
     }
-    next = fold_constants(&next).creature;
+    next = fold_constants_unchecked(&next).creature;
     for neuron in &mut next.neurons {
         match neuron.squash.as_deref() {
             Some("SINE" | "Cosine") => neuron.bias %= std::f64::consts::TAU,
@@ -126,7 +153,7 @@ pub fn simplify_creature(
     // Reuse canonical normalisation and validity; do not start a second
     // topology repair implementation in this entry point.
     next = cleanup_creature_with(&next, CleanupOptions::default())
-        .map_err(failure)?
+        .map_err(cleanup_failure)?
         .creature;
     // Match the canonical safe pass's IF/threshold guard. Known-sign
     // selection also needs the probe: the frozen TS predicate reads only
@@ -139,6 +166,7 @@ pub fn simplify_creature(
     {
         return Ok(None);
     }
+    check_frozen_topology(creature, &next).map_err(SimplifyError::FrozenTopology)?;
     Ok(Some(next))
 }
 

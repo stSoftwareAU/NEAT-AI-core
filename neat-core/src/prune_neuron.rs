@@ -3,7 +3,7 @@
 //! [`prune_neuron`] is the shared answer to "remove this hidden neuron and give
 //! me back something I can score". It cuts the requested neuron out, optionally
 //! compensates the targets that read it using the **caller's** statistics, runs
-//! the Issue #589 [`cleanup_creature_with`]
+//! the Issue #589 [`cleanup_creature_with`](crate::cleanup_creature_with)
 //! fixed point over the wreckage under
 //! [`IfRepair::Rewrite`], and
 //! validates the stable result before returning it. A successful call never
@@ -84,8 +84,8 @@
 //! A point-wise squash computes `squash(bias + Σ w·a)`, so moving `W · μ` into
 //! the bias puts the mean term back where the removed one was. An **aggregate**
 //! that still has something to aggregate does not: a `MINIMUM` takes the
-//! smallest inward term, a `MEAN` divides by its inward **count**, and an
-//! `IF` reads its condition sum to choose a branch.
+//! smallest inward term, and an `IF` reads its condition sum to choose a
+//! branch.
 //! Folding into their bias would be a number the caller could not justify, so
 //! no fold is attempted there and the target is named on
 //! [`PruneResult::uncompensated`] instead — reported, never silent. The same
@@ -99,7 +99,7 @@
 //!
 //! | What the cut left the aggregate | What comes back |
 //! |---|---|
-//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
+//! | exactly **one** inward edge | the squash is rewritten to the point-wise one that computes the same number — `MINIMUM`/`MAXIMUM` to `IDENTITY` — and the rewrite is named on [`PruneResult::converted_neurons`]. Reducing one term is that term, so nothing the creature computes moves ([`mod@crate::prune_rewrite`]) |
 //! | **two or more** inward edges | the squash stands: it is still reducing a range, and no point-wise form says the same thing |
 //! | either way | the target is named on [`PruneResult::uncompensated`] carrying [`UncompensatedTarget::dropped_mean`] — the magnitude `W · μ` of the term that went, where a statistic or the creature's own structure proves one |
 //!
@@ -121,7 +121,7 @@
 //!
 //! | Squash | one inward term | no inward term | the fold |
 //! |---|---|---|---|
-//! | `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
+//! | `MINIMUM` / `MAXIMUM` | `W·a + bias` | `bias` | `bias += W·μ` |
 //!
 //! For every squash creature JSON can name, a zero-edge fold never rewrites the
 //! squash: the folded bias is read by the same squash as before, so nothing the
@@ -187,9 +187,10 @@ use std::collections::HashMap;
 
 use crate::compact_constant_fold::{is_read_late, listing_positions};
 use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type, squash_name_from};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, SynapseKey,
-    cleanup_creature_with, fixed_read, is_observation_uuid, static_condition_branch,
+    cleanup_creature_with_unchecked, fixed_read, is_observation_uuid, static_condition_branch,
 };
 use crate::prune_rewrite::{SquashConversion, convert_single_edge_aggregates};
 use crate::squash::SquashType;
@@ -491,6 +492,23 @@ pub enum PruneError {
         /// UUID of the target it does not reach.
         to_uuid: String,
     },
+    /// The target, or a neuron joined to it by a synapse the removal would
+    /// delete, is frozen (Issue #964). Nothing was returned.
+    Frozen {
+        /// UUID of the frozen neuron.
+        uuid: String,
+    },
+    /// The synapse asked for, or one of its endpoint neurons, is frozen
+    /// (Issue #964). Nothing was returned.
+    FrozenSynapse {
+        /// Wire UUID of the source asked for.
+        from_uuid: String,
+        /// Wire UUID of the target asked for.
+        to_uuid: String,
+    },
+    /// The result would have broken the frozen-topology contract, for instance
+    /// through a cleanup cascade (Issue #964). Nothing was returned.
+    FrozenTopology(FrozenTopologyError),
     /// The cut creature could not be cleaned into a valid canonical form.
     Cleanup(CleanupError),
 }
@@ -550,6 +568,12 @@ impl std::fmt::Display for PruneError {
                     "Proxy {from_uuid} does not feed {to_uuid}, so it cannot compensate it"
                 )
             }
+            PruneError::Frozen { uuid } => write!(f, "neuron {uuid} is frozen"),
+            PruneError::FrozenSynapse { from_uuid, to_uuid } => write!(
+                f,
+                "synapse {from_uuid} -> {to_uuid} is frozen or touches a frozen neuron"
+            ),
+            PruneError::FrozenTopology(e) => write!(f, "Removal would break frozen topology: {e}"),
             PruneError::Cleanup(e) => write!(f, "Cleanup after the removal failed: {e}"),
         }
     }
@@ -559,6 +583,7 @@ impl std::error::Error for PruneError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             PruneError::Cleanup(e) => Some(e),
+            PruneError::FrozenTopology(e) => Some(e),
             _ => None,
         }
     }
@@ -619,6 +644,7 @@ pub fn prune_neuron(
     stats: Option<&PruneStats>,
 ) -> Result<PruneResult, PruneError> {
     classify_target(creature, neuron_uuid)?;
+    refuse_frozen_neighbourhood(creature, neuron_uuid)?;
     if let Some(stats) = stats {
         check_stats(neuron_uuid, stats)?;
     }
@@ -753,7 +779,7 @@ pub fn prune_neuron(
     // computes the same number on every record, never blanket-downgraded to
     // `IDENTITY`. `cleanup_creature`'s own default is untouched, so the
     // TypeScript-parity captures still have a caller that reproduces them.
-    let outcome = cleanup_creature_with(
+    let outcome = cleanup_creature_with_unchecked(
         &cut,
         CleanupOptions {
             if_repair: IfRepair::Rewrite,
@@ -765,6 +791,7 @@ pub fn prune_neuron(
     )?;
 
     let transform = transform_class(creature, &outcome, &bias_folds, &uncompensated)?;
+    check_frozen_result(creature, &outcome.creature)?;
 
     Ok(PruneResult {
         creature: outcome.creature,
@@ -1031,8 +1058,8 @@ pub(crate) enum TargetOutcome {
 /// none. The proxy is still *checked* — a request this crate cannot make sense
 /// of is refused whether or not the compensation would have used it.
 ///
-/// `W` is a **sum** over the readable key, which is what `MINIMUM`, `MAXIMUM`
-/// and `MEAN` read: each takes `w·a` per term, so one term written as two rows
+/// `W` is a **sum** over the readable key, which is what `MINIMUM` and
+/// `MAXIMUM` read: each takes `w·a` per term, so one term written as two rows
 /// is the same term twice.
 ///
 /// # Errors
@@ -1120,6 +1147,51 @@ fn neuron_mut<'a>(
                 uuid: uuid.to_string(),
             })
         })
+}
+
+/// Refuse a removal that would delete a frozen neuron, or a synapse touching
+/// one (Issue #964). The target's own mark is reported first.
+fn refuse_frozen_neighbourhood(creature: &CreatureExport, uuid: &str) -> Result<(), PruneError> {
+    if !has_frozen(creature) {
+        return Ok(());
+    }
+    let frozen = |id: &str| {
+        creature
+            .neurons
+            .iter()
+            .any(|n| n.uuid == id && n.is_frozen())
+    };
+    if frozen(uuid) {
+        return Err(PruneError::Frozen {
+            uuid: uuid.to_string(),
+        });
+    }
+    for s in creature
+        .synapses
+        .iter()
+        .filter(|s| s.from_uuid == uuid || s.to_uuid == uuid)
+    {
+        let other = if s.from_uuid == uuid {
+            &s.to_uuid
+        } else {
+            &s.from_uuid
+        };
+        if frozen(other) {
+            return Err(PruneError::Frozen {
+                uuid: other.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Backstop: the rewrite, cleanup cascade included, must leave every frozen
+/// mark's contract intact (Issue #964). Shared with `prune_synapse`.
+pub(crate) fn check_frozen_result(
+    input: &CreatureExport,
+    result: &CreatureExport,
+) -> Result<(), PruneError> {
+    check_frozen_topology(input, result).map_err(PruneError::FrozenTopology)
 }
 
 /// Refuse anything that is not a hidden neuron of this creature.

@@ -130,7 +130,6 @@ pub fn squash_name(ty: SquashType) -> &'static str {
         SquashType::Minimum => "MINIMUM",
         SquashType::Maximum => "MAXIMUM",
         SquashType::If => "IF",
-        SquashType::Mean => "MEAN",
     }
 }
 

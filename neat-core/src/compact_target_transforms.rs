@@ -5,19 +5,46 @@
 //! In particular, a supplied mean or affine relation remains an approximation
 //! selected by the caller; no activation equivalence is inferred here.
 use crate::creature::{CreatureExport, SynapseExport, parse_squash_name};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use std::fmt;
 
 /// A target rewrite could not satisfy its existing admission contract.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetTransformError(String);
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum TargetTransformError {
+    /// The request failed one of the transform's admission rules.
+    Refused(String),
+    /// The rewrite would break a frozen mark the input carries (Issue #964).
+    FrozenTopology(FrozenTopologyError),
+}
 impl fmt::Display for TargetTransformError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Refused(message) => f.write_str(message),
+            Self::FrozenTopology(error) => write!(f, "frozen topology: {error}"),
+        }
     }
 }
-impl std::error::Error for TargetTransformError {}
+impl std::error::Error for TargetTransformError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Refused(_) => None,
+            Self::FrozenTopology(error) => Some(error),
+        }
+    }
+}
 fn refusal(message: impl Into<String>) -> TargetTransformError {
-    TargetTransformError(message.into())
+    TargetTransformError::Refused(message.into())
+}
+/// Refuse `after` when it breaks a frozen mark `before` carries.
+fn frozen_guard(
+    before: &CreatureExport,
+    after: &CreatureExport,
+) -> Result<(), TargetTransformError> {
+    if has_frozen(before) {
+        check_frozen_topology(before, after).map_err(TargetTransformError::FrozenTopology)?;
+    }
+    Ok(())
 }
 
 /// One survivor edge written or merged, in removed-edge encounter order.
@@ -134,6 +161,7 @@ pub fn merge_affine_target(
                 to_uuid: edge.to_uuid.clone(),
                 weight: added,
                 synapse_type: None,
+                frozen: None,
             });
             (added, false)
         };
@@ -146,6 +174,7 @@ pub fn merge_affine_target(
         });
     }
     remove_target(&mut working, removed);
+    frozen_guard(creature, &working)?;
     Ok(AffineTargetMerge {
         creature: working,
         bias_updates,
@@ -162,7 +191,9 @@ pub fn merge_affine_target(
 ///
 /// # Errors
 /// Refuses a non-finite value, a missing/non-hidden target, or
-/// a source with no outgoing rows. No cleanup or whole-graph validation runs.
+/// a source with no outgoing rows, or a result that breaks a frozen mark of
+/// `creature` ([`TargetTransformError::FrozenTopology`], Issue #964). No cleanup
+/// or whole-graph validation runs.
 pub fn substitute_constant_target(
     creature: &CreatureExport,
     uuid: &str,
@@ -187,6 +218,7 @@ pub fn substitute_constant_target(
         .position(|n| n.neuron_type != "constant")
         .unwrap_or(working.neurons.len());
     working.neurons.insert(slot, constant);
+    frozen_guard(creature, &working)?;
     Ok(working)
 }
 
@@ -199,7 +231,9 @@ pub fn substitute_constant_target(
 ///
 /// # Errors
 /// Refuses a non-finite mean, a missing/non-hidden/aggregate
-/// source, typed incident edges, and missing/unknown/aggregate consumers.
+/// source, typed incident edges, missing/unknown/aggregate consumers, and a
+/// result that breaks a frozen mark of `creature`
+/// ([`TargetTransformError::FrozenTopology`], Issue #964).
 pub fn ablate_mean_target(
     creature: &CreatureExport,
     uuid: &str,
@@ -232,6 +266,7 @@ pub fn ablate_mean_target(
         fold_bias(&mut working, &edge.to_uuid, mean, edge.weight)?;
     }
     remove_target(&mut working, uuid);
+    frozen_guard(creature, &working)?;
     Ok(working)
 }
 

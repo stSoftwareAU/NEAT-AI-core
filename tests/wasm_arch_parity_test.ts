@@ -110,7 +110,6 @@ Deno.test("the fixture exercises both inline-squash tiers and the aggregate set"
     const aggregate of [
       SQUASH.MINIMUM,
       SQUASH.MAXIMUM,
-      SQUASH.MEAN,
     ]
   ) {
     assert(
@@ -118,6 +117,8 @@ Deno.test("the fixture exercises both inline-squash tiers and the aggregate set"
       `aggregate squash ${aggregate} missing from the fixture`,
     );
   }
+  // Squash code 37 (MEAN) is refused on load since Issue #977.
+  assert(!squashes.has(37), "retired squash code 37 is in the fixture");
 });
 
 Deno.test("fixture weights are non-degenerate and mixed-sign", () => {

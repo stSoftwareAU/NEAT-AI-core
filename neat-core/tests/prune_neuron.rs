@@ -1551,7 +1551,7 @@ fn squash_of(creature: &CreatureExport, uuid: &str) -> String {
 fn an_aggregate_the_removal_leaves_with_one_edge_becomes_point_wise() {
     // The same table `prune_synapse` is graded on, reached through the neuron
     // entry point: both halves of the request surface run the conversion.
-    for (squash, bias) in [("MINIMUM", 0.2), ("MAXIMUM", 0.2), ("MEAN", 0.2)] {
+    for (squash, bias) in [("MINIMUM", 0.2), ("MAXIMUM", 0.2)] {
         let json = single_edge_aggregate_json(squash, bias);
         let result = pruned(&creature(&json), "h-1", None);
 
@@ -1595,7 +1595,7 @@ fn an_aggregate_the_removal_leaves_with_one_edge_becomes_point_wise() {
 fn the_dropped_term_magnitude_crosses_with_the_uncompensated_target() {
     // `h-agg` reads `input-1` and `h-1`, so removing `h-1` costs it `0.5 · a`
     // and the caller's mean is what says how much that was worth.
-    let json = single_edge_aggregate_json("MEAN", 0.2);
+    let json = single_edge_aggregate_json("MINIMUM", 0.2);
     let supplied = pruned(&creature(&json), "h-1", Some(&mean_only(0.6)));
 
     let entry = supplied
@@ -1661,7 +1661,7 @@ const ZERO_INWARD_AGGREGATE_JSON: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.4,"squash":"LOGISTIC"},
-    {"type":"hidden","uuid":"h-agg","bias":0.2,"squash":"MEAN"},
+    {"type":"hidden","uuid":"h-agg","bias":0.2,"squash":"MINIMUM"},
     {"type":"output","uuid":"output-0","bias":0.3,"squash":"IDENTITY"}
   ],
   "synapses":[
@@ -1678,7 +1678,7 @@ fn an_aggregate_left_reducing_two_terms_keeps_its_squash() {
 
     assert_eq!(
         squash_of(&result.creature, "h-agg"),
-        "MEAN",
+        "MINIMUM",
         "an aggregate still reducing two terms was rewritten"
     );
     assert!(
@@ -1853,7 +1853,7 @@ const SOLE_SOURCE_OF_AGGREGATE_OUTPUTS_JSON: &str = r#"{
   "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
   "neurons":[
     {"type":"hidden","uuid":"h-1","bias":0.1,"squash":"LOGISTIC"},
-    {"type":"output","uuid":"output-0","bias":0.25,"squash":"MEAN"}
+    {"type":"output","uuid":"output-0","bias":0.25,"squash":"MAXIMUM"}
   ],
   "synapses":[
     {"weight":1.0,"fromUUID":"input-0","toUUID":"h-1"},
@@ -1871,20 +1871,20 @@ fn an_aggregate_target_left_with_no_inward_edge_takes_the_fold() {
     // other caller.
     let folded = 0.25 + -2.0 * 0.6;
     assert_close(
-        "the MEAN fold",
+        "the MAXIMUM fold",
         neuron(&result.creature, "output-0").bias,
         folded,
     );
     assert_eq!(
         neuron(&result.creature, "output-0").squash.as_deref(),
-        Some("MEAN"),
-        "a summing aggregate keeps its squash"
+        Some("MAXIMUM"),
+        "an aggregate keeps its squash"
     );
     // A form that reads its bias needs no rewrite, so none is reported.
     assert_eq!(result.converted_neurons, vec![]);
     assert_eq!(result.uncompensated, vec![]);
     assert_valid("aggregate target", &result.creature);
-    assert_output_on_every_probe("MEAN target", &result.creature, 0, folded);
+    assert_output_on_every_probe("MAXIMUM target", &result.creature, 0, folded);
 }
 
 /// `h-a` is `if-1`'s **only** source, on all three roles at once. Removing it

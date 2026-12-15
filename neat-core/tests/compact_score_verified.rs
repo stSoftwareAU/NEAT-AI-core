@@ -23,6 +23,7 @@ fn neuron(kind: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -32,6 +33,7 @@ fn syn(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -1045,22 +1047,8 @@ fn a_tiny_edge_that_is_the_minimum_term_is_kept() {
 }
 
 #[test]
-fn a_tiny_edge_that_counts_in_a_mean_is_kept() {
-    // MEAN over (1.0 * i0, 1.0 * i3, 1e-6 * i1) divides by 3; without the tiny
-    // edge it divides by 2. For i0 = 2, i3 = 1: (3 + 1e-6) / 3 ~ 1.0 against
-    // 3 / 2 = 1.5, a squared error of 0.25.
-    let input = aggregate_creature("MEAN", &[("input-3", 1.0), ("input-1", 1e-6)]);
-    let r = [2.0, 1.0, 1.0, 1.0];
-    assert!((forward(&input, &r) - 1.0).abs() < 1e-5);
-    let mut without = input.clone();
-    without.synapses.retain(|s| s.from_uuid != "input-1");
-    assert!((forward(&without, &r) - 1.5).abs() < 1e-5);
-    assert_aggregate_edge_kept(&input, "input-1", 1e-6);
-}
-
-#[test]
 fn a_tiny_edge_that_never_wins_a_maximum_is_removed() {
-    // Control for the two above: MAXIMUM over (1.0 * i0, 1e-6 * i1) with
+    // Control for the one above: MAXIMUM over (1.0 * i0, 1e-6 * i1) with
     // i0 >= 2 never selects the tiny term, so removing it moves nothing and
     // both tiny edges go in the root batch: 1 score.
     const RECORDS: &[[f32; 4]] = &[[2.0, 1.0, 1.0, 1.0], [3.0, 1.0, -1.0, 1.0]];

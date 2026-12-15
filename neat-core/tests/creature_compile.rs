@@ -2,8 +2,8 @@
 
 use neat_core::squash::apply_squash;
 use neat_core::{
-    SquashType, SynapseType, compile_creature, parse_creature_json, parse_squash_name,
-    parse_synapse_type,
+    CreatureError, SquashType, SynapseType, compile_creature, parse_creature_json,
+    parse_squash_name, parse_synapse_type,
 };
 
 #[test]
@@ -71,8 +71,6 @@ fn test_parse_squash_names() {
     assert_eq!(parse_squash_name("MINIMUM").unwrap(), SquashType::Minimum);
     assert_eq!(parse_squash_name("MAXIMUM").unwrap(), SquashType::Maximum);
     assert_eq!(parse_squash_name("IF").unwrap(), SquashType::If);
-
-    assert_eq!(parse_squash_name("MEAN").unwrap(), SquashType::Mean);
 
     // Aliases
     assert_eq!(parse_squash_name("CLIPPED").unwrap(), SquashType::HardTanh);
@@ -665,8 +663,10 @@ fn test_parse_creature_json_ignores_extra_fields() {
 }
 
 #[test]
-fn compile_creature_accepts_the_mean_aggregate_by_name() {
-    // `MEAN` is an aggregate squash that core still parses by name.
+fn compile_creature_refuses_the_mean_aggregate_by_name() {
+    // `MEAN` is an unknown squash name since Issue #977: the JSON still
+    // parses (squash names are read at compile time), but compiling it is
+    // refused with the named error rather than computing a retired squash.
     let json = r#"{
         "input": 2,
         "output": 1,
@@ -682,11 +682,20 @@ fn compile_creature_accepts_the_mean_aggregate_by_name() {
     }"#;
 
     let creature = parse_creature_json(json).unwrap();
-    let network = compile_creature(&creature).unwrap();
+    let result = compile_creature(&creature);
+    assert!(
+        matches!(&result, Err(CreatureError::UnknownSquash(n)) if n == "MEAN"),
+        "MEAN must be refused as an unknown squash, got {:?}",
+        result.err()
+    );
+
+    // Control: the same creature with a live aggregate compiles to it.
+    let live = parse_creature_json(&json.replace("\"MEAN\"", "\"MAXIMUM\"")).unwrap();
+    let network = compile_creature(&live).unwrap();
     assert_eq!(
         SquashType::from(network.neurons()[0].squash_type),
-        SquashType::Mean,
-        "MEAN must compile to the Mean squash"
+        SquashType::Maximum,
+        "MAXIMUM must compile to the Maximum squash"
     );
 }
 
@@ -708,6 +717,7 @@ fn compile_creature_rejects_too_many_nodes() {
             uuid: format!("n{i}"),
             bias: 0.0,
             squash: None,
+            frozen: None,
         })
         .collect();
     neurons.push(NeuronExport {
@@ -716,6 +726,7 @@ fn compile_creature_rejects_too_many_nodes() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: None,
+        frozen: None,
     });
 
     let creature = CreatureExport {

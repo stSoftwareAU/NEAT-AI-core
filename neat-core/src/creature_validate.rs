@@ -2307,6 +2307,7 @@ mod tests {
             uuid: uuid.to_string(),
             bias,
             squash: None,
+            frozen: None,
         }
     }
 
@@ -2323,6 +2324,7 @@ mod tests {
             to_uuid: to.to_string(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         }
     }
 

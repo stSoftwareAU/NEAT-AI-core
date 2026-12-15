@@ -1,6 +1,6 @@
-//! Issue #929 — the reverse-topological loop trains IF / MINIMUM / MAXIMUM /
-//! MEAN neurons itself instead of handing them back to the caller (the
-//! hand-back, `PropagateOutcome::Special`, went with NEAT-AI #4240).
+//! Issue #929 — the reverse-topological loop trains IF / MINIMUM / MAXIMUM
+//! neurons itself instead of handing them back to the caller (the hand-back,
+//! `PropagateOutcome::Special`, went with NEAT-AI #4240).
 //!
 //! `propagate_topological_loop_with_roles` takes the synapse roles beside the
 //! usual input, selects the links that carried each aggregate's activation on
@@ -9,8 +9,9 @@
 //! - `MINIMUM` / `MAXIMUM`: the single winning link (first wins a tie);
 //! - `IF`: the taken branch — positive and standard links when the condition
 //!   links sum above zero, negative links otherwise; condition links gate and
-//!   never carry error;
-//! - `MEAN`: every inward link.
+//!   never carry error.
+//!
+//! (`MEAN`, which carried every inward link, was removed in Issue #978.)
 //!
 //! The reference behaviour is NEAT-AI-Backpropagation's
 //! `PropagateLayout::linearise_aggregates`, which rewrites the inward lists
@@ -403,22 +404,7 @@ fn if_with_no_carrying_link_still_trains_its_bias() {
     }
 }
 
-#[test]
-fn mean_trains_every_inward_link() {
-    let creature = single_aggregate(
-        SquashType::Mean,
-        [0.5, 0.2, 0.9],
-        [1.0, 1.0, 1.0],
-        STD3,
-        0.53,
-        0.9,
-    );
-    let out = creature.run();
-    assert_standard(&out.neurons[3]);
-    assert_eq!(trained_synapses(&out), vec![0, 1, 2]);
-}
-
-/// inputs 0,1,2 → hidden 3 = MINIMUM(0,1), hidden 4 = MEAN(1,2) → output 5 =
+/// inputs 0,1,2 → hidden 3 = MINIMUM(0,1), hidden 4 = MINIMUM(1,2) → output 5 =
 /// MAXIMUM(3,4). Hidden 3 wins the output, so only it is blamed, and the
 /// blame reaches its own winning link.
 fn aggregate_chain() -> Creature {
@@ -428,7 +414,7 @@ fn aggregate_chain() -> Creature {
             input_neuron(0.6),
             input_neuron(0.1),
             neuron(SquashType::Minimum, NEURON_TYPE_HIDDEN, 0.6, 0.0),
-            neuron(SquashType::Mean, NEURON_TYPE_HIDDEN, 0.35, 0.0),
+            neuron(SquashType::Minimum, NEURON_TYPE_HIDDEN, 0.1, 0.0),
             neuron(SquashType::Maximum, NEURON_TYPE_OUTPUT, 0.6, 0.0),
         ],
         synapses: vec![
@@ -437,7 +423,7 @@ fn aggregate_chain() -> Creature {
             synapse(1, 4, 1.0), // 2
             synapse(2, 4, 1.0), // 3
             synapse(3, 5, 1.0), // 4: value 0.6 — MAXIMUM winner
-            synapse(4, 5, 1.0), // 5: value 0.35
+            synapse(4, 5, 1.0), // 5: value 0.1
         ],
         roles: vec![SynapseType::Standard; 6],
         input_count: 3,
@@ -466,7 +452,7 @@ fn mixed_creature() -> Creature {
             neuron(SquashType::Tanh, NEURON_TYPE_HIDDEN, 0.42, 0.05), // 3
             neuron(SquashType::If, NEURON_TYPE_HIDDEN, 0.5, 0.1),     // 4
             neuron(SquashType::Minimum, NEURON_TYPE_HIDDEN, -0.2, 0.0), // 5
-            neuron(SquashType::Mean, NEURON_TYPE_HIDDEN, 0.3, -0.1),  // 6
+            neuron(SquashType::Maximum, NEURON_TYPE_HIDDEN, 0.3, -0.1), // 6
             neuron(SquashType::Logistic, NEURON_TYPE_HIDDEN, 0.61, 0.2), // 7
             neuron(SquashType::Maximum, NEURON_TYPE_OUTPUT, 0.61, 0.0), // 8
             neuron(SquashType::Identity, NEURON_TYPE_OUTPUT, 0.25, 0.1), // 9

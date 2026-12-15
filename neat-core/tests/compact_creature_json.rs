@@ -209,12 +209,14 @@ fn two_identity_bridges(weight: f64) -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     };
     let edge = |from: &str, to: &str| SynapseExport {
         from_uuid: from.to_string(),
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     };
     CreatureExport {
         input: 2,
@@ -261,6 +263,7 @@ fn a_synapse_to_an_unknown_neuron_answers_cleanup_refused_in_every_mode() {
         to_uuid: "ghost".to_string(),
         weight: 0.5,
         synapse_type: None,
+        frozen: None,
     });
     for mode in ["safe", "postPrune", "aggressive"] {
         let answer = answer(&request(&creature, json!({ "mode": mode })));
@@ -354,6 +357,7 @@ fn changed_with_tiny_edge() -> CreatureExport {
         to_uuid: "output-0".to_string(),
         weight: TINY_WEIGHT,
         synapse_type: None,
+        frozen: None,
     });
     creature.neurons.push(NeuronExport {
         id: None,
@@ -361,12 +365,14 @@ fn changed_with_tiny_edge() -> CreatureExport {
         uuid: "hidden-dead".to_string(),
         bias: 0.0,
         squash: Some("TANH".to_string()),
+        frozen: None,
     });
     creature.synapses.push(SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "hidden-dead".to_string(),
         weight: 0.5,
         synapse_type: None,
+        frozen: None,
     });
     creature
 }
@@ -602,6 +608,7 @@ fn fixture_neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -611,6 +618,7 @@ fn fixture_edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> Synaps
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -806,36 +814,50 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
         {"uuid":"h","type":"hidden","squash":"IDENTITY","bias":-0.58,"frozen":true},
         {"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.25}],
         "synapses":[{"fromUUID":"h","toUUID":"output-0","weight":1.5}]});
-    for mode in ["cleanupOrphans", "removeHidden", "mergeDuplicates"] {
-        let mut request = json!({"mode":mode,"creature":narrow});
-        if mode == "removeHidden" {
-            request["neuronUUID"] = json!("h");
-        }
-        if mode == "mergeDuplicates" {
-            let edge = request["creature"]["synapses"][0].clone();
-            request["creature"]["synapses"]
-                .as_array_mut()
-                .unwrap()
-                .push(edge);
-        }
-        cases.push(GoldenCase {
-            name: format!("{mode}/narrow_operation"),
-            note: "the standalone legacy operation preserves its narrow scope".to_string(),
+    let mut narrow_unfrozen = narrow.clone();
+    narrow_unfrozen["neurons"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("frozen");
+    for (suffix, creature) in [("", &narrow), ("_unfrozen", &narrow_unfrozen)] {
+        for mode in ["cleanupOrphans", "removeHidden", "mergeDuplicates"] {
+            let mut request = json!({"mode":mode,"creature":creature});
+            if mode == "removeHidden" {
+                request["neuronUUID"] = json!("h");
+            }
+            if mode == "mergeDuplicates" {
+                let edge = request["creature"]["synapses"][0].clone();
+                request["creature"]["synapses"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(edge);
+            }
+            cases.push(GoldenCase {
+            name: format!("{mode}/narrow_operation{suffix}"),
+            note: "the standalone legacy operation preserves its narrow scope; a frozen neuron refuses it".to_string(),
             request,
         });
+        }
     }
     for clear in [false, true] {
-        cases.push(GoldenCase {
-            name: format!("repairInward/clear_roles_{clear}"),
-            note: "partial producer repair preserves role distinctions unless explicitly cleared".to_string(),
+        for (suffix, frozen) in [("", true), ("_unfrozen", false)] {
+            let mut negative =
+                json!({"fromUUID":"missing","toUUID":"h","weight":0.5,"type":"negative"});
+            if frozen {
+                negative["frozen"] = json!(true);
+            }
+            cases.push(GoldenCase {
+            name: format!("repairInward/clear_roles_{clear}{suffix}"),
+            note: "partial producer repair preserves role distinctions unless explicitly cleared; a frozen synapse keeps its role".to_string(),
             request: json!({"mode":"repairInward","neuronUUID":"h","clearRoles":clear,
                 "creature":{"input":1,"output":1,"neurons":[
                     {"uuid":"h","type":"hidden","squash":"IF","bias":0}],
                     "synapses":[
                         {"fromUUID":"missing","toUUID":"h","weight":0.25,"type":"positive","tags":[{"name":"x","value":"first"}]},
-                        {"fromUUID":"missing","toUUID":"h","weight":0.5,"type":"negative","frozen":true},
+                        negative,
                         {"fromUUID":"missing","toUUID":"h","weight":0.25,"type":"positive","tags":[{"name":"x","value":"second"}]}]}}),
         });
+        }
     }
     cases.push(GoldenCase {
         name: "malformed/unknown_key".to_string(),
@@ -1142,6 +1164,7 @@ fn if_neuron(kind: &str, uuid: &str, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 0.0,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -1151,6 +1174,7 @@ fn if_edge(from: &str, weight: f64, role: Option<&str>, to: &str) -> SynapseExpo
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 

@@ -1788,9 +1788,9 @@
           },
           {
             "bias": 0.3,
-            "squash": "MEAN",
+            "squash": "MAXIMUM",
             "type": "hidden",
-            "uuid": "h-mean"
+            "uuid": "h-max"
           },
           {
             "bias": 0.0,
@@ -1819,17 +1819,17 @@
           },
           {
             "fromUUID": "input-0",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.75
           },
           {
             "fromUUID": "input-1",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.25
           },
           {
             "fromUUID": "h-x",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 2.0
           },
           {
@@ -1838,7 +1838,7 @@
             "weight": 1.0
           },
           {
-            "fromUUID": "h-mean",
+            "fromUUID": "h-max",
             "toUUID": "output-0",
             "weight": 1.0
           }
@@ -1863,9 +1863,9 @@
         "neurons": [
           {
             "bias": 0.3,
-            "squash": "MEAN",
+            "squash": "MAXIMUM",
             "type": "hidden",
-            "uuid": "h-mean"
+            "uuid": "h-max"
           },
           {
             "bias": 0.2,
@@ -1879,12 +1879,12 @@
         "synapses": [
           {
             "fromUUID": "input-0",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.75
           },
           {
             "fromUUID": "input-1",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.25
           },
           {
@@ -1893,7 +1893,7 @@
             "weight": 0.75
           },
           {
-            "fromUUID": "h-mean",
+            "fromUUID": "h-max",
             "toUUID": "output-0",
             "weight": 1.0
           }
@@ -1915,7 +1915,7 @@
         },
         {
           "fromUUID": "h-x",
-          "toUUID": "h-mean",
+          "toUUID": "h-max",
           "type": "standard"
         }
       ],
@@ -1935,8 +1935,8 @@
         {
           "droppedMean": 1.0,
           "reason": "AGGREGATE_TARGET",
-          "squash": "MEAN",
-          "targetUUID": "h-mean",
+          "squash": "MAXIMUM",
+          "targetUUID": "h-max",
           "type": "standard",
           "weightSum": 2.0
         }
@@ -1945,7 +1945,7 @@
   },
   {
     "name": "aggregate_keeps_its_squash_with_two_edges",
-    "note": "a MEAN still reducing two terms keeps its squash and reports what it lost",
+    "note": "a MAXIMUM still reducing two terms keeps its squash and reports what it lost",
     "op": "synapse",
     "request": {
       "creature": {
@@ -1966,9 +1966,9 @@
           },
           {
             "bias": 0.3,
-            "squash": "MEAN",
+            "squash": "MAXIMUM",
             "type": "hidden",
-            "uuid": "h-mean"
+            "uuid": "h-max"
           },
           {
             "bias": 0.0,
@@ -1997,17 +1997,17 @@
           },
           {
             "fromUUID": "input-0",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.75
           },
           {
             "fromUUID": "input-1",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.25
           },
           {
             "fromUUID": "h-x",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 2.0
           },
           {
@@ -2016,7 +2016,7 @@
             "weight": 1.0
           },
           {
-            "fromUUID": "h-mean",
+            "fromUUID": "h-max",
             "toUUID": "output-0",
             "weight": 1.0
           }
@@ -2027,7 +2027,7 @@
       },
       "synapse": {
         "fromUUID": "h-x",
-        "toUUID": "h-mean"
+        "toUUID": "h-max"
       }
     },
     "response": {
@@ -2049,9 +2049,9 @@
           },
           {
             "bias": 0.3,
-            "squash": "MEAN",
+            "squash": "MAXIMUM",
             "type": "hidden",
-            "uuid": "h-mean"
+            "uuid": "h-max"
           },
           {
             "bias": 0.0,
@@ -2070,7 +2070,7 @@
           },
           {
             "fromUUID": "input-0",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.75
           },
           {
@@ -2080,7 +2080,7 @@
           },
           {
             "fromUUID": "input-1",
-            "toUUID": "h-mean",
+            "toUUID": "h-max",
             "weight": 0.25
           },
           {
@@ -2094,7 +2094,7 @@
             "weight": 1.0
           },
           {
-            "fromUUID": "h-mean",
+            "fromUUID": "h-max",
             "toUUID": "output-0",
             "weight": 1.0
           }
@@ -2105,7 +2105,7 @@
       "removedSynapses": [
         {
           "fromUUID": "h-x",
-          "toUUID": "h-mean",
+          "toUUID": "h-max",
           "type": "standard"
         }
       ],
@@ -2114,8 +2114,8 @@
         {
           "droppedMean": 1.0,
           "reason": "AGGREGATE_TARGET",
-          "squash": "MEAN",
-          "targetUUID": "h-mean",
+          "squash": "MAXIMUM",
+          "targetUUID": "h-max",
           "type": "standard",
           "weightSum": 2.0
         }
@@ -2940,15 +2940,9 @@
             "squash": "MAXIMUM",
             "type": "output",
             "uuid": "output-1"
-          },
-          {
-            "bias": 0.25,
-            "squash": "MEAN",
-            "type": "output",
-            "uuid": "output-2"
           }
         ],
-        "output": 3,
+        "output": 2,
         "semanticVersion": "4.0.0",
         "synapses": [
           {
@@ -2964,11 +2958,6 @@
           {
             "fromUUID": "h-1",
             "toUUID": "output-1",
-            "weight": -2.0
-          },
-          {
-            "fromUUID": "h-1",
-            "toUUID": "output-2",
             "weight": -2.0
           }
         ]
@@ -2991,12 +2980,6 @@
           "exact": false,
           "targetUUID": "output-1",
           "weightSum": -2.0
-        },
-        {
-          "delta": -1.2,
-          "exact": false,
-          "targetUUID": "output-2",
-          "weightSum": -2.0
         }
       ],
       "creature": {
@@ -3014,15 +2997,9 @@
             "squash": "MAXIMUM",
             "type": "output",
             "uuid": "output-1"
-          },
-          {
-            "bias": -0.95,
-            "squash": "MEAN",
-            "type": "output",
-            "uuid": "output-2"
           }
         ],
-        "output": 3,
+        "output": 2,
         "semanticVersion": "4.0.0",
         "synapses": []
       },
@@ -3043,11 +3020,6 @@
         {
           "fromUUID": "h-1",
           "toUUID": "output-1",
-          "type": "standard"
-        },
-        {
-          "fromUUID": "h-1",
-          "toUUID": "output-2",
           "type": "standard"
         }
       ],

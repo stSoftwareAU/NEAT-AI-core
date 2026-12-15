@@ -19,6 +19,7 @@
 //! fields. The recorded constant itself remains `f64` until each bias write.
 
 use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
+use crate::frozen_topology::{check_frozen_topology, has_frozen};
 use neat_compact_f32::{Neuron, Synapse};
 
 impl Neuron for NeuronExport {
@@ -53,34 +54,60 @@ impl Synapse for SynapseExport {
             to_uuid,
             weight: f64::from(weight),
             synapse_type: None,
+            frozen: None,
         }
     }
 }
 
 /// Apply an accepted recorded constant with the legacy ordered f32 bias writes.
 /// See [`neat_compact_f32::fold_recorded_constant_f32`] for the exact contract.
+///
+/// Honours the frozen-topology rule (Issue #964): a replay that would break
+/// [`check_frozen_topology`] leaves `creature` as it was.
 pub fn fold_recorded_constant_f32(creature: &mut CreatureExport, neuron_uuid: &str, constant: f64) {
-    neat_compact_f32::fold_recorded_constant_f32(
-        &mut creature.neurons,
-        &mut creature.synapses,
-        neuron_uuid,
-        constant,
-    );
+    frozen_replay(creature, |creature| {
+        neat_compact_f32::fold_recorded_constant_f32(
+            &mut creature.neurons,
+            &mut creature.synapses,
+            neuron_uuid,
+            constant,
+        );
+    });
 }
 
 /// Apply an accepted branch collapse with the legacy one-level f32 rewrite.
 /// See [`neat_compact_f32::collapse_recorded_branches_f32`] for the exact contract.
+///
+/// Honours the frozen-topology rule (Issue #964): a replay that would break
+/// [`check_frozen_topology`] leaves `creature` as it was.
 pub fn collapse_recorded_branches_f32(
     creature: &mut CreatureExport,
     aggregate_uuid: &str,
     branch_uuids: &[String],
     fold_to_passthrough: bool,
 ) {
-    neat_compact_f32::collapse_recorded_branches_f32(
-        &mut creature.neurons,
-        &mut creature.synapses,
-        aggregate_uuid,
-        branch_uuids,
-        fold_to_passthrough,
-    );
+    frozen_replay(creature, |creature| {
+        neat_compact_f32::collapse_recorded_branches_f32(
+            &mut creature.neurons,
+            &mut creature.synapses,
+            aggregate_uuid,
+            branch_uuids,
+            fold_to_passthrough,
+        );
+    });
+}
+
+/// Apply `replay` in place, keeping it only when the frozen-topology rule still
+/// holds (Issue #964). The replays answer `()`, so a refusal is the creature
+/// left as it was; a creature with nothing frozen pays no clone.
+fn frozen_replay(creature: &mut CreatureExport, replay: impl FnOnce(&mut CreatureExport)) {
+    if !has_frozen(creature) {
+        replay(creature);
+        return;
+    }
+    let before = creature.clone();
+    replay(creature);
+    if check_frozen_topology(&before, creature).is_err() {
+        *creature = before;
+    }
 }

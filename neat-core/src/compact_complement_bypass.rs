@@ -44,12 +44,34 @@ impl ComplementBypass {
 /// in a feedback loop refuses to *fold* an edge whose source sits later in
 /// the neuron list than its target. Input sources are not in that list, so
 /// they never trip the check.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> ComplementBypass {
-    bypass_complement_impl(creature, feedback_loop, None)
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        bypass_complement_impl(creature, feedback_loop, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`bypass_complement`], over the
+/// tags' frozen sets as well as the struct marks.
 pub fn bypass_complement_with_tags(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ComplementBypass {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| {
+        bypass_complement_impl(creature, feedback_loop, tags)
+    })
+}
+
+/// [`bypass_complement_with_tags`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn bypass_complement_with_tags_unchecked(
     creature: &CreatureExport,
     feedback_loop: bool,
     tags: &mut crate::compact_tags::CompactionTags,
@@ -62,7 +84,7 @@ fn bypass_complement_impl(
     feedback_loop: bool,
     mut tags: Option<&mut crate::compact_tags::CompactionTags>,
 ) -> ComplementBypass {
-    let Some(candidate) = first_candidate(creature) else {
+    let Some(candidate) = first_candidate(creature, tags.as_deref()) else {
         return ComplementBypass {
             creature: creature.clone(),
             removed_neuron: None,
@@ -122,6 +144,7 @@ fn bypass_complement_impl(
                     to_uuid: out_conn.to_uuid.clone(),
                     weight: folded,
                     synapse_type: None,
+                    frozen: None,
                 });
                 if let Some(tags) = tags.as_deref_mut() {
                     tags.merge_synapses(
@@ -148,7 +171,10 @@ fn bypass_complement_impl(
     }
 }
 
-fn first_candidate(creature: &CreatureExport) -> Option<usize> {
+fn first_candidate(
+    creature: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+) -> Option<usize> {
     creature.neurons.iter().position(|neuron| {
         if neuron.neuron_type != "hidden" || neuron.squash.as_deref() != Some("COMPLEMENT") {
             return false;
@@ -170,6 +196,14 @@ fn first_candidate(creature: &CreatureExport) -> Option<usize> {
             .iter()
             .any(|synapse| !target_accepts(creature, synapse))
         {
+            return false;
+        }
+        // Issue #964: bypassing removes every edge of the candidate and adds
+        // edges into its targets, so a candidate with a frozen neighbourhood
+        // is passed over, not bypassed.
+        if tags.is_some_and(|tags| {
+            tags.neighbourhood_frozen(neuron, inbound.iter().chain(&outbound).copied())
+        }) {
             return false;
         }
         let loops = inbound
@@ -231,4 +265,17 @@ fn is_aggregate_squash(name: Option<&str>) -> bool {
         return false;
     };
     parse_squash_name(name).is_ok_and(|squash| squash.is_aggregate())
+}
+
+impl crate::compact_creature::DirectRewrite for ComplementBypass {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neuron: None,
+        }
+    }
 }

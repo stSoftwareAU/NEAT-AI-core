@@ -65,6 +65,7 @@ fn creature_from(value: &serde_json::Value, with_memetic: bool) -> CreatureExpor
                 uuid: n["uuid"].as_str().unwrap().to_string(),
                 bias: js_number(&n["bias"]),
                 squash: n["squash"].as_str().map(str::to_string),
+                frozen: None,
             })
             .collect(),
         synapses: value["synapses"]
@@ -76,6 +77,7 @@ fn creature_from(value: &serde_json::Value, with_memetic: bool) -> CreatureExpor
                 to_uuid: s["toUUID"].as_str().unwrap().to_string(),
                 weight: js_number(&s["weight"]),
                 synapse_type: s["type"].as_str().map(str::to_string),
+                frozen: None,
             })
             .collect(),
         semantic_version: None,
@@ -93,7 +95,7 @@ fn frozen_captures_replay_bit_for_bit() {
             continue;
         }
         let name = r["name"].as_str().unwrap().to_string();
-        // Core rejects the squash this capture names (Issue #830).
+        // Core rejects the squash this capture names (Issues #830, #977).
         if retired_squash::is_retired("compact_legacy_simplify.json", &name) {
             retired += 1;
             continue;
@@ -246,7 +248,6 @@ fn rescaling_preserves_behaviour() {
         "supported_MAXIMUM",
         "supported_MINIMUM",
         "supported_IF",
-        "supported_MEAN",
     ];
     for name in names {
         let r = record(name);

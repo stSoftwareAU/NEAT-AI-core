@@ -186,6 +186,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -195,6 +196,7 @@ fn edge(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport 
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -264,24 +266,25 @@ fn fixpoint_reaches_the_typescript_result_and_a_second_run_is_identical() {
 // Focused behaviour with literal expectations.
 // ---------------------------------------------------------------------------
 
-/// A `MEAN` consumer, which averages `(Σ weight · value) / n + bias` over its `n`
-/// inbound synapses. It is fed by the input and by two constants: `const-a`
-/// (bias 0.5) at weight 0.6, and `const-b` (bias 4.0) at weight 0.25.
-fn mean_consumer(memetic: Option<MemeticExport>) -> CreatureExport {
+/// A `MINIMUM` consumer, which takes the smallest of its inbound terms
+/// `weight · value` plus its bias. It is fed by the input and by two constants:
+/// `const-a` (bias 0.5) at weight 0.6, and `const-b` (bias 4.0) at weight 0.25.
+/// (This was a `MEAN` consumer until Issue #977 made that name unknown.)
+fn aggregate_consumer(memetic: Option<MemeticExport>) -> CreatureExport {
     CreatureExport {
         input: 1,
         output: 1,
         neurons: vec![
             neuron("constant", "const-a", 0.5, None),
             neuron("constant", "const-b", 4.0, None),
-            neuron("hidden", "mean-0", 0.0, Some("MEAN")),
+            neuron("hidden", "min-0", 0.0, Some("MINIMUM")),
             neuron("output", "output-0", 0.0, Some("IDENTITY")),
         ],
         synapses: vec![
-            edge("input-0", "mean-0", 1.0, None),
-            edge("const-a", "mean-0", 0.6, None),
-            edge("const-b", "mean-0", 0.25, None),
-            edge("mean-0", "output-0", 1.0, None),
+            edge("input-0", "min-0", 1.0, None),
+            edge("const-a", "min-0", 0.6, None),
+            edge("const-b", "min-0", 0.25, None),
+            edge("min-0", "output-0", 1.0, None),
         ],
         semantic_version: None,
         forward_only: false,
@@ -290,13 +293,14 @@ fn mean_consumer(memetic: Option<MemeticExport>) -> CreatureExport {
 }
 
 #[test]
-fn a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output() {
-    // Uncompacted, at input 0.5: (1 * 0.5 + 0.6 * 0.5 + 0.25 * 4.0) / 3 = 1.8 / 3 = 0.6.
-    // Summing the two constant edges into one, as the TypeScript list would, gives
-    // (0.5 + 1.3) / 2 = 0.9, so the output would move. Each constant keeps its own
-    // edge instead: constant-0 at 0.6 * 0.5 = 0.3 and constant-1 at 0.25 * 4.0 = 1.0,
-    // over the same three inbound synapses, so (0.5 + 0.3 + 1.0) / 3 = 0.6 again.
-    let input = mean_consumer(None);
+fn an_aggregate_consumer_keeps_one_canonical_edge_per_constant_and_its_output() {
+    // Uncompacted, at input 0.5: min(1 * 0.5, 0.6 * 0.5, 0.25 * 4.0) + 0
+    // = min(0.5, 0.3, 1.0) = 0.3. Summing the two constant edges into one would
+    // give min(0.5, 0.3 + 1.0) = 0.5, so the output would move. Each constant
+    // keeps its own edge instead: constant-0 at 0.6 * 0.5 = 0.3 and constant-1
+    // at 0.25 * 4.0 = 1.0, over the same three inbound synapses, so
+    // min(0.5, 0.3, 1.0) = 0.3 again.
+    let input = aggregate_consumer(None);
     let merged = merge_redundant_constants(&input);
 
     assert!(merged.changed());
@@ -308,19 +312,19 @@ fn a_mean_consumer_keeps_one_canonical_edge_per_constant_and_its_output() {
         .creature
         .synapses
         .iter()
-        .filter(|s| s.to_uuid == "mean-0")
+        .filter(|s| s.to_uuid == "min-0")
         .count();
     assert_eq!(inbound, 3, "the input edge and two canonical edges");
-    assert!((weight_of(&merged.creature, "constant-0", "mean-0") - 0.3).abs() <= 1e-12);
-    assert!((weight_of(&merged.creature, "constant-1", "mean-0") - 1.0).abs() <= 1e-12);
+    assert!((weight_of(&merged.creature, "constant-0", "min-0") - 0.3).abs() <= 1e-12);
+    assert!((weight_of(&merged.creature, "constant-1", "min-0") - 1.0).abs() <= 1e-12);
 
     let before = outputs(&input, &[0.5])[0];
     let after = outputs(&merged.creature, &[0.5])[0];
     assert!(
-        (before - 0.6).abs() <= OUTPUT_TOL,
+        (before - 0.3).abs() <= OUTPUT_TOL,
         "uncompacted output {before}"
     );
-    assert!((after - 0.6).abs() <= OUTPUT_TOL, "merged output {after}");
+    assert!((after - 0.3).abs() <= OUTPUT_TOL, "merged output {after}");
 }
 
 /// `c-big` (bias `bias`) feeds the hidden `h` at `weight`, so its combined weight
@@ -404,7 +408,7 @@ fn a_creature_without_candidate_constants_comes_back_equal_with_its_memetic_reco
 
 #[test]
 fn a_rewrite_drops_the_memetic_record() {
-    let merged = merge_redundant_constants(&mean_consumer(Some(memetic())));
+    let merged = merge_redundant_constants(&aggregate_consumer(Some(memetic())));
     assert!(merged.changed());
     assert_eq!(merged.creature.memetic, None);
 }

@@ -37,12 +37,12 @@ only what those rules mean **here**, in the shared native core:
   ([principle 8](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#8-rollback-is-versioning-and-pinning-not-duplicate-code)).
   NEAT-AI pins a published revision of this crate — `neatCore.rev` with its
   `assetSha256` — so a bad release is rolled back by re-pinning the last
-  known-good revision and rebuilding the bundle. NEAT-AI-scorer takes no pin at
-  all: it compiles against the tip of `Develop` through a path dependency
-  ([README](README.md#neat-ai-scorer-rust--path-dependency)), so its lever is
-  the semver break signal plus a revert here. Either way the recovery is a
-  version move in this repository — never a second, parallel implementation
-  kept alive as the rollback lever. Version and release mechanics:
+  known-good revision and rebuilding the bundle. The Rust consumers, including
+  NEAT-AI-scorer, pin a `neat-core` release tag
+  ([README](README.md#neat-ai-scorer-rust--release-tag-pin)), so their lever is
+  the same: re-pin the last known-good tag. Either way the recovery is a
+  version move — never a second, parallel implementation kept alive as the
+  rollback lever. Version and release mechanics:
   [`RELEASING.md`](RELEASING.md).
 - **The ownership fence below is
   [principle 10](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#10-shared-logic-belongs-in-the-lowest-sensible-reusable-component)
@@ -51,10 +51,12 @@ only what those rules mean **here**, in the shared native core:
 
 ## A change that breaks a registered downstream does not merge (Issue #644)
 
-This is a working system. Six repositories compile `neat-core` through a
-`../../NEAT-AI-core/neat-core` path dependency at `Develop` head, and the
-production fleet builds them the same way — so a public-API break here is a
-fleet outage the moment it merges, not a red build in someone else's PR later.
+This is a working system. Every registered consumer pins a `neat-core`
+release tag, and the next pin bump in each one (`scripts/family-pins.sh`)
+moves it onto whatever merged here — so a public-API break is a fleet outage
+waiting at every consumer's next PR, not a red build that someone else can
+ignore. The `downstream-consumers` job overrides each consumer's pin with the
+candidate core and compiles it, so the break is caught here, before it merges.
 That is what `0.12.0` (#633, private `CompiledNetwork` fields) did: signalled
 correctly, no consumer migrated, five of six consumers broken on merge.
 
@@ -65,7 +67,7 @@ and its mechanics live in
 [`RELEASING.md`](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow).
 The registry is
 [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) (add a
-repository there in the PR that gives it the path dependency); the gate is
+repository there in the PR that gives it the dependency); the gate is
 `scripts/check-downstream-consumers.sh` — the `downstream-consumers` CI job,
 required on `Develop`, and locally
 `scripts/check-downstream-consumers.sh --workspace ..` against your sibling
@@ -292,7 +294,8 @@ through a real candidate bundle before cut-over.
 the UUID-targeted squash substitution. It reuses `if_neuron_fault` /
 `IfRoles::tally` for the IF precondition, `repair_inward_synapses(…, true)` for
 stale-role clearing and same-source coalescing when the neuron is not IF
-afterwards, and `CompactionTags::frozen_neurons` for the frozen contract; frozen
+afterwards, and the frozen contract (`frozen: true` struct marks on the creature
+and `CompactionTags::frozen_neurons` are both honoured); frozen
 neurons, and frozen inward synapses the role clearing or merging would rewrite,
 are refused. It never scores, scans or picks candidates. `classify_trial`
 compares already-scored paired raw errors under the caller's tolerance (no
@@ -303,6 +306,126 @@ pruning path. NEAT-AI's `makeModifiedCreatureWithPrevious` /
 `squashSubstitutionBlockedReason` / `clearStaleSynapseRoles` remain
 compatibility adapters until the NEAT-AI cutover.
 `neat-core/tests/squash_trial.rs` is the gate.
+
+## One frozen-topology rule (Issue #964)
+
+The `frozen` mark is persisted on `NeuronExport` and `SynapseExport` as
+`Option<bool>`: absent stays absent and an explicit `false` round trips, so a
+creature is serialised exactly as it was read.
+
+`check_frozen_topology` (`neat-core/src/frozen_topology.rs`) is the single owner
+of the rule. A frozen neuron is not removed, keeps its `type` and `squash`, and
+has no synapse touching it (either endpoint) added or removed. A frozen synapse
+keeps its endpoints, role and weight (bit for bit), and every frozen mark is
+kept. `refit_frozen_synapse` is the only lever that changes a frozen weight: it
+takes one finite value that is also finite as an `f32`.
+
+Where it is enforced:
+
+- **Compaction** seeds `CompactionTags` from the struct marks
+  (`absorb_frozen_marks`) and admits each rule's rewrite through
+  `frozen_gated` (`compact_creature.rs`): a rewrite that would break the rule
+  is narrowed (removed synapses or dead frozen neurons touching frozen structure
+  are put back) or skipped, and the next rule still runs, so a frozen
+  neighbourhood never holds back unrelated rewrites. The complement bypass and
+  identity-chain fold pass over a candidate whose neighbourhood is frozen
+  (`CompactionTags::neighbourhood_frozen`). It keeps frozen synapses and synapses touching frozen neurons out of the
+  aggressive prune, writes the marks back onto the result
+  (`apply_frozen_marks`), and returns `CompactError::FrozenTopology` as a
+  backstop if a finished result still breaks it. This covers
+  `compact_creature*` and the `compact_creature_json` compact modes that call it.
+- **`prune_neuron` / `prune_synapse`** refuse with `PruneError::Frozen`,
+  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result,
+  cleanup cascade included: they settle the cut through the internal
+  `cleanup_creature_with_unchecked`, so a cascade that would remove frozen
+  structure is `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, never a
+  wrapped `PruneError::Cleanup`).
+- **`squash_trial`** honours the struct marks as well as the tags.
+- **Direct cleanup** — `cleanup_creature`, `cleanup_creature_with`,
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons` and
+  `prune_dead_subgraphs` refuse with
+  `CleanupError::FrozenTopology` (the tags' frozen sets are read as well as the
+  struct marks). Compaction calls the internal
+  `cleanup_creature_with_tags_unchecked` so it can narrow instead.
+- **Grafts** — every `graft_*` function refuses with
+  `GraftError::FrozenTopology` (one check, in `validated`).
+- **Narrow operations** — `merge_duplicate_synapses` / `repair_inward_synapses`
+  (`CleanupError::FrozenTopology`), `remove_hidden_neuron` /
+  `remove_neuron_by_bias_fold` (`RemoveNeuronError::FrozenTopology`),
+  `remove_neuron` (wrapping `RemoveNeuronError::FrozenTopology` in
+  `NeuronRemovalError::Remove`), `simplify_creature`
+  (`SimplifyError::FrozenTopology`), `fold_traced_constants`
+  (`TracedConstantError::FrozenTopology`), and `merge_affine_target` /
+  `substitute_constant_target` / `ablate_mean_target`
+  (`TargetTransformError::FrozenTopology`). A `pub(crate)` unchecked twin exists
+  only where compaction, `squash_trial` or the prune paths need the raw
+  result: `cleanup_creature_with_unchecked`,
+  `repair_inward_synapses_unchecked`, `remove_neuron_by_bias_fold_unchecked`
+  and `remove_neuron_unchecked` (`merge_duplicate_synapses_unchecked` is private
+  to its file).
+- **JSON narrow modes** — `simplify`, `tracedConstants`, `repairInward`,
+  `cleanupOrphans`, `removeHidden`, `mergeDuplicates` and `exactZero` answer
+  `FROZEN_TOPOLOGY` (one post-mode check in `standalone_response`, and each
+  mode's own frozen error mapped to the same reason).
+- **`score_verified_prune`** — its nomination and every speculative trial pin
+  what `pinned_by_frozen` pins (struct marks, tags, synapses touching a frozen
+  neuron), as compaction's aggressive pass does, and a changed result is checked
+  against the input as a backstop.
+- **Host-driven rewrites** — compaction never calls these, so each of these
+  checks its own result against the input: `collapse_identity_target`
+  (`IdentityTargetError::FrozenTopology`), `merge_shared_signature_neurons`
+  (`SignatureMergeError::FrozenTopology`, checked on a merge that is kept; a
+  result its self-guard refuses comes back unchanged), `fold_observed_constants`
+  (`ObservedConstantError::FrozenTopology`; `score_observed_constants` surfaces
+  it as `ObservedFoldScoreError::Observation(..)` before any score),
+  `drop_dominated_aggregate_inputs` / `score_dominated_aggregate_inputs`
+  (`AggregateDominanceError::FrozenTopology`, checked after the drop and its
+  Safe compaction; the score function wraps it in
+  `AggregateDominanceScoreError::Dominance`) and `flatten_corpus_decided_ifs`
+  (`CorpusIfError::FrozenTopology`, for the flatten itself before cleanup and for
+  a cleanup cascade that would remove frozen structure, which is mapped from
+  `CleanupError::FrozenTopology` rather than wrapped in `CorpusIfError::Cleanup`).
+  `propose_smooth_synapse_deletions` / `delete_smooth_synapse` use the shared
+  `pinned_by_frozen` + `frozen_neuron_set` predicate: a synapse with its own
+  mark, or touching a frozen neuron (struct mark or tags) at either endpoint, is
+  not proposed and `delete_smooth_synapse` returns `None`. No error type changes
+  there.
+- **Single-rule compaction primitives, called directly** —
+  `bypass_complement*`, `fold_identity_chain*`, `collapse_constant_if*`,
+  `fold_constants*`, `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights` and
+  `prune_zero_weight_synapses*` keep their signatures and run through
+  `frozen_direct` (`compact_creature.rs`): the struct marks are absorbed into
+  the tags the rule sees, so a rule that skips a frozen candidate still
+  rewrites unrelated structure, and a result that would still break the rule is
+  declined whole — the rule's "changed nothing" result, caller tags restored.
+  `aggressive_prune` pins every synapse `pinned_by_frozen` pins, beside the
+  caller's indices. The `compact_recorded_f32` replays
+  (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`) answer `()`,
+  so a replay that would break the rule leaves the creature as it was.
+  Compaction, `simplify_creature` and the `exactZero` mode call the
+  `pub(crate)` `*_unchecked` twins, because they narrow under `frozen_gated`
+  instead.
+
+  On an accepted `*_with_tags` rewrite the struct marks stay absorbed in the
+  caller's tags' frozen sets; a declined one restores the caller's tags.
+
+Not covered: `fold_traced_constants_indexed` works on index buffers with no
+creature and no marks; the packet it returns (`kept_neurons` / `kept_edges`)
+does drop neurons and edges, so keeping frozen structure there is the host's
+job when it maps the packet back onto a creature. The `discovery_compensation`
+row operations return bias and weight writes and never add, remove or retype a
+neuron or synapse; a `SurvivorWeight` write can name a frozen synapse, and
+keeping a frozen weight fixed there is likewise left to the host.
+
+Core never chooses which neurons or synapses are frozen and never scores; the
+host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`,
+`frozen_round_trip.rs`, `frozen_entry_points.rs`, `frozen_graft.rs`,
+`frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs`,
+`frozen_prune_cascade.rs`, `frozen_targeted_transforms.rs`,
+`frozen_host_rewrites.rs`, `frozen_host_scored_rewrites.rs` and
+`frozen_direct_primitives.rs` (all under
+`neat-core/tests/`).
 
 ## Unsafe & SIMD invariants
 
@@ -577,7 +700,7 @@ removing the feature turns all five of its tests red.
 
 `neuron_activation_scalar` (`neat-core/src/batch_scoring.rs`) is the single home
 of the rule that turns a neuron's synapse range into an activation — constants,
-the four aggregate squashes (Minimum/Maximum/If/Mean),
+the three aggregate squashes (Minimum/Maximum/If),
 the standard weighted-sum fall-through, then `apply_limit_range`. **Every**
 batched kernel that drops to one record at a time (the per-lane aggregate loops
 and the scalar tails in `loss.rs`) calls it, so a record's activation never
@@ -610,13 +733,13 @@ only their scalar fallback goes through `inline_squash`.
 ## One aggregate-squash set for dispatch and hints (Issue #446)
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
-rule that says *which squash types are aggregates* — Minimum, Maximum, If,
-Mean: the four that cannot be lane-vectorised and must
+rule that says *which squash types are aggregates* — Minimum, Maximum, If:
+the three that cannot be lane-vectorised and must
 take the exact single-record kernel. That one predicate drives both dispatch
 (`has_aggregate_squash`, the 8-record and 4-record group loops in
 `batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
 hint semantics (`activate_and_trace` reports the activation itself as the hint;
-`apply_unsquash` prefers the caller's hint). Adding a fifth aggregate type is
+`apply_unsquash` prefers the caller's hint). Adding a fourth aggregate type is
 an edit **there and nowhere else** — do not restate the membership list at a
 call site, because a missed site fails **silently**: the new type would be
 routed down the lane-vectorised weighted-sum path and produce numbers that
@@ -813,8 +936,8 @@ bit-for-bit. It carries no intrinsics and no `cfg`, so the wasm kernels in
 
 Two layers, deliberately distinct:
 
-- **Reference kernels** (`weighted_sum`, `weighted_sum_no_bias`) seed their
-  own accumulator and index safely. Every target's below-threshold count
+- **Reference kernels** (`weighted_sum`) seed their own accumulator and index
+  safely. Every target's below-threshold count
   (`synapse_count(start, end) < SINGLE_RECORD_SIMD_MIN`) falls back to them.
 - **Seed-taking tail helpers** (`tail_sum`) take the caller's **running**
   accumulator, so a SIMD kernel's 0..3 remainder continues the reference f32
@@ -853,11 +976,12 @@ The scaffold helpers at the top of `neat-core/src/simd.rs` — `gather4`,
 wasm kernel walks a synapse span*: chunk into fours, gather weights and
 activations into `f32x4` lanes, fold, reduce the lanes, then finish the 0..3
 remainder from the **running** accumulator through the `scalar::tail_*` helpers
-(Issue #447). Both single-record kernels — `weighted_sum_simd` and
-`weighted_sum_no_bias_simd` — call them, so a change to the walk lands on
-every kernel at once. It previously did not: the Issue #1197 dual-accumulator
-rework reached `weighted_sum_simd` alone and the doc on
-`weighted_sum_no_bias_simd` claimed otherwise for four releases.
+(Issue #447). The single-record kernel, `weighted_sum_simd`, calls them, and
+any future kernel must too, so a change to the walk lands on every kernel at
+once. It previously did not: the Issue #1197 dual-accumulator rework reached
+`weighted_sum_simd` alone and the doc on the no-bias kernel claimed otherwise
+for four releases. (That kernel went with the retired `MEAN` squash in
+Issue #978, as the sum-of-squares kernels went with `HYPOT` in Issue #833.)
 
 Two constraints on anyone editing the scaffold:
 
@@ -866,15 +990,14 @@ Two constraints on anyone editing the scaffold:
   the intrinsics do not compile and the vector arguments do not inline into the
   caller.
 - **The fold stays in each kernel.** These are calls, not a parameterised
-  super-helper: the plain-FMA and no-bias folds are genuinely different, and
-  unifying them would need a mode flag. If a future kernel only fits behind a
-  flag, leave it out of the scaffold instead.
+  super-helper: a future kernel with a genuinely different fold would need a
+  mode flag to share one. If a future kernel only fits behind a flag, leave it
+  out of the scaffold instead.
 
-The dual-accumulator form (two chains, chunks of eight) is still on
-`weighted_sum_simd` only, and the docs now say so; promoting the other kernel is
-a fold-level edit on top of the shared walk.
+The dual-accumulator form (two chains, chunks of eight) lives in
+`weighted_sum_simd`'s own fold, not in the shared walk.
 
-`neat-core/tests/simd_chunk_walk_scaffold.rs` pins the rule: every kernel
+`neat-core/tests/simd_chunk_walk_scaffold.rs` pins the rule: the kernel
 reproduces its `simd::scalar` reference from **any** offset (not just
 `start == 0`), the remainder continues the span rather than restarting it, and a
 reversed span yields the kernel's seed. Those assertions run natively against
@@ -889,7 +1012,6 @@ edit diff the `f32` bit patterns under WASI, per
 ```mermaid
 flowchart LR
     K1["weighted_sum_simd"] --> G["gather4"]
-    K2["weighted_sum_no_bias_simd"] --> G
     G --> F["fold — stays in each kernel"]
     F --> R["reduce4"]
     R --> T["scalar::tail_* — seed-taking remainder"]

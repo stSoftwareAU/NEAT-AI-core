@@ -84,8 +84,7 @@
 //! - An additive consumer sums the synapses that share a role. An untyped edge
 //!   forms its own group, keyed `""`.
 //! - An aggregate consumer reads each inbound value separately, so each synapse is
-//!   its own group. The aggregate set is [`SquashType::is_aggregate`], which
-//!   includes `MEAN` (see the departures below).
+//!   its own group. The aggregate set is [`SquashType::is_aggregate`].
 //!
 //! Each consumer has three canonical slots. A slot already feeding the consumer
 //! from an existing canonical constant is not free. Each group takes the first
@@ -96,11 +95,12 @@
 //!
 //! # Departures from the TypeScript (stricter only)
 //!
-//! 1. TypeScript's aggregate list lacks `MEAN`. A `MEAN` consumer averages
+//! 1. TypeScript's aggregate list lacks `MEAN`, which averages
 //!    `(Σ weight · value) / n`, so summing two constant edges into one would
-//!    change `n` and the average. Here a `MEAN` consumer is per-synapse, which
-//!    keeps the average exact. `compact_parallel_bridge.rs` makes the same
-//!    departure for the same reason.
+//!    change `n` and the average. This pass used to treat a `MEAN` consumer as
+//!    per-synapse for that reason. Core rejects the `MEAN` name since Issue
+//!    #977 and removed the variant in Issue #978, so a `MEAN` consumer now
+//!    takes departure 2 instead.
 //! 2. A consumer whose squash name core cannot parse is treated as per-synapse,
 //!    because the pass cannot prove it sums its inputs. A missing squash is
 //!    additive, as `IDENTITY` is.
@@ -187,12 +187,33 @@ impl ConstantMerge {
 /// Candidates are the `constant` neurons with a finite bias that are not
 /// canonical. Each consumer is merged on its own. A creature with no rewrite is
 /// returned unchanged, memetic record included.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
-    merge_redundant_constants_impl(creature, None)
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        merge_redundant_constants_impl(creature, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`merge_redundant_constants`], over
+/// the tags' frozen sets as well as the struct marks.
 pub fn merge_redundant_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantMerge {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| {
+        merge_redundant_constants_impl(creature, tags)
+    })
+}
+
+/// [`merge_redundant_constants_with_tags`] without the direct-call frozen
+/// check, for compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn merge_redundant_constants_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> ConstantMerge {
@@ -326,6 +347,7 @@ fn merge_redundant_constants_impl(
                 to_uuid: consumer_uuid.to_string(),
                 weight,
                 synapse_type: group.role.clone(),
+                frozen: None,
             };
             let trial_gone: Vec<usize> = gone.iter().chain(&group.members).copied().collect();
             taken.push(rewired.clone());
@@ -436,6 +458,7 @@ fn canonical_neuron(slot: usize) -> NeuronExport {
         uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),
         bias: CANONICAL_CONSTANT_BIAS,
         squash: None,
+        frozen: None,
     }
 }
 
@@ -737,4 +760,19 @@ fn robust_additive_sign(
     let bound = (synapses + 2) as f64 * f64::from(f32::EPSILON) * magnitude;
     (magnitude.is_finite() && magnitude <= f64::from(f32::MAX) / 2.0 && sum.abs() > bound)
         .then(|| sum.signum() as f32)
+}
+
+impl crate::compact_creature::DirectRewrite for ConstantMerge {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neurons: 0,
+            removed_synapses: 0,
+            rewired_synapses: 0,
+        }
+    }
 }

@@ -340,12 +340,14 @@ mod tests {
                 uuid: "output-0".to_string(),
                 bias: -0.3,
                 squash: Some("IDENTITY".to_string()),
+                frozen: None,
             }],
             synapses: vec![SynapseExport {
                 from_uuid: "input-0".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: 2.0,
                 synapse_type: None,
+                frozen: None,
             }],
             semantic_version: Some("4.0.0".to_string()),
             forward_only: true,
@@ -415,6 +417,7 @@ mod tests {
                 uuid: "h".to_string(),
                 bias: 0.0,
                 squash: Some("IF".to_string()),
+                frozen: None,
             }],
             ..creature_fixture()
         };

@@ -1,6 +1,7 @@
 //! Native replay of the frozen `mergeParallelBridges` captures (Issue #777),
-//! plus hand-derived tests for the two deliberate, stricter departures
-//! (`MEAN` and unparsable targets), the failure and memetic contracts, and
+//! plus hand-derived tests for the deliberate, stricter departures (aggregate
+//! and unparsable targets; `MEAN` is one of the latter since Issue #977), the
+//! failure and memetic contracts, and
 //! how a wire UUID resolves to its place in activation order.
 //!
 //! The oracle is the TypeScript output frozen at revision
@@ -177,6 +178,7 @@ fn neuron(kind: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -186,6 +188,7 @@ fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     }
 }
 
@@ -212,11 +215,13 @@ fn two_bridges(target_squash: &str, out_w: f64, in_w: f64) -> CreatureExport {
 }
 
 #[test]
-fn a_mean_target_is_refused_but_an_identity_target_merges() {
-    let mean = two_bridges("MEAN", 2.0, 3.0);
-    let refused = merge_parallel_bridges(&mean).unwrap();
+fn an_aggregate_target_is_refused_but_an_identity_target_merges() {
+    // A `MAXIMUM` since Issue #977 made the `MEAN` name unknown (an unknown
+    // name has its own refusal test below).
+    let aggregate = two_bridges("MAXIMUM", 2.0, 3.0);
+    let refused = merge_parallel_bridges(&aggregate).unwrap();
     assert_eq!(refused.removed_neurons, 0);
-    assert_eq!(refused.creature, mean);
+    assert_eq!(refused.creature, aggregate);
 
     // Positive control: only the target squash differs.
     let sum = two_bridges("IDENTITY", 2.0, 3.0);

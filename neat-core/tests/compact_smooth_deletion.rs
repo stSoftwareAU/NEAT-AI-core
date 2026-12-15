@@ -21,6 +21,7 @@ fn neuron(kind: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -30,6 +31,7 @@ fn syn(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -169,7 +171,6 @@ fn only_continuous_weighted_sum_destinations_are_candidates() {
         "MINIMUM",
         "MAXIMUM",
         "IF",
-        "MEAN",
         "TAN",
         "StdInverse",
         "Exponential",

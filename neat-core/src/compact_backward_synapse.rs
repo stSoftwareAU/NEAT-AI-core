@@ -21,7 +21,7 @@
 //! Three deliberate departures from TypeScript keep an edge the removal argument
 //! does not cover:
 //!
-//! 1. **Aggregate or unknown target.** MAXIMUM, MINIMUM, MEAN and IF read
+//! 1. **Aggregate or unknown target.** MAXIMUM, MINIMUM and IF read
 //!    each input on its own, so a removed `0` input still changes the result
 //!    (`MAXIMUM(-1, 0)` is `0`, `MAXIMUM(-1)` is `-1`). A target whose squash is
 //!    missing or unparsable is kept for the same reason: nothing proves it sums.
@@ -73,12 +73,14 @@ impl BackwardSynapseRemoval {
 ///     uuid: uuid.to_string(),
 ///     bias: 0.0,
 ///     squash: Some("IDENTITY".to_string()),
+///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 1,
@@ -98,8 +100,23 @@ impl BackwardSynapseRemoval {
 /// assert_eq!(result.removed_synapses, 1);
 /// assert_eq!(result.creature.synapses.len(), 3);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// rewrite that would break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 #[must_use]
 pub fn remove_backward_synapses(creature: &CreatureExport) -> BackwardSynapseRemoval {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |_| {
+        remove_backward_synapses_unchecked(creature)
+    })
+}
+
+/// [`remove_backward_synapses`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn remove_backward_synapses_unchecked(
+    creature: &CreatureExport,
+) -> BackwardSynapseRemoval {
     let position = listing_positions(creature);
     let squash_sums: HashMap<&str, bool> = creature
         .neurons
@@ -173,5 +190,18 @@ pub fn remove_backward_synapses(creature: &CreatureExport) -> BackwardSynapseRem
     BackwardSynapseRemoval {
         creature: pruned,
         removed_synapses,
+    }
+}
+
+impl crate::compact_creature::DirectRewrite for BackwardSynapseRemoval {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_synapses: 0,
+        }
     }
 }

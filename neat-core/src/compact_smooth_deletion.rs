@@ -14,11 +14,11 @@
 //! eligible; typed edges, aggregates and discontinuous squashes belong to the
 //! passes that own them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::compact_constant_fold::untyped;
-use crate::compact_creature::CompactOutcome;
+use crate::compact_creature::{CompactOutcome, frozen_neuron_set, pinned_by_frozen};
 use crate::compact_score_verified::{
     CandidateScore, ScoreVerifiedError, improves, key_of, score_trial,
 };
@@ -140,7 +140,15 @@ fn build_index(creature: &CreatureExport) -> Index<'_> {
 }
 
 /// The one eligibility rule shared by proposal and deletion.
-fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags) -> bool {
+///
+/// `frozen_neurons` is [`frozen_neuron_set`] for the creature, built once per
+/// call; a synapse [`pinned_by_frozen`] it is never eligible (Issue #964).
+fn is_eligible(
+    index: &Index<'_>,
+    synapse: &SynapseExport,
+    tags: &CompactionTags,
+    frozen_neurons: &HashSet<&str>,
+) -> bool {
     if !untyped(synapse) {
         return false;
     }
@@ -177,7 +185,7 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
     {
         return false;
     }
-    !tags.synapse_frozen(synapse) && !tags.frozen_neurons.contains(&synapse.to_uuid)
+    !pinned_by_frozen(tags, frozen_neurons, synapse)
 }
 
 /// Propose single-synapse deletions, smallest `|weight| * source range` first.
@@ -186,8 +194,9 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
 /// non-zero and outside the skipped band
 /// ([`SKIPPED_WEIGHT_BAND_LOW`]..=[`SKIPPED_WEIGHT_BAND_HIGH`]), its destination
 /// is a listed neuron with a smooth squash and at least two inward synapses,
-/// a hidden or constant source keeps another outward synapse, neither the
-/// synapse nor its destination is frozen in `tags`, and the caller supplied a
+/// a hidden or constant source keeps another outward synapse, the synapse is
+/// not frozen (its own `frozen` mark or `tags`) and touches no frozen neuron at
+/// either end (a `frozen` struct mark or `tags`' frozen neurons; Issue #964), and the caller supplied a
 /// range for its source. Ties keep the creature's synapse order. A range for a
 /// UUID that is no source is ignored.
 ///
@@ -212,6 +221,7 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
 ///     to_uuid: "output-0".to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,
@@ -222,6 +232,7 @@ fn is_eligible(index: &Index<'_>, synapse: &SynapseExport, tags: &CompactionTags
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
+///         frozen: None,
 ///     }],
 ///     synapses: vec![edge("input-0", 1e-4), edge("input-1", 1e-5)],
 ///     semantic_version: None,
@@ -260,13 +271,14 @@ pub fn propose_smooth_synapse_deletions(
     }
 
     let lookup = build_index(creature);
+    let frozen_neurons = frozen_neuron_set(creature, tags);
     let mut found: Vec<(usize, SmoothSynapseDeletion)> = creature
         .synapses
         .iter()
         .enumerate()
         .filter_map(|(index, s)| {
             let range = *ranges.get(s.from_uuid.as_str())?;
-            if !is_eligible(&lookup, s, tags) {
+            if !is_eligible(&lookup, s, tags, &frozen_neurons) {
                 return None;
             }
             Some((
@@ -288,7 +300,8 @@ pub fn propose_smooth_synapse_deletions(
 ///
 /// Returns `None` unless exactly one untyped synapse matches the key and it is
 /// still eligible in **this** creature (its current weight, degrees and
-/// frozen state decide). Every neuron and bias is untouched, the remaining
+/// frozen state decide: a synapse that is frozen, or touches a frozen neuron at
+/// either end, is never deleted). Every neuron and bias is untouched, the remaining
 /// synapses keep their order, and the memetic record is dropped, as every
 /// changing compaction drops it.
 pub fn delete_smooth_synapse(
@@ -303,7 +316,8 @@ pub fn delete_smooth_synapse(
     if matches.next().is_some() {
         return None;
     }
-    if !is_eligible(&build_index(creature), synapse, tags) {
+    let frozen_neurons = frozen_neuron_set(creature, tags);
+    if !is_eligible(&build_index(creature), synapse, tags, &frozen_neurons) {
         return None;
     }
     let mut result = creature.clone();

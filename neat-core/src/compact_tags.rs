@@ -2,7 +2,7 @@
 //!
 //! Rewrite owners update this sidecar at the same point they create or redirect
 //! edges. Consumers therefore never reconstruct a rewrite to recover its tags.
-use crate::creature::{CreatureExport, SynapseExport};
+use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -44,6 +44,63 @@ impl CompactionTags {
     /// Whether the edge is frozen under its exact wire identity.
     pub fn synapse_frozen(&self, edge: &SynapseExport) -> bool {
         !self.frozen_synapses.is_empty() && self.frozen_synapses.contains(&Self::synapse_key(edge))
+    }
+
+    /// Add every `frozen: true` neuron and synapse of `creature` to the frozen
+    /// sets, so struct marks and caller tags form one contract (Issue #964).
+    pub fn absorb_frozen_marks(&mut self, creature: &CreatureExport) {
+        for neuron in creature.neurons.iter().filter(|n| n.is_frozen()) {
+            self.frozen_neurons.insert(neuron.uuid.clone());
+        }
+        for synapse in creature.synapses.iter().filter(|s| s.is_frozen()) {
+            self.frozen_synapses.insert(Self::synapse_key(synapse));
+        }
+    }
+
+    /// Whether `synapse` is frozen, or touches a frozen neuron, under either
+    /// its own struct mark or these tags (Issue #964).
+    pub(crate) fn synapse_touches_frozen(&self, synapse: &SynapseExport) -> bool {
+        synapse.is_frozen()
+            || self.synapse_frozen(synapse)
+            || self.frozen_neurons.contains(&synapse.from_uuid)
+            || self.frozen_neurons.contains(&synapse.to_uuid)
+    }
+
+    /// Whether a rewrite of `centre` and the `edges` it removes or redirects
+    /// would touch frozen structure: the neuron itself, one of those edges, or
+    /// a neighbour at their far end (Issue #964). Single-candidate rules skip
+    /// such a candidate and move on to the next, so one frozen neighbourhood
+    /// does not hold back every other rewrite of the same rule.
+    pub(crate) fn neighbourhood_frozen<'a>(
+        &self,
+        centre: &NeuronExport,
+        edges: impl IntoIterator<Item = &'a SynapseExport>,
+    ) -> bool {
+        centre.is_frozen()
+            || self.frozen_neurons.contains(&centre.uuid)
+            || edges
+                .into_iter()
+                .any(|edge| self.synapse_touches_frozen(edge))
+    }
+
+    /// Write `frozen: Some(true)` onto every neuron and synapse in the frozen
+    /// sets that is not already so marked. Other rows are never touched: an
+    /// absent mark stays absent and an explicit `false` stays `false`.
+    pub fn apply_frozen_marks(&self, creature: &mut CreatureExport) {
+        if !self.frozen_neurons.is_empty() {
+            for neuron in &mut creature.neurons {
+                if !neuron.is_frozen() && self.frozen_neurons.contains(&neuron.uuid) {
+                    neuron.frozen = Some(true);
+                }
+            }
+        }
+        if !self.frozen_synapses.is_empty() {
+            for synapse in &mut creature.synapses {
+                if !synapse.is_frozen() && self.synapse_frozen(synapse) {
+                    synapse.frozen = Some(true);
+                }
+            }
+        }
     }
 
     /// Discard metadata for structure no longer present in the result.

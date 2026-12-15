@@ -118,16 +118,18 @@ fn native_lineage_tracks_interleaved_duplicates_and_untyped_if_is_distinct() {
 }
 
 #[test]
-fn merged_row_preserves_first_frozen_flag_instead_of_inheriting_later_flags() {
+fn merging_a_frozen_row_into_an_unfrozen_one_is_refused() {
+    // Issue #964: the merged row would carry weight 1.0 where the frozen row
+    // held 0.75, and would drop the frozen mark, so the merge is refused
+    // instead of silently unfreezing the synapse.
     let answer = merge(json!({"input":1,"output":1,"neurons":[
     {"type":"output","uuid":"output-0","squash":"IDENTITY","bias":0}],
     "synapses":[
         {"fromUUID":"input-0","toUUID":"output-0","weight":0.25},
         {"fromUUID":"input-0","toUUID":"output-0","weight":0.75,"frozen":true}
     ]}));
-    assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["creature"]["synapses"][0]["weight"], 1.0);
-    assert_ne!(answer["creature"]["synapses"][0]["frozen"], true);
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["failure"]["reason"], "FROZEN_TOPOLOGY", "{answer}");
 }
 
 #[test]

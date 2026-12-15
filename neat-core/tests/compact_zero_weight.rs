@@ -21,6 +21,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -30,6 +31,7 @@ fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     }
 }
 
@@ -170,6 +172,7 @@ fn an_empty_role_is_untyped_and_the_zero_goes() {
             to_uuid: "output-0".to_string(),
             weight: 0.0,
             synapse_type: Some(String::new()),
+            frozen: None,
         },
     ]);
     assert_eq!(
@@ -428,10 +431,4 @@ fn an_exact_zero_into_a_maximum_stays_and_the_output_is_unchanged() {
 fn an_exact_zero_into_a_minimum_stays_and_the_output_is_unchanged() {
     // min(1 * 1, 0 * 5) = min(1, 0) = 0; dropping the zero term would give 1.
     assert_zero_kept("MINIMUM", 0.0, &[1.0, 5.0], 0.0);
-}
-
-#[test]
-fn an_exact_zero_into_a_mean_stays_and_the_output_is_unchanged() {
-    // (2 + 0) / 2 inward edges = 1; dropping the zero term would give 2.
-    assert_zero_kept("MEAN", 0.0, &[2.0, 5.0], 1.0);
 }

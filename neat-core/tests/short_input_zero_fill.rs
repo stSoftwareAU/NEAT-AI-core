@@ -19,7 +19,7 @@ use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 
 const IDENTITY: u8 = 0;
 const TANH: u8 = 7;
-const MEAN: u8 = 37;
+const MAXIMUM: u8 = 33;
 
 /// Network input arity. Records narrower than this leave uncovered slots.
 const NUM_INPUTS: usize = 4;
@@ -90,7 +90,7 @@ fn build_network(hidden_squash: u8) -> CompiledNetwork {
 const HIDDEN_SQUASHES: [(&str, u8); 3] = [
     ("identity", IDENTITY),
     ("tanh", TANH),
-    ("mean (aggregate)", MEAN),
+    ("maximum (aggregate)", MAXIMUM),
 ];
 
 fn assert_close(label: &str, actual: &[f32], expected: &[f32]) {

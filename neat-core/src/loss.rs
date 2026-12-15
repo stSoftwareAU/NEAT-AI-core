@@ -412,7 +412,7 @@ fn packed_record_scan(
 }
 
 /// [`packed_record_scan`] for loss modules outside this file, such as
-/// [`crate::cost_fx`], so every loss shares one per-record scan.
+/// [`crate::weighted_mse`], so every loss shares one per-record scan.
 pub(crate) fn scan_packed_records(
     network: &mut CompiledNetwork,
     records: &[f32],
@@ -2112,14 +2112,10 @@ mod interleaved_mse_parity {
     fn aggregate_dispatch_stays_on_scattered_path() {
         let input_size = 6;
         let values_per_record = input_size + 1;
-        // Codes 35 and 36 are retired (Issue #831): a HYPOT network cannot be
-        // loaded, so the dispatch sweep covers the four loadable aggregates.
-        for squash in [
-            SquashType::Minimum,
-            SquashType::Maximum,
-            SquashType::If,
-            SquashType::Mean,
-        ] {
+        // Codes 35 and 36 (Issue #831) and 37 (`MEAN`, Issue #977) are
+        // retired: such a network cannot be loaded, so the dispatch sweep
+        // covers the three loadable aggregates.
+        for squash in [SquashType::Minimum, SquashType::Maximum, SquashType::If] {
             let mut net = build_network(input_size, squash);
             assert!(
                 net.has_aggregate_squash(),

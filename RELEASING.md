@@ -2,8 +2,8 @@
 
 This document defines how `neat-core` is versioned and released so that
 downstream consumers (notably
-[NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer), which tracks
-the `neat-core` path dependency at head) can **discover breaking changes through
+[NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer), which pins a
+`neat-core` release tag) can **discover breaking changes through
 semantic versioning** rather than being broken silently (Issue #251, part of the
 release-process redesign epic #248).
 
@@ -15,9 +15,8 @@ anything:
 of the family-wide
 [engineering principles](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md).
 NEAT-AI recovers from a bad release by re-pinning the last known-good revision
-— its `neatCore.rev` and `assetSha256` — and NEAT-AI-scorer, which takes no pin
-and tracks the path dependency at head, recovers through the semver break
-signal below plus a revert here. Neither reaches for a superseded
+— its `neatCore.rev` and `assetSha256` — and each Rust consumer, NEAT-AI-scorer
+included, recovers by re-pinning the last known-good release tag. Neither reaches for a superseded
 implementation kept alive as a fallback.
 [`AGENTS.md`](AGENTS.md#family-wide-engineering-principles) reads those
 principles for this crate.
@@ -143,10 +142,11 @@ per-record scoring wrappers.
 
 **The consumer list is a registry, not prose.**
 [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) names
-every repository that depends on this crate — through the
-`../../NEAT-AI-core/neat-core` path dependency, or through a git-tag pin
+every repository that depends on this crate. Every registered consumer now
+pins a release tag,
 `neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v<semver>" }`
-once it has moved (Issue #681).
+(Issue #681); the gate still accepts the older
+`../../NEAT-AI-core/neat-core` path dependency.
 [`scripts/check-downstream-consumers.sh`](scripts/check-downstream-consumers.sh)
 clones each of them at `Develop` beside the candidate core and runs
 `cargo check --workspace --all-targets`; the `downstream-consumers` job in
@@ -166,8 +166,8 @@ to the clone's root manifest before `cargo check`. The patch is keyed by the
 URL that consumer actually declares; a consumer whose manifest already carries
 a `[patch]` for `neat-core` fails the gate rather than compiling a core this
 repository cannot identify. `--workspace` mode writes nothing into the sibling
-checkouts you already have — it is the local shape for consumers still on the
-path dependency. Consumers keep their pins current with
+checkouts you already have, so it compiles them against the candidate core only
+where they still use the path dependency. Consumers keep their pins current with
 [`scripts/family-pins.sh`](scripts/family-pins.sh), the canonical helper each
 one copies byte-for-byte and runs in its own PR — see
 [Canonical `family-pins.sh`](README.md#canonical-family-pinssh-issue-681).
@@ -176,7 +176,7 @@ Why the order matters: `0.12.0` (#633) shipped phase 3 with phase 1 folded into
 the same PR and no phase 2 at all. It was signalled correctly and `version-gate`
 passed — until Issue #644 the policy only checked *how* a break was labelled,
 never *whether anyone still depended on the old surface*. The production fleet
-builds the Rust consumers from this repository's `Develop` at head, so
+then built the Rust consumers from this repository's `Develop` at head, so
 `rust_scorer` stopped compiling on every host within minutes of the merge, and
 the prose consumer list this section used to carry named two of the six
 repositories that broke.
@@ -229,6 +229,238 @@ gate still runs, which is what proves there was no consumer.
 Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
+
+### `0.44.0` — the `Mean` variant and the no-bias kernels are removed (Issue #978)
+
+A **signature** break: the last phase of the `MEAN` removal under #975
+(deprecation `0.42.1` #976, name and load rejection `0.43.0` #977), the same
+step `HYPOT` took in `0.35.0` (#832, #833), taken together for `MEAN`.
+
+- `SquashType::Mean` (37) no longer exists. Every `match` arm, name mapping
+  (`squash_name_from`, `squash_name`), derivative/error/profile row,
+  forward-pass and batch-scoring arm (including the 4-way `process_mean_4way`
+  helper) and pruning rule that named it is deleted. Code 37 stays in
+  `squash::RETIRED_SQUASH_CODES` beside 35 and 36 and is never reused:
+  `SquashType::from` maps it to `Identity` as it maps every unassigned code,
+  but a compiled network declaring it is rejected at load before that mapping
+  runs (#977), and `squash_name_for` in the packed validator reads it back as
+  `UNKNOWN_SQUASH`.
+- `SquashType::is_aggregate` now names **three** aggregates: `Minimum`,
+  `Maximum`, `If`. Dispatch, hint semantics and the pruning rules that read
+  the set follow it.
+- `prune_cleanup` loses the rules that existed only for `MEAN`: `merge_rule`'s
+  `MergeRule::Never`, the `MeanCollision` choice in `can_repoint_onto`, and the
+  constant cap's `(n - 1) / n` rescale onto a `MEAN` target
+  (`merge_onto_mean_rescaled`, Issue #810). The `MEAN` rows go from
+  `prune_rewrite`'s single-edge conversion table and from
+  `zero_inward_activation`.
+- Deleted public kernels, which only the `MEAN` arms called:
+  `simd::weighted_sum_no_bias_simd` and
+  `simd::weighted_sum_no_bias_simd_unchecked` (wasm in `simd.rs`, native in
+  `simd_native.rs`) and the reference kernel `simd::scalar::weighted_sum_no_bias`.
+  The benchmark example and the `hot_paths` bench drop their no-bias cases.
+
+**Migration:** a consumer that names `SquashType::Mean` stops compiling —
+remove the arm or classify through `SquashType::is_aggregate()`. A consumer
+calling a no-bias kernel passes a bias of `0.0` to `weighted_sum_simd` /
+`scalar::weighted_sum` instead. Stored creatures and compiled networks were
+already refused by #977, so no data change rides with this release.
+NEAT-AI-Ockham named `SquashType::Mean` and moves off it before this release
+is taken; no registered consumer called the no-bias kernels.
+
+### `0.43.0` — core rejects the `MEAN` squash by name and by code (Issue #977)
+
+No public item's signature changed except one addition: this is a
+**documented runtime behaviour** break, the same pair of steps `HYPOT` took in
+`0.31.0` (#830) and `0.33.0` (#831), taken together for `MEAN`.
+
+- `parse_squash_name` answers `CreatureError::UnknownSquash` for `"MEAN"`, so a
+  creature naming it is refused by `compile_creature`,
+  `validate_creature_topology`, `prune_neuron`, `prune_synapse` and
+  `cleanup_creature`, and every compaction pass treats it like any unknown
+  squash.
+- `CompiledNetwork::new` and `CompiledNetwork::from_parts` refuse a neuron whose
+  squash byte is 37 with `NetworkError::RetiredSquashCode`, as they already did
+  for 35 and 36.
+- New: `squash::RETIRED_SQUASH_CODES` (`[35, 36, 37]`) and
+  `squash::is_retired_squash_code`, the one home of the retired set (#944) that
+  the loader and packed validation both ask.
+
+**Decision** — core rejects and does not migrate. NEAT-AI stopped offering
+`MEAN` and no longer loads it, and the owner confirmed no production creature
+still uses it.
+
+**Migration:**
+
+- stop naming `MEAN` in creatures and fixtures; use `MINIMUM`, `MAXIMUM` or a
+  summing squash instead;
+- `SquashType::Mean` (deprecated since `0.42.1`, #976) remains until Issue #978
+  removes it with its no-bias weighted-sum kernels. NEAT-AI-Ockham names it
+  and moves off it before then.
+
+### `0.42.0` — `cost_fx` removed; FX creatures train on `weighted_mse`
+
+A **signature** break: the `cost_fx` module and its re-exports
+`COST_FX_OUTPUTS`, `CostFxShapeError`, `cost_fx_record` and
+`cost_fx_sum_batch_packed` are gone.
+
+- **Why.** GRQ's FX creatures now train and score with the per-horizon
+  weighted MSE in `weighted_mse` (added in `0.37.9`, #959), so CostFX has no
+  caller. GRQ deleted its TypeScript CostFX, and the backprop trainer dropped
+  its `CostFX` cost.
+- **Migrate.** Replace `cost_fx_record` / `cost_fx_sum_batch_packed` with
+  `weighted_mse_record` / `weighted_mse_sum_batch_packed`, passing one weight
+  per output (GRQ uses `1/E[target²]`, normalised to mean 1). The weighted MSE
+  accepts any output count, so `CostFxShapeError` has no replacement.
+- **Tests.** `tests/cost_fx_parity.rs` and its fixture
+  `tests/fixtures/cost_fx_golden.json` go with the module; they pinned the
+  Rust port to GRQ's TypeScript, which no longer exists.
+
+### `0.41.0` — the host-driven rewrites refuse a frozen-topology break (Issue #964)
+
+Two kinds of break: **signature** and **documented behaviour**.
+
+- **New variants.** `IdentityTargetError::FrozenTopology`,
+  `SignatureMergeError::FrozenTopology`, `ObservedConstantError::FrozenTopology`,
+  `AggregateDominanceError::FrozenTopology` and `CorpusIfError::FrozenTopology`.
+  None is `#[non_exhaustive]`, so an exhaustive `match` on them stops compiling.
+  Each also implements `Error::source` for the new variant.
+- **`Eq` dropped.** `SignatureMergeError` and `ObservedConstantError` no longer
+  derive `Eq` (`FrozenTopologyError` is not `Eq`); they keep `PartialEq`.
+- **Behaviour.** `collapse_identity_target`, `merge_shared_signature_neurons`
+  (on a merge that is kept), `fold_observed_constants`,
+  `drop_dominated_aggregate_inputs`, `score_dominated_aggregate_inputs` and
+  `flatten_corpus_decided_ifs` now refuse where they used to rewrite frozen
+  structure. `score_observed_constants` surfaces the refusal as
+  `ObservedFoldScoreError::Observation(ObservedConstantError::FrozenTopology(_))`
+  before any score, and `score_dominated_aggregate_inputs` wraps it in
+  `AggregateDominanceScoreError::Dominance`. `flatten_corpus_decided_ifs` used to
+  surface a cleanup cascade that would remove frozen structure as
+  `CorpusIfError::Cleanup(CleanupError::FrozenTopology(_))`; it now answers
+  `CorpusIfError::FrozenTopology`. `propose_smooth_synapse_deletions` and
+  `delete_smooth_synapse` widen what they treat as frozen: a synapse with its own
+  `frozen` mark, or touching a frozen neuron (struct mark or tags) at either
+  endpoint, is no longer proposed and `delete_smooth_synapse` returns `None`;
+  before, only the tags' frozen synapse set and a frozen destination were
+  honoured. No error type changes there.
+
+**Migration.** Add a match arm (or a wildcard) for the new variants, and stop
+relying on `Eq` for `SignatureMergeError` and `ObservedConstantError`; match
+`CorpusIfError::FrozenTopology` where `CorpusIfError::Cleanup` was inspected for a
+frozen break. Downstream check: NEAT-AI-Rebase `rebase/src/ockham.rs` and
+NEAT-AI-Ockham `ockham/src/collapse.rs` match `IdentityTargetError` with a
+wildcard arm; NEAT-AI-Forests `forests/src/readout/dead.rs` handles
+`flatten_corpus_decided_ifs` errors through `to_string()`; a GitHub code search
+found no downstream use of the other error types, so they keep compiling.
+
+- **Behaviour, single-rule primitives.** Called directly, `bypass_complement*`,
+  `fold_identity_chain*`, `collapse_constant_if*`, `fold_constants*`,
+  `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights` and
+  `prune_zero_weight_synapses*` now skip frozen structure, and return their
+  "changed nothing" result (the input, zero counts) where the rewrite would
+  still break the frozen-topology rule. `aggressive_prune` pins a synapse that
+  is marked `frozen` or touches a `frozen` neuron as if its index were passed.
+  `fold_recorded_constant_f32` and `collapse_recorded_branches_f32` leave the
+  creature as it was where the replay would break the rule. No signature
+  changes; a creature with nothing frozen is rewritten exactly as before.
+
+**Not covered:** `fold_traced_constants_indexed` (index buffers, no creature or
+marks) and the `discovery_compensation` row operations (bias and weight writes
+only, no topology change). See AGENTS.md, "One frozen-topology rule".
+
+### `0.40.0` — every public rewrite entry point refuses a frozen-topology break (Issue #964)
+
+Two kinds of break: **signature** and **documented behaviour**.
+
+- **New variants.** `CleanupError::FrozenTopology`,
+  `GraftError::FrozenTopology`, `RemoveNeuronError::FrozenTopology` and
+  `TracedConstantError::FrozenTopology`. `CleanupError`, `GraftError` and
+  `RemoveNeuronError` are not `#[non_exhaustive]`, so an exhaustive `match` on
+  them stops compiling. `TracedConstantError` becomes `#[non_exhaustive]` and
+  loses its `Eq` derive (it keeps `PartialEq`).
+- **`SimplifyError`** changes from a struct with a `reason` field to a
+  `#[non_exhaustive]` enum, `Refused { reason }` / `FrozenTopology(..)`, and
+  **`TargetTransformError`** from a tuple struct to a `#[non_exhaustive]` enum,
+  `Refused(String)` / `FrozenTopology(..)`. Both drop `Eq` (they keep
+  `PartialEq`).
+- **Behaviour.** `cleanup_creature`, `cleanup_creature_with`,
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons`,
+  `prune_dead_subgraphs`, every `graft_*`,
+  `merge_duplicate_synapses`, `repair_inward_synapses`, `remove_hidden_neuron`,
+  `remove_neuron_by_bias_fold`, `remove_neuron`, `simplify_creature`,
+  `fold_traced_constants`, `merge_affine_target`, `substitute_constant_target`
+  and `ablate_mean_target` now refuse where they used to rewrite frozen
+  structure. The JSON narrow modes (`simplify`, `tracedConstants`,
+  `repairInward`, `cleanupOrphans`, `removeHidden`, `mergeDuplicates`,
+  `exactZero`) answer `FROZEN_TOPOLOGY`; the golden record's `cleanupOrphans`,
+  `removeHidden` and `mergeDuplicates` `narrow_operation` cases and its
+  `repairInward/clear_roles_true` case now record the refusal, with unfrozen
+  counterparts added. `score_verified_prune` no longer removes struct-marked
+  frozen structure. `prune_neuron` / `prune_synapse` are unchanged: a cleanup
+  cascade that would remove frozen structure still answers
+  `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, not `PruneError::Cleanup`.
+
+**Migration.** Add the new arms; `SimplifyError { reason }` becomes
+`SimplifyError::Refused { reason }`; `TargetTransformError(s)` becomes
+`TargetTransformError::Refused(s)`. A GitHub code search over stSoftwareAU found
+no registered consumer naming `CleanupError`, `GraftError`, `RemoveNeuronError`,
+`SimplifyError`, `TracedConstantError` or `TargetTransformError` from neat-core
+(NEAT-AI-Forests and NEAT-AI-Ockham define their own types of the same name).
+
+**Still not covered:** the single-rule compaction primitives re-exported from
+`lib.rs` when called directly (compaction composes some under `frozen_gated`;
+`collapse_identity_target`, `merge_shared_signature_neurons`,
+`fold_observed_constants`, `drop_dominated_aggregate_inputs`,
+`delete_smooth_synapse` and `flatten_corpus_decided_ifs` are host-driven and
+unchecked, the last only in its own IF flattening),
+`fold_traced_constants_indexed` (buffers, no creature), the `compact_recorded_f32`
+replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`, whose
+`()` return cannot carry a refusal without a three-phase signature change) and
+the `discovery_compensation` row operations. See AGENTS.md, "One frozen-topology
+rule".
+
+### `0.39.0` — creature exports carry `frozen`, and frozen topology is fixed (Issue #964)
+
+Three breaks: two of **signature** and one of **documented behaviour**.
+
+- **`NeuronExport` and `SynapseExport` gain the public field
+  `frozen: Option<bool>`.** Neither struct is `#[non_exhaustive]`, so a struct
+  literal that omits the field stops compiling. Absent stays absent on the wire
+  and an explicit `false` round trips.
+- **`CompactError` gains `FrozenTopology`, and `PruneError` gains `Frozen`,
+  `FrozenSynapse` and `FrozenTopology`.** Neither enum is `#[non_exhaustive]`, so
+  an exhaustive `match` stops compiling.
+- **Frozen structure is now kept.** Compaction used to rewrite a neuron or
+  synapse marked `frozen: true` on the struct alone (only `CompactionTags`
+  protected it); it now seeds the tags from the marks, skips or narrows each rewrite
+  that would break them (unrelated rewrites in the same pass still run) and returns `CompactError::FrozenTopology` if a result still does.
+  `prune_neuron` and `prune_synapse` refuse a frozen target, or one touching a
+  frozen neuron. Direct `cleanup_creature*` calls and the `graft_*` functions do
+  not run the check. `score_verified_prune` is covered in part: its safe
+  compactions can return `CompactError::FrozenTopology`, but its speculative
+  aggressive trials read only the caller's `frozen_synapses` keys, not the
+  struct marks. The standalone narrow JSON modes `simplify`, `tracedConstants`,
+  `repairInward`, `cleanupOrphans`, `removeHidden` and `mergeDuplicates` do not
+  run it either and keep their existing parity contracts.
+
+Five registered consumers build these structs with literals: NEAT-AI-scorer,
+NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck.
+NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. The `downstream-consumers`
+gate compiles each registered consumer's `Develop` with the candidate core
+patched in over its git-tag pin, so it stays green only once each consumer has
+moved its literals to `..Default::default()` (phase 2, after the phase-1
+`Default` derives below) and added the new error arms, if it matches
+exhaustively.
+
+**Migration:** end every literal with `..Default::default()`.
+
+```rust
+NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: None, ..Default::default() }
+```
+
+A consumer matching exhaustively on `CompactError` or `PruneError` adds the new
+arms.
 
 ### Phase-1 note — `Default` derives on `NeuronExport` and `SynapseExport` (Issue #964)
 

@@ -3,10 +3,10 @@
 //! Ports the constant arm of NEAT-AI `removeNeuron`
 //! (`src/compact/CompactUnused.ts`), with the `createConstantOne` and
 //! `removeHiddenNeuron` surgery it calls (`src/compact/OrphanedNeuronCleanup.ts`).
-//! That arm runs when an outward target is an `IF`, `MINIMUM`, `MAXIMUM`
-//! or `MEAN` neuron (TypeScript also sends `HYPOT` and `HYPOTv2` there; core
-//! rejects those names since Issue #830). Every other case is the bias fold of
-//! [`remove_neuron_by_bias_fold`], which this function calls first and keeps.
+//! That arm runs when an outward target is an `IF`, `MINIMUM` or `MAXIMUM`
+//! neuron (TypeScript also sends `HYPOT`, `HYPOTv2` and `MEAN` there; core
+//! rejects the first two names since Issue #830 and `MEAN` since Issue #977). Every other case is the bias fold of
+//! [`remove_neuron_by_bias_fold`](crate::compact_remove_neuron::remove_neuron_by_bias_fold), which this function calls first and keeps.
 //!
 //! The constant arm re-sources every outward synapse `s` from one new constant
 //! neuron, with weight `s.weight * activation` and the same role, and then
@@ -93,11 +93,12 @@
 use std::collections::HashMap;
 
 use crate::compact_remove_neuron::{
-    RemoveNeuronError, remove_neuron_by_bias_fold, remove_with_orphan_cascade,
+    RemoveNeuronError, remove_neuron_by_bias_fold_unchecked, remove_with_orphan_cascade,
 };
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, canonical_input_index, parse_synapse_type,
 };
+use crate::frozen_topology::{check_frozen_topology, has_frozen};
 
 /// A constant neuron that a `compact-unity-slot` tag marks, with the slot it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +123,7 @@ pub struct NeuronRemoval {
 /// Why [`remove_neuron`] refused its arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NeuronRemovalError {
-    /// A refusal from the validation [`remove_neuron_by_bias_fold`] shares with
+    /// A refusal from the validation [`remove_neuron_by_bias_fold`](crate::compact_remove_neuron::remove_neuron_by_bias_fold) shares with
     /// the constant branch: width, unknown neuron, not removable, dangling
     /// target.
     Remove(RemoveNeuronError),
@@ -193,7 +194,7 @@ impl std::error::Error for NeuronRemovalError {}
 /// Remove `uuid`, folding `activation` into its outward edges, and use a unity
 /// constant when a target is an aggregate.
 ///
-/// The bias fold of [`remove_neuron_by_bias_fold`] runs first. Its result is
+/// The bias fold of [`remove_neuron_by_bias_fold`](crate::compact_remove_neuron::remove_neuron_by_bias_fold) runs first. Its result is
 /// returned with `unity_constant: None` whenever the bias fold accepts the
 /// neuron. When its only refusal is
 /// [`RemoveNeuronError::ConstantBranchNotPorted`], the constant branch runs
@@ -207,14 +208,19 @@ impl std::error::Error for NeuronRemovalError {}
 /// `mint_uuid` is called once, and only when the constant branch runs and
 /// passes its checks.
 ///
+/// A result that breaks the frozen-topology rule is refused, not returned;
+/// compaction narrows through the crate-private unchecked twin instead.
+///
 /// The synapses are expected in TypeScript's `(from, to, role)` order, as
-/// [`remove_neuron_by_bias_fold`] expects. The input is never modified.
+/// [`remove_neuron_by_bias_fold`](crate::compact_remove_neuron::remove_neuron_by_bias_fold) expects. The input is never modified.
 ///
 /// # Errors
 ///
 /// [`NeuronRemovalError::UnknownUnitySlotNeuron`] and
 /// [`NeuronRemovalError::InvalidUnitySlot`] for a bad `unity_slots` entry;
-/// [`NeuronRemovalError::Remove`] for any refusal of the shared validation;
+/// [`NeuronRemovalError::Remove`] for any refusal of the shared validation,
+/// including [`RemoveNeuronError::FrozenTopology`] when the result breaks the
+/// frozen-topology rule against `creature` (Issue #964);
 /// [`NeuronRemovalError::UnitySlotReuseNotPorted`] when a held unity slot cannot be
 /// reused (see the module docs for the one reuse that is taken);
 /// [`NeuronRemovalError::ConstantUuidTaken`] when `mint_uuid` returns a listed
@@ -233,12 +239,14 @@ impl std::error::Error for NeuronRemovalError {}
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some(squash.to_string()),
+///     frozen: None,
 /// };
 /// let synapse = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,
@@ -283,6 +291,26 @@ pub fn remove_neuron(
     unity_slots: &[UnitySlot],
     mint_uuid: impl FnOnce() -> String,
 ) -> Result<Option<NeuronRemoval>, NeuronRemovalError> {
+    let removal = remove_neuron_unchecked(creature, uuid, activation, unity_slots, mint_uuid)?;
+    if let Some(removal) = &removal
+        && has_frozen(creature)
+    {
+        check_frozen_topology(creature, &removal.creature).map_err(|error| {
+            NeuronRemovalError::Remove(RemoveNeuronError::FrozenTopology(error))
+        })?;
+    }
+    Ok(removal)
+}
+
+/// [`remove_neuron`] without the frozen-topology check (Issue #964), for
+/// compaction, which narrows or skips through `frozen_gated`.
+pub(crate) fn remove_neuron_unchecked(
+    creature: &CreatureExport,
+    uuid: &str,
+    activation: f64,
+    unity_slots: &[UnitySlot],
+    mint_uuid: impl FnOnce() -> String,
+) -> Result<Option<NeuronRemoval>, NeuronRemovalError> {
     for slot in unity_slots {
         if !creature
             .neurons
@@ -301,7 +329,7 @@ pub fn remove_neuron(
         }
     }
 
-    match remove_neuron_by_bias_fold(creature, uuid, activation) {
+    match remove_neuron_by_bias_fold_unchecked(creature, uuid, activation) {
         Ok(Some(folded)) => Ok(Some(NeuronRemoval {
             creature: folded,
             unity_constant: None,
@@ -316,7 +344,7 @@ pub fn remove_neuron(
 
 /// The constant arm of `removeNeuron`, with the held-slot rule of the module docs.
 ///
-/// Called only after [`remove_neuron_by_bias_fold`] has validated `uuid` and
+/// Called only after [`remove_neuron_by_bias_fold`](crate::compact_remove_neuron::remove_neuron_by_bias_fold) has validated `uuid` and
 /// every outward target, so those lookups cannot fail for a listed neuron. The
 /// one that could is still reported, not assumed.
 fn constant_branch(
@@ -474,6 +502,7 @@ fn constant_branch(
             uuid: new_uuid.clone(),
             bias: 1.0,
             squash: None,
+            frozen: None,
         },
     );
 
@@ -516,6 +545,7 @@ fn constant_branch(
                 to_uuid: synapse.to_uuid.clone(),
                 weight,
                 synapse_type: synapse.synapse_type.clone(),
+                frozen: None,
             },
         );
     }

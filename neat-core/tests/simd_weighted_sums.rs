@@ -2,8 +2,8 @@
 
 use neat_core::network::{SynapseData, hot_synapse_soa};
 use neat_core::simd::{
-    weighted_sum_interleaved_8, weighted_sum_no_bias_simd, weighted_sum_simd,
-    weighted_sum_simd_4records, weighted_sum_simd_8records,
+    weighted_sum_interleaved_8, weighted_sum_simd, weighted_sum_simd_4records,
+    weighted_sum_simd_8records,
 };
 
 /// Helper to create test synapse data
@@ -167,45 +167,11 @@ fn test_weighted_sum_negative_weights_and_activations() {
     );
 }
 
-#[test]
-fn test_weighted_sum_no_bias_empty() {
-    let synapses: Vec<SynapseData> = vec![];
-    let activations: Vec<f32> = vec![1.0];
-    let result = weighted_sum_no_bias_simd(&synapses, &activations, 0, 0);
-    assert!((result).abs() < 1e-6, "Empty should return 0");
-}
-
-#[test]
-fn test_weighted_sum_no_bias_basic() {
-    let synapses = vec![
-        make_synapse(0, 1.0),
-        make_synapse(1, 2.0),
-        make_synapse(2, 3.0),
-        make_synapse(3, 4.0),
-    ];
-    let activations = vec![1.0, 1.0, 1.0, 1.0];
-    let result = weighted_sum_no_bias_simd(&synapses, &activations, 0, 4);
-    // 1*1 + 1*2 + 1*3 + 1*4 = 10
-    assert!(
-        (result - 10.0).abs() < 1e-5,
-        "No bias sum: got {result}, expected 10.0"
-    );
-}
-
-// Issue #153 - The single-record primitives now dispatch to native SIMD
+// Issue #153 - The single-record primitive now dispatches to native SIMD
 // (AVX2/FMA on x86_64, NEON on aarch64) with a scalar tail. These cases sweep a
 // range of synapse counts — including counts that exercise the SIMD body, the
 // 0..3 remainder, and offset ranges — and assert the public (SIMD) result agrees
 // with an independent scalar reference within f32 tolerance.
-
-/// Independent scalar reference (mirrors the production scalar fallback).
-fn ref_no_bias(synapses: &[SynapseData], activations: &[f32], start: usize, end: usize) -> f32 {
-    let mut s = 0.0f32;
-    for syn in synapses.iter().take(end).skip(start) {
-        s += activations[syn.from_index as usize] * syn.weight;
-    }
-    s
-}
 
 #[test]
 fn simd_and_scalar_agree_across_counts() {
@@ -228,14 +194,6 @@ fn simd_and_scalar_agree_across_counts() {
         assert!(
             (got - want).abs() <= tol,
             "weighted_sum_simd count={count}: got {got}, want {want}"
-        );
-
-        let got = weighted_sum_no_bias_simd(&synapses, &activations, 0, end);
-        let want = ref_no_bias(&synapses, &activations, 0, end);
-        let tol = 1e-4 * (1.0 + want.abs());
-        assert!(
-            (got - want).abs() <= tol,
-            "weighted_sum_no_bias_simd count={count}: got {got}, want {want}"
         );
     }
 }

@@ -47,6 +47,7 @@ fn neuron(uuid: &str, kind: &str, bias: f64, squash: Option<&str>) -> NeuronExpo
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -56,6 +57,7 @@ fn synapse(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExpo
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -313,9 +315,10 @@ fn typed_zero_edges_into_non_if_targets_stay_kept() {
 
 #[test]
 fn aggregate_targets_keep_their_zero_edges() {
-    // `MINIMUM`, `MAXIMUM` and `MEAN` still count a zero term, so their zero
-    // edges stay — the pre-existing safe contract, unchanged.
-    for squash in ["MINIMUM", "MAXIMUM", "MEAN"] {
+    // `MINIMUM` and `MAXIMUM` still count a zero term, so their zero edges
+    // stay — the pre-existing safe contract, unchanged. (`MEAN` is an unknown
+    // name since Issue #977.)
+    for squash in ["MINIMUM", "MAXIMUM"] {
         let creature = CreatureExport {
             input: 2,
             output: 1,
