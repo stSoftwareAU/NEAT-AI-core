@@ -1309,8 +1309,8 @@ than a bias-1 support constant, and is still listed on
 A constant kept under Issue #819, or kept apart by the Issue #826 sum-merge
 rule, still leaves a surplus, named on `CleanupOutcome::surplus_constants`. An
 edge a cap merge absorbs is reported on `CleanupOutcome::removed_synapses` under
-the host's key. (The cap's `(n - 1) / n` rescale onto a `MEAN` target, Issue
-#810, went with that squash in Issue #978.)
+the host's key. (The cap's `(n - 1) / n` rescale onto a `MEAN` target, from
+Issue #810, went with that squash in Issue #978.)
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*
