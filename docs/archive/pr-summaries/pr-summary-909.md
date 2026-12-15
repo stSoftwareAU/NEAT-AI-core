@@ -66,13 +66,13 @@ Documentation only. Checks run on 2026-12-15 against the head:
   external: NEAT-AI-Examples is not covered (record section 4). This run tried
   `gh issue create` there with the section 7 draft, and the run's write guard
   refused it (`WRITE_REPO_BLOCKED`, allowlist NEAT-AI-core only). An operator
-  files the draft unchanged with the worker's `route-issue` command and links
-  it from #909.
-- **missing** — Private consumers validate separately without publishing
-  private data. — reviewer: missing — reason: external: no private consumer is
-  visible to this run (all seven registered consumers report `private=false`)
-  and none has reported. Each one runs record section 7 in its own environment
-  and reports only pass/fail, its tag and counts.
+  files the draft unchanged with the worker's `route-issue` command and links it
+  from #909.
+- **missing** — Private consumers validate separately without publishing private
+  data. — reviewer: missing — reason: external: no private consumer is visible
+  to this run (all seven registered consumers report `private=false`) and none
+  has reported. Each one runs record section 7 in its own environment and
+  reports only pass/fail, its tag and counts.
 
 ## Test Plan
 
