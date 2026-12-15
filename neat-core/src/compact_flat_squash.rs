@@ -25,7 +25,7 @@ use crate::compact_constant_fold::{ConstantFold, fold_observed, untyped};
 use crate::compact_observed_range::{
     ObservedRange, ObservedRangeError, activation_bound, listed_positions, validate_observed_ranges,
 };
-use crate::creature::{CreatureExport, compile_creature, parse_squash_name};
+use crate::creature::{CreatureExport, SynapseExport, compile_creature, parse_squash_name};
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::range::{apply_get_range, apply_limit_range_bounds};
 use crate::squash::SquashType;
@@ -133,13 +133,29 @@ fn prove_flat(
     if inward.is_empty() || inward.iter().any(|s| !untyped(s)) {
         return None;
     }
+    flat_constant(creature, ranges, positions, index, squash, &inward).map(f64::from)
+}
+
+/// The constant activation of listed neuron `index` when the preactivation
+/// `bias + Σ inward`, widened by the f32 rounding margin, lies on one flat side
+/// of `squash` on the scorer's every path (Issues #900, #904). `inward` may be
+/// any subset of the neuron's untyped inward synapses.
+pub(crate) fn flat_constant(
+    creature: &CreatureExport,
+    ranges: &[ObservedRange],
+    positions: &HashMap<&str, usize>,
+    index: usize,
+    squash: SquashType,
+    inward: &[&SynapseExport],
+) -> Option<f32> {
+    let neuron = &creature.neurons[index];
     // The kernel computes in f32.
     let bias = f64::from(neuron.bias as f32);
     if !bias.is_finite() {
         return None;
     }
     let (mut low, mut high, mut scale) = (bias, bias, bias.abs());
-    for synapse in &inward {
+    for synapse in inward {
         let weight = f64::from(synapse.weight as f32);
         if !weight.is_finite() {
             return None;
@@ -190,7 +206,7 @@ fn prove_flat(
     if at_low.to_bits() != at_high.to_bits() || !at_low.is_finite() {
         return None;
     }
-    Some(f64::from(at_low))
+    Some(at_low)
 }
 
 /// Fold each hidden neuron whose squash is flat on the whole scored corpus into
