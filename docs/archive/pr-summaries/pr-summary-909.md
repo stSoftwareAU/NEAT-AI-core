@@ -37,8 +37,8 @@ one there. Part of #909.
 - #909 is an acceptance tracker: #908, #893, #894 and #895 own the behaviour.
   This change adds no new compaction rule. It adds one guard that pins the whole
   fixture list through the public API, and it extends #908's table to the
-  rewrites added after it (#899–#905, `collapse_identity_target`, the JSON narrow
-  modes, the prune entry points).
+  rewrites added after it (#899–#905, `collapse_identity_target`, the JSON
+  narrow modes, the prune entry points).
 - The sweep found real violations, so they are fixed in core, where the rule is
   owned ("If a caller lacks a needed API, fix Rust first").
 
@@ -56,8 +56,8 @@ one there. Part of #909.
   already handle `Invalid`, and the old result broke #908.
 - When the safe pipeline sees same-edge cancellation (duplicate rows `w` and
   `-w`), it refuses with `CleanupError::InexactMerge`, and the guard pins that
-  refusal. The Safe pipeline clears the memetic record entirely on a change.
-  The guard asserts this as the cache-invalidation behaviour.
+  refusal. The Safe pipeline clears the memetic record entirely on a change. The
+  guard asserts this as the cache-invalidation behaviour.
 - Backpropagation#220 was closed not planned. Per the owner's triage comment on
   #909 ("training changes weights and biases only and never topology"), it
   counts as covered by that constraint. The record also cites the repository's
@@ -77,8 +77,9 @@ one there. Part of #909.
   `crispr_injection.ts` and `discovery_at_scale.ts`. That repository has no
   zero-edge issue.
 - This run's `gh` writes are confined to NEAT-AI-core, so the Examples issue
-  could not be filed from here. It needs filing in `stSoftwareAU/NEAT-AI-Examples`
-  (for example with the worker's `route-issue` command).
+  could not be filed from here. It needs filing in
+  `stSoftwareAU/NEAT-AI-Examples` (for example with the worker's `route-issue`
+  command).
 
 ## Evidence
 
@@ -86,8 +87,9 @@ Backend-only library change; no UI file touched.
 
 - The new sweep was red before the fix. It listed each violation, for example
   `signed_zero_stranding/collapse_identity_target [neuron h-2]: manufactured
-  zero-weight edge ("h-1","output-0","",-0.0)` and
-  `underflowing_products/simplify_creature`. It is green after the two fixes.
+  zero-weight edge ("h-1","output-0","",-0.0)`
+  and `underflowing_products/simplify_creature`. It is green after the two
+  fixes.
 - Measurements (`docs/research/zero-edge-boundary-measurements.md`) were taken
   on a shared, parallel host, so the timings are indicative only. The counts are
   deterministic.
@@ -163,5 +165,5 @@ Not done or not checked:
   because the asset download was blocked.
 - The wasm32 target was not compiled locally; the change has no wasm-specific
   code.
-- The issue states no acceptance-criteria list, so no Spec or Standards
-  reviewer ran.
+- The issue states no acceptance-criteria list, so no Spec or Standards reviewer
+  ran.
