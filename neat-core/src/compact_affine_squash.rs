@@ -350,7 +350,8 @@ fn apply(creature: &mut CreatureExport, plan: &Plan) {
 ///
 /// Regions (on the preactivation interval widened by the `f32` rounding margin):
 /// ABSOLUTE with low > 0 (`k = 1`) or high < 0 (`k = -1`); RELU with low > 0; SELU
-/// with low > 0 (`k = SELU_LAMBDA`); LEAKY_RELU with high < 0 (`k = LEAKY_RELU_ALPHA`);
+/// with low > 0 and high at or below `SELU_PREACTIVATION_CAP` (709, where the scorer
+/// holds the input; `k = SELU_LAMBDA`); LEAKY_RELU with high < 0 (`k = LEAKY_RELU_ALPHA`);
 /// HARD_TANH within `[-1, 1]`. `k` times both ends must stay inside the squash's
 /// output range so the limit clamp never acts.
 ///
