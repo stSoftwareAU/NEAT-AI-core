@@ -56,6 +56,7 @@ pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
 pub mod compact_zero_weight;
+pub mod condition_quantise;
 pub mod creature;
 pub mod creature_validate;
 pub mod creature_validate_json;
@@ -142,6 +143,11 @@ pub use creature_validate_packed::{
 // NEAT-AI#3803 — the runtime creature shape a host holds in memory.
 pub use creature_validate_runtime::{
     RuntimeCreature, RuntimeNeuron, RuntimeSynapse, creature_validate_runtime,
+};
+// NEAT-AI-Lamarck #320 — shared IF-condition quantisation convention.
+pub use condition_quantise::{
+    CONDITION_QUANTISE_FACTORS, CONDITION_QUANTISE_SCHEME, condition_terms, normalised_condition,
+    on_condition_grid, round_to_condition_grid, validate_condition_factor,
 };
 // Issue #555 — canonical IF decision-tree fixtures and the graft helper.
 pub use decision_tree::{
