@@ -2,12 +2,12 @@
 
 ## Summary
 
-Re-verifies the #909 acceptance record on the current core head and records
-the result. The core regression guard and the family record already landed in
-PR #989 (`6e066e9`); this PR adds section 8 to
-`docs/research/compaction-zero-edge-acceptance-2026-12-15.md` with the
-re-check at `f0f94ce` (v0.44.9) and names the owning repository for the one
-uncovered producer. No code changes.
+Re-verifies the #909 acceptance record on the current core head and records the
+result. The core regression guard and the family record already landed in PR
+#989 (`6e066e9`); this PR adds section 8 to
+`docs/research/compaction-zero-edge-acceptance-2026-12-15.md` with the re-check
+at `f0f94ce` (v0.44.9) and names the owning repository for the one uncovered
+producer. No code changes.
 
 Two items the tracker requires before it closes cannot be done from this
 repository, so this PR is Part of #909.
@@ -17,8 +17,8 @@ repository, so this PR is Part of #909.
 ### Intent and Rationale
 
 - #909 is an acceptance tracker that requires recorded evidence for each
-  repository. The record was written at `b63daf4`; this re-checks it on the
-  head that ships the guard, so the evidence matches a released tag.
+  repository. The record was written at `b63daf4`; this re-checks it on the head
+  that ships the guard, so the evidence matches a released tag.
 
 ### Essential Design Decisions
 
@@ -29,10 +29,10 @@ repository, so this PR is Part of #909.
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed Develop@f0f94cece325 — since
-  2026-12-05T00:34:53Z (issue opened) — 0 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: partially superseded — PR #989
-  (`6e066e9`) already delivered the core guard, the measurements and the
-  family record; this PR adds only the re-verification.
+  2026-12-05T00:34:53Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: partially superseded — PR #989
+  (`6e066e9`) already delivered the core guard, the measurements and the family
+  record; this PR adds only the re-verification.
 - Every dependency issue #909 lists is closed (Backpropagation #220 as not
   planned, covered by the owner's triage comment on #909).
 - This run's `gh` writes are limited to NEAT-AI-core, so it cannot file the
@@ -43,28 +43,28 @@ repository, so this PR is Part of #909.
 Documentation only. Checks run on 2026-12-15 against the head:
 
 - `cargo test -p neat-core --test zero_edge_acceptance --test
-  compact_no_zero_manufacture`: 13 and 4 passed.
+  compact_no_zero_manufacture`:
+  13 and 4 passed.
 - `wasm-bundle.yml` run 49654132837 at `f0f94ce`: success.
 - `gh issue view` on core #908, #893, #894, #895, NEAT-AI #4208, Forests #160,
   Lamarck #301, Rebase #150, Ockham #304, Discovery #2590 and Backpropagation
   #220: all closed.
-- Pins read through `gh api` at each `Develop` head: NEAT-AI `83b97ed`,
-  Predict v0.30.2, Refinery `^7.0.16`, Examples JSR NEAT-AI 8.0.4.
-- NEAT-AI-Examples at `ffa9624`: no `compact` or `finaliseExactZero` call in
-  the three producer files, and no zero-edge issue.
+- Pins read through `gh api` at each `Develop` head: NEAT-AI `83b97ed`, Predict
+  v0.30.2, Refinery `^7.0.16`, Examples JSR NEAT-AI 8.0.4.
+- NEAT-AI-Examples at `ffa9624`: no `compact` or `finaliseExactZero` call in the
+  three producer files, and no zero-edge issue.
 
 ## Acceptance Criteria
 
 - **missing** — If any producer is not covered, raise linked implementation
   issue in that repo before closing this tracker. — reason: external:
   NEAT-AI-Examples is not covered (record section 4) and has no issue; an
-  operator files the record's section 7 draft in
-  `stSoftwareAU/NEAT-AI-Examples` with the worker's `route-issue` command and
-  links it from #909.
-- **missing** — Private consumers validate separately without publishing
-  private data. — reason: external: each private consumer runs the procedure
-  in record section 7 in its own environment and reports only pass/fail, its
-  tag and counts.
+  operator files the record's section 7 draft in `stSoftwareAU/NEAT-AI-Examples`
+  with the worker's `route-issue` command and links it from #909.
+- **missing** — Private consumers validate separately without publishing private
+  data. — reason: external: each private consumer runs the procedure in record
+  section 7 in its own environment and reports only pass/fail, its tag and
+  counts.
 
 ## Test Plan
 
