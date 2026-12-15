@@ -14,15 +14,16 @@ gap:
   their result with `check_frozen_topology` and refuse with a new
   `FrozenTopology` variant of their own error type.
 - `flatten_corpus_decided_ifs` checks the flatten before its cleanup and maps
-  the cleanup's `CleanupError::FrozenTopology` to `CorpusIfError::FrozenTopology`,
-  so the caller gets one answer.
+  the cleanup's `CleanupError::FrozenTopology` to
+  `CorpusIfError::FrozenTopology`, so the caller gets one answer.
 - `propose_smooth_synapse_deletions` / `delete_smooth_synapse` use the shared
   `pinned_by_frozen` + `frozen_neuron_set` predicate, so a synapse's own
   `frozen` mark and a frozen source neuron are honoured as well as the tags.
 
-The compaction-composed primitives called directly, `fold_traced_constants_indexed`,
-the `compact_recorded_f32` replays and the `discovery_compensation` row
-operations still skip the check, so this is Part of #964.
+The compaction-composed primitives called directly,
+`fold_traced_constants_indexed`, the `compact_recorded_f32` replays and the
+`discovery_compensation` row operations still skip the check, so this is Part of
+#964.
 
 ## Spec
 
@@ -56,9 +57,9 @@ operations still skip the check, so this is Part of #964.
   remainder.
 - Downstream: NEAT-AI-Rebase `rebase/src/ockham.rs` and NEAT-AI-Ockham
   `ockham/src/collapse.rs` match `IdentityTargetError` with a wildcard arm, and
-  NEAT-AI-Forests `forests/src/readout/dead.rs` handles `flatten_corpus_decided_ifs`
-  errors through `to_string()`. A GitHub code search found no downstream use of
-  the other changed error types.
+  NEAT-AI-Forests `forests/src/readout/dead.rs` handles
+  `flatten_corpus_decided_ifs` errors through `to_string()`. A GitHub code
+  search found no downstream use of the other changed error types.
 
 ## Evidence
 
@@ -102,8 +103,8 @@ flowchart LR
   control on the same fixture without the mark that rewrites; and
   `the_frozen_refusal_surfaces_through_score_observed_constants`.
 - Added `neat-core/tests/frozen_host_scored_rewrites.rs` (9 tests): a frozen
-  synapse and a frozen aggregate refused by `drop_dominated_aggregate_inputs`;
-  a frozen `IF` refused by `flatten_corpus_decided_ifs`, and
+  synapse and a frozen aggregate refused by `drop_dominated_aggregate_inputs`; a
+  frozen `IF` refused by `flatten_corpus_decided_ifs`, and
   `a_frozen_dead_branch_feeder_is_refused_not_wrapped_as_cleanup` (only the
   cleanup cascade would remove it); smooth deletion skips a struct-marked
   synapse and a frozen source neuron; each with an unfrozen control.
@@ -120,8 +121,8 @@ flowchart LR
 
 ## Not checked
 
-- The `downstream-consumers` gate was not run locally (the sibling checkouts
-  are not present); the downstream assessment above comes from reading the
+- The `downstream-consumers` gate was not run locally (the sibling checkouts are
+  not present); the downstream assessment above comes from reading the
   consumers' `Develop` sources.
 - No spec or standards reviewer ran: the issue has no acceptance-criteria list.
 - `cargo check --target wasm32-unknown-unknown` was not run; no wasm-only code
