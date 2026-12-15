@@ -100,8 +100,23 @@ impl BackwardSynapseRemoval {
 /// assert_eq!(result.removed_synapses, 1);
 /// assert_eq!(result.creature.synapses.len(), 3);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// rewrite that would break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 #[must_use]
 pub fn remove_backward_synapses(creature: &CreatureExport) -> BackwardSynapseRemoval {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |_| {
+        remove_backward_synapses_unchecked(creature)
+    })
+}
+
+/// [`remove_backward_synapses`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn remove_backward_synapses_unchecked(
+    creature: &CreatureExport,
+) -> BackwardSynapseRemoval {
     let position = listing_positions(creature);
     let squash_sums: HashMap<&str, bool> = creature
         .neurons
@@ -175,5 +190,18 @@ pub fn remove_backward_synapses(creature: &CreatureExport) -> BackwardSynapseRem
     BackwardSynapseRemoval {
         creature: pruned,
         removed_synapses,
+    }
+}
+
+impl crate::compact_creature::DirectRewrite for BackwardSynapseRemoval {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_synapses: 0,
+        }
     }
 }

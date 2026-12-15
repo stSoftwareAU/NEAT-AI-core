@@ -274,13 +274,34 @@ fn keeps_canonical_term_order(
 /// assert_eq!(folded.creature.synapses[1].from_uuid, "a");
 /// assert_eq!(folded.creature.synapses[1].weight, 1.0);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 #[must_use]
 pub fn fold_identity_chain(creature: &CreatureExport) -> IdentityChainFold {
-    fold_identity_chain_impl(creature, None)
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        fold_identity_chain_impl(creature, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`fold_identity_chain`], over the
+/// tags' frozen sets as well as the struct marks.
 pub fn fold_identity_chain_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> IdentityChainFold {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| {
+        fold_identity_chain_impl(creature, tags)
+    })
+}
+
+/// [`fold_identity_chain_with_tags`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn fold_identity_chain_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> IdentityChainFold {
@@ -479,5 +500,18 @@ fn fold_identity_chain_impl(
     IdentityChainFold {
         creature: creature.clone(),
         removed_neuron: None,
+    }
+}
+
+impl crate::compact_creature::DirectRewrite for IdentityChainFold {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neuron: None,
+        }
     }
 }

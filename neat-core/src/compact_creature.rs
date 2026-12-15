@@ -26,9 +26,9 @@
 //! | 4. `foldConstants` | [`fold_constants`](crate::compact_constant_fold::fold_constants) |
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`](crate::compact_constant_merge::merge_redundant_constants) |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges) |
-//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
-//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with optional caller-supplied MCMC |
-//! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
+//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`](crate::compact_backward_synapse::remove_backward_synapses) |
+//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights) with optional caller-supplied MCMC |
+//! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`](crate::compact_zero_weight::prune_zero_weight_synapses) |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`](crate::prune_cleanup::cleanup_creature) |
 //! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards a pass whose probe outputs move | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, and of the Aggressive continuation, which is judged against the post-prune creature it starts from (Issue #814) |
 //!
@@ -107,29 +107,33 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::compact_aggressive_prune::{AggressivePruneError, aggressive_prune};
-use crate::compact_backward_synapse::remove_backward_synapses;
+use crate::compact_backward_synapse::remove_backward_synapses_unchecked;
 use crate::compact_behaviour_guard::{
     exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
-use crate::compact_complement_bypass::bypass_complement_with_tags;
-use crate::compact_constant_fold::fold_constants_with_tags;
-use crate::compact_constant_merge::merge_redundant_constants_with_tags;
+use crate::compact_complement_bypass::bypass_complement_with_tags_unchecked;
+use crate::compact_constant_fold::fold_constants_with_tags_unchecked;
+use crate::compact_constant_merge::merge_redundant_constants_with_tags_unchecked;
 use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
-use crate::compact_identity_chain::fold_identity_chain_with_tags;
-use crate::compact_if_collapse::collapse_constant_if_with_tags;
-use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges_with_tags};
-use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights};
+use crate::compact_identity_chain::fold_identity_chain_with_tags_unchecked;
+use crate::compact_if_collapse::collapse_constant_if_with_tags_unchecked;
+use crate::compact_parallel_bridge::{
+    ParallelBridgeMergeError, merge_parallel_bridges_with_tags_unchecked,
+};
+use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights_unchecked};
 use crate::compact_tags::CompactionTags;
 use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron_unchecked};
 use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
 };
-use crate::compact_zero_weight::prune_zero_weight_synapses;
+use crate::compact_zero_weight::{
+    NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
+};
 use crate::creature::{
     CreatureError, CreatureExport, NeuronExport, SynapseExport, parse_synapse_type,
     validate_creature_width,
 };
-use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
 };
@@ -221,11 +225,11 @@ pub enum CompactRule {
     ConstantMerge,
     /// [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges).
     ParallelBridgeMerge,
-    /// [`remove_backward_synapses`].
+    /// [`remove_backward_synapses`](crate::compact_backward_synapse::remove_backward_synapses).
     BackwardSynapseRemoval,
-    /// [`simplify_large_weights`].
+    /// [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights).
     SimplifyLargeWeights,
-    /// [`prune_zero_weight_synapses`].
+    /// [`prune_zero_weight_synapses`](crate::compact_zero_weight::prune_zero_weight_synapses).
     ZeroWeightPrune,
     /// [`aggressive_prune`].
     AggressivePrune,
@@ -480,7 +484,7 @@ pub fn compact_creature_until(
 ///
 /// Only the safe pipeline (including the safe stage of aggressive mode) reads
 /// `mcmc`. Other modes do not rescale weights or consume draws. Random draws are
-/// supplied lazily by the caller, exactly as in [`simplify_large_weights`].
+/// supplied lazily by the caller, exactly as in [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights).
 /// The ordinary entry points remain greedy and retain their existing signatures.
 ///
 /// # Errors
@@ -832,6 +836,70 @@ fn safe_pass_to_stability(
     })
 }
 
+/// A single-rule compaction result that a direct call can decline
+/// (Issue #964): the creature it produced, and the "changed nothing" result
+/// for an input.
+pub(crate) trait DirectRewrite {
+    /// The creature the rule produced.
+    fn rewritten(&self) -> &CreatureExport;
+    /// The result of the rule when it changes nothing on `input`.
+    fn unchanged(input: &CreatureExport) -> Self;
+}
+
+/// Run a public single-rule compaction primitive under the frozen-topology
+/// rule when a host calls it directly (Issue #964).
+///
+/// With nothing frozen — no struct mark on `creature` and no frozen set in
+/// `tags` — `rule` runs exactly as before. Otherwise the struct marks are
+/// absorbed into the tags the rule sees (a local set when the caller passed
+/// none), so a rule that already skips a frozen candidate goes on to rewrite
+/// unrelated structure; and a result that would still break
+/// [`check_frozen_topology`] is declined whole — the rule's "changed nothing"
+/// result, with the caller's tags restored. The primitives keep their
+/// signatures, so the refusal is the unchanged result, as
+/// `delete_smooth_synapse` answers `None`. Compaction calls each rule's
+/// unchecked form under [`frozen_gated`], which narrows instead.
+pub(crate) fn frozen_direct<R: DirectRewrite, E>(
+    creature: &CreatureExport,
+    tags: Option<&mut CompactionTags>,
+    rule: impl FnOnce(Option<&mut CompactionTags>) -> Result<R, E>,
+) -> Result<R, E> {
+    let tags_freeze = tags
+        .as_deref()
+        .is_some_and(|t| !t.frozen_neurons.is_empty() || !t.frozen_synapses.is_empty());
+    if !tags_freeze && !has_frozen(creature) {
+        return rule(tags);
+    }
+    let mut local = CompactionTags::default();
+    let tags = match tags {
+        Some(tags) => tags,
+        None => &mut local,
+    };
+    let saved = tags.clone();
+    tags.absorb_frozen_marks(creature);
+    let Some(reference) = marked_reference(creature, tags) else {
+        return rule(Some(tags));
+    };
+    let result = rule(Some(&mut *tags))?;
+    if breaks_frozen(tags, &reference, result.rewritten()) {
+        *tags = saved;
+        return Ok(R::unchanged(creature));
+    }
+    Ok(result)
+}
+
+/// [`frozen_direct`] for a rule that cannot fail.
+pub(crate) fn frozen_direct_infallible<R: DirectRewrite>(
+    creature: &CreatureExport,
+    tags: Option<&mut CompactionTags>,
+    rule: impl FnOnce(Option<&mut CompactionTags>) -> R,
+) -> R {
+    match frozen_direct::<R, std::convert::Infallible>(creature, tags, |tags| Ok(rule(tags))) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
+}
+
 /// The creature with every frozen mark in `tags` written onto it, or `None`
 /// when `tags` freezes nothing. The `None` arm costs no clone, so a creature
 /// with nothing frozen pays nothing (Issue #964).
@@ -1058,7 +1126,7 @@ fn safe_pass(
     loop {
         clock.check(steps)?;
         let bypass = frozen_gated(tags, &current, |tags| {
-            let bypass = bypass_complement_with_tags(&current, feedback_loop, tags);
+            let bypass = bypass_complement_with_tags_unchecked(&current, feedback_loop, tags);
             Ok(bypass.changed().then_some(bypass.creature))
         })?;
         let Some(next) = bypass else {
@@ -1070,7 +1138,7 @@ fn safe_pass(
     loop {
         clock.check(steps)?;
         let chain = frozen_gated(tags, &current, |tags| {
-            let chain = fold_identity_chain_with_tags(&current, tags);
+            let chain = fold_identity_chain_with_tags_unchecked(&current, tags);
             Ok(chain.changed().then_some(chain.creature))
         })?;
         let Some(next) = chain else {
@@ -1081,7 +1149,7 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let collapsed = collapse_constant_if_with_tags(&current, tags);
+        let collapsed = collapse_constant_if_with_tags_unchecked(&current, tags);
         Ok(collapsed.changed().then_some(collapsed.creature))
     })? {
         advance(
@@ -1095,7 +1163,7 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let folded = fold_constants_with_tags(&current, tags);
+        let folded = fold_constants_with_tags_unchecked(&current, tags);
         Ok(folded.changed().then_some(folded.creature))
     })? {
         advance(steps, CompactRule::ConstantFold, &mut current, next, 0);
@@ -1103,7 +1171,7 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let merged = merge_redundant_constants_with_tags(&current, tags);
+        let merged = merge_redundant_constants_with_tags_unchecked(&current, tags);
         Ok(merged.changed().then_some(merged.creature))
     })? {
         advance(steps, CompactRule::ConstantMerge, &mut current, next, 0);
@@ -1111,7 +1179,7 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let merged = merge_parallel_bridges_with_tags(&current, tags)
+        let merged = merge_parallel_bridges_with_tags_unchecked(&current, tags)
             .map_err(CompactError::ParallelBridge)?;
         Ok((merged.removed_neurons > 0).then_some(merged.creature))
     })? {
@@ -1127,7 +1195,7 @@ fn safe_pass(
     if !feedback_loop {
         clock.check(steps)?;
         if let Some(next) = frozen_gated(tags, &current, |_| {
-            let backward = remove_backward_synapses(&current);
+            let backward = remove_backward_synapses_unchecked(&current);
             Ok(backward.changed().then_some(backward.creature))
         })? {
             advance(
@@ -1143,7 +1211,7 @@ fn safe_pass(
     clock.check(steps)?;
     let mut rescaled_neurons = 0;
     if let Some(next) = frozen_gated(tags, &current, |_| {
-        let rescaled = simplify_large_weights(&current, mcmc);
+        let rescaled = simplify_large_weights_unchecked(&current, mcmc);
         rescaled_neurons = rescaled.rescaled_neurons;
         Ok(rescaled.changed().then_some(rescaled.creature))
     })? {
@@ -1158,7 +1226,10 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated(tags, &current, |_| {
-        let zero = prune_zero_weight_synapses(&current);
+        let zero = prune_zero_weight_synapses_with_unchecked(
+            &current,
+            &NarrowZeroWeightOptions::default(),
+        );
         Ok(zero.changed().then_some(zero.creature))
     })? {
         advance(steps, CompactRule::ZeroWeightPrune, &mut current, next, 0);

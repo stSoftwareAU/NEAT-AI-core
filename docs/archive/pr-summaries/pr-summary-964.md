@@ -1,295 +1,172 @@
-# PR summary — Issue #964: frozen topology at every public rewrite entry point
+# PR summary — Issue #964: frozen topology in the host-driven rewrites
 
 ## Summary
 
-#966 persisted `frozen` on the neuron and synapse exports and enforced the rule
-in compaction, `prune_neuron`, `prune_synapse` and `squash_trial`. It left four
-criteria `missing` because other public entry points skipped the check. This PR
-closes most of that gap. Each entry point below now asks `check_frozen_topology`
-and refuses a rewrite that would break the rule:
+#966 and #970 persisted `frozen` and made compaction, the prune paths, cleanup,
+grafts, the narrow operations and the JSON narrow modes keep a frozen neuron or
+synapse topology-fixed. Six public host-driven rewrites that compaction never
+calls still rewrote frozen structure when called directly. This PR closes that
+gap:
 
-- **Direct cleanup.** `cleanup_creature`, `cleanup_creature_with`,
-  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons` and
-  `prune_dead_subgraphs` refuse with `CleanupError::FrozenTopology`.
-- **Grafts.** Every `graft_*` function refuses with
-  `GraftError::FrozenTopology`. The one check sits in `validated`.
-- **Narrow Rust operations.** These refuse with the `FrozenTopology` variant of
-  their own error type: `merge_duplicate_synapses`, `repair_inward_synapses`,
-  `remove_hidden_neuron`, `remove_neuron_by_bias_fold`, `remove_neuron`,
-  `simplify_creature` and `fold_traced_constants`. So do `merge_affine_target`,
-  `substitute_constant_target` and `ablate_mean_target`.
-- **JSON narrow modes.** `simplify`, `tracedConstants`, `repairInward`,
-  `cleanupOrphans`, `removeHidden`, `mergeDuplicates` and `exactZero` answer
-  `FROZEN_TOPOLOGY`.
-- **`score_verified_prune`.** Its speculative trials now pin struct-marked
-  frozen synapses and synapses touching a frozen neuron, through the same
-  `pinned_by_frozen` predicate compaction's aggressive pass uses. A changed
-  result is checked against the input as a backstop.
+- `collapse_identity_target`, `merge_shared_signature_neurons`,
+  `fold_observed_constants`, `drop_dominated_aggregate_inputs` (and
+  `score_dominated_aggregate_inputs`) and `flatten_corpus_decided_ifs` check
+  their result with `check_frozen_topology` and refuse with a new
+  `FrozenTopology` variant of their own error type.
+- `flatten_corpus_decided_ifs` checks the flatten before its cleanup and maps
+  the cleanup's `CleanupError::FrozenTopology` to
+  `CorpusIfError::FrozenTopology`, so the caller gets one answer.
+- `propose_smooth_synapse_deletions` / `delete_smooth_synapse` use the shared
+  `pinned_by_frozen` + `frozen_neuron_set` predicate, so a synapse's own
+  `frozen` mark and a frozen source neuron are honoured as well as the tags.
 
-- **`prune_neuron` / `prune_synapse` keep their own refusal.** They settle the
-  cut through the internal `cleanup_creature_with_unchecked`, so a cleanup
-  cascade that would remove frozen structure still answers
-  `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY` from their own
-  `check_frozen_result` backstop. Through the now-checked
-  `cleanup_creature_with` it had surfaced as `PruneError::Cleanup(..)` /
-  `CLEANUP_FAILED`.
+- The single-rule compaction primitives called directly — `bypass_complement*`,
+  `fold_identity_chain*`, `collapse_constant_if*`, `fold_constants*`,
+  `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights`,
+  `prune_zero_weight_synapses*` — run through one new gate, `frozen_direct`
+  (`compact_creature.rs`), with no signature change: the creature's struct marks
+  are absorbed into the tags the rule sees, so the rule skips frozen candidates
+  and still rewrites unrelated structure, and a result that would still break
+  `check_frozen_topology` is declined whole (the rule's "changed nothing"
+  result, caller tags restored). Compaction, `simplify_creature` and the
+  `exactZero` mode call `pub(crate)` `*_unchecked` twins, so their narrowing
+  under `frozen_gated` is unchanged.
+- `aggressive_prune` pins every synapse `pinned_by_frozen` pins, beside the
+  caller's indices.
+- `fold_recorded_constant_f32` / `collapse_recorded_branches_f32` (which answer
+  `()`) leave the creature as it was when the replay would break the rule.
 
-Compaction still narrows or skips a rewrite rather than refusing it. It reaches
-cleanup, inward repair and neuron removal through `pub(crate)` unchecked twins.
-
-Direct calls to some single-rule primitives and to the `compact_recorded_f32`
-replays still skip the check. They are listed under Acceptance Criteria, so this
-PR is Part of #964.
-
-This is a signalled breaking change: the commit carries a `BREAKING CHANGE:`
-footer, and RELEASING.md has a `0.40.0` entry.
+`fold_traced_constants_indexed` works on index buffers with no creature or marks
+(the host applies its packet), and the `discovery_compensation` row operations
+return bias and weight writes only; neither rewrites a creature.
 
 ## Spec
 
 ### Intent and Rationale
 
-- #966 left four criteria `missing` because public rewrite entry points bypassed
-  `check_frozen_topology`. Each one is now covered by calling that single owner
-  after the rewrite, rather than by adding frozen-awareness inside every
-  algorithm.
-- A direct caller gets a refusal that names the frozen neuron or synapse.
-  Compaction keeps its narrowing, because it is the only caller that can put
-  frozen structure back and keep the unrelated rewrites.
+- The issue says a frozen neuron is not removed, retyped or re-squashed and no
+  synapse touching it is added or removed; a host calling these rewrites
+  directly could still break that.
+- Each rewrite asks the one owner, `check_frozen_topology`, on its result rather
+  than restating the rule, matching how #970 gated the other entry points.
 
 ### Essential Design Decisions
 
-- **Direct calls refuse; compaction narrows.** Each public function checks its
-  own result. Compaction (`cleanup_step_into`, `finalise_exact_zero`, the
-  unity-constant removal) and `squash_trial` call `*_unchecked` twins, so
-  `frozen_gated` still receives the raw rewrite to narrow or skip. Without the
-  twins, compaction of any creature with frozen dead structure would fail
-  instead of keeping it.
-- **No new variant where one already fits.** `score_verified_prune` reuses
-  `CompactError::FrozenTopology`, and `remove_neuron` wraps
-  `RemoveNeuronError::FrozenTopology` in the existing
-  `NeuronRemovalError::Remove`.
-- **Two error structs became enums.** `SimplifyError` (a struct with `reason`)
-  and `TargetTransformError` (a tuple struct) could not carry a second case.
-  Both are now `#[non_exhaustive]` enums with `Refused` and `FrozenTopology`. A
-  GitHub code search over stSoftwareAU found no consumer naming either type, or
-  `CleanupError`, `GraftError`, `RemoveNeuronError` or `TracedConstantError`,
-  from neat-core.
-- **The narrow JSON contracts changed on purpose.** `removeHidden` used to
-  remove a named frozen neuron, and `cleanupOrphans` turned a frozen orphan into
-  a constant and cleared its mark. Both now refuse, because the issue says "do
-  not remove it" and "do not change its squash or its type". The golden record
-  keeps the frozen cases, which now record the refusal, and adds unfrozen
-  counterparts so operation parity is still graded.
+- Refuse rather than narrow: these are single-target or whole-pass host calls,
+  and a partial rewrite would hand back a candidate the host did not ask for.
+- Smooth deletion keeps its `Option` signature: a frozen synapse is simply not
+  eligible, through the predicate compaction's aggressive pass and
+  `score_verified_prune` already share.
+- The single-rule primitives return plain structs or `()`, so a refusal there is
+  the unchanged result rather than an error: a new error would be a three-phase
+  signature change across the registered consumers. Compaction keeps the raw
+  result through `pub(crate)` `*_unchecked` twins, because it narrows a rewrite
+  under `frozen_gated` instead of declining it whole.
+- `frozen_direct` seeds the rule's tags from the struct marks first, so a rule
+  that already skips a frozen candidate (`neighbourhood_frozen`) keeps rewriting
+  the rest; declining whole is only the backstop.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed Develop@b39ac07d4d95 — since
+- Intent revalidation: clear — reviewed Develop@f3eb61967930 — since
   2026-12-12T23:22:22Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **partially superseded**. #966
-  (merged as `b39ac07`) already delivered the round trip and the compaction and
-  prune enforcement. This PR delivers the entry points #966 left `missing`.
-- This branch carried #966's pre-squash commits. It was merged with `Develop`,
-  taking `Develop`'s side of the four conflicting files, so the tree started
-  identical to `b39ac07`.
+  delivered by this issue. Classified **partially superseded**: #966 and #970
+  (both merged) delivered the round trip and every entry point except those
+  listed in their `missing`/`partial` entries; this PR implements that
+  remainder.
+- Downstream: NEAT-AI-Rebase `rebase/src/ockham.rs` and NEAT-AI-Ockham
+  `ockham/src/collapse.rs` match `IdentityTargetError` with a wildcard arm, and
+  NEAT-AI-Forests `forests/src/readout/dead.rs` handles
+  `flatten_corpus_decided_ifs` errors through `to_string()`. A GitHub code
+  search found no downstream use of the other changed error types.
 
 ## Evidence
 
-Backend/library change only, with no UI files.
+Backend/library change; no UI files. Breaking change signalled with a
+`BREAKING CHANGE:` footer and a `0.41.0` entry in `RELEASING.md`; `AGENTS.md`
+"One frozen-topology rule" moves the six rewrites from "Not covered" to a
+"Host-driven rewrites" bullet, and the single-rule primitives and recorded
+replays to a "called directly" bullet; the `0.41.0` entry lists their behaviour
+change (no signature change).
 
 ```mermaid
 flowchart LR
-    C["caller"] --> P["public entry point<br/>cleanup / graft / narrow op / JSON mode"]
-    P --> R["rewrite (unchecked twin)"]
-    R --> K{"check_frozen_topology<br/>(input, result)"}
-    K -- ok --> O["result"]
-    K -- violation --> E["Err(…FrozenTopology) /<br/>FROZEN_TOPOLOGY"]
-    X["compaction"] --> G["frozen_gated"]
-    G --> R
-    G --> N["narrow or skip<br/>next rule runs"]
+    H["host call"] --> R["rewrite builds candidate"]
+    R --> C{"check_frozen_topology(input, candidate)"}
+    C -- ok --> OK["Ok(candidate)"]
+    C -- break --> E["Err(XError::FrozenTopology)"]
 ```
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-The spec reviewer ran on `c296dae`, after the prune-cascade fix. It found one
-gap that neither "not covered" list named: `prune_dead_subgraphs`, which removed
-a frozen dead-end neuron. That gap is now gated and tested
-(`frozen_entry_points.rs::prune_dead_subgraphs_refuses_to_remove_a_frozen_island_neuron`).
-The reviewer was not re-run afterwards. Its four verdicts stand as `partial`,
-because the other direct primitive calls it names still skip the check.
-
-- **partial** — "do not remove it" — evidence:
-  `frozen_entry_points.rs::cleanup_creature_refuses_to_remove_a_frozen_dead_end_neuron`,
-  `frozen_prune_cascade.rs::prune_neuron_whose_cascade_would_remove_a_frozen_neuron_is_a_frozen_topology_refusal`,
-  `frozen_targeted_transforms.rs::merge_affine_target_refuses_removing_a_frozen_neuron`
-  — reviewer: partial — reason: direct calls to `bypass_complement`,
-  `fold_constants`, `fold_identity_chain`, `merge_shared_signature_neurons` and
-  `aggressive_prune` can still remove a frozen neuron (`bypass_complement` was
-  probed); several return a plain struct or `Option`, so refusing there is a
-  public signature change for the three-PR flow.
-- **partial** — "do not change its squash or its type" — evidence:
-  `frozen_targeted_transforms.rs::substitute_constant_target_refuses_retyping_a_frozen_neuron`,
-  `frozen_topology.rs::changing_a_frozen_neurons_squash_or_type_is_refused`,
-  `frozen_narrow_json.rs::cleanup_orphans_refuses_converting_a_frozen_orphan` —
-  reviewer: partial — reason: direct calls to `collapse_constant_if`,
-  `collapse_identity_target`, the IF step of `flatten_corpus_decided_ifs` and
-  `collapse_recorded_branches_f32` (returns `()`, needs the three-PR flow) are
-  not checked.
-- **partial** — "do not add or remove a synapse that touches it" — evidence:
-  `frozen_graft.rs::if_node_into_a_frozen_target_is_refused`,
-  `frozen_topology.rs::compaction_keeps_a_zero_weight_synapse_touching_a_frozen_neuron`
-  — reviewer: partial — reason: direct calls to `merge_parallel_bridges`,
-  `drop_dominated_aggregate_inputs` and `delete_smooth_synapse` (returns
-  `Option`) are not checked. The reviewer also listed `prune_dead_subgraphs`,
-  which is gated since its review.
-- **partial** — "A frozen synapse keeps its endpoints and its role" — evidence:
-  `frozen_rust_narrow_ops.rs::repair_inward_refuses_to_clear_a_frozen_role`,
-  `frozen_rust_narrow_ops.rs::merge_duplicates_refuses_to_merge_a_frozen_row`,
-  `frozen_entry_points.rs::cleanup_creature_with_refuses_to_remove_a_frozen_synapse`,
-  `frozen_topology.rs::one_surviving_row_cannot_answer_for_two_frozen_synapses`
-  — reviewer: partial — reason: `remove_backward_synapses` (returns a plain
-  struct) and `fold_recorded_constant_f32` (returns `()`, and NEAT-AI-Discovery
-  calls it) are not checked; the reviewer did not probe these. The reviewer also
-  listed `prune_dead_subgraphs`, which is now gated
-  (`frozen_entry_points.rs::prune_dead_subgraphs_refuses_to_remove_a_frozen_synapse`).
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-The standards reviewer ran on `c296dae`.
-
-- **violation** — AGENTS.md said a `pub(crate)` unchecked twin exists only for
-  compaction and `squash_trial`, and did not name
-  `cleanup_creature_with_unchecked` — evidence: `AGENTS.md` "One frozen-topology
-  rule" — reason: fixed in this diff (the prune paths and the twin are now
-  named).
-- **violation** — the AGENTS.md gate list omitted `frozen_prune_cascade.rs` —
-  evidence: `AGENTS.md` "One frozen-topology rule" — reason: fixed in this diff.
-- **violation** — nothing pinned `cleanup_creature_with_tags` restoring the
-  caller's tags on a refusal — evidence: `neat-core/src/prune_cleanup.rs`
-  (`*tags = before`) — reason: fixed in this diff
-  (`cleanup_creature_with_tags_leaves_the_callers_tags_unchanged_on_a_frozen_refusal`,
-  mutation-checked).
-- **violation** — no test exercises the `exactZero` JSON mode answering
-  `FROZEN_TOPOLOGY`, which compaction's narrowing makes a backstop — evidence:
-  `AGENTS.md` "JSON narrow modes" — reason: not fixed; the documented backstop
-  is unpinned.
-- **violation** — error types change shape (`SimplifyError`,
-  `TargetTransformError`) and four non-`#[non_exhaustive]` enums gain variants
-  in one PR rather than the three-PR flow; the justification is a code search,
-  and NEAT-AI-Lamarck's `cleanup_creature` calls get new refusals at run time
-  (it handles `Err` generically) — evidence: `RELEASING.md` `0.40.0` entry —
-  reason: not fixed; the `downstream-consumers` gate must be green before merge.
-- **clean** — single rule owner (every refusal goes through
-  `check_frozen_topology`), an unfrozen control for every refusal, exact derived
-  values rather than vacuous oracles, one graft check in `validated`, a
-  consistent breaking-change signal, behaviour-named tests, and no `unsafe`/SIMD
-  code touched.
+- **met** — "do not remove it" — evidence:
+  `neat-core/tests/frozen_direct_primitives.rs::complement_bypass_keeps_a_frozen_complement`,
+  `::identity_chain_fold_keeps_a_frozen_relay`,
+  `::constant_fold_keeps_a_frozen_constant_and_its_edge`,
+  `::parallel_bridge_merge_keeps_a_frozen_bridge`,
+  `::recorded_constant_replay_keeps_a_frozen_source`,
+  `::recorded_branch_collapse_keeps_a_frozen_branch` — reviewer: met
+- **met** — "do not change its squash or its type" — evidence:
+  `neat-core/tests/frozen_direct_primitives.rs::constant_if_collapse_keeps_a_frozen_if_squash`,
+  `::constant_if_collapse_with_tags_honours_a_struct_mark` — reviewer: met
+- **met** — "do not add or remove a synapse that touches it" — evidence:
+  `neat-core/tests/frozen_direct_primitives.rs::zero_weight_prune_keeps_a_synapse_into_a_frozen_neuron`,
+  `::aggressive_prune_keeps_a_synapse_touching_a_frozen_neuron`,
+  `::constant_merge_keeps_the_synapses_of_a_frozen_consumer` — reviewer: met
+- **met** — "A frozen synapse keeps its endpoints and its role" — evidence:
+  `neat-core/tests/frozen_direct_primitives.rs::backward_synapse_removal_keeps_a_frozen_backward_synapse`,
+  `::constant_if_collapse_keeps_a_frozen_role_synapse`,
+  `::zero_weight_prune_keeps_a_frozen_zero_synapse`,
+  `::aggressive_prune_keeps_a_frozen_small_synapse` — reviewer: met
 
 ## Test Plan
 
-New behaviour tests, all with hand-built creatures. Each Rust refusal asserts
-the exact error and inner `FrozenTopologyError` variant; the JSON tests assert
-`reason == "FROZEN_TOPOLOGY"`. Each refusal has an identical unfrozen control
-that succeeds and changes the creature. All of them are in `neat-core/tests/`:
+- Added `neat-core/tests/frozen_host_rewrites.rs` (10 tests): for
+  `collapse_identity_target`, `merge_shared_signature_neurons` and
+  `fold_observed_constants`, a frozen-neuron refusal and a frozen-synapse
+  refusal asserting the specific `FrozenTopology` variant, plus a positive
+  control on the same fixture without the mark that rewrites; and
+  `the_frozen_refusal_surfaces_through_score_observed_constants`.
+- Added `neat-core/tests/frozen_host_scored_rewrites.rs` (9 tests): a frozen
+  synapse and a frozen aggregate refused by `drop_dominated_aggregate_inputs`; a
+  frozen `IF` refused by `flatten_corpus_decided_ifs`, and
+  `a_frozen_dead_branch_feeder_is_refused_not_wrapped_as_cleanup` (only the
+  cleanup cascade would remove it); smooth deletion skips a struct-marked
+  synapse and a frozen source neuron; each with an unfrozen control.
+- Red runs before implementation: both files failed to compile on the missing
+  variants (`E0599`). Observed behavioural reds against old code:
+  `a_struct_marked_synapse_is_neither_proposed_nor_deleted`,
+  `a_frozen_source_neuron_keeps_its_outgoing_synapse`, and the two
+  `fold_refuses_*` tests plus the `score_observed_constants` test (the old fold
+  returned `Ok` with edge `input-0 -> h` dropped). The identity-collapse and
+  signature-merge refusal tests were only observed red as compile errors.
+- Added `neat-core/tests/frozen_direct_primitives.rs` (18 tests), grouped by the
+  four criteria: for every single-rule primitive and both recorded replays, a
+  positive control on the unfrozen fixture that rewrites, then the frozen
+  fixture asserted kept by an oracle that reads the creature directly (neuron
+  row, type, squash, mark, sorted `(from, to, role)` of touching synapses;
+  frozen synapse endpoints, role, weight bits, mark) rather than calling
+  `check_frozen_topology`. Includes the `_with_tags` variants with a struct mark
+  and `constant_fold_still_folds_an_unrelated_constant_beside_a_frozen_one`.
+- Red run: with `neat-core/src` reverted to the branch head, all 18 fail; with
+  the change, all 18 pass. Mutation: disabling the decline branch in
+  `frozen_direct` (`if false && breaks_frozen(…)`) turns 5 red (backward
+  removal, large-weight simplification, parallel bridge, both zero-weight
+  tests); the other 13 are held by the seeded tags. Mutation reverted.
+- No existing test was edited; `cargo test --workspace` stayed green with the
+  gate in place.
+- `./quality.sh < /dev/null` passed (exit 0) on `99f2dc7`, including the full
+  test suite, clippy, docs and release build. For the follow-up commit,
+  `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings` and
+  `cargo test --workspace` were run; the worker re-runs `quality.sh`.
 
-- `frozen_entry_points.rs` (8 tests) covers `cleanup_creature`,
-  `cleanup_creature_with`, `cleanup_creature_with_tags` (a tag-only frozen
-  neuron), and
-  `compaction_narrows_instead_of_refusing_a_frozen_dead_end_neuron`.
-  `score_verified_prune_spares_struct_frozen_structure_and_removes_the_control`
-  shows that only the unfrozen edge `input-3 -> output-0` is removed. 4 of the 8
-  failed before the change, including the score-verified case, which removed
-  four edges. The 4 that passed are the unfrozen controls and the compaction
-  test. Four tests were added after the reviewers ran:
-  `prune_dead_subgraphs_refuses_to_remove_a_frozen_island_neuron` and
-  `…_a_frozen_synapse` were observed red (the frozen island was removed) before
-  `prune_dead_subgraphs` was gated, and
-  `prune_dead_subgraphs_removes_the_same_island_when_unfrozen` is their control.
-  `cleanup_creature_with_tags_leaves_the_callers_tags_unchanged_on_a_frozen_refusal`
-  passed at once (the restore was already there); replacing `*tags = before`
-  with a no-op turned it red, and the mutation was reverted. The file now holds
-  12 tests.
-- `frozen_graft.rs` (7 tests) covers `graft_if_node` into a frozen output, a
-  frozen hidden target and from a frozen source, plus `graft_relay_node`,
-  `graft_if_nodes` and `graft_if_correction`. It also checks that a graft beside
-  untouched frozen structure succeeds and keeps both marks. Red was a compile
-  error, because the variant did not exist yet.
-- `frozen_narrow_json.rs` (6 tests) covers the `removeHidden`, `cleanupOrphans`,
-  `repairInward` (clearRoles), `mergeDuplicates`, `tracedConstants` and
-  `simplify` JSON modes. Each asserts `reason == "FROZEN_TOPOLOGY"`, and four of
-  them have an untouched-frozen positive control. All 6 failed before the
-  change.
-- `frozen_prune_cascade.rs` (5 tests) uses `input-0 -> f -> g -> h -> output-0`
-  plus `input-0 -> output-0`. `prune_neuron(.., "h")` and `prune_synapse` of
-  `h -> output-0` strand `g` and then `f`, so with `f` frozen both answer
-  `PruneError::FrozenTopology(NeuronRemoved { uuid: "f" })`, and
-  `prune_neuron_json` answers `FROZEN_TOPOLOGY`. The unfrozen controls remove
-  `h`, `g` and `f` and keep only the live edge. Before the fix the 3 refusal
-  tests were observed red: the two Rust tests got
-  `Cleanup(FrozenTopology(NeuronRemoved { uuid: "f" }))` and the JSON test got
-  `CLEANUP_FAILED`. The 2 controls passed.
-- `frozen_rust_narrow_ops.rs` (8 tests) covers `merge_duplicate_synapses`,
-  `repair_inward_synapses` (clear and merge), `cleanup_orphaned_neurons`,
-  `remove_hidden_neuron`, `remove_neuron_by_bias_fold` and `remove_neuron`.
-  `remove_neuron_refuses_a_frozen_neuron` was observed red (1 failed) before its
-  change. For the others the red was a compile error from the missing
-  `RemoveNeuronError` variant, and the four `CleanupError` cases were not run
-  against the old code. `repair_inward_refuses_to_merge_a_frozen_row` asserts
-  `WeightChanged { before: 0.75, after: 1.0 }`, because the coalesce folds
-  0.25 + 0.75 onto the frozen row.
-- `frozen_targeted_transforms.rs` (5 tests) covers `merge_affine_target`,
-  `substitute_constant_target`, `ablate_mean_target`, `fold_traced_constants`
-  and `simplify_creature`. Red was a compile error from the missing variants.
+## Not checked
 
-Existing tests edited. The issue's rule makes the old frozen behaviour untrue
-("do not remove it", "do not change its squash or its type", "A frozen synapse
-keeps its endpoints and its role"):
-
-- `compact_narrow_cleanup_json.rs`: the conversion, tag/f64 preservation and
-  removeHidden assertions are unchanged, and now run on an unfrozen copy of the
-  fixture. The new `narrow_cleanup_refuses_to_convert_or_remove_a_frozen_neuron`
-  asserts the frozen refusal. The old `assert!(…["frozen"].is_none())` is still
-  there (`cleanup_orphans_json_preserves_uuid_tags_f64_and_reports_conversion`),
-  and now runs on the unfrozen fixture. Converting a frozen orphan is refused.
-- `compact_duplicate_synapses.rs`:
-  `merged_row_preserves_first_frozen_flag_instead_of_inheriting_later_flags` is
-  replaced by `merging_a_frozen_row_into_an_unfrozen_one_is_refused`. The old
-  merge changed a frozen weight from 0.75 to 1.0 and dropped its mark.
-- `compact_inward_repair.rs`: three fixtures no longer mark the rows the repair
-  merges or clears, so their merge, clear and metadata assertions still run. Two
-  old assertions that the frozen mark survived a clear became absent-mark checks
-  on the now-unfrozen rows. The new
-  `repair_refuses_to_merge_or_clear_a_frozen_synapse` asserts the refusal. The
-  frozen row the repair never touches (`missing -> elsewhere`) stays frozen.
-- `compact_creature_json.rs` (golden cases): no case was removed. Five
-  `*_unfrozen` cases were added. `tests/golden/compact_wasm_parity.json` was
-  regenerated with `UPDATE_COMPACT_GOLDEN=1`. Of the existing records, the
-  frozen `cleanupOrphans`, `removeHidden` and `mergeDuplicates`
-  `narrow_operation` cases and `repairInward/clear_roles_true` changed from
-  `ok:true` to `ok:false` with `FROZEN_TOPOLOGY`.
-  `repairInward/clear_roles_false` is unchanged apart from its note text.
-
-Results on the final head:
-
-- `./quality.sh < /dev/null` (fmt, clippy `-D warnings`, the full test suite,
-  doctests, docs, release build): exit 0 on `65ce893`, before the prune fix.
-- After the prune fix (`c296dae`): `cargo test --workspace < /dev/null` exit 0,
-  `cargo clippy -p neat-core --all-targets -- -D warnings` clean, and
-  `RUSTDOCFLAGS="-D warnings" cargo doc -p neat-core --no-deps` clean.
-- After `prune_dead_subgraphs` was gated (the final head):
-  `cargo test --workspace < /dev/null` exit 0 and
-  `cargo clippy -p neat-core --all-targets -- -D warnings` clean. `quality.sh`
-  was not re-run here; the worker re-runs it.
-
-Not checked:
-
-- `cargo check -p neat-core --target wasm32-unknown-unknown` could not run,
-  because the `wasm32-unknown-unknown` target is not installed in this container
-  (E0463, can't find crate for `std`). No wasm-only code changed, and CI
-  rebuilds both bundles after merge.
-- The `downstream-consumers` gate was not run locally. Code search found no
-  consumer naming the changed error types.
-- The spec reviewer was not re-run after `prune_dead_subgraphs` was gated.
+- The `downstream-consumers` gate was not run locally (the sibling checkouts are
+  not present); the downstream assessment above comes from reading the
+  consumers' `Develop` sources.
+- `cargo check --target wasm32-unknown-unknown` was not run; no wasm-only code
+  changed.

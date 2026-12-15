@@ -290,8 +290,25 @@ pub fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune 
 /// stays — removing it would change the aggregate — and a typed edge stays:
 /// role edges are the role rule's alone (`0 × ±∞` is `NaN`, and rule 12 keeps
 /// the last edge of each role). A probe key matching no edge is ignored.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// rewrite that would break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 #[must_use]
 pub fn prune_zero_weight_synapses_with(
+    creature: &CreatureExport,
+    options: &NarrowZeroWeightOptions,
+) -> ZeroWeightPrune {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |_| {
+        prune_zero_weight_synapses_with_unchecked(creature, options)
+    })
+}
+
+/// [`prune_zero_weight_synapses_with`] without the direct-call frozen check,
+/// for compaction and the `exactZero` mode, which narrow under their own gate
+/// (Issue #964).
+pub(crate) fn prune_zero_weight_synapses_with_unchecked(
     creature: &CreatureExport,
     options: &NarrowZeroWeightOptions,
 ) -> ZeroWeightPrune {
@@ -550,4 +567,18 @@ fn a_zero_term_counts(squash: SquashType) -> bool {
         squash,
         SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
     )
+}
+
+impl crate::compact_creature::DirectRewrite for ZeroWeightPrune {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_zero_synapses: 0,
+            repaired_non_finite: 0,
+        }
+    }
 }
