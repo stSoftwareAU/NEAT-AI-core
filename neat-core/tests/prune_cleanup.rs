@@ -1551,6 +1551,96 @@ fn a_non_finite_weight_is_refused() {
     }
 }
 
+/// Fixture for the surplus-constant merge: one constant over
+/// `MAX_SUPPORT_CONSTANTS`, so `c-4` merges onto `c-1` into the summing `h-1`.
+fn surplus_constant_json(w: f64) -> String {
+    let constant = |id: &str| {
+        format!(r#"{{"type":"constant","uuid":"{id}","bias":1.0,"squash":"IDENTITY","index":0}}"#)
+    };
+    format!(
+        r#"{{
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+      "neurons":[{c1},{c2},{c3},{c4},
+        {{"type":"hidden","uuid":"h-1","bias":0.0,"squash":"IDENTITY","index":4}},
+        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY","index":5}}],
+      "synapses":[
+        {{"fromUUID":"input-0","toUUID":"h-1","weight":1.0}},
+        {{"fromUUID":"c-1","toUUID":"h-1","weight":{w:e}}},
+        {{"fromUUID":"c-4","toUUID":"h-1","weight":{w:e}}},
+        {{"fromUUID":"c-2","toUUID":"output-0","weight":0.2}},
+        {{"fromUUID":"c-3","toUUID":"output-0","weight":0.3}},
+        {{"fromUUID":"h-1","toUUID":"output-0","weight":1.0}}]}}"#,
+        c1 = constant("c-1"),
+        c2 = constant("c-2"),
+        c3 = constant("c-3"),
+        c4 = constant("c-4"),
+    )
+}
+
+#[test]
+fn a_surplus_constant_merge_whose_summed_weight_overflows_is_refused() {
+    // Two weights of f64::MAX / 1.5 sum to 4/3 * f64::MAX, which overflows to inf.
+    let overflowing = creature(&surplus_constant_json(f64::MAX / 1.5));
+    match cleanup_creature(&overflowing) {
+        Err(CleanupError::NonFiniteWeight {
+            from_uuid,
+            to_uuid,
+            weight,
+        }) => {
+            assert_eq!(from_uuid, "c-1");
+            assert_eq!(to_uuid, "h-1");
+            assert_eq!(weight, f64::INFINITY);
+        }
+        other => panic!("expected a non-finite weight, got {other:?}"),
+    }
+
+    // Control: the same shape with small weights merges, onto the summed edge.
+    let control = cleaned(&creature(&surplus_constant_json(0.5))).creature;
+    let into_h: Vec<_> = control
+        .synapses
+        .iter()
+        .filter(|s| s.to_uuid == "h-1" && s.from_uuid.starts_with("c-"))
+        .collect();
+    assert_eq!(into_h.len(), 1, "the surplus constant merged away");
+    assert_eq!(into_h[0].from_uuid, "c-1");
+    assert_eq!(into_h[0].weight, 1.0);
+}
+
+fn duplicate_rows_json(w: f64) -> String {
+    format!(
+        r#"{{
+      "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+      "neurons":[
+        {{"type":"hidden","uuid":"h-1","bias":0.0,"squash":"IDENTITY","index":0}},
+        {{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY","index":1}}],
+      "synapses":[
+        {{"fromUUID":"input-0","toUUID":"h-1","weight":{w:e}}},
+        {{"fromUUID":"input-0","toUUID":"h-1","weight":{w:e}}},
+        {{"fromUUID":"h-1","toUUID":"output-0","weight":1.0}}]}}"#
+    )
+}
+
+#[test]
+fn a_duplicate_row_merge_whose_summed_weight_overflows_is_refused() {
+    // Two weights of f64::MAX / 1.5 sum to 4/3 * f64::MAX, which overflows to inf.
+    let overflowing = creature(&duplicate_rows_json(f64::MAX / 1.5));
+    match cleanup_creature(&overflowing) {
+        Err(CleanupError::NonFiniteWeight {
+            from_uuid,
+            to_uuid,
+            weight,
+        }) => {
+            assert_eq!(from_uuid, "input-0");
+            assert_eq!(to_uuid, "h-1");
+            assert_eq!(weight, f64::INFINITY);
+        }
+        other => panic!("expected a non-finite weight, got {other:?}"),
+    }
+
+    let control = cleaned(&creature(&duplicate_rows_json(0.5))).creature;
+    assert_eq!(weight(&control, "input-0", "h-1"), 1.0);
+}
+
 #[test]
 fn a_merge_that_could_not_be_exact_is_refused_rather_than_guessed() {
     // Two roles from one *hidden* source into a MINIMUM target: the target

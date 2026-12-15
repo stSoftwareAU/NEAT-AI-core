@@ -354,7 +354,8 @@ pub enum CleanupError {
         /// UUID of the neuron carrying it.
         uuid: String,
     },
-    /// A weight was `NaN` or infinite, or a fold made one so.
+    /// A weight was `NaN` or infinite, or a fold or merge made one so (a sum
+    /// past `f64::MAX`).
     NonFiniteWeight {
         /// Source neuron UUID.
         from_uuid: String,
@@ -2768,7 +2769,8 @@ fn plan_edge(
     Some(())
 }
 
-/// Combine two edges that share one readable key, or refuse to.
+/// Combine two edges that share one readable key, or refuse to (including
+/// when the merged weight is not finite).
 fn merge_weights(
     rule: MergeRule,
     existing: f64,
@@ -2804,6 +2806,14 @@ fn merge_weights(
     // manufactured; the splice keeps the two separate edges instead.
     if merged == 0.0 {
         return Err(inexact());
+    }
+    // A sum past `f64::MAX` overflows to infinity; refuse rather than write it.
+    if !merged.is_finite() {
+        return Err(CleanupError::NonFiniteWeight {
+            from_uuid: synapse.from_uuid.clone(),
+            to_uuid: synapse.to_uuid.clone(),
+            weight: merged,
+        });
     }
     Ok(merged)
 }
