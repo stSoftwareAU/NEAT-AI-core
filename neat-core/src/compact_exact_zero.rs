@@ -6,7 +6,7 @@
 //!    under [`NarrowZeroWeightOptions`] with f32-underflow treated as exact
 //!    zero and the caller's probe edges marked — then
 //! 2. the Issue #894 fixed-point orphan cleanup —
-//!    [`cleanup_creature_with_tags`] followed by the validated
+//!    `cleanup_creature_with_tags_unchecked` followed by the validated
 //!    dead-subgraph removal (`prune_dead_subgraphs_validated`, crate-private)
 //!    — which converts or removes every
 //!    neuron the prune stranded, to a fixed point.
@@ -29,7 +29,9 @@ use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
 use crate::compact_tags::CompactionTags;
 use crate::compact_zero_weight::{NarrowZeroWeightOptions, prune_zero_weight_synapses_with};
 use crate::creature::CreatureExport;
-use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
+use crate::prune_cleanup::{
+    CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
+};
 
 /// What [`finalise_exact_zero`] produced.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,14 +88,15 @@ pub fn finalise_exact_zero(
     // Use the same frozen gate as canonical compaction. A frozen
     // neighbourhood must not prevent unrelated orphan/dead-subgraph cleanup.
     let whole = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
-        let outcome = cleanup_creature_with_tags(&current, CleanupOptions::default(), tags)?;
+        let outcome =
+            cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)?;
         Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
     })?;
     let reachable = match whole {
         Some(reachable) => reachable,
         None => {
             let orphans = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
-                cleanup_creature_with_tags(&current, CleanupOptions::default(), tags)
+                cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)
                     .map(|outcome| Some(outcome.creature))
             })?
             .unwrap_or_else(|| current.clone());

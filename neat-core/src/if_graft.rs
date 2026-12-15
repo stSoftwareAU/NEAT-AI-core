@@ -76,6 +76,7 @@ use crate::creature::{
     parse_squash_name, parse_synapse_type, squash_name_from, synapse_type_name_from,
     validate_creature_width, validate_no_duplicate_synapses,
 };
+use crate::frozen_topology::check_frozen_topology;
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
 use crate::topology_ops::{
@@ -480,6 +481,10 @@ pub enum GraftError {
         /// `true` when the failure came from the structural gate.
         structural: bool,
     },
+    /// The graft would break the frozen-topology rule (Issue #964): it adds a
+    /// synapse touching a frozen neuron, or otherwise changes frozen
+    /// structure. No creature was produced.
+    FrozenTopology(crate::frozen_topology::FrozenTopologyError),
 }
 
 impl std::fmt::Display for GraftError {
@@ -548,6 +553,7 @@ impl std::fmt::Display for GraftError {
                     "Grafted creature failed {gate} validation (code {code}, index {index})"
                 )
             }
+            GraftError::FrozenTopology(e) => write!(f, "Graft breaks frozen topology: {e}"),
         }
     }
 }
@@ -556,6 +562,7 @@ impl std::error::Error for GraftError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             GraftError::Creature(e) => Some(e),
+            GraftError::FrozenTopology(e) => Some(e),
             _ => None,
         }
     }
@@ -1010,10 +1017,11 @@ fn place_and_build(
 
 /// Report a creature that failed a shared gate as [`GraftError::MalformedResult`]
 /// — the graft was well formed but what it assembled was not, so the creature is
-/// never returned.
-fn validated(grafted: CreatureExport) -> Result<CreatureExport, GraftError> {
+/// never returned. A graft that breaks the frozen-topology rule against `base`
+/// is likewise refused as [`GraftError::FrozenTopology`] (Issue #964).
+fn validated(base: &CreatureExport, grafted: CreatureExport) -> Result<CreatureExport, GraftError> {
     match validate_creature_topology(&grafted) {
-        Ok(()) => Ok(grafted),
+        Ok(()) => Ok(()),
         Err(GraftError::MalformedTopology { code, index }) => Err(GraftError::MalformedResult {
             code,
             index,
@@ -1025,7 +1033,9 @@ fn validated(grafted: CreatureExport) -> Result<CreatureExport, GraftError> {
             structural: true,
         }),
         Err(other) => Err(other),
-    }
+    }?;
+    check_frozen_topology(base, &grafted).map_err(GraftError::FrozenTopology)?;
+    Ok(grafted)
 }
 
 /// Graft one `IF` node (and any constants it declares) onto a creature.
@@ -1044,14 +1054,15 @@ fn validated(grafted: CreatureExport) -> Result<CreatureExport, GraftError> {
 /// Returns a [`GraftError`] when the base creature is already malformed, when
 /// the specification names an unknown or duplicate neuron, when any `IF` role
 /// is missing, when a weight or bias is not finite, or when no position exists
-/// that keeps every edge pointing forwards.
+/// that keeps every edge pointing forwards, or [`GraftError::FrozenTopology`]
+/// when the graft would add a synapse touching a frozen neuron.
 pub fn graft_if_node(
     creature: &CreatureExport,
     spec: &IfNodeSpec,
 ) -> Result<CreatureExport, GraftError> {
     validate_creature_topology(creature)?;
     let plan = if_plan(spec)?;
-    validated(place_and_build(creature, &plan, true)?)
+    validated(creature, place_and_build(creature, &plan, true)?)
 }
 
 /// Graft an IDENTITY relay — a hidden neuron that passes its inbound sum on.
@@ -1066,14 +1077,15 @@ pub fn graft_if_node(
 /// Returns a [`GraftError`] when the relay names an unknown or duplicate
 /// neuron, when it has no inbound or no outward edge, when a weight or bias is
 /// not finite, or when no position exists that keeps every edge pointing
-/// forwards.
+/// forwards, or [`GraftError::FrozenTopology`] when the graft would add a
+/// synapse touching a frozen neuron.
 pub fn graft_relay_node(
     creature: &CreatureExport,
     spec: &RelaySpec,
 ) -> Result<CreatureExport, GraftError> {
     validate_creature_topology(creature)?;
     let plan = relay_plan(spec);
-    validated(place_and_build(creature, &plan, true)?)
+    validated(creature, place_and_build(creature, &plan, true)?)
 }
 
 /// Graft a batch of `IF` nodes as one all-or-nothing change, where a node may
@@ -1092,8 +1104,9 @@ pub fn graft_relay_node(
 /// # Errors
 ///
 /// Returns the first [`GraftError`] any node produces, [`GraftError::NoTargets`]
-/// for a node nothing in the batch ever reads, or the base creature's own
-/// validation error.
+/// for a node nothing in the batch ever reads, [`GraftError::FrozenTopology`]
+/// when the assembled creature would break the frozen rule, or the base
+/// creature's own validation error.
 pub fn graft_if_nodes(
     creature: &CreatureExport,
     specs: &[IfNodeSpec],
@@ -1114,7 +1127,7 @@ pub fn graft_if_nodes(
         let plan = if_plan(spec)?;
         current = place_and_build(&current, &plan, !fed_to_a_later_node)?;
     }
-    validated(current)
+    validated(creature, current)
 }
 
 /// Assemble the grafted creature: the constants ahead of every hidden neuron,
@@ -1230,8 +1243,9 @@ pub(crate) fn sort_synapses_canonically(creature: &mut CreatureExport) {
 ///
 /// # Errors
 ///
-/// Returns the first [`GraftError`] any node produces, or the base creature's
-/// own validation error when `specs` is empty.
+/// Returns the first [`GraftError`] any node produces (including
+/// [`GraftError::FrozenTopology`]), or the base creature's own validation
+/// error when `specs` is empty.
 pub fn graft_if_tree(
     creature: &CreatureExport,
     specs: &[IfNodeSpec],

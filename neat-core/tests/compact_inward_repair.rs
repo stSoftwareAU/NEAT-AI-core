@@ -28,7 +28,7 @@ fn repair_is_target_only_and_preserves_first_row_metadata_and_encounter_order() 
             {"fromUUID":"missing","toUUID":"elsewhere","weight":2,"tags":[{"name":"x","value":"first"}]},
             {"fromUUID":"input-0","toUUID":"target","weight":0.25,"tags":[{"name":"a","value":"1"}],"custom":"first"},
             {"fromUUID":"missing","toUUID":"elsewhere","weight":3,"tags":[{"name":"x","value":"second"}],"frozen":true},
-            {"fromUUID":"input-0","toUUID":"target","weight":0.5,"type":"positive","tags":[{"name":"a","value":"1"},{"name":"a","value":"2"}],"frozen":true},
+            {"fromUUID":"input-0","toUUID":"target","weight":0.5,"type":"positive","tags":[{"name":"a","value":"1"},{"name":"a","value":"2"}]},
             {"fromUUID":"input-0","toUUID":"target","weight":0.25,"type":"negative","tags":[]}
         ]),
     );
@@ -57,7 +57,7 @@ fn incomplete_if_roles_remain_distinct_until_explicitly_cleared() {
     let original = creature(
         "IF",
         json!([
-            {"fromUUID":"input-0","toUUID":"target","weight":0.25,"tags":[{"name":"keep","value":"yes"}],"frozen":true},
+            {"fromUUID":"input-0","toUUID":"target","weight":0.25,"tags":[{"name":"keep","value":"yes"}]},
             {"fromUUID":"input-0","toUUID":"target","weight":0.5,"type":"positive"},
             {"fromUUID":"input-0","toUUID":"target","weight":0.25,"type":"condition"}
         ]),
@@ -77,7 +77,7 @@ fn incomplete_if_roles_remain_distinct_until_explicitly_cleared() {
         cleared["creature"]["synapses"][0]["tags"],
         original["synapses"][0]["tags"]
     );
-    assert_eq!(cleared["creature"]["synapses"][0]["frozen"], true);
+    assert!(cleared["creature"]["synapses"][0].get("frozen").is_none());
     let again = repair(cleared["creature"].clone(), true);
     assert_eq!(again["cleared"], 0);
     assert_eq!(again["merged"], 0);
@@ -89,7 +89,7 @@ fn clearing_a_single_row_keeps_metadata_and_reports_change_without_merge() {
     let original = creature(
         "IDENTITY",
         json!([
-            {"fromUUID":"missing","toUUID":"target","weight":2,"type":"negative","tags":[],"frozen":true}
+            {"fromUUID":"missing","toUUID":"target","weight":2,"type":"negative","tags":[]}
         ]),
     );
     let result = repair(original, true);
@@ -98,7 +98,28 @@ fn clearing_a_single_row_keeps_metadata_and_reports_change_without_merge() {
     assert_eq!(result["cleared"], 1);
     assert_eq!(result["outcome"], "changed");
     assert_eq!(result["creature"]["synapses"][0]["tags"], json!([]));
-    assert_eq!(result["creature"]["synapses"][0]["frozen"], true);
+    assert!(result["creature"]["synapses"][0].get("frozen").is_none());
+}
+
+#[test]
+fn repair_refuses_to_merge_or_clear_a_frozen_synapse() {
+    // Issue #964: the same repairs on frozen rows are refused, not applied.
+    let merge = creature(
+        "IDENTITY",
+        json!([
+            {"fromUUID":"input-0","toUUID":"target","weight":0.25},
+            {"fromUUID":"input-0","toUUID":"target","weight":0.5,"frozen":true}
+        ]),
+    );
+    let clear = creature(
+        "IDENTITY",
+        json!([{"fromUUID":"missing","toUUID":"target","weight":2,"type":"negative","frozen":true}]),
+    );
+    for (original, clear_roles) in [(merge, false), (clear, true)] {
+        let result = repair(original, clear_roles);
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["failure"]["reason"], "FROZEN_TOPOLOGY", "{result}");
+    }
 }
 
 #[test]

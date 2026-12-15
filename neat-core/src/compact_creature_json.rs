@@ -51,7 +51,10 @@
 //! and `"tracedConstants"` requires `constants: [{ "uuid", "constantOutput" }]`.
 //! `"mergeDuplicates"` reports `merged`; `"cleanupOrphans"` reports `removed`
 //! and `converted`; `"removeHidden"` requires `neuronUUID`. These narrow
-//! operations accept intermediate topology without running the safe pass.
+//! operations accept intermediate topology without running the safe pass, but
+//! each refuses a rewrite that breaks the frozen-topology rule with
+//! `FROZEN_TOPOLOGY` (Issue #964), judged against the request's creature with
+//! its frozen marks applied.
 //! `"repairInward"` requires `neuronUUID`, accepts `clearRoles` (default false),
 //! and returns `merged`, `cleared`, `clearedRows` (indices of stripped rows),
 //! and `sourceRows` (original row indices for
@@ -120,6 +123,7 @@ use crate::compact_unity_constant::UnitySlot;
 use crate::compact_unused_choice::{NeuronTraceStats, UnusedNeuronCandidate};
 use crate::creature::{CreatureExport, declared_node_count};
 use crate::creature_validate_json::{MALFORMED_REQUEST, oversized_detail};
+use crate::frozen_topology::check_frozen_topology;
 use crate::prune_cleanup::SynapseKey;
 use crate::prune_json::{SynapseKeyJson, parse_role};
 
@@ -547,6 +551,11 @@ fn standalone_response(
             "options do not apply to this standalone mode",
         ));
     }
+    // Issue #964: the reference for the frozen check is the request's creature
+    // with the request's frozen marks applied, taken before the mode runs
+    // (`mergeDuplicates` re-keys the tags).
+    let mut frozen_reference = request.creature.clone();
+    tags.apply_frozen_marks(&mut frozen_reference);
     let (mut merged, mut removed, mut converted) = (None, None, None);
     let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
     let mut cleared_rows = None;
@@ -647,32 +656,9 @@ fn standalone_response(
         }
     } else if mode == "cleanupOrphans" {
         match crate::prune_cleanup::cleanup_orphaned_neurons(&request.creature) {
-            Ok(mut result) => {
+            Ok(result) => {
                 removed = Some(result.removed);
                 converted = Some(result.converted);
-                // The narrow `cleanupOrphans` parity operation keeps the legacy
-                // contract that a converted orphan loses its frozen mark
-                // (Issue #964 keeps the narrow operations outside the
-                // frozen-topology check).
-                if result.converted > 0 {
-                    let constants: std::collections::HashSet<String> = result
-                        .creature
-                        .neurons
-                        .iter()
-                        .filter(|n| n.neuron_type == "constant")
-                        .map(|n| n.uuid.clone())
-                        .collect();
-                    for original in &request.creature.neurons {
-                        if original.neuron_type == "hidden" && constants.contains(&original.uuid) {
-                            tags.frozen_neurons.remove(&original.uuid);
-                            for n in result.creature.neurons.iter_mut() {
-                                if n.uuid == original.uuid {
-                                    n.frozen = None;
-                                }
-                            }
-                        }
-                    }
-                }
                 let changed = result.creature != request.creature;
                 (result.creature, changed, None)
             }
@@ -722,6 +708,15 @@ fn standalone_response(
             }
         }
     };
+    let mut frozen_result = creature.clone();
+    tags.apply_frozen_marks(&mut frozen_result);
+    if let Err(error) = check_frozen_topology(&frozen_reference, &frozen_result) {
+        return Some(CompactResponse::failed(
+            REASON_FROZEN_TOPOLOGY,
+            error.to_string(),
+            false,
+        ));
+    }
     tags.retain_for(&creature);
     let creature = match creature_value(&creature, tags) {
         Ok(value) => exact_creature.unwrap_or(value),
