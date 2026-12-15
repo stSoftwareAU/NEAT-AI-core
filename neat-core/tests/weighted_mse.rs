@@ -67,6 +67,25 @@ fn unit_weights_give_plain_mse() {
     );
 }
 
+/// Ported from GRQ's `CostFX scores IDENTITY output worse than TANH-bounded
+/// output (#2156/#4363)` test, which guarded the FX tacit-knowledge flow:
+/// swapping an output's TANH squash for IDENTITY can emit |y| > 1, and the
+/// cost itself must make that worse. FX targets are `tanh(ratio)`, so with
+/// GRQ's per-horizon weights the out-of-range outputs must cost more.
+#[test]
+fn outputs_beyond_the_tanh_range_cost_more_than_bounded_ones() {
+    let fx_weights = [2.82752f32, 1.03770, 0.524758, 0.350738, 0.259281];
+    let targets = [0.0f32; 5];
+    let tanh_like = [0.99f32; 5];
+    let identity_like = [1.5f32; 5];
+    let tanh_loss = weighted_mse_record(&targets, &tanh_like, &fx_weights);
+    let identity_loss = weighted_mse_record(&targets, &identity_like, &fx_weights);
+    assert!(
+        identity_loss > tanh_loss,
+        "identity-like {identity_loss} should cost more than tanh-like {tanh_loss}"
+    );
+}
+
 #[test]
 fn a_perfect_prediction_costs_nothing() {
     let t = [0.3f32, -0.2, 0.05];
