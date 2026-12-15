@@ -136,18 +136,14 @@ fn prove_flat(
     flat_constant(creature, ranges, positions, index, squash, &inward).map(f64::from)
 }
 
-/// The constant activation of listed neuron `index` when the preactivation
-/// `bias + Σ inward`, widened by the f32 rounding margin, lies on one flat side
-/// of `squash` on the scorer's every path (Issues #900, #904). `inward` may be
-/// any subset of the neuron's untyped inward synapses.
-pub(crate) fn flat_constant(
+/// The preactivation interval `bias + Σ inward` of listed neuron `index`, widened by the f32 rounding margin (Issues #900, #904, #906); `None` when a source is unmeasured, a weight non-finite, or the magnitude sum could overflow f32.
+pub(crate) fn preactivation_bounds(
     creature: &CreatureExport,
     ranges: &[ObservedRange],
-    positions: &HashMap<&str, usize>,
     index: usize,
-    squash: SquashType,
     inward: &[&SynapseExport],
-) -> Option<f32> {
+    position_of: impl Fn(&str) -> Option<usize>,
+) -> Option<(f64, f64)> {
     let neuron = &creature.neurons[index];
     // The kernel computes in f32.
     let bias = f64::from(neuron.bias as f32);
@@ -160,9 +156,7 @@ pub(crate) fn flat_constant(
         if !weight.is_finite() {
             return None;
         }
-        let backward = positions
-            .get(synapse.from_uuid.as_str())
-            .is_some_and(|&from| from >= index);
+        let backward = position_of(&synapse.from_uuid).is_some_and(|from| from >= index);
         // An unmeasured source is not assumed bounded.
         let (lo, hi) = activation_bound(creature, ranges, &synapse.from_uuid, backward)?;
         let (lo, hi) = (f64::from(lo), f64::from(hi));
@@ -195,6 +189,25 @@ pub(crate) fn flat_constant(
     if !wide_low.is_finite() || !wide_high.is_finite() {
         return None;
     }
+    Some((wide_low, wide_high))
+}
+
+/// The constant activation of listed neuron `index` when the preactivation
+/// `bias + Σ inward`, widened by the f32 rounding margin, lies on one flat side
+/// of `squash` on the scorer's every path (Issues #900, #904). `inward` may be
+/// any subset of the neuron's untyped inward synapses.
+pub(crate) fn flat_constant(
+    creature: &CreatureExport,
+    ranges: &[ObservedRange],
+    positions: &HashMap<&str, usize>,
+    index: usize,
+    squash: SquashType,
+    inward: &[&SynapseExport],
+) -> Option<f32> {
+    let bounds = preactivation_bounds(creature, ranges, index, inward, |uuid| {
+        positions.get(uuid).copied()
+    })?;
+    let (wide_low, wide_high) = bounds;
     if !on_flat_side(squash, wide_low, wide_high) {
         return None;
     }

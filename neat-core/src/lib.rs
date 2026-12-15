@@ -24,6 +24,7 @@ pub mod compact_aggressive_prune;
 pub mod compact_backward_synapse;
 // Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
 // `compact_creature` and `merge_shared_signature_neurons`.
+pub mod compact_affine_squash;
 pub mod compact_aggregate_bypass;
 mod compact_behaviour_guard;
 pub mod compact_complement_bypass;
@@ -227,6 +228,10 @@ pub use compact_observed_constants::{
 pub use compact_aggregate_bypass::{
     AffineComposition, AggregateBypass, AggregateBypassError, AggregateBypassScope,
     BypassedAggregate, bypass_single_input_aggregates, compose_affine,
+};
+// Issue #906 — bypass squashes proven affine on caller-supplied ranges.
+pub use compact_affine_squash::{
+    AffineSquashBypass, AffineSquashError, BypassedAffineSquash, bypass_affine_squashes,
 };
 pub use compact_aggregate_dominance::{
     AggregateDominanceDrop, AggregateDominanceError, AggregateDominanceReport,

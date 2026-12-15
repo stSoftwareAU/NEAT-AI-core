@@ -386,6 +386,9 @@ Where it is enforced:
   `bypass_single_input_aggregates` (`AggregateBypassError::FrozenTopology`,
   checked on the result against the input; frozen neurons and synapses are never
   bypassed or retargeted),
+  `bypass_affine_squashes` (`AffineSquashError::FrozenTopology`, checked on the
+  result against the input; frozen neurons, their synapses and synapses touching
+  a frozen source or consumer are never bypassed or rewritten),
   `drop_dominated_aggregate_inputs` / `score_dominated_aggregate_inputs`
   (`AggregateDominanceError::FrozenTopology`, checked after the drop and its
   Safe compaction; the score function wraps it in
