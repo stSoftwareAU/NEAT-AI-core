@@ -14,7 +14,7 @@
 //! | `Safe` | `buildSafeCompact` |
 //! | `Aggressive` | `compactCreatureVariants`: `aggressivePrune` on the safe result, then cleanup; unlike the frozen TypeScript, the prune also runs when the safe pass changed nothing (Issue #895) |
 //! | `PostPrune` | the cleanup tail of `buildSafeCompact` (step 10), run alone |
-//! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`] |
+//! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`](crate::compact_unity_constant::remove_neuron) |
 //!
 //! # Rule order
 //!
@@ -120,7 +120,7 @@ use crate::compact_if_collapse::collapse_constant_if_with_tags;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges_with_tags};
 use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights};
 use crate::compact_tags::CompactionTags;
-use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron};
+use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron_unchecked};
 use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
 };
@@ -174,7 +174,7 @@ pub struct TraceDependentPass {
     pub shuffled: Vec<usize>,
     /// The plank constant the effect subtracts per inbound synapse.
     pub plank_constant: f64,
-    /// The constants a `compact-unity-slot` tag marks. See [`remove_neuron`].
+    /// The constants a `compact-unity-slot` tag marks. See [`remove_neuron`](crate::compact_unity_constant::remove_neuron).
     pub unity_slots: Vec<UnitySlot>,
     /// The UUID a unity constant takes if the removal has to add one.
     pub unity_uuid: String,
@@ -231,7 +231,7 @@ pub enum CompactRule {
     AggressivePrune,
     /// [`cleanup_creature`](crate::prune_cleanup::cleanup_creature).
     Cleanup,
-    /// [`choose_unused_neuron`] then [`remove_neuron`].
+    /// [`choose_unused_neuron`] then [`remove_neuron`](crate::compact_unity_constant::remove_neuron).
     UnusedNeuronRemoval,
 }
 
@@ -1564,7 +1564,7 @@ fn trace_dependent_pass(
 
     // Issue #908: the zero-weight reconnect is gone, so the caller's
     // `reconnect_draws` (kept on the pass for ABI parity) are never consumed.
-    let removal = remove_neuron(
+    let removal = remove_neuron_unchecked(
         &creature,
         &choice.uuid,
         choice.activation,

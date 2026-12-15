@@ -395,7 +395,7 @@ pub enum CleanupError {
     /// The cleaned creature would break the frozen-topology contract
     /// (Issue #964) against the input, with the tags' frozen marks applied to
     /// both. A frozen neuron or synapse is never rewritten away, so no creature
-    /// was returned. [`crate::compact_creature`] does not surface this: it
+    /// was returned. [`crate::compact_creature()`] does not surface this: it
     /// narrows the rewrite instead.
     FrozenTopology(crate::frozen_topology::FrozenTopologyError),
 }
@@ -641,7 +641,7 @@ pub(crate) fn cleanup_creature_with_tags_unchecked(
 /// Refuse `result` when it breaks the frozen-topology rule against `input`,
 /// both read with `tags`' frozen marks applied (Issue #964). Nothing frozen
 /// means nothing to clone.
-fn admit_frozen(
+pub(crate) fn admit_frozen(
     input: &CreatureExport,
     tags: Option<&crate::compact_tags::CompactionTags>,
     result: &CreatureExport,
@@ -764,8 +764,16 @@ pub struct OrphanCleanup {
 /// rescaling, IF repair or identity splicing takes place.
 ///
 /// # Errors
-/// Returns errors for invalid width or surviving dangling references.
+/// Returns errors for invalid width or surviving dangling references, and
+/// [`CleanupError::FrozenTopology`] when the cleanup would break the
+/// frozen-topology rule (Issue #964).
 pub fn cleanup_orphaned_neurons(creature: &CreatureExport) -> Result<OrphanCleanup, CleanupError> {
+    let cleaned = cleanup_orphaned_neurons_impl(creature)?;
+    admit_frozen(creature, None, &cleaned.creature)?;
+    Ok(cleaned)
+}
+
+fn cleanup_orphaned_neurons_impl(creature: &CreatureExport) -> Result<OrphanCleanup, CleanupError> {
     validate_creature_width(creature)?;
     let mut engine = Engine::new(creature.clone(), CleanupOptions::default());
     let inward: HashSet<&str> = creature

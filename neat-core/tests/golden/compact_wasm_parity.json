@@ -13801,7 +13801,7 @@
     "response": {
       "failure": {
         "malformed": false,
-        "message": "frozen neuron h changed its type or squash",
+        "message": "Cleanup would break the frozen topology: frozen neuron h changed its type or squash",
         "reason": "FROZEN_TOPOLOGY"
       },
       "ok": false
@@ -13844,7 +13844,7 @@
     "response": {
       "failure": {
         "malformed": false,
-        "message": "frozen neuron h was removed",
+        "message": "Removal would break the frozen topology: frozen neuron h was removed",
         "reason": "FROZEN_TOPOLOGY"
       },
       "ok": false
@@ -13891,7 +13891,7 @@
     "response": {
       "failure": {
         "malformed": false,
-        "message": "synapse h -> output-0 (standard) was removed from frozen topology",
+        "message": "Cleanup would break the frozen topology: synapse h -> output-0 (standard) was removed from frozen topology",
         "reason": "FROZEN_TOPOLOGY"
       },
       "ok": false
@@ -14383,7 +14383,7 @@
     "response": {
       "failure": {
         "malformed": false,
-        "message": "synapse missing -> h (negative) was removed from frozen topology",
+        "message": "Cleanup would break the frozen topology: synapse missing -> h (negative) was removed from frozen topology",
         "reason": "FROZEN_TOPOLOGY"
       },
       "ok": false

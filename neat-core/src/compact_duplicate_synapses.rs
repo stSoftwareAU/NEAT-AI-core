@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::compact_tags::{CompactTag, CompactionTags, merge};
 use crate::creature::{CreatureExport, SynapseExport, parse_synapse_type};
-use crate::prune_cleanup::{CleanupError, FirstOccurrence, coalesce_synapse_rows};
+use crate::prune_cleanup::{CleanupError, FirstOccurrence, admit_frozen, coalesce_synapse_rows};
 use crate::synapse_type::SynapseType;
 
 /// Result of the duplicate-only pre-pass; no other graph edit is performed.
@@ -32,9 +32,20 @@ pub struct DuplicateSynapseMerge {
 /// It does not compile, repair, reorder neurons or prune any other edge.
 ///
 /// # Errors
-/// Propagates a refusal from the shared coalescer; this additive policy has no
-/// topology refusal of its own.
+/// Propagates a refusal from the shared coalescer, and refuses a merge that
+/// breaks the frozen-topology rule as [`CleanupError::FrozenTopology`]
+/// (Issue #964).
 pub fn merge_duplicate_synapses(
+    creature: &CreatureExport,
+) -> Result<DuplicateSynapseMerge, CleanupError> {
+    let merged = merge_duplicate_synapses_unchecked(creature)?;
+    admit_frozen(creature, None, &merged.creature)?;
+    Ok(merged)
+}
+
+/// [`merge_duplicate_synapses`] without the frozen-topology check
+/// (Issue #964), for a caller that narrows the merge itself.
+fn merge_duplicate_synapses_unchecked(
     creature: &CreatureExport,
 ) -> Result<DuplicateSynapseMerge, CleanupError> {
     let if_targets: HashSet<&str> = creature
@@ -90,8 +101,22 @@ pub struct InwardSynapseRepair {
 /// Other targets add weights and keep the first defined role, like ingestion.
 ///
 /// # Errors
-/// Refuses invalid declared widths, an absent target, or a failure from the shared coalescer.
+/// Refuses invalid declared widths, an absent target, or a failure from the shared coalescer,
+/// and a repair that breaks the frozen-topology rule as
+/// [`CleanupError::FrozenTopology`] (Issue #964).
 pub fn repair_inward_synapses(
+    creature: &CreatureExport,
+    target: &str,
+    clear_roles: bool,
+) -> Result<InwardSynapseRepair, CleanupError> {
+    let repair = repair_inward_synapses_unchecked(creature, target, clear_roles)?;
+    admit_frozen(creature, None, &repair.rows.creature)?;
+    Ok(repair)
+}
+
+/// [`repair_inward_synapses`] without the frozen-topology check (Issue #964),
+/// for a caller that has already refused frozen structure itself.
+pub(crate) fn repair_inward_synapses_unchecked(
     creature: &CreatureExport,
     target: &str,
     clear_roles: bool,

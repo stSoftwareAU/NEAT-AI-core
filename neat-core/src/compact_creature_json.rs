@@ -357,6 +357,17 @@ pub(crate) fn compact_error_reason(error: &CompactError) -> &'static str {
     }
 }
 
+/// The wire reason for a refused narrow mode: the frozen-topology code when the
+/// operation's own error is its frozen-topology variant, else the mode's code
+/// (Issue #964).
+fn refusal_reason(mode_reason: &'static str, frozen: bool) -> &'static str {
+    if frozen {
+        REASON_FROZEN_TOPOLOGY
+    } else {
+        mode_reason
+    }
+}
+
 /// A step on the wire.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -572,7 +583,13 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    "SIMPLIFY_REFUSED",
+                    refusal_reason(
+                        "SIMPLIFY_REFUSED",
+                        matches!(
+                            error,
+                            crate::compact_simplify::SimplifyError::FrozenTopology(_)
+                        ),
+                    ),
                     error.to_string(),
                     false,
                 ));
@@ -591,7 +608,13 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    "TRACED_CONSTANTS_REFUSED",
+                    refusal_reason(
+                        "TRACED_CONSTANTS_REFUSED",
+                        matches!(
+                            error,
+                            crate::compact_traced_constants::TracedConstantError::FrozenTopology(_)
+                        ),
+                    ),
                     error.to_string(),
                     false,
                 ));
@@ -626,7 +649,10 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    REASON_CLEANUP_REFUSED,
+                    refusal_reason(
+                        REASON_CLEANUP_REFUSED,
+                        matches!(error, crate::prune_cleanup::CleanupError::FrozenTopology(_)),
+                    ),
                     error.to_string(),
                     false,
                 ));
@@ -648,7 +674,10 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    REASON_CLEANUP_REFUSED,
+                    refusal_reason(
+                        REASON_CLEANUP_REFUSED,
+                        matches!(error, crate::prune_cleanup::CleanupError::FrozenTopology(_)),
+                    ),
                     error.to_string(),
                     false,
                 ));
@@ -664,7 +693,10 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    REASON_CLEANUP_REFUSED,
+                    refusal_reason(
+                        REASON_CLEANUP_REFUSED,
+                        matches!(error, crate::prune_cleanup::CleanupError::FrozenTopology(_)),
+                    ),
                     error.to_string(),
                     false,
                 ));
@@ -701,7 +733,13 @@ fn standalone_response(
             }
             Err(error) => {
                 return Some(CompactResponse::failed(
-                    REASON_NEURON_REMOVAL_REFUSED,
+                    refusal_reason(
+                        REASON_NEURON_REMOVAL_REFUSED,
+                        matches!(
+                            error,
+                            crate::compact_remove_neuron::RemoveNeuronError::FrozenTopology(_)
+                        ),
+                    ),
                     error.to_string(),
                     false,
                 ));
