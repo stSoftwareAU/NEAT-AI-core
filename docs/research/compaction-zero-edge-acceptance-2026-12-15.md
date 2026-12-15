@@ -242,3 +242,31 @@ Primitives not swept, and why:
   harness) is per-repository family-sync work.
 - The `.sha256` comparison and JSR availability of NEAT-AI v9.1.4+ remain
   unverified.
+
+## 8. Re-verification at core `f0f94ce` (v0.44.9)
+
+Re-checked on 2026-12-15 by `gh` API reads, after the guard in section 6 merged
+as `6e066e9` (core #989). Nothing in sections 2 to 7 changed:
+
+- Core `Develop` is at `f0f94ce`, released as v0.44.9.
+  `cargo test -p neat-core --test zero_edge_acceptance --test
+  compact_no_zero_manufacture` at that head: 13 and 4 passed.
+- `wasm-bundle.yml` run
+  [49654132837](https://github.com/stSoftwareAU/NEAT-AI-core/actions/runs/49654132837)
+  at `f0f94ce`: success.
+- All eleven issues in section 2 are still closed; Backpropagation #220 is
+  still `NOT_PLANNED`.
+- Pins are unchanged: NEAT-AI (`456a319`) still pins `neatCore.rev`
+  `83b97ed`; Predict (`ff3142b`) still pins v0.30.2; Refinery (`6627c18`)
+  still asks for JSR NEAT-AI `^7.0.16`; Examples (`ffa9624`) still pins JSR
+  NEAT-AI 8.0.4.
+- Examples is still not covered. `crossover/crossover_example.ts`,
+  `synthetic_synapse/synthetic_synapse_example.ts` and
+  `crispr_injection/crispr_injection.ts` at `ffa9624` still have no `compact`
+  or `finaliseExactZero` call, and `gh issue list` in NEAT-AI-Examples (search
+  `909 in:body` and `zero-edge`) still finds no zero-edge issue.
+
+Routing for the open Examples item: the owning repository is
+`stSoftwareAU/NEAT-AI-Examples`, on the basis of section 4. An operator files
+the section 7 draft there with the worker's `route-issue` command and links it
+from #909. The items in section 7 remain open, so #909 stays open.
