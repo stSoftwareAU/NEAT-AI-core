@@ -9,7 +9,8 @@ when the actual scorer-width implementation proves the result".
 - A hidden SELU or ELU whose widened preactivation interval is at or below -28,
   or a LOGISTIC at or above 28, is now proven constant
   (`neat-core/src/compact_flat_squash.rs`, `SMOOTH_TAIL`). SELU gives
-  `-(SELU_ALPHA · SELU_LAMBDA)` rounded to f32, ELU gives -1 and LOGISTIC gives 1.
+  `-(SELU_ALPHA · SELU_LAMBDA)` rounded to f32, ELU gives -1 and LOGISTIC
+  gives 1.
 - The constant is the scorer's own activation at both widened ends. Two paths
   are evaluated: the scalar `inline_squash` (which defers to `apply_squash`) and
   the vectorised `squash_simd::squash_xn` that the batched scorer uses. Both go
@@ -95,7 +96,8 @@ flowchart LR
     is declined.
 - `neat-core/tests/flat_squash_fold.rs` has seven new tests. The output oracle
   is the original creature activated on a grid inside the claimed ranges.
-  - Fold cases with literal biases: `selu_on_its_negative_tail_folds_its_f32_constant`,
+  - Fold cases with literal biases:
+    `selu_on_its_negative_tail_folds_its_f32_constant`,
     `elu_on_its_negative_tail_folds_minus_one` and
     `logistic_on_its_positive_tail_folds_one`.
   - Boundary pair: `a_smooth_tail_bound_that_reaches_minus_28_is_kept` (-28
@@ -103,9 +105,11 @@ flowchart LR
   - Kept cases: `the_negative_logistic_tail_is_kept`,
     `a_far_gaussian_tail_is_kept` and `a_smooth_tail_short_of_28_is_kept`.
 - Red run: before the source change, the three fold cases and the -28.01 half of
-  the boundary test failed (`assertion failed: !has_neuron(&folded.creature,
-  "r")`). The kept cases and all 24 existing tests passed. After the change, 31
-  of 31 pass and `flat_squash_tails` passes 4 of 4.
+  the boundary test failed
+  (`assertion failed: !has_neuron(&folded.creature,
+  "r")`). The kept cases and
+  all 24 existing tests passed. After the change, 31 of 31 pass and
+  `flat_squash_tails` passes 4 of 4.
 - No existing test was edited. `observed_constant_fold` (20) and
   `frozen_host_rewrites` (10) stay green.
 - `./quality.sh < /dev/null` exited 0 on the head (fmt, clippy `-D warnings`,
