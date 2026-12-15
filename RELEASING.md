@@ -267,13 +267,21 @@ wildcard arm; NEAT-AI-Forests `forests/src/readout/dead.rs` handles
 `flatten_corpus_decided_ifs` errors through `to_string()`; a GitHub code search
 found no downstream use of the other error types, so they keep compiling.
 
-**Still not covered:** the single-rule compaction primitives re-exported from
-`lib.rs` when called directly (compaction composes them under `frozen_gated`),
-`fold_traced_constants_indexed` (buffers, no creature), the `compact_recorded_f32`
-replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`, whose
-`()` return cannot carry a refusal without a three-phase signature change) and
-the `discovery_compensation` row operations. See AGENTS.md, "One frozen-topology
-rule".
+- **Behaviour, single-rule primitives.** Called directly, `bypass_complement*`,
+  `fold_identity_chain*`, `collapse_constant_if*`, `fold_constants*`,
+  `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights` and
+  `prune_zero_weight_synapses*` now skip frozen structure, and return their
+  "changed nothing" result (the input, zero counts) where the rewrite would
+  still break the frozen-topology rule. `aggressive_prune` pins a synapse that
+  is marked `frozen` or touches a `frozen` neuron as if its index were passed.
+  `fold_recorded_constant_f32` and `collapse_recorded_branches_f32` leave the
+  creature as it was where the replay would break the rule. No signature
+  changes; a creature with nothing frozen is rewritten exactly as before.
+
+**Not covered:** `fold_traced_constants_indexed` (index buffers, no creature or
+marks) and the `discovery_compensation` row operations (bias and weight writes
+only, no topology change). See AGENTS.md, "One frozen-topology rule".
 
 ### `0.40.0` — every public rewrite entry point refuses a frozen-topology break (Issue #964)
 

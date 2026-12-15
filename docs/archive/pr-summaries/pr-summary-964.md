@@ -20,10 +20,26 @@ gap:
   `pinned_by_frozen` + `frozen_neuron_set` predicate, so a synapse's own
   `frozen` mark and a frozen source neuron are honoured as well as the tags.
 
-The compaction-composed primitives called directly,
-`fold_traced_constants_indexed`, the `compact_recorded_f32` replays and the
-`discovery_compensation` row operations still skip the check, so this is Part of
-#964.
+- The single-rule compaction primitives called directly —
+  `bypass_complement*`, `fold_identity_chain*`, `collapse_constant_if*`,
+  `fold_constants*`, `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights`,
+  `prune_zero_weight_synapses*` — run through one new gate, `frozen_direct`
+  (`compact_creature.rs`), with no signature change: the creature's struct
+  marks are absorbed into the tags the rule sees, so the rule skips frozen
+  candidates and still rewrites unrelated structure, and a result that would
+  still break `check_frozen_topology` is declined whole (the rule's "changed
+  nothing" result, caller tags restored). Compaction, `simplify_creature` and
+  the `exactZero` mode call `pub(crate)` `*_unchecked` twins, so their
+  narrowing under `frozen_gated` is unchanged.
+- `aggressive_prune` pins every synapse `pinned_by_frozen` pins, beside the
+  caller's indices.
+- `fold_recorded_constant_f32` / `collapse_recorded_branches_f32` (which answer
+  `()`) leave the creature as it was when the replay would break the rule.
+
+`fold_traced_constants_indexed` works on index buffers with no creature or
+marks (the host applies its packet), and the `discovery_compensation` row
+operations return bias and weight writes only; neither rewrites a creature.
 
 ## Spec
 
@@ -42,10 +58,14 @@ The compaction-composed primitives called directly,
 - Smooth deletion keeps its `Option` signature: a frozen synapse is simply not
   eligible, through the predicate compaction's aggressive pass and
   `score_verified_prune` already share.
-- The compaction-composed primitives are left unchecked on purpose: compaction
-  relies on their raw result to narrow under `frozen_gated`, so gating them
-  needs `pub(crate)` unchecked twins for each, and several return plain structs
-  whose refusal would be a three-phase signature change.
+- The single-rule primitives return plain structs or `()`, so a refusal there
+  is the unchanged result rather than an error: a new error would be a
+  three-phase signature change across the registered consumers. Compaction keeps
+  the raw result through `pub(crate)` `*_unchecked` twins, because it narrows a
+  rewrite under `frozen_gated` instead of declining it whole.
+- `frozen_direct` seeds the rule's tags from the struct marks first, so a rule
+  that already skips a frozen candidate (`neighbourhood_frozen`) keeps rewriting
+  the rest; declining whole is only the backstop.
 
 ### Undiscoverable Facts
 
@@ -53,7 +73,7 @@ The compaction-composed primitives called directly,
   2026-12-12T23:22:22Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classified **partially superseded**: #966 and #970
   (both merged) delivered the round trip and every entry point except those
-  listed in their `missing`/`partial` entries; this PR implements part of that
+  listed in their `missing`/`partial` entries; this PR implements that
   remainder.
 - Downstream: NEAT-AI-Rebase `rebase/src/ockham.rs` and NEAT-AI-Ockham
   `ockham/src/collapse.rs` match `IdentityTargetError` with a wildcard arm, and
@@ -66,7 +86,9 @@ The compaction-composed primitives called directly,
 Backend/library change; no UI files. Breaking change signalled with a
 `BREAKING CHANGE:` footer and a `0.41.0` entry in `RELEASING.md`; `AGENTS.md`
 "One frozen-topology rule" moves the six rewrites from "Not covered" to a
-"Host-driven rewrites" bullet.
+"Host-driven rewrites" bullet, and the single-rule primitives and recorded
+replays to a "called directly" bullet; the `0.41.0` entry lists their behaviour
+change (no signature change).
 
 ```mermaid
 flowchart LR
@@ -78,21 +100,12 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — "do not remove it" — reason: direct calls to the
-  compaction-composed primitives (`bypass_complement`, `fold_constants`,
-  `fold_identity_chain`, `aggressive_prune`) can still remove a frozen neuron;
-  gating them needs unchecked twins for compaction and, for plain-struct
-  returns, a three-phase signature change.
-- **missing** — "do not change its squash or its type" — reason: a direct call
-  to `collapse_constant_if`, or the `collapse_recorded_branches_f32` replay
-  (returns `()`), is not checked.
-- **missing** — "do not add or remove a synapse that touches it" — reason:
-  direct calls to `merge_parallel_bridges`, `prune_zero_weight_synapses*` and
-  the other compaction-composed primitives are not checked.
-- **missing** — "A frozen synapse keeps its endpoints and its role" — reason:
-  direct calls to `remove_backward_synapses` (returns a plain struct) and
-  `fold_recorded_constant_f32` (returns `()`, called by NEAT-AI-Discovery) are
-  not checked.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — "do not remove it" — evidence: `neat-core/tests/frozen_direct_primitives.rs::complement_bypass_keeps_a_frozen_complement`, `::identity_chain_fold_keeps_a_frozen_relay`, `::constant_fold_keeps_a_frozen_constant_and_its_edge`, `::parallel_bridge_merge_keeps_a_frozen_bridge`, `::recorded_constant_replay_keeps_a_frozen_source`, `::recorded_branch_collapse_keeps_a_frozen_branch` — reviewer: met
+- **met** — "do not change its squash or its type" — evidence: `neat-core/tests/frozen_direct_primitives.rs::constant_if_collapse_keeps_a_frozen_if_squash`, `::constant_if_collapse_with_tags_honours_a_struct_mark` — reviewer: met
+- **met** — "do not add or remove a synapse that touches it" — evidence: `neat-core/tests/frozen_direct_primitives.rs::zero_weight_prune_keeps_a_synapse_into_a_frozen_neuron`, `::aggressive_prune_keeps_a_synapse_touching_a_frozen_neuron`, `::constant_merge_keeps_the_synapses_of_a_frozen_consumer` — reviewer: met
+- **met** — "A frozen synapse keeps its endpoints and its role" — evidence: `neat-core/tests/frozen_direct_primitives.rs::backward_synapse_removal_keeps_a_frozen_backward_synapse`, `::constant_if_collapse_keeps_a_frozen_role_synapse`, `::zero_weight_prune_keeps_a_frozen_zero_synapse`, `::aggressive_prune_keeps_a_frozen_small_synapse` — reviewer: met
 
 ## Test Plan
 
@@ -115,15 +128,31 @@ flowchart LR
   `fold_refuses_*` tests plus the `score_observed_constants` test (the old fold
   returned `Ok` with edge `input-0 -> h` dropped). The identity-collapse and
   signature-merge refusal tests were only observed red as compile errors.
-- No existing test was edited.
+- Added `neat-core/tests/frozen_direct_primitives.rs` (18 tests), grouped by
+  the four criteria: for every single-rule primitive and both recorded replays,
+  a positive control on the unfrozen fixture that rewrites, then the frozen
+  fixture asserted kept by an oracle that reads the creature directly (neuron
+  row, type, squash, mark, sorted `(from, to, role)` of touching synapses;
+  frozen synapse endpoints, role, weight bits, mark) rather than calling
+  `check_frozen_topology`. Includes the `_with_tags` variants with a struct
+  mark and `constant_fold_still_folds_an_unrelated_constant_beside_a_frozen_one`.
+- Red run: with `neat-core/src` reverted to the branch head, all 18 fail;
+  with the change, all 18 pass. Mutation: disabling the decline branch in
+  `frozen_direct` (`if false && breaks_frozen(…)`) turns 5 red
+  (backward removal, large-weight simplification, parallel bridge, both
+  zero-weight tests); the other 13 are held by the seeded tags. Mutation
+  reverted.
+- No existing test was edited; `cargo test --workspace` stayed green with the
+  gate in place.
 - `./quality.sh < /dev/null` passed (exit 0) on `99f2dc7`, including the full
-  test suite, clippy, docs and release build.
+  test suite, clippy, docs and release build. For the follow-up commit,
+  `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings` and
+  `cargo test --workspace` were run; the worker re-runs `quality.sh`.
 
 ## Not checked
 
 - The `downstream-consumers` gate was not run locally (the sibling checkouts are
   not present); the downstream assessment above comes from reading the
   consumers' `Develop` sources.
-- No spec or standards reviewer ran: the issue has no acceptance-criteria list.
 - `cargo check --target wasm32-unknown-unknown` was not run; no wasm-only code
   changed.

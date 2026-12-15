@@ -27,7 +27,9 @@ use crate::compact_creature::{
 };
 use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
 use crate::compact_tags::CompactionTags;
-use crate::compact_zero_weight::{NarrowZeroWeightOptions, prune_zero_weight_synapses_with};
+use crate::compact_zero_weight::{
+    NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
+};
 use crate::creature::CreatureExport;
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
@@ -64,7 +66,7 @@ pub fn finalise_exact_zero(
     tags.absorb_frozen_marks(creature);
 
     let prune = frozen_gated_with_error::<CleanupError>(tags, &current, |_| {
-        let prune = prune_zero_weight_synapses_with(
+        let prune = prune_zero_weight_synapses_with_unchecked(
             &current,
             &NarrowZeroWeightOptions {
                 f32_underflow_is_zero: true,

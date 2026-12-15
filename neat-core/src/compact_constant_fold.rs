@@ -94,12 +94,40 @@ impl ConstantFold {
 }
 
 /// Fold constant producers into their plain consumers until nothing else can.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn fold_constants(creature: &CreatureExport) -> ConstantFold {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        fold_constants_impl(creature, tags.as_deref())
+    })
+}
+
+/// [`fold_constants`] without the direct-call frozen check, for callers that
+/// already gate the result themselves (Issue #964).
+pub(crate) fn fold_constants_unchecked(creature: &CreatureExport) -> ConstantFold {
     fold_constants_impl(creature, None)
 }
 
 /// Fold constants using the existing frozen producer, consumer and edge contract.
+///
+/// Honours the frozen-topology rule like [`fold_constants`], over the tags'
+/// frozen sets as well as the struct marks.
 pub fn fold_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantFold {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| match tags {
+        Some(tags) => fold_constants_with_tags_unchecked(creature, tags),
+        None => fold_constants_impl(creature, None),
+    })
+}
+
+/// [`fold_constants_with_tags`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn fold_constants_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> ConstantFold {
@@ -1292,6 +1320,20 @@ fn zero_if_drops(
         }
     }
     drops
+}
+
+impl crate::compact_creature::DirectRewrite for ConstantFold {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neurons: 0,
+            removed_synapses: 0,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -388,26 +388,41 @@ Where it is enforced:
   mark, or touching a frozen neuron (struct mark or tags) at either endpoint, is
   not proposed and `delete_smooth_synapse` returns `None`. No error type changes
   there.
+- **Single-rule compaction primitives, called directly** —
+  `bypass_complement*`, `fold_identity_chain*`, `collapse_constant_if*`,
+  `fold_constants*`, `merge_redundant_constants*`, `merge_parallel_bridges*`,
+  `remove_backward_synapses`, `simplify_large_weights` and
+  `prune_zero_weight_synapses*` keep their signatures and run through
+  `frozen_direct` (`compact_creature.rs`): the struct marks are absorbed into
+  the tags the rule sees, so a rule that skips a frozen candidate still
+  rewrites unrelated structure, and a result that would still break the rule is
+  declined whole — the rule's "changed nothing" result, caller tags restored.
+  `aggressive_prune` pins every synapse `pinned_by_frozen` pins, beside the
+  caller's indices. The `compact_recorded_f32` replays
+  (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`) answer `()`,
+  so a replay that would break the rule leaves the creature as it was.
+  Compaction, `simplify_creature` and the `exactZero` mode call the
+  `pub(crate)` `*_unchecked` twins, because they narrow under `frozen_gated`
+  instead.
 
-Not covered: the single-rule compaction primitives re-exported from `lib.rs`,
-when called directly, do **not** run `check_frozen_topology`. Compaction
-composes these under `frozen_gated`: `fold_constants`, `bypass_complement`,
-`fold_identity_chain`, `merge_parallel_bridges`, `aggressive_prune` (it reads
-only the indices it is given), `prune_zero_weight_synapses*`,
-`remove_backward_synapses`, `merge_redundant_constants*`, `collapse_constant_if`
-and `simplify_large_weights`. Also not covered:
-`fold_traced_constants_indexed` (it works on buffers, with no creature); the
-`compact_recorded_f32` replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`), whose `()`
-return cannot carry a refusal without a three-phase signature change
-(NEAT-AI-Discovery calls `fold_recorded_constant_f32`); and the
-`discovery_compensation` row operations.
+  On an accepted `*_with_tags` rewrite the struct marks stay absorbed in the
+  caller's tags' frozen sets; a declined one restores the caller's tags.
+
+Not covered: `fold_traced_constants_indexed` works on index buffers with no
+creature and no marks; the packet it returns (`kept_neurons` / `kept_edges`)
+does drop neurons and edges, so keeping frozen structure there is the host's
+job when it maps the packet back onto a creature. The `discovery_compensation`
+row operations return bias and weight writes and never add, remove or retype a
+neuron or synapse; a `SurvivorWeight` write can name a frozen synapse, and
+keeping a frozen weight fixed there is likewise left to the host.
 
 Core never chooses which neurons or synapses are frozen and never scores; the
 host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`,
 `frozen_round_trip.rs`, `frozen_entry_points.rs`, `frozen_graft.rs`,
 `frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs`,
 `frozen_prune_cascade.rs`, `frozen_targeted_transforms.rs`,
-`frozen_host_rewrites.rs` and `frozen_host_scored_rewrites.rs` (all under
+`frozen_host_rewrites.rs`, `frozen_host_scored_rewrites.rs` and
+`frozen_direct_primitives.rs` (all under
 `neat-core/tests/`).
 
 ## Unsafe & SIMD invariants

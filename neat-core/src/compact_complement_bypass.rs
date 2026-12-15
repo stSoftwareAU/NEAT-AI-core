@@ -44,12 +44,34 @@ impl ComplementBypass {
 /// in a feedback loop refuses to *fold* an edge whose source sits later in
 /// the neuron list than its target. Input sources are not in that list, so
 /// they never trip the check.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn bypass_complement(creature: &CreatureExport, feedback_loop: bool) -> ComplementBypass {
-    bypass_complement_impl(creature, feedback_loop, None)
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        bypass_complement_impl(creature, feedback_loop, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`bypass_complement`], over the
+/// tags' frozen sets as well as the struct marks.
 pub fn bypass_complement_with_tags(
+    creature: &CreatureExport,
+    feedback_loop: bool,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ComplementBypass {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| {
+        bypass_complement_impl(creature, feedback_loop, tags)
+    })
+}
+
+/// [`bypass_complement_with_tags`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn bypass_complement_with_tags_unchecked(
     creature: &CreatureExport,
     feedback_loop: bool,
     tags: &mut crate::compact_tags::CompactionTags,
@@ -243,4 +265,17 @@ fn is_aggregate_squash(name: Option<&str>) -> bool {
         return false;
     };
     parse_squash_name(name).is_ok_and(|squash| squash.is_aggregate())
+}
+
+impl crate::compact_creature::DirectRewrite for ComplementBypass {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neuron: None,
+        }
+    }
 }
