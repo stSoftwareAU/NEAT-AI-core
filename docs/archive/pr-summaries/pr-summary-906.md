@@ -9,7 +9,7 @@ inward terms into each consumer.
 
 - **Linear regions:** ABSOLUTE strictly positive (`k = 1`) or strictly negative
   (`k = -1`), RELU strictly positive (`1`), SELU strictly positive
-  (`SELU_LAMBDA`), LeakyReLU strictly negative (`LEAKY_RELU_ALPHA`) and
+  and at or below the scorer's 709 input cap (`SELU_LAMBDA`), LeakyReLU strictly negative (`LEAKY_RELU_ALPHA`) and
   HARD_TANH inside `[-1, 1]` (`1`). `k` comes from the canonical constants in
   `squash.rs`. The scaled interval must also stay inside the squash's limit
   range.
@@ -58,8 +58,8 @@ Closes #906.
   each inward weight.** When `k = ±1` this matches the issue's formula exactly.
   For SELU and leaky ReLU it rounds twice, which is acceptable because every
   result is rounding-changing and the caller scores it anyway.
-- **Regions are strict on the widened interval** (`> 0` and `< 0`, and `[-1, 1]`
-  for hard tanh), so an interval that touches zero, even within the margin, is
+- **Regions are strict on the widened interval** (`> 0` and `< 0`, `[-1, 1]`
+  for hard tanh, and `<= 709` above for SELU), so an interval that touches zero, even within the margin, is
   never bypassed.
 - **Structural cost:** new edges must not outnumber the neuron's inward plus
   outward edges, so the synapse count never grows while one neuron goes.
@@ -77,8 +77,9 @@ Closes #906.
 - The owner's check-in hashes (`1def6ab5bd`, `67d81f5fe9`, `5221ad78d9` and the
   private sampler commits) belong to the owner's own experiments, not to this
   repository.
-- SELU's positive side is `f32(λ·x)` on both the scalar path (`squash.rs`) and
-  the lane path (`squash_simd.rs`). Leaky ReLU's negative side is `f32(α·x)` on
+- SELU's positive side is `f32(λ·x)` up to a preactivation of 709 on
+  both the scalar path (`squash.rs`) and the lane path (`squash_simd.rs`), which
+  both read the cap from `SELU_PREACTIVATION_CAP`. Leaky ReLU's negative side is `f32(α·x)` on
   both.
 
 ## Evidence
@@ -103,7 +104,7 @@ flowchart LR
 
 ## Test Plan
 
-`neat-core/tests/affine_squash_bypass.rs` adds 17 tests. Expected weights and
+`neat-core/tests/affine_squash_bypass.rs` adds 19 tests. Expected weights and
 biases are hand-derived literals. Each changed result passes
 `creature_validate`, and its outputs are compared with the original creature,
 compiled and activated, on inputs inside the ranges (a relative tolerance,
@@ -112,11 +113,14 @@ because the rewrite changes rounding).
 - **Regions:** `absolute_positive_single_input_is_pushed_into_the_consumer`,
   `absolute_negative_with_several_inputs_is_negated`,
   `relu_positive_is_the_identity`, `selu_positive_uses_the_scorer_lambda`,
+  `selu_below_the_scorer_cap_is_bypassed_and_matches_the_original`,
   `leaky_relu_negative_uses_the_scorer_alpha` and
   `hard_tanh_inside_its_linear_range_feeds_a_hard_tanh_consumer`.
 - **Declines:**
   - `regions_that_are_not_linear_are_left_alone`: straddling zero, touching
     zero, RELU negative, leaky positive, hard tanh past 1, SELU straddling.
+  - `selu_ranges_reaching_the_scorer_cap_are_declined`: ranges entirely above
+    and crossing the 709 cap.
   - `an_unmeasured_source_is_not_bypassed`.
   - `consumers_that_an_ulp_could_flip_are_left_alone`: MINIMUM, MAXIMUM, STEP
     and BIPOLAR.
@@ -137,7 +141,7 @@ because the rewrite changes rounding).
   `flat_squash_fold`, `flat_squash_tails` and `saturated_input_drop` (the
   `flat_constant` callers) stay green unchanged. No existing test was edited.
 - **Gate:** `./quality.sh < /dev/null` exited 0 on the final code: fmt, clippy
-  `-D warnings`, the full test suite (17/17 here), docs, markdownlint and the
+  `-D warnings`, the full test suite (19/19 here), docs, markdownlint and the
   release build.
 
 ## Not checked

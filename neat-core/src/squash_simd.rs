@@ -27,8 +27,8 @@
 //! remains the single source of truth for correctness.
 
 use crate::squash::{
-    GELU_COEFF, LEAKY_RELU_ALPHA, SELU_ALPHA, SELU_LAMBDA, SOFTSIGN_LIMIT, SQRT_2_OVER_PI,
-    SquashType, bent_identity, isru,
+    GELU_COEFF, LEAKY_RELU_ALPHA, SELU_ALPHA, SELU_LAMBDA, SELU_PREACTIVATION_CAP, SOFTSIGN_LIMIT,
+    SQRT_2_OVER_PI, SquashType, bent_identity, isru,
 };
 
 /// Documented maximum absolute error of the vectorised squashes versus the
@@ -384,7 +384,7 @@ fn elu_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
 fn selu_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
     let mut out = [0.0_f32; N];
     for i in 0..N {
-        let sx = x[i].min(709.0);
+        let sx = x[i].min(SELU_PREACTIVATION_CAP);
         let fx = if sx > 0.0 {
             sx
         } else {

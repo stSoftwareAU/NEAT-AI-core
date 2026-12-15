@@ -279,6 +279,36 @@ fn selu_positive_uses_the_scorer_lambda() {
 }
 
 #[test]
+fn selu_below_the_scorer_cap_is_bypassed_and_matches_the_original() {
+    // preact = [600,700] is entirely below the scorer's 709 cap on the SELU
+    // input, so the positive side is still f32(lambda * x). The original
+    // creature is the oracle over the whole range.
+    let creature = single("SELU", 0.0, 1.0, 1.0, "IDENTITY", 0.0);
+    let result = bypass(
+        &creature,
+        &[range("input-0", 600.0, 700.0)],
+        &[(600.0, 700.0)],
+    );
+    assert!(result.changed());
+    assert_eq!(
+        result.bypassed,
+        vec![applied("a", SquashType::Selu, 1.050_701_f32)]
+    );
+}
+
+#[test]
+fn selu_ranges_reaching_the_scorer_cap_are_declined() {
+    // The scorer clamps SELU's input at 709 before multiplying by lambda, so
+    // above the cap the activation is constant f32(lambda * 709), not
+    // f32(lambda * x). (low, high) of preact = input range, weight 1, bias 0.
+    // Entirely above the cap, and crossing the cap.
+    for (lo, hi) in [(1000.0_f32, 1001.0_f32), (700.0, 720.0)] {
+        let creature = single("SELU", 0.0, 1.0, 1.0, "IDENTITY", 0.0);
+        assert_unchanged(&creature, &[range("input-0", lo, hi)]);
+    }
+}
+
+#[test]
 fn leaky_relu_negative_uses_the_scorer_alpha() {
     // preact = -5 + 1*[0,1] = [-5,-4] < 0, k = 0.01 (f32).
     // o*k = f32(2*0.01); weight = f32(o*k)*1; bias delta = f32(f32(o*k) * -5).

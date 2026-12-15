@@ -9,8 +9,10 @@
 //!
 //! - ABSOLUTE: widened low > 0 gives `k = 1`; widened high < 0 gives `k = -1`.
 //! - RELU: widened low > 0 gives `k = 1`.
-//! - SELU: widened low > 0 gives `k = SELU_LAMBDA` (the scorer computes
-//!   `f32(lambda * x)` on that side, on both the scalar and the lane path).
+//! - SELU: widened low > 0 and widened high <= `SELU_PREACTIVATION_CAP` (709)
+//!   gives `k = SELU_LAMBDA` (the scorer computes `f32(lambda * x)` on that
+//!   side, on both the scalar and the lane path, but caps `x` at 709 first, so
+//!   a range reaching past the cap is not linear and is declined).
 //! - LEAKY_RELU: widened high < 0 gives `k = LEAKY_RELU_ALPHA` (`f32(alpha * x)`).
 //! - HARD_TANH: widened low >= -1 and high <= 1 gives `k = 1`.
 //!
@@ -41,7 +43,7 @@ use crate::creature::{
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::if_graft::sort_synapses_canonically;
 use crate::range::apply_get_range;
-use crate::squash::{LEAKY_RELU_ALPHA, SELU_LAMBDA, SquashType};
+use crate::squash::{LEAKY_RELU_ALPHA, SELU_LAMBDA, SELU_PREACTIVATION_CAP, SquashType};
 
 /// One bypassed neuron.
 #[derive(Debug, Clone, PartialEq)]
@@ -127,7 +129,7 @@ fn linear_scale(squash: SquashType, low: f64, high: f64) -> Option<f32> {
         SquashType::Absolute if low > 0.0 => 1.0,
         SquashType::Absolute if high < 0.0 => -1.0,
         SquashType::Relu if low > 0.0 => 1.0,
-        SquashType::Selu if low > 0.0 => SELU_LAMBDA,
+        SquashType::Selu if low > 0.0 && high <= f64::from(SELU_PREACTIVATION_CAP) => SELU_LAMBDA,
         SquashType::LeakyRelu if high < 0.0 => LEAKY_RELU_ALPHA,
         SquashType::HardTanh if low >= -1.0 && high <= 1.0 => 1.0,
         _ => return None,
