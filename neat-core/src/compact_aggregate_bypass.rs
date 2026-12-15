@@ -169,7 +169,7 @@ struct Plan {
     composed: Option<Vec<AffineComposition>>,
 }
 
-fn squash_of(creature: &CreatureExport, index: usize) -> Option<SquashType> {
+pub(crate) fn squash_of(creature: &CreatureExport, index: usize) -> Option<SquashType> {
     match creature.neurons[index].squash.as_deref() {
         None => Some(SquashType::Identity),
         Some(name) => parse_squash_name(name).ok(),
@@ -177,9 +177,9 @@ fn squash_of(creature: &CreatureExport, index: usize) -> Option<SquashType> {
 }
 
 /// Per-pass indices over one creature, so `plan_for` never scans all synapses.
-struct Lookup<'a> {
+pub(crate) struct Lookup<'a> {
     /// Listing position by neuron UUID.
-    positions: HashMap<String, usize>,
+    pub(crate) positions: HashMap<String, usize>,
     /// Synapse indices by `to_uuid`, in synapse order.
     inward: HashMap<&'a str, Vec<usize>>,
     /// Synapse indices by `from_uuid`, in synapse order.
@@ -187,7 +187,7 @@ struct Lookup<'a> {
 }
 
 impl<'a> Lookup<'a> {
-    fn new(creature: &'a CreatureExport) -> Self {
+    pub(crate) fn new(creature: &'a CreatureExport) -> Self {
         let mut inward: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut outward: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, synapse) in creature.synapses.iter().enumerate() {
@@ -204,11 +204,11 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    fn inward_of(&self, uuid: &str) -> &[usize] {
+    pub(crate) fn inward_of(&self, uuid: &str) -> &[usize] {
         self.inward.get(uuid).map_or(&[], Vec::as_slice)
     }
 
-    fn outward_of(&self, uuid: &str) -> &[usize] {
+    pub(crate) fn outward_of(&self, uuid: &str) -> &[usize] {
         self.outward.get(uuid).map_or(&[], Vec::as_slice)
     }
 }
