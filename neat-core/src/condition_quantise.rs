@@ -43,15 +43,28 @@ pub fn validate_condition_factor(f: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Magnitude (2^52) from which every `f64` is an integer, so a grid index this
+/// large needs no rounding.
+const GRID_INDEX_EXACT_LIMIT: f64 = 4_503_599_627_370_496.0;
+
 /// Rounds `x` to the nearest `k * factor` (ties away from zero, as
 /// [`f64::round`]). `x` is returned unchanged when it is non-finite or when
 /// `factor` is non-finite or not greater than zero.
+///
+/// Once `|x / factor|` reaches 2^52 the quotient is already an integer and the
+/// grid is finer than `f64` can resolve around `x`, so `x` is returned
+/// unchanged (this also covers a quotient that overflows to infinity). The
+/// grid index is never narrowed to an integer type, so a tiny valid factor or a
+/// large finite coefficient is not clamped.
 pub fn round_to_condition_grid(x: f64, factor: f64) -> f64 {
     if !x.is_finite() || !factor.is_finite() || factor <= 0.0 {
         return x;
     }
-    let k = (x / factor).round() as i64;
-    k as f64 * factor
+    let q = x / factor;
+    if !q.is_finite() || q.abs() >= GRID_INDEX_EXACT_LIMIT {
+        return x;
+    }
+    q.round() * factor
 }
 
 /// Whether `x` already sits on the grid, within `1e-9 * max(1, |x|)`.
@@ -302,6 +315,37 @@ mod tests {
             assert_eq!(u, eu);
             assert!((c - ec).abs() <= 1e-12, "{u}: {c} != {ec}");
         }
+    }
+
+    #[test]
+    fn tiny_valid_factor_keeps_representable_coefficient() {
+        // 2^-64 passes validate_condition_factor; 1.0 / 2^-64 = 2^64 is far past
+        // i64::MAX, but 1.0 is exactly on the grid (k = 2^64) and must stay 1.0.
+        let tiny = 2.0_f64.powi(-64);
+        assert!(validate_condition_factor(tiny).is_ok());
+        assert_eq!(round_to_condition_grid(1.0, tiny), 1.0);
+        assert_eq!(round_to_condition_grid(-1.0, tiny), -1.0);
+        assert_eq!(round_to_condition_grid(0.75, tiny), 0.75);
+        assert!(on_condition_grid(1.0, tiny));
+        assert!(on_condition_grid(-1.0, tiny));
+    }
+
+    #[test]
+    fn large_finite_threshold_is_not_clamped() {
+        for factor in CONDITION_QUANTISE_FACTORS {
+            for x in [1e30, -1e30, 1e300, -1e300, f64::MAX, -f64::MAX] {
+                assert_eq!(round_to_condition_grid(x, factor), x, "x={x} f={factor}");
+                assert!(on_condition_grid(x, factor), "x={x} f={factor}");
+            }
+        }
+    }
+
+    #[test]
+    fn rounding_is_unchanged_just_below_the_exact_limit() {
+        // 2^51 + 0.3 is representable; with factor 1.0 it rounds to 2^51.
+        let base = 2.0_f64.powi(51);
+        assert_eq!(round_to_condition_grid(base + 0.25, 1.0), base);
+        assert_eq!(round_to_condition_grid(-(base + 0.25), 1.0), -base);
     }
 
     #[test]
