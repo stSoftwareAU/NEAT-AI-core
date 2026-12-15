@@ -22,13 +22,13 @@ Adds `fold_flat_squashes(creature, &[ObservedRange])`
   agree bit for bit.
 - The proven constants go through the #899 corpus fold (`fold_observed`), which
   now takes a `flat` map. The fold adds `weight · value` to each plain
-  consumer's bias, and drops a zero product. A zero term into an `IF` is
-  dropped while the `IF` keeps its roles. A nonzero term into an `IF` goes onto
-  an existing `constant` neuron's edge of the same role (#899's
-  `route_into_if`), so no zero-weight or fake support edge is created (#908).
-  Aggregate targets and decision-guarded consumers keep their edge. The flat
-  neuron and every feeder left with no outward edge are removed through the
-  canonical orphan cascade.
+  consumer's bias, and drops a zero product. A zero term into an `IF` is dropped
+  while the `IF` keeps its roles. A nonzero term into an `IF` goes onto an
+  existing `constant` neuron's edge of the same role (#899's `route_into_if`),
+  so no zero-weight or fake support edge is created (#908). Aggregate targets
+  and decision-guarded consumers keep their edge. The flat neuron and every
+  feeder left with no outward edge are removed through the canonical orphan
+  cascade.
 - When no neuron is proven flat, the creature comes back unchanged.
 - A fold that breaks the frozen-topology rule is refused with
   `FlatSquashError::FrozenTopology`.
@@ -67,8 +67,8 @@ comments are not folded yet. Part of #900.
 - Smooth tails are declined. For some squashes, the batched scorer uses the
   vectorised approximations in `squash_simd.rs` (for example `exp_approx` for
   logistic and Gaussian). Their f32 flatness on a tail is not proven here, and
-  the issue allows them "only when the actual scorer-width implementation
-  proves the result".
+  the issue allows them "only when the actual scorer-width implementation proves
+  the result".
 - No score-gate function is added. The issue keeps full-corpus scoring out of
   the core primitive, and the owner comments score with the caller's
   `rust_scorer`.
@@ -77,8 +77,8 @@ comments are not folded yet. Part of #900.
 
 - Intent revalidation: clear — reviewed Develop@fedfe41de108 — since
   2026-12-04T07:36:06Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classified **actionable**. Dependencies #899, #908 and
-  #894 are closed. #904 (input removal for a still-live saturated neuron) is
+  delivered by this issue. Classified **actionable**. Dependencies #899, #908
+  and #894 are closed. #904 (input removal for a still-live saturated neuron) is
   open and is not touched here.
 - The STEP implementation is `x > 0 → 1, else 0` (`squash.rs`), matching the
   issue. The `SquashType::Step` doc comment says "`0` for `x < 0`", which is
@@ -117,7 +117,8 @@ flowchart LR
   the original creature compiled and activated on a min/mid/max grid inside the
   claimed ranges, independent of the fold. Expected biases are hand-derived
   literals. Cases:
-  - Each flat side folds: `relu_pinned_at_zero_is_removed_with_its_zero_product`,
+  - Each flat side folds:
+    `relu_pinned_at_zero_is_removed_with_its_zero_product`,
     `hard_tanh_saturated_high_folds_one_into_the_consumer_bias`,
     `hard_tanh_saturated_low_folds_minus_one`,
     `relu6_at_or_above_six_folds_six`, `relu6_below_zero_folds_zero`,
@@ -141,10 +142,12 @@ flowchart LR
     is checked against `fold_observed_constants`, which does fold that neuron.
   - `a_back_edge_from_a_flat_neuron_is_not_folded`.
 - Red run: before the implementation, the file failed to compile on the missing
-  API (`E0432: unresolved imports neat_core::FlatSquashError,
-  neat_core::fold_flat_squashes`). One fixture was corrected during
-  implementation: `step_not_positive_folds_zero` first used `[-4, 0]`, which is
-  correctly declined because the margin widens the bound above 0. It now uses
+  API
+  (`E0432: unresolved imports neat_core::FlatSquashError,
+  neat_core::fold_flat_squashes`).
+  One fixture was corrected during implementation:
+  `step_not_positive_folds_zero` first used `[-4, 0]`, which is correctly
+  declined because the margin widens the bound above 0. It now uses
   `[-4, -1e-3]`.
 - No existing test was edited. The #899 suites (`observed_constant_fold`,
   `observed_constant_score`) and `compact_constant_fold` stay green with the new
