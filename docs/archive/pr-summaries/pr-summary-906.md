@@ -9,13 +9,14 @@ inward terms into each consumer.
 
 - **Linear regions:** ABSOLUTE strictly positive (`k = 1`) or strictly negative
   (`k = -1`), RELU strictly positive (`1`), SELU strictly positive
-  (`SELU_LAMBDA`), LeakyReLU strictly negative (`LEAKY_RELU_ALPHA`) and HARD_TANH
-  inside `[-1, 1]` (`1`). `k` comes from the canonical constants in `squash.rs`.
-  The scaled interval must also stay inside the squash's limit range.
+  (`SELU_LAMBDA`), LeakyReLU strictly negative (`LEAKY_RELU_ALPHA`) and
+  HARD_TANH inside `[-1, 1]` (`1`). `k` comes from the canonical constants in
+  `squash.rs`. The scaled interval must also stay inside the squash's limit
+  range.
 - **Proof:** the preactivation interval is the #900 flat proof's interval, with
   the same f32 rounding margin and overflow guard. It was extracted from
-  `flat_constant` into `preactivation_bounds` (`compact_flat_squash.rs`), so both
-  rewrites share one proof.
+  `flat_constant` into `preactivation_bounds` (`compact_flat_squash.rs`), so
+  both rewrites share one proof.
 - **Composition:** each inward source gets an edge into the consumer with weight
   `f32(f32(o·k)·w)`, and the consumer bias gains `f32(f32(o·k)·bias)`. Both go
   through #905's `compose_affine`, so there is no second composition helper.
@@ -83,10 +84,10 @@ Closes #906.
 ## Evidence
 
 Library change, additive public API (`AffineSquashBypass`, `AffineSquashError`,
-`BypassedAffineSquash`, `bypass_affine_squashes`), no UI files. The README
-gains a "Squashes proven affine on caller ranges (Issue #906)" paragraph.
-AGENTS.md's **Host-driven rewrites** list names the new function and its
-frozen-topology error.
+`BypassedAffineSquash`, `bypass_affine_squashes`), no UI files. The README gains
+a "Squashes proven affine on caller ranges (Issue #906)" paragraph. AGENTS.md's
+**Host-driven rewrites** list names the new function and its frozen-topology
+error.
 
 ```mermaid
 flowchart LR
@@ -103,10 +104,10 @@ flowchart LR
 ## Test Plan
 
 `neat-core/tests/affine_squash_bypass.rs` adds 17 tests. Expected weights and
-biases are hand-derived literals. Each changed result passes `creature_validate`,
-and its outputs are compared with the original creature, compiled and
-activated, on inputs inside the ranges (a relative tolerance, because the
-rewrite changes rounding).
+biases are hand-derived literals. Each changed result passes
+`creature_validate`, and its outputs are compared with the original creature,
+compiled and activated, on inputs inside the ranges (a relative tolerance,
+because the rewrite changes rounding).
 
 - **Regions:** `absolute_positive_single_input_is_pushed_into_the_consumer`,
   `absolute_negative_with_several_inputs_is_negated`,
@@ -127,7 +128,8 @@ rewrite changes rounding).
   - `a_bypass_that_would_add_synapses_is_declined`, which also has a 2×2
     positive control that is bypassed.
 - **Chain:** `a_chain_is_bypassed_in_listing_order`.
-- **Errors:** `an_invalid_range_is_refused` and `an_invalid_creature_is_refused`.
+- **Errors:** `an_invalid_range_is_refused` and
+  `an_invalid_creature_is_refused`.
 - **Red run:** the test file was written first and failed to compile (`E0432`,
   unresolved imports `AffineSquashBypass`, `AffineSquashError`,
   `BypassedAffineSquash` and `bypass_affine_squashes`).
