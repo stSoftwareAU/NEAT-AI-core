@@ -13,10 +13,15 @@ from them). Core `Develop` was at `b63daf4` (v0.44.5). Source data:
 
 Issue #909 is a post-migration acceptance tracker. It owns no
 implementation: #780 owns the migration, #908 owns zero-edge prevention, and
-recursive cleanup to a fixed point belongs to #894. Near-zero removal follows #895 and
-stays score-gated. Measured numbers for the boundary are in
+recursive cleanup to a fixed point belongs to #894. Near-zero removal follows #895
+and stays score-gated. Measured numbers for the boundary are in
 [zero-edge-boundary-measurements.md](zero-edge-boundary-measurements.md); they
-are not repeated here. This record does not itself declare the tracker closed.
+are not repeated here. In summary, at the production size one Safe call removes
+all 2,000 planted exact-zero edges (2,000 fewer candidates below the aggressive
+threshold for score-verified pruning) and 200 dead neurons in 2 passes, and 100
+insertions compacted once at the batch boundary cost about 1/100 of the
+allocations of compacting after each insertion. This record does not itself
+declare the tracker closed.
 
 ## 2. Dependency issues
 
@@ -163,12 +168,27 @@ fixture by the shared `assert_acceptance` helper.
 
 `neat-core/tests/compact_no_zero_manufacture.rs`, test
 `every_remaining_public_rewrite_manufactures_no_zero_edge`, extends the #908
-invariant to every remaining public rewrite. It found the IDENTITY splice
-(`plan_splice` in `neat-core/src/prune_cleanup.rs`) manufacturing exact-zero
-edges from a `±0.0` relay edge or an underflowing product. The routes were
-`simplify_creature`, `collapse_identity_target`, `prune_synapse`,
-`cleanup_creature_with` (splice) and the JSON `simplify` mode. This change fixes
-it by declining the splice.
+invariant to every remaining public rewrite. It found two sources of
+manufactured exact-zero edges, each fed by a `±0.0` relay edge or an
+underflowing product:
+
+- (a) The IDENTITY splice (`Engine::plan_splice` in
+  `neat-core/src/prune_cleanup.rs`), reached through `simplify_creature`,
+  `prune_synapse`, `cleanup_creature_with` with `splice_identity` and the JSON
+  `simplify` mode. Fixed by declining the splice when a rewired or IF
+  support-edge weight is exactly zero.
+- (b) `collapse_identity_target` (`neat-core/src/compact_identity_target.rs`),
+  which has its own bypass loop. It now refuses with
+  `IdentityTargetError::Invalid` when a bypass product is exactly zero or a
+  merge would cancel an existing parallel edge to exactly zero. Tests in
+  `neat-core/tests/compact_identity_target.rs`:
+  `refuses_a_bypass_whose_relay_edge_is_negative_zero`,
+  `refuses_a_bypass_whose_product_underflows_to_zero` and
+  `refuses_a_bypass_that_cancels_a_parallel_edge_to_exactly_zero`, with
+  controls `merges_a_parallel_edge_when_the_sum_is_not_zero` and
+  `adds_a_new_edge_when_the_product_is_not_zero`.
+
+Both are safe refusals, which the issue prefers to fabricating topology.
 
 Primitives not swept, and why:
 

@@ -25,7 +25,7 @@
 //!
 //! This file does not replace the per-issue suites: #893
 //! (`compact_zero_weight_roles.rs`), #894 (`compact_fixed_point.rs`), #895
-//! (`compact_zero_weight.rs`, score-gated approximate pruning) and #908
+//! (`compact_score_verified.rs`, score-gated approximate pruning) and #908
 //! (`compact_no_zero_manufacture.rs`). It is the single place the whole
 //! #909 matrix is pinned through the public API.
 
