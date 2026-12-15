@@ -2,7 +2,7 @@
 //!
 //! The `exactZero` compact mode runs exactly two rules and nothing else:
 //!
-//! 1. the narrow zero-weight prune — [`prune_zero_weight_synapses_with`]
+//! 1. the narrow zero-weight prune — [`prune_zero_weight_synapses_with`](crate::compact_zero_weight::prune_zero_weight_synapses_with)
 //!    under [`NarrowZeroWeightOptions`] with f32-underflow treated as exact
 //!    zero and the caller's probe edges marked — then
 //! 2. the Issue #894 fixed-point orphan cleanup —

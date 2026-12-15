@@ -26,9 +26,9 @@
 //! | 4. `foldConstants` | [`fold_constants`](crate::compact_constant_fold::fold_constants) |
 //! | 5. `mergeRedundantConstants` | [`merge_redundant_constants`](crate::compact_constant_merge::merge_redundant_constants) |
 //! | 6. `mergeParallelBridges` | [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges) |
-//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`] |
-//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`] with optional caller-supplied MCMC |
-//! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`] |
+//! | 7. `removeBackwardSynapses` when not in a feedback loop | [`remove_backward_synapses`](crate::compact_backward_synapse::remove_backward_synapses) |
+//! | 8. `simplifyLargeWeights` | [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights) with optional caller-supplied MCMC |
+//! | 9. `pruneZeroWeightSynapses` | [`prune_zero_weight_synapses`](crate::compact_zero_weight::prune_zero_weight_synapses) |
 //! | 10. `cleanupOrphanedNeurons` and `pruneDeadSubgraphs` | [`cleanup_creature`](crate::prune_cleanup::cleanup_creature) |
 //! | role-typed `IF` or threshold-squash (Issue #820) exactness probe, which discards a pass whose probe outputs move | `exact_behaviour_preserved` after every safe pass of `Safe` and of the safe stage of `Aggressive`, and of the Aggressive continuation, which is judged against the post-prune creature it starts from (Issue #814) |
 //!
@@ -225,11 +225,11 @@ pub enum CompactRule {
     ConstantMerge,
     /// [`merge_parallel_bridges`](crate::compact_parallel_bridge::merge_parallel_bridges).
     ParallelBridgeMerge,
-    /// [`remove_backward_synapses`].
+    /// [`remove_backward_synapses`](crate::compact_backward_synapse::remove_backward_synapses).
     BackwardSynapseRemoval,
-    /// [`simplify_large_weights`].
+    /// [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights).
     SimplifyLargeWeights,
-    /// [`prune_zero_weight_synapses`].
+    /// [`prune_zero_weight_synapses`](crate::compact_zero_weight::prune_zero_weight_synapses).
     ZeroWeightPrune,
     /// [`aggressive_prune`].
     AggressivePrune,
@@ -484,7 +484,7 @@ pub fn compact_creature_until(
 ///
 /// Only the safe pipeline (including the safe stage of aggressive mode) reads
 /// `mcmc`. Other modes do not rescale weights or consume draws. Random draws are
-/// supplied lazily by the caller, exactly as in [`simplify_large_weights`].
+/// supplied lazily by the caller, exactly as in [`simplify_large_weights`](crate::compact_simplify_large_weights::simplify_large_weights).
 /// The ordinary entry points remain greedy and retain their existing signatures.
 ///
 /// # Errors
