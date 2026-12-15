@@ -36,6 +36,7 @@ fn base_creature() -> CreatureExport {
                 uuid: "hidden-1".to_string(),
                 bias: 0.0,
                 squash: Some("TANH".to_string()),
+                frozen: None,
             },
             NeuronExport {
                 id: None,
@@ -43,6 +44,7 @@ fn base_creature() -> CreatureExport {
                 uuid: "output-0".to_string(),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                frozen: None,
             },
         ],
         synapses: vec![
@@ -51,18 +53,21 @@ fn base_creature() -> CreatureExport {
                 to_uuid: "hidden-1".to_string(),
                 weight: 1.0,
                 synapse_type: None,
+                frozen: None,
             },
             SynapseExport {
                 from_uuid: "input-1".to_string(),
                 to_uuid: "hidden-1".to_string(),
                 weight: 0.5,
                 synapse_type: None,
+                frozen: None,
             },
             SynapseExport {
                 from_uuid: "hidden-1".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: 1.0,
                 synapse_type: None,
+                frozen: None,
             },
         ],
         semantic_version: None,
@@ -535,6 +540,7 @@ fn gate_rejects_a_synapse_that_targets_an_input() {
         to_uuid: "input-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     let err = validate_creature_topology(&creature).expect_err("rejected");
     assert!(matches!(
@@ -551,6 +557,7 @@ fn gate_rejects_a_duplicate_connection() {
         to_uuid: "output-0".to_string(),
         weight: 0.25,
         synapse_type: None,
+        frozen: None,
     });
     let err = validate_creature_topology(&creature).expect_err("rejected");
     assert!(matches!(
@@ -567,6 +574,7 @@ fn gate_rejects_a_backward_edge_only_when_forward_only() {
         to_uuid: "hidden-1".to_string(),
         weight: 0.25,
         synapse_type: None,
+        frozen: None,
     });
     let err = validate_creature_topology(&creature).expect_err("rejected while forward-only");
     assert!(matches!(
@@ -819,6 +827,7 @@ fn if_output_creature() -> CreatureExport {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IF".to_string()),
+            frozen: None,
         }],
         synapses: vec![
             SynapseExport {
@@ -826,18 +835,21 @@ fn if_output_creature() -> CreatureExport {
                 to_uuid: "output-0".to_string(),
                 weight: 1.0,
                 synapse_type: Some("condition".to_string()),
+                frozen: None,
             },
             SynapseExport {
                 from_uuid: "input-1".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: 2.0,
                 synapse_type: Some("positive".to_string()),
+                frozen: None,
             },
             SynapseExport {
                 from_uuid: "input-2".to_string(),
                 to_uuid: "output-0".to_string(),
                 weight: -1.0,
                 synapse_type: Some("negative".to_string()),
+                frozen: None,
             },
         ],
         semantic_version: None,
@@ -1015,6 +1027,7 @@ fn four_constant_creature() -> CreatureExport {
             uuid: (*uuid).to_string(),
             bias: 1.0,
             squash: None,
+            frozen: None,
         })
         .collect();
     neurons.push(NeuronExport {
@@ -1023,12 +1036,14 @@ fn four_constant_creature() -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        frozen: None,
     });
     let mut synapses = vec![SynapseExport {
         from_uuid: "input-0".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     }];
     synapses.extend(
         ["c-a", "c-b", "c-c", "c-d"]
@@ -1038,6 +1053,7 @@ fn four_constant_creature() -> CreatureExport {
                 to_uuid: "output-0".to_string(),
                 weight: 0.0,
                 synapse_type: None,
+                frozen: None,
             }),
     );
     CreatureExport {

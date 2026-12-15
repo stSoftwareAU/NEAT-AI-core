@@ -230,6 +230,48 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.39.0` — creature exports carry `frozen`, and frozen topology is fixed (Issue #964)
+
+Three breaks: two of **signature** and one of **documented behaviour**.
+
+- **`NeuronExport` and `SynapseExport` gain the public field
+  `frozen: Option<bool>`.** Neither struct is `#[non_exhaustive]`, so a struct
+  literal that omits the field stops compiling. Absent stays absent on the wire
+  and an explicit `false` round trips.
+- **`CompactError` gains `FrozenTopology`, and `PruneError` gains `Frozen`,
+  `FrozenSynapse` and `FrozenTopology`.** Neither enum is `#[non_exhaustive]`, so
+  an exhaustive `match` stops compiling.
+- **Frozen structure is now kept.** Compaction used to rewrite a neuron or
+  synapse marked `frozen: true` on the struct alone (only `CompactionTags`
+  protected it); it now seeds the tags from the marks, skips or narrows each rewrite
+  that would break them (unrelated rewrites in the same pass still run) and returns `CompactError::FrozenTopology` if a result still does.
+  `prune_neuron` and `prune_synapse` refuse a frozen target, or one touching a
+  frozen neuron. Direct `cleanup_creature*` calls and the `graft_*` functions do
+  not run the check. `score_verified_prune` is covered in part: its safe
+  compactions can return `CompactError::FrozenTopology`, but its speculative
+  aggressive trials read only the caller's `frozen_synapses` keys, not the
+  struct marks. The standalone narrow JSON modes `simplify`, `tracedConstants`,
+  `repairInward`, `cleanupOrphans`, `removeHidden` and `mergeDuplicates` do not
+  run it either and keep their existing parity contracts.
+
+Five registered consumers build these structs with literals: NEAT-AI-scorer,
+NEAT-AI-Rebase, NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck.
+NEAT-AI-Backpropagation and NEAT-AI-Discovery do not. The `downstream-consumers`
+gate compiles each registered consumer's `Develop` with the candidate core
+patched in over its git-tag pin, so it stays green only once each consumer has
+moved its literals to `..Default::default()` (phase 2, after the phase-1
+`Default` derives below) and added the new error arms, if it matches
+exhaustively.
+
+**Migration:** end every literal with `..Default::default()`.
+
+```rust
+NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: None, ..Default::default() }
+```
+
+A consumer matching exhaustively on `CompactError` or `PruneError` adds the new
+arms.
+
 ### Phase-1 note — `Default` derives on `NeuronExport` and `SynapseExport` (Issue #964)
 
 Additive only; no consumer behaviour changes. The `frozen` field (phase 3,

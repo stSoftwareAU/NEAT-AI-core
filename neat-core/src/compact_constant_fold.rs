@@ -1417,6 +1417,7 @@ mod cache_tests {
             to_uuid: "a".into(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
         compare(&creature); // Explicit constant inward edges require the full graph.
         creature.synapses.pop();
@@ -1489,6 +1490,7 @@ mod cache_tests {
             to_uuid: "c0".into(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
         assert!(constant_compilation_view(&inward, &expected, &position).is_none());
         let mut nonfinite = creature.clone();
@@ -1526,6 +1528,7 @@ mod cache_tests {
                 to_uuid: if missing_source { "h" } else { "missing" }.into(),
                 weight: 0.125,
                 synapse_type: None,
+                frozen: None,
             });
             compare(&creature);
         }

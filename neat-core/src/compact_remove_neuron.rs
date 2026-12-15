@@ -169,12 +169,14 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some("IDENTITY".to_string()),
+///     frozen: None,
 /// };
 /// let synapse = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,

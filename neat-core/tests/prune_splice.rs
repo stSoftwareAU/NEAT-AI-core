@@ -922,6 +922,7 @@ fn both_pruning_entry_points_splice_and_report_it() {
             uuid: "h-drop".to_string(),
             bias: 0.0,
             squash: Some("TANH".to_string()),
+            frozen: None,
         },
     );
     with_extra.synapses.push(neat_core::SynapseExport {
@@ -929,12 +930,14 @@ fn both_pruning_entry_points_splice_and_report_it() {
         to_uuid: "h-drop".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
     with_extra.synapses.push(neat_core::SynapseExport {
         from_uuid: "h-drop".to_string(),
         to_uuid: "output-0".to_string(),
         weight: 1.0,
         synapse_type: None,
+        frozen: None,
     });
 
     let by_neuron = prune_neuron(&with_extra, "h-drop", None).expect("the neuron prune succeeds");

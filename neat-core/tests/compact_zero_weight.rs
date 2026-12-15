@@ -21,6 +21,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
@@ -30,6 +31,7 @@ fn edge(from: &str, to: &str, weight: f64) -> SynapseExport {
         to_uuid: to.to_string(),
         weight,
         synapse_type: None,
+        frozen: None,
     }
 }
 
@@ -170,6 +172,7 @@ fn an_empty_role_is_untyped_and_the_zero_goes() {
             to_uuid: "output-0".to_string(),
             weight: 0.0,
             synapse_type: Some(String::new()),
+            frozen: None,
         },
     ]);
     assert_eq!(

@@ -233,12 +233,14 @@ impl std::error::Error for NeuronRemovalError {}
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some(squash.to_string()),
+///     frozen: None,
 /// };
 /// let synapse = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
 ///     to_uuid: to.to_string(),
 ///     weight,
 ///     synapse_type: None,
+///     frozen: None,
 /// };
 /// let creature = CreatureExport {
 ///     input: 2,
@@ -474,6 +476,7 @@ fn constant_branch(
             uuid: new_uuid.clone(),
             bias: 1.0,
             squash: None,
+            frozen: None,
         },
     );
 
@@ -516,6 +519,7 @@ fn constant_branch(
                 to_uuid: synapse.to_uuid.clone(),
                 weight,
                 synapse_type: synapse.synapse_type.clone(),
+                frozen: None,
             },
         );
     }

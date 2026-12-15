@@ -57,6 +57,7 @@ fn neuron(kind: &str, uuid: &str, squash: Option<&str>, bias: f64) -> NeuronExpo
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -66,6 +67,7 @@ fn synapse(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExpo
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -148,6 +150,7 @@ fn record_creature(input: &Value) -> CreatureExport {
             uuid: n["uuid"].as_str().unwrap().to_string(),
             bias: n["bias"].as_f64().unwrap(),
             squash: n.get("squash").and_then(Value::as_str).map(str::to_string),
+            frozen: None,
         })
         .collect();
     let synapses = input["synapses"]
@@ -159,6 +162,7 @@ fn record_creature(input: &Value) -> CreatureExport {
             to_uuid: s["toUUID"].as_str().unwrap().to_string(),
             weight: s["weight"].as_f64().unwrap(),
             synapse_type: s.get("type").and_then(Value::as_str).map(str::to_string),
+            frozen: None,
         })
         .collect();
     in_typescript_order(CreatureExport {

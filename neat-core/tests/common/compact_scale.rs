@@ -121,6 +121,7 @@ fn neuron(neuron_type: &str, uuid: String, bias: f64) -> NeuronExport {
         uuid,
         bias,
         squash: Some("TANH".to_string()),
+        frozen: None,
     }
 }
 
@@ -149,6 +150,7 @@ pub fn build(spec: &ScaleSpec) -> ScaleCreature {
                 to_uuid: to,
                 weight,
                 synapse_type: None,
+                frozen: None,
             });
             true
         } else {
@@ -222,12 +224,14 @@ pub fn build(spec: &ScaleSpec) -> ScaleCreature {
             to_uuid: uuid.clone(),
             weight: 0.3,
             synapse_type: None,
+            frozen: None,
         });
         synapses.push(SynapseExport {
             from_uuid: input((d + 1) % spec.inputs),
             to_uuid: uuid.clone(),
             weight: -0.3,
             synapse_type: None,
+            frozen: None,
         });
         dead_uuids.push(uuid);
     }

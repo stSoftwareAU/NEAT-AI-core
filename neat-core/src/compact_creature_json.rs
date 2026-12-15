@@ -133,6 +133,8 @@ const REASON_NON_FINITE_MERGE: &str = "NON_FINITE_MERGE";
 const REASON_INVALID_THRESHOLD: &str = "INVALID_THRESHOLD";
 /// Reason: cleanup refused the creature.
 const REASON_CLEANUP_REFUSED: &str = "CLEANUP_REFUSED";
+/// Reason: a rewrite broke the frozen-topology contract (Issue #964).
+const REASON_FROZEN_TOPOLOGY: &str = "FROZEN_TOPOLOGY";
 /// Reason: the trace-dependent choice refused its candidates or visit order.
 const REASON_UNUSED_CHOICE_REFUSED: &str = "UNUSED_CHOICE_REFUSED";
 /// Reason: the trace-dependent removal refused the chosen neuron or its slots.
@@ -344,6 +346,7 @@ pub(crate) fn compact_error_reason(error: &CompactError) -> &'static str {
         CompactError::ParallelBridge(_) => REASON_NON_FINITE_MERGE,
         CompactError::Aggressive(_) => REASON_INVALID_THRESHOLD,
         CompactError::Cleanup(_) => REASON_CLEANUP_REFUSED,
+        CompactError::FrozenTopology(_) => REASON_FROZEN_TOPOLOGY,
         CompactError::UnusedChoice(_) => REASON_UNUSED_CHOICE_REFUSED,
         CompactError::NeuronRemoval(_) => REASON_NEURON_REMOVAL_REFUSED,
         CompactError::DeadlineExceeded { .. } => REASON_DEADLINE_EXCEEDED,
@@ -644,22 +647,29 @@ fn standalone_response(
         }
     } else if mode == "cleanupOrphans" {
         match crate::prune_cleanup::cleanup_orphaned_neurons(&request.creature) {
-            Ok(result) => {
+            Ok(mut result) => {
                 removed = Some(result.removed);
                 converted = Some(result.converted);
-                if result.converted > 0 && !tags.frozen_neurons.is_empty() {
-                    let constants: std::collections::HashSet<&str> = result
+                // The narrow `cleanupOrphans` parity operation keeps the legacy
+                // contract that a converted orphan loses its frozen mark
+                // (Issue #964 keeps the narrow operations outside the
+                // frozen-topology check).
+                if result.converted > 0 {
+                    let constants: std::collections::HashSet<String> = result
                         .creature
                         .neurons
                         .iter()
                         .filter(|n| n.neuron_type == "constant")
-                        .map(|n| n.uuid.as_str())
+                        .map(|n| n.uuid.clone())
                         .collect();
                     for original in &request.creature.neurons {
-                        if original.neuron_type == "hidden"
-                            && constants.contains(original.uuid.as_str())
-                        {
+                        if original.neuron_type == "hidden" && constants.contains(&original.uuid) {
                             tags.frozen_neurons.remove(&original.uuid);
+                            for n in result.creature.neurons.iter_mut() {
+                                if n.uuid == original.uuid {
+                                    n.frozen = None;
+                                }
+                            }
                         }
                     }
                 }

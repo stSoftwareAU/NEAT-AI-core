@@ -708,6 +708,7 @@ fn compile_creature_rejects_too_many_nodes() {
             uuid: format!("n{i}"),
             bias: 0.0,
             squash: None,
+            frozen: None,
         })
         .collect();
     neurons.push(NeuronExport {
@@ -716,6 +717,7 @@ fn compile_creature_rejects_too_many_nodes() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: None,
+        frozen: None,
     });
 
     let creature = CreatureExport {

@@ -1146,6 +1146,7 @@ impl Engine {
             to_uuid: uuid.to_string(),
             weight: 1.0,
             synapse_type: synapse_type_name_from(role).map(str::to_string),
+            frozen: None,
         });
         self.restored_if_roles.push(SynapseKey {
             from_uuid: support,
@@ -1166,6 +1167,7 @@ impl Engine {
             to_uuid: uuid.to_string(),
             weight: 1.0,
             synapse_type: None,
+            frozen: None,
         });
     }
 
@@ -1200,6 +1202,7 @@ impl Engine {
             uuid: uuid.clone(),
             bias,
             squash: None,
+            frozen: None,
         });
         uuid
     }
@@ -1952,6 +1955,7 @@ impl Engine {
                     to_uuid: out.to_uuid.clone(),
                     weight,
                     synapse_type: role.clone(),
+                    frozen: None,
                 };
                 if let Some(tags) = planned_tags.as_mut() {
                     tags.merge_synapses(&rewired, &[feed, out]);
@@ -1980,6 +1984,7 @@ impl Engine {
                     to_uuid: out.to_uuid.clone(),
                     weight,
                     synapse_type: role.clone(),
+                    frozen: None,
                 };
                 if plan_edge(
                     &mut synapses,

@@ -162,6 +162,7 @@ fn an_output_keeps_one_inbound_when_the_constant_is_its_only_source() {
             uuid: "only-source".to_string(),
             bias: 0.5,
             squash: None,
+            frozen: None,
         },
     );
     original.synapses = vec![neat_core::SynapseExport {
@@ -169,6 +170,7 @@ fn an_output_keeps_one_inbound_when_the_constant_is_its_only_source() {
         to_uuid: "output-0".to_string(),
         weight: 2.0,
         synapse_type: None,
+        frozen: None,
     }];
     let folded = fold_constants(&original);
     assert!(!folded.changed());
@@ -187,6 +189,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -196,6 +199,7 @@ fn synapse(from: &str, to: &str, weight: f64, role: Option<&str>) -> SynapseExpo
         to_uuid: to.to_string(),
         weight,
         synapse_type: role.map(str::to_string),
+        frozen: None,
     }
 }
 

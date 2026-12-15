@@ -158,6 +158,20 @@ pub struct NeuronExport {
     /// Activation function name (e.g. "TANH", "ReLU"). Defaults to IDENTITY.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub squash: Option<String>,
+    /// Frozen mark (Issue #964). NEAT-AI's weight and bias mutation skip it, and
+    /// core treats a frozen neuron or synapse as topology-fixed (see
+    /// `crate::frozen_topology`). `None` when the key is absent: it stays absent
+    /// on output, so a creature written before the field existed round trips
+    /// byte-identically; an explicit `false` round trips as `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+}
+
+impl NeuronExport {
+    /// Whether this neuron carries `frozen: true` (Issue #964).
+    pub fn is_frozen(&self) -> bool {
+        self.frozen == Some(true)
+    }
 }
 
 /// Synapse export format matching the TypeScript `SynapseExport` interface.
@@ -184,6 +198,20 @@ pub struct SynapseExport {
     /// Optional synapse type: "positive", "negative", or "condition".
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub synapse_type: Option<String>,
+    /// Frozen mark (Issue #964). NEAT-AI's weight and bias mutation skip it, and
+    /// core treats a frozen neuron or synapse as topology-fixed (see
+    /// `crate::frozen_topology`). `None` when the key is absent: it stays absent
+    /// on output, so a creature written before the field existed round trips
+    /// byte-identically; an explicit `false` round trips as `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+}
+
+impl SynapseExport {
+    /// Whether this synapse carries `frozen: true` (Issue #964).
+    pub fn is_frozen(&self) -> bool {
+        self.frozen == Some(true)
+    }
 }
 
 /// Memetic (local fine-tuning) record carried on a creature — Issue #559.

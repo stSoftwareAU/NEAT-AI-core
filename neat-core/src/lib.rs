@@ -68,6 +68,7 @@ pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
+pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
 pub mod loss;
@@ -261,6 +262,10 @@ pub use prune_fixtures::{PRUNE_PARITY_CASES, PruneCase, PruneRequest};
 pub use prune_neuron::{
     BiasFold, ProtectedKind, ProxyStats, PruneError, PruneResult, PruneStats, TransformClass,
     UncompensatedReason, UncompensatedTarget, WeightShare, prune_neuron,
+};
+// Issue #964 — frozen topology.
+pub use frozen_topology::{
+    FrozenRefitError, FrozenTopologyError, check_frozen_topology, has_frozen, refit_frozen_synapse,
 };
 // Issue #918 — Intelligent Design squash trial and paired-error verdict.
 pub use squash_trial::{

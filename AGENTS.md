@@ -292,7 +292,8 @@ through a real candidate bundle before cut-over.
 the UUID-targeted squash substitution. It reuses `if_neuron_fault` /
 `IfRoles::tally` for the IF precondition, `repair_inward_synapses(…, true)` for
 stale-role clearing and same-source coalescing when the neuron is not IF
-afterwards, and `CompactionTags::frozen_neurons` for the frozen contract; frozen
+afterwards, and the frozen contract (`frozen: true` struct marks on the creature
+and `CompactionTags::frozen_neurons` are both honoured); frozen
 neurons, and frozen inward synapses the role clearing or merging would rewrite,
 are refused. It never scores, scans or picks candidates. `classify_trial`
 compares already-scored paired raw errors under the caller's tolerance (no
@@ -303,6 +304,54 @@ pruning path. NEAT-AI's `makeModifiedCreatureWithPrevious` /
 `squashSubstitutionBlockedReason` / `clearStaleSynapseRoles` remain
 compatibility adapters until the NEAT-AI cutover.
 `neat-core/tests/squash_trial.rs` is the gate.
+
+## One frozen-topology rule (Issue #964)
+
+The `frozen` mark is persisted on `NeuronExport` and `SynapseExport` as
+`Option<bool>`: absent stays absent and an explicit `false` round trips, so a
+creature is serialised exactly as it was read.
+
+`check_frozen_topology` (`neat-core/src/frozen_topology.rs`) is the single owner
+of the rule. A frozen neuron is not removed, keeps its `type` and `squash`, and
+has no synapse touching it (either endpoint) added or removed. A frozen synapse
+keeps its endpoints, role and weight (bit for bit), and every frozen mark is
+kept. `refit_frozen_synapse` is the only lever that changes a frozen weight: it
+takes one finite value that is also finite as an `f32`.
+
+Where it is enforced:
+
+- **Compaction** seeds `CompactionTags` from the struct marks
+  (`absorb_frozen_marks`) and admits each rule's rewrite through
+  `frozen_gated` (`compact_creature.rs`): a rewrite that would break the rule
+  is narrowed (removed synapses or dead frozen neurons touching frozen structure
+  are put back) or skipped, and the next rule still runs, so a frozen
+  neighbourhood never holds back unrelated rewrites. The complement bypass and
+  identity-chain fold pass over a candidate whose neighbourhood is frozen
+  (`CompactionTags::neighbourhood_frozen`). It keeps frozen synapses and synapses touching frozen neurons out of the
+  aggressive prune, writes the marks back onto the result
+  (`apply_frozen_marks`), and returns `CompactError::FrozenTopology` as a
+  backstop if a finished result still breaks it. This covers
+  `compact_creature*` and the `compact_creature_json` compact modes that call it.
+- **`prune_neuron` / `prune_synapse`** refuse with `PruneError::Frozen`,
+  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result).
+- **`squash_trial`** honours the struct marks as well as the tags.
+
+Not covered: `cleanup_creature*` called directly and the `graft_*` functions
+do **not** run the check. `score_verified_prune` is covered in part: its safe
+compactions go through `compact_creature_with_tags_until` (so they can return
+`CompactError::FrozenTopology`), but its speculative `aggressive_prune` trials
+read only the caller's `frozen_synapses` keys, not the struct marks. The
+standalone narrow JSON modes `simplify`, `tracedConstants`, `repairInward`,
+`cleanupOrphans`, `removeHidden` and `mergeDuplicates` bypass
+`compact_creature_with_tags_until` and `compact_creature_variants_until`, so
+they do **not** run the check; they keep their existing parity contracts (for
+example `removeHidden` removes the named neuron and `cleanupOrphans` converts an
+orphan to a constant and drops its mark), which
+`neat-core/tests/compact_narrow_cleanup_json.rs` pins.
+
+Core never chooses which neurons or synapses are frozen and never scores; the
+host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`
+and `neat-core/tests/frozen_round_trip.rs`.
 
 ## Unsafe & SIMD invariants
 

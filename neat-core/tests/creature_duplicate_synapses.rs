@@ -32,6 +32,7 @@ fn synapse(from: &str, to: &str, weight: f64, synapse_type: Option<&str>) -> Syn
         to_uuid: to.to_string(),
         weight,
         synapse_type: synapse_type.map(str::to_string),
+        frozen: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        frozen: None,
     }
 }
 
