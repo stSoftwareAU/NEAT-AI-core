@@ -420,3 +420,64 @@ fn an_uncompilable_creature_is_invalid() {
         "{result:?}"
     );
 }
+
+/// One output neuron with `squash` and `bias`, reading input-0 and input-1 with
+/// weight 1, both measured in [0,1]. The full preactivation is
+/// `[bias, bias + 2]`; without input-0 it is `[bias, bias + 1]`.
+fn assert_first_input_dropped_on_flat_side(squash: &str, bias: f64, constant: f32) {
+    let original = creature_with(
+        2,
+        vec![neuron("output", "output-0", bias, squash)],
+        vec![
+            synapse("input-0", "output-0", 1.0),
+            synapse("input-1", "output-0", 1.0),
+        ],
+    );
+    let bounds = [(0.0, 1.0), (0.0, 1.0)];
+    for record in grid(&bounds) {
+        assert_eq!(
+            run(&original, &record).to_bits(),
+            constant.to_bits(),
+            "{squash} bias {bias}: the fixture is not saturated at {constant} for {record:?}"
+        );
+    }
+    let ranges = [range("input-0", 0.0, 1.0), range("input-1", 0.0, 1.0)];
+    let result = drop_inputs(&original, &ranges);
+    assert_eq!(
+        result.dropped,
+        vec![dropped("input-0", "output-0", true)],
+        "{squash} bias {bias}"
+    );
+    assert!(has_neuron(&result.creature, "output-0"));
+    assert!(!has_edge(&result.creature, "input-0", "output-0"));
+    assert!(has_edge(&result.creature, "input-1", "output-0"));
+    assert_eq!(result.removed_neurons, 0);
+    assert_same_outputs(&original, &result.creature, &bounds);
+}
+
+#[test]
+fn relu6_drops_an_input_on_its_high_side() {
+    // bias 10: full = [10,12] >= 6, so ReLU6 is 6. Without input-0: [10,11],
+    // still 6.
+    assert_first_input_dropped_on_flat_side("ReLU6", 10.0, 6.0);
+}
+
+#[test]
+fn relu6_drops_an_input_on_its_low_side() {
+    // bias -5: full = [-5,-3] <= 0, so ReLU6 is 0. Without input-0: [-5,-4],
+    // still 0.
+    assert_first_input_dropped_on_flat_side("ReLU6", -5.0, 0.0);
+}
+
+#[test]
+fn bipolar_drops_an_input_on_its_high_side() {
+    // bias 5: full = [5,7] > 0, so BIPOLAR is 1. Without input-0: [5,6], still 1.
+    assert_first_input_dropped_on_flat_side("BIPOLAR", 5.0, 1.0);
+}
+
+#[test]
+fn bipolar_drops_an_input_on_its_low_side() {
+    // bias -5: full = [-5,-3] <= 0, so BIPOLAR is -1. Without input-0: [-5,-4],
+    // still -1.
+    assert_first_input_dropped_on_flat_side("BIPOLAR", -5.0, -1.0);
+}

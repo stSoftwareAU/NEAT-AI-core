@@ -70,9 +70,19 @@ result's bit for bit. The expected drops are derived by hand beside each test.
 
 ## Test Plan
 
-- Added `neat-core/tests/saturated_input_drop.rs` (15 tests). The tests were
-  written first and failed to compile while the API was missing. Cases covered:
+- Added `neat-core/tests/saturated_input_drop.rs` (19 tests). The first 15 were
+  written first and failed to compile while the API was missing. The four
+  ReLU6 and BIPOLAR tests were added afterwards, against the existing code,
+  after the pre-PR verifier found those two squashes untested; their red runs
+  are the mutation evidence below. Cases covered:
   - the ReLU low side: the first input is dropped and the last is kept;
+  - each of the five squashes drops an input: ReLU (low side), STEP (high
+    side, cascade case), HARD_TANH (high side, output case), and ReLU6 and
+    BIPOLAR on both flat sides (`relu6_drops_an_input_on_its_high_side` /
+    `_low_side`: bias 10 gives 6, bias -5 gives 0;
+    `bipolar_drops_an_input_on_its_high_side` / `_low_side`: bias 5 gives 1,
+    bias -5 gives -1). Each also checks the original creature really outputs
+    that constant across the grid before the drop;
   - a discriminating case where only the input whose removal keeps the side is
     dropped;
   - the cascade removes one neuron and two synapses;
@@ -86,6 +96,10 @@ result's bit for bit. The expected drops are derived by hand beside each test.
   - a frozen synapse is skipped and a frozen target is left alone;
   - a cascade into frozen structure is refused with `FrozenTopology`;
   - errors give `InvalidRange` and `InvalidCreature`.
+- Mutation evidence: deleting `| SquashType::Relu6` from `is_piecewise_flat`
+  turns both ReLU6 tests red, and deleting `| SquashType::Bipolar` turns both
+  BIPOLAR tests red (17 passed, 2 failed in each run). Both mutations were
+  reverted.
 - `neat-core/tests/flat_squash_fold.rs` (31) and
   `neat-core/tests/flat_squash_tails.rs` (4) pass unchanged after the
   `flat_constant` extraction. No existing test was edited.
