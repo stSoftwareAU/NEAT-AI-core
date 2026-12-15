@@ -33,6 +33,7 @@ pub mod compact_creature_json;
 pub mod compact_dead_subgraphs;
 pub mod compact_duplicate_synapses;
 pub mod compact_exact_zero;
+pub mod compact_flat_squash;
 mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_identity_target;
@@ -226,6 +227,7 @@ pub use compact_aggregate_dominance::{
     AggregateDominanceScoreError, AggregateTrace, DroppedAggregateInput,
     drop_dominated_aggregate_inputs, score_dominated_aggregate_inputs,
 };
+pub use compact_flat_squash::{FlatSquashError, fold_flat_squashes};
 pub use compact_observed_range::{ObservedRange, ObservedRangeError, validate_observed_ranges};
 // Issue #779 — exact constant-condition IF collapse from the safe compact pass.
 pub use compact_if_collapse::{IfCollapse, collapse_constant_if};
