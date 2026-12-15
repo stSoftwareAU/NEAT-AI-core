@@ -494,3 +494,62 @@ fn a_back_edge_from_a_flat_neuron_is_not_folded() {
     assert_eq!(bias_of(&folded.creature, "c"), 0.25);
     assert_eq!(folded.creature, original);
 }
+
+/// `r` (squash, bias 0) reads each of `inputs` through its weight; `c` (IDENTITY,
+/// bias 0.25) reads `r` with weight 1 and `input-0` with weight 1, and feeds
+/// `output-0`.
+fn many_input_fixture(squash: &str, inputs: &[(&str, f64)]) -> CreatureExport {
+    let mut synapses: Vec<SynapseExport> = inputs
+        .iter()
+        .map(|(uuid, weight)| synapse(uuid, "r", *weight, None))
+        .collect();
+    synapses.push(synapse("input-0", "c", 1.0, None));
+    synapses.push(synapse("r", "c", 1.0, None));
+    synapses.push(synapse("c", "output-0", 1.0, None));
+    let creature = creature_with(
+        inputs.len(),
+        true,
+        vec![
+            neuron("hidden", "r", 0.0, squash),
+            neuron("hidden", "c", 0.25, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        synapses,
+    );
+    assert!(compile_creature(&creature).is_ok());
+    creature
+}
+
+#[test]
+fn a_sum_that_underflows_in_f32_is_not_proven_flat() {
+    // Each product 2^-75 * 2^-75 = 2^-150 rounds to 0 in f32, so the scorer's
+    // preactivation is 0 and STEP gives 0. The exact sum 3 * 2^-150 is positive,
+    // which would fold STEP as 1 and add 1 to `c`.
+    let tiny = 2f64.powi(-75);
+    let original = many_input_fixture(
+        "STEP",
+        &[("input-0", tiny), ("input-1", tiny), ("input-2", tiny)],
+    );
+    let x = tiny as f32;
+    // c = 0.25 + input-0 (2^-75 vanishes against 0.25) + STEP(0) = 0.25.
+    assert_eq!(run(&original, &[x, x, x]), 0.25);
+    let ranges = [
+        range("input-0", x, x),
+        range("input-1", x, x),
+        range("input-2", x, x),
+    ];
+    assert_unchanged(&original, &ranges);
+}
+
+#[test]
+fn a_product_that_overflows_in_f32_is_not_proven_flat() {
+    // 2^100 * 2^30 = 2^130 overflows f32 to +inf and 2^100 * 2^31 to -inf with
+    // the negative weight, so the sum is NaN and the scorer's range limiter
+    // gives 0. The exact sum 2^130 - 2^131 = -2^130 would fold HARD_TANH as -1.
+    let big = 2f64.powi(100);
+    let original = many_input_fixture("HARD_TANH", &[("input-0", big), ("input-1", -big)]);
+    let (a, b) = (2f32.powi(30), 2f32.powi(31));
+    assert_eq!(run(&original, &[a, b]), a + 0.0);
+    let ranges = [range("input-0", a, a), range("input-1", b, b)];
+    assert_unchanged(&original, &ranges);
+}

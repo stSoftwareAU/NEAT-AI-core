@@ -133,7 +133,20 @@ fn prove_flat(
     // most gamma_{n+1} * scale with gamma_k = k * u / (1 - k * u) and u = 2^-24.
     // `(n + 2) * 2^-23 * scale` is at least 2 * gamma_{n+1} * scale, which also
     // absorbs the rounding of the f64 interval arithmetic above.
-    let margin = (inward.len() as f64 + 2.0) * 2f64.powi(-23) * scale;
+    //
+    // That relative bound assumes no underflow or overflow, so two more things
+    // are covered. Each product that lands in the f32 subnormal range loses up
+    // to 2^-150 absolutely (sums of subnormals are exact), so the margin adds
+    // `(n + 2) * 2^-148`, which is above `n * 2^-150` with room for propagation.
+    // And a candidate whose magnitude sum could overflow f32 is declined: any
+    // product or partial sum is at most `scale * (1 + gamma)`, so `2 * scale`
+    // within f32 range means no product or intermediate reduction becomes
+    // infinite, and the scorer's NaN-and-limiter path is never reached.
+    if scale.is_nan() || 2.0 * scale > f64::from(f32::MAX) {
+        return None;
+    }
+    let terms = inward.len() as f64 + 2.0;
+    let margin = terms * 2f64.powi(-23) * scale + terms * 2f64.powi(-148);
     let (wide_low, wide_high) = (low - margin, high + margin);
     if !wide_low.is_finite() || !wide_high.is_finite() {
         return None;
@@ -158,8 +171,9 @@ fn prove_flat(
 /// interval is the bias plus the extreme products of each inward weight with its
 /// source's range (a hidden source is also bounded by its squash range; a
 /// backward read also sees the initial 0), widened by a floating-point rounding
-/// margin. A neuron with an unmeasured source, a typed inward edge or no inward
-/// edge is never proven. Only these flat sides count:
+/// margin that also covers `f32` subnormal rounding. A neuron with an unmeasured
+/// source, a typed inward edge, no inward edge, or a magnitude sum that could
+/// overflow `f32` is never proven. Only these flat sides count:
 ///
 /// - ReLU: the interval is at or below 0 (value 0).
 /// - ReLU6: at or below 0 (value 0), or at or above 6 (value 6).

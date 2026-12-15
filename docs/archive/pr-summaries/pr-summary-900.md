@@ -57,6 +57,14 @@ comments are not folded yet. Part of #900.
   it covers any summation order, SIMD re-association and FMA. A bound that only
   touches the flat edge is declined, as the issue asks ("clears the flat edge
   with room for rounding").
+- The relative margin assumes no underflow or overflow, so the proof also
+  follows the scorer's full f32 arithmetic (review of the first push). The
+  margin adds an absolute `(n + 2) · 2^-148`, above the `n · 2^-150` that
+  subnormal product rounding can lose, so a sum that the scorer flushes to 0
+  while the exact sum is a hair positive is no longer certified. A candidate
+  with `2 · (|bias| + Σ |w|·max|source|)` above `f32::MAX` is declined, since a
+  product or partial sum could then become infinite and the scorer's NaN and
+  range limiter would give 0 instead of the proven constant.
 - A flat neuron's value comes from the proof, never from the forward pass.
   `read_forward_pass_values` skips it, and a neuron fed by it is not treated as
   constant through it. The probe input (all zeros) need not lie in the measured
@@ -113,7 +121,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `neat-core/tests/flat_squash_fold.rs` (22 tests). The output oracle is
+- Added `neat-core/tests/flat_squash_fold.rs` (24 tests). The output oracle is
   the original creature compiled and activated on a min/mid/max grid inside the
   claimed ranges, independent of the fold. Expected biases are hand-derived
   literals. Cases:
@@ -141,6 +149,16 @@ flowchart LR
   - `nothing_flat_leaves_the_creature_unchanged_even_with_a_zero_weight_neuron`
     is checked against `fold_observed_constants`, which does fold that neuron.
   - `a_back_edge_from_a_flat_neuron_is_not_folded`.
+  - `a_sum_that_underflows_in_f32_is_not_proven_flat`: a zero-bias STEP over
+    three inputs of `2^-75` with weights `2^-75` (each product rounds to 0 in
+    f32, exact sum `3 · 2^-150`); the original's output is asserted as `0.25`
+    and the creature must come back unchanged.
+  - `a_product_that_overflows_in_f32_is_not_proven_flat`: a zero-bias
+    HARD_TANH with weights `±2^100` and singleton inputs `2^30`, `2^31` (the
+    exact sum `-2^130` would fold as -1, but the f32 products overflow); the
+    original's output is asserted and the creature must come back unchanged.
+- Red run for the two f32 cases: before the margin change both failed on
+  `assert!(!folded.changed())`, and they pass after it.
 - Red run: before the implementation, the file failed to compile on the missing
   API
   (`E0432: unresolved imports neat_core::FlatSquashError,
@@ -153,7 +171,7 @@ flowchart LR
   `observed_constant_score`) and `compact_constant_fold` stay green with the new
   `flat` hook.
 - `./quality.sh < /dev/null` passed (exit 0) on the implementation commit
-  `305f509`. That run covered fmt, clippy `-D warnings`, the full test suite
+  `305f509` and again with the f32 fix. That run covered fmt, clippy `-D warnings`, the full test suite
   with `flat_squash_fold` included, docs and the release build.
 
 ## Not checked
