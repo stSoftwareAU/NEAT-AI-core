@@ -236,6 +236,36 @@ fn a_frozen_zero_and_a_frozen_negative_zero_are_different_weights() {
 }
 
 #[test]
+fn one_surviving_row_cannot_answer_for_two_frozen_synapses() {
+    // Two identical frozen +0.0 rows input-0 -> output-0. A result keeping a
+    // single row has lost one frozen synapse, whichever row it kept.
+    let before = creature(
+        2,
+        vec![neuron("output-0", "output", "IDENTITY", None)],
+        vec![
+            synapse("input-0", "output-0", 0.0, Some(true)),
+            synapse("input-0", "output-0", 0.0, Some(true)),
+            synapse("input-1", "output-0", 1.0, None),
+        ],
+    );
+    let mut after = before.clone();
+    after.synapses.remove(1);
+    assert!(matches!(
+        check_frozen_topology(&before, &after),
+        Err(FrozenTopologyError::SynapseRemoved { .. })
+    ));
+    // Control: keeping both rows is accepted.
+    assert_eq!(check_frozen_topology(&before, &before), Ok(()));
+    // Control: a frozen row plus an unfrozen duplicate coalescing into the
+    // frozen survivor loses nothing frozen.
+    let mut mixed = before.clone();
+    mixed.synapses[1].frozen = None;
+    let mut merged = mixed.clone();
+    merged.synapses.remove(1);
+    assert_eq!(check_frozen_topology(&mixed, &merged), Ok(()));
+}
+
+#[test]
 fn errors_name_the_offending_structure() {
     let e = FrozenTopologyError::NeuronRemoved { uuid: "h".into() };
     assert_eq!(e.to_string(), "frozen neuron h was removed");
@@ -494,6 +524,41 @@ fn post_prune_cleanup_keeps_a_frozen_dead_end_neuron() {
     assert_eq!(mark_of(&kept.creature, "d"), Some(true));
     assert!(has_synapse(&kept.creature, "input-0", "d"));
     assert!(has_synapse(&kept.creature, "input-0", "output-0"));
+}
+
+/// Two identical rows from a constant into a MINIMUM output, plus an unfrozen
+/// input row. At a MINIMUM target cleanup coalesces rows that share a key
+/// exactly when the source is a constant, to the extreme of the two weights, so
+/// two equal rows become one row of the same weight.
+fn duplicate_constant_rows(frozen: Option<bool>) -> CreatureExport {
+    let mut constant = neuron("c", "constant", "IDENTITY", None);
+    constant.bias = 1.0;
+    creature(
+        1,
+        vec![constant, neuron("output-0", "output", "MINIMUM", None)],
+        vec![
+            synapse("c", "output-0", 0.5, frozen),
+            synapse("c", "output-0", 0.5, frozen),
+            synapse("input-0", "output-0", 1.0, None),
+        ],
+    )
+}
+
+#[test]
+fn post_prune_cleanup_never_coalesces_two_frozen_synapses_into_one() {
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        ..CompactOptions::default()
+    };
+    let rows_from_c = |c: &CreatureExport| c.synapses.iter().filter(|s| s.from_uuid == "c").count();
+    // Control: unfrozen duplicates are ordinary cleanup and merge into one row.
+    let free = compact_creature(&duplicate_constant_rows(None), &options).unwrap();
+    assert_eq!(rows_from_c(&free.creature), 1, "control: duplicates merge");
+
+    let before = duplicate_constant_rows(Some(true));
+    let kept = compact_creature(&before, &options).unwrap();
+    assert_eq!(rows_from_c(&kept.creature), 2);
+    assert_eq!(check_frozen_topology(&before, &kept.creature), Ok(()));
 }
 
 #[test]
@@ -830,4 +895,60 @@ fn post_prune_cleanup_removes_an_unfrozen_dead_end_beside_a_frozen_one() {
     );
     assert!(!has_synapse(&out.creature, "input-0", "e"));
     assert_eq!(check_frozen_topology(&input, &out.creature), Ok(()));
+}
+
+/// Frozen dead-end `d` beside an `input-0 -> output-0` edge with a `standard`
+/// role and a tag. Cleanup strips the role, which re-keys the tag.
+fn dead_end_beside_tagged_role(d_frozen: Option<bool>) -> CreatureExport {
+    let mut role = synapse("input-0", "output-0", 1.0, None);
+    role.synapse_type = Some("standard".into());
+    creature(
+        1,
+        vec![
+            neuron("d", "hidden", "ReLU", d_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![synapse("input-0", "d", 1.0, None), role],
+    )
+}
+
+fn compact_with_role_tag(input: &CreatureExport) -> (CreatureExport, CompactionTags) {
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        ..CompactOptions::default()
+    };
+    let mut tags = CompactionTags::default();
+    tags.synapses.insert(
+        ("input-0".into(), "output-0".into(), Some("standard".into())),
+        vec![neat_core::compact_tags::CompactTag {
+            name: "why".into(),
+            value: "kept".into(),
+        }],
+    );
+    let report =
+        neat_core::compact_creature_with_tags_until(input, &options, None, &mut tags, || false)
+            .unwrap();
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    (report.creature, tags)
+}
+
+#[test]
+fn a_narrowed_cleanup_keeps_the_tags_it_re_keyed() {
+    let rekeyed = ("input-0".to_string(), "output-0".to_string(), None);
+
+    // Control: with `d` free, cleanup removes it and the tag follows the edge.
+    let (free, free_tags) = compact_with_role_tag(&dead_end_beside_tagged_role(None));
+    assert!(!has_neuron(&free, "d"));
+    assert_eq!(free_tags.synapses.get(&rekeyed).map(Vec::len), Some(1));
+
+    let input = dead_end_beside_tagged_role(Some(true));
+    let (out, tags) = compact_with_role_tag(&input);
+    assert!(has_neuron(&out, "d"));
+    assert!(has_synapse(&out, "input-0", "d"));
+    assert_eq!(check_frozen_topology(&input, &out), Ok(()));
+    assert_eq!(
+        tags.synapses.get(&rekeyed).map(Vec::len),
+        Some(1),
+        "the tag follows the role-stripped edge"
+    );
 }

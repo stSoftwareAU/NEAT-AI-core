@@ -161,9 +161,10 @@ pub fn has_frozen(creature: &CreatureExport) -> bool {
 /// For each frozen neuron of `before`: it exists in `after` (matched by UUID),
 /// with the same `neuron_type` and `squash`, still marked frozen, and the
 /// multiset of `(from, to, role)` keys of the synapses touching it is
-/// unchanged. For each frozen synapse of `before`: a synapse with the same key
-/// exists in `after`, its weight is bit-identical, and it is still marked
-/// frozen. Neurons are examined in `before` listing order, then synapses.
+/// unchanged. For each frozen synapse of `before`: its own synapse with the same
+/// key exists in `after` (matched one-to-one, so a survivor that merged two
+/// frozen rows answers for only one), its weight is bit-identical, and it is
+/// still marked frozen. Neurons are examined in `before` listing order, then synapses.
 ///
 /// # Errors
 /// The first violation as a [`FrozenTopologyError`].
@@ -252,38 +253,56 @@ pub fn check_frozen_topology(
     }
 
     if before.synapses.iter().any(SynapseExport::is_frozen) {
-        let mut after_rows: HashMap<Key<'_>, Vec<&SynapseExport>> = HashMap::new();
+        // Each surviving row answers for at most one original: a result that
+        // coalesced two identical frozen rows into one lost a frozen synapse.
+        let mut after_rows: HashMap<Key<'_>, Vec<(&SynapseExport, bool)>> = HashMap::new();
         for s in &after.synapses {
-            after_rows.entry(key(s)).or_default().push(s);
+            after_rows.entry(key(s)).or_default().push((s, false));
         }
         for s in before.synapses.iter().filter(|s| s.is_frozen()) {
             let (from_uuid, to_uuid, role) = owned(s);
-            let Some(rows) = after_rows.get(&key(s)) else {
+            let same_bits = |r: &(&SynapseExport, bool)| r.0.weight.to_bits() == s.weight.to_bits();
+            let Some(rows) = after_rows.get_mut(&key(s)) else {
                 return Err(FrozenTopologyError::SynapseRemoved {
                     from_uuid,
                     to_uuid,
                     role,
                 });
             };
-            let Some(kept) = rows
-                .iter()
-                .find(|r| r.weight.to_bits() == s.weight.to_bits())
-            else {
-                return Err(FrozenTopologyError::WeightChanged {
-                    from_uuid,
-                    to_uuid,
-                    role,
-                    before: s.weight,
-                    after: rows[0].weight,
-                });
-            };
-            if !kept.is_frozen() {
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|r| !r.1 && same_bits(r) && r.0.is_frozen())
+            {
+                row.1 = true;
+                continue;
+            }
+            if let Some(row) = rows.iter_mut().find(|r| !r.1 && same_bits(r)) {
+                row.1 = true;
                 return Err(FrozenTopologyError::SynapseMarkDropped {
                     from_uuid,
                     to_uuid,
                     role,
                 });
             }
+            if rows.iter().any(same_bits) {
+                // Every row of this weight already answers for another original.
+                return Err(FrozenTopologyError::SynapseRemoved {
+                    from_uuid,
+                    to_uuid,
+                    role,
+                });
+            }
+            let after_weight = rows
+                .iter()
+                .find(|r| !r.1)
+                .map_or(rows[0].0.weight, |r| r.0.weight);
+            return Err(FrozenTopologyError::WeightChanged {
+                from_uuid,
+                to_uuid,
+                role,
+                before: s.weight,
+                after: after_weight,
+            });
         }
     }
     Ok(())

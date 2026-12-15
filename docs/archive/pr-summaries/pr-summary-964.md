@@ -170,7 +170,7 @@ flowchart LR
 - `neat-core/tests/frozen_round_trip.rs` (new) checks four things. `true` round
   trips on a neuron and a synapse. An explicit `false` round trips. An absent
   key stays absent on output. A non-boolean `frozen` is refused.
-- `neat-core/tests/frozen_topology.rs` (new, 23 tests):
+- `neat-core/tests/frozen_topology.rs` (new, 30 tests):
   - Each `FrozenTopologyError` variant is triggered from a hand-built `after`.
     The refit succeeds, and refuses non-finite, f32-overflow, missing, unfrozen
     and ambiguous targets.
@@ -181,6 +181,15 @@ flowchart LR
   - The JSON round trip through `compact_creature_json` is covered.
     `prune_neuron` and `prune_synapse` refuse, and `squash_trial` refuses a
     struct-marked frozen neuron.
+  - Frozen synapses are matched one-to-one (reviewer finding on
+    `check_frozen_topology`): a surviving row answers for one original only.
+    `one_surviving_row_cannot_answer_for_two_frozen_synapses` checks the guard
+    directly with two identical frozen rows, and
+    `post_prune_cleanup_never_coalesces_two_frozen_synapses_into_one` drives
+    PostPrune over two identical frozen constant-to-MINIMUM rows (cleanup merges
+    them to one row of the same weight when unfrozen) and asserts both stay.
+    Both were red against the previous one-survivor-per-key match (2 FAILED,
+    checked by restoring the old `frozen_topology.rs`) and pass now.
   - Each refusal test has an unfrozen control.
 - `neat-core/tests/compact_narrow_cleanup_json.rs::cleanup_orphans_json_preserves_uuid_tags_f64_and_reports_conversion`
   (unchanged) went red after the field landed (the converted orphan kept
@@ -207,8 +216,8 @@ flowchart LR
   are complete. `check_frozen_topology` itself is tested directly.
 - Existing tests and doctests only gained `frozen: None` in struct literals. No
   assertion was removed or changed.
-- `./quality.sh < /dev/null` on 5be5144: exit 0, "All quality checks passed!"
-  (155 `test result: ok` lines, no failures).
+- `./quality.sh < /dev/null` on the working tree after the one-to-one frozen
+  synapse match: exit 0.
 
 **Not done or not checked:** the `downstream-consumers` CI check was not run
 locally, and it is expected to be red for the five consumers named above.
