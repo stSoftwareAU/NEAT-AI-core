@@ -380,6 +380,9 @@ Where it is enforced:
   it as `ObservedFoldScoreError::Observation(..)` before any score),
   `fold_flat_squashes` (`FlatSquashError::FrozenTopology`, checked on the
   result against the input; a frozen neuron is never proven flat),
+  `bypass_single_input_aggregates` (`AggregateBypassError::FrozenTopology`,
+  checked on the result against the input; frozen neurons and synapses are never
+  bypassed or retargeted),
   `drop_dominated_aggregate_inputs` / `score_dominated_aggregate_inputs`
   (`AggregateDominanceError::FrozenTopology`, checked after the drop and its
   Safe compaction; the score function wraps it in
