@@ -44,11 +44,12 @@ pub const CUBE_OUTPUT_CLAMP: f64 = 1e6;
 /// #977, #978) no longer exist, and a compiled network declaring any of those
 /// codes is rejected at load. The gate is a doctest pair per retired variant:
 /// the passing half names a surviving aggregate (`Minimum`, `Maximum`, `If`)
-/// and is otherwise identical, line for line, to the failing half. A
-/// doctest compiles as its own crate linking `neat_core`, so it is an
-/// out-of-crate caller: the `compile_fail` half must not compile because the
-/// variant is gone, while the passing half must, so a broken fixture cannot
-/// satisfy the failing half for the wrong reason.
+/// and has the same lines as the failing half, which differ only in the
+/// variant named and the code asserted. A doctest compiles as its own crate
+/// linking `neat_core`, so it is an out-of-crate caller: the `compile_fail`
+/// half must not compile because the variant is gone, while the passing half
+/// must, so a broken fixture cannot satisfy the failing half for the wrong
+/// reason.
 ///
 /// ```
 /// use neat_core::squash::SquashType;

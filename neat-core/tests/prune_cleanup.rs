@@ -1037,7 +1037,8 @@ fn a_fold_reproduces_the_forward_pass_for_every_squash() {
     // each unknown or retired code to `Identity`, so only a live variant's own
     // code round-trips. This reuses neither the sweep's range nor its skip
     // list: narrowing the sweep or skipping another code turns the test red,
-    // and a new squash variant past code 37 does too until the sweep reaches it.
+    // and a new squash variant past code 37 (with its `From<u8>` arm) does too
+    // until the sweep reaches it.
     let live_codes = (0u8..=u8::MAX)
         .filter(|&code| SquashType::from(code) as u8 == code)
         .count();
