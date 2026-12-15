@@ -1815,6 +1815,7 @@ impl Engine {
     /// | a target that does not sum its inward terms, unless the neuron has exactly one inward edge and bias `0` | a `MINIMUM`/`MAXIMUM` target reduces its whole range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
     /// | an `IF` target and a bias, in a creature carrying no support constant | the `IF` adds its bias to **whichever** branch runs, so the relay's constant has to ride a role-scoped edge instead of the target's bias — and minting a node to retire one is no gain |
     /// | a rewired edge landing on an existing one that [`merge_weights`] will not merge | cleanup's own rule: an extreme merge needs a constant source, and an exact-zero sum is never manufactured |
+    /// | a rewired or support-edge weight that is exactly zero (a `±0.0` relay edge, or an underflowing product) | the #908 invariant: a splice never manufactures an exact-zero synapse; the zero-weight prune owns the existing zero |
     /// | a product, bias fold or merged weight the forward pass cannot carry ([`representable`]) | the compiled network computes in `f32`, so a value past that range reaches it as an infinity |
     /// | more than [`MAX_NET_NEW_SYNAPSES_PER_SPLICE`] net new synapses | the score's 10:1 neuron-to-synapse ratio: past nine, the trade stops paying |
     ///
@@ -1914,7 +1915,8 @@ impl Engine {
 
             for feed in &inward {
                 let weight = feed.weight * out.weight;
-                if !representable(weight) {
+                // Issue #909: the #908 invariant - a splice never manufactures an exact-zero edge.
+                if weight == 0.0 || !representable(weight) {
                     return Ok(None);
                 }
                 let rewired = SynapseExport {
@@ -1940,7 +1942,8 @@ impl Engine {
             // relay contributed.
             if target_squash == SquashType::If && bias != 0.0 {
                 let weight = out.weight * bias;
-                if !representable(weight) {
+                // Issue #909: the #908 invariant - a splice never manufactures an exact-zero edge.
+                if weight == 0.0 || !representable(weight) {
                     return Ok(None);
                 }
                 let from_uuid = support

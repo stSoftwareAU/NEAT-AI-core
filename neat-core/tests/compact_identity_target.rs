@@ -1,5 +1,7 @@
 //! Characterises the target transform shared by Ockham and Rebase.
-use neat_core::{CreatureExport, collapse_identity_target, parse_creature_json};
+use neat_core::{
+    CreatureExport, IdentityTargetError, collapse_identity_target, parse_creature_json,
+};
 use serde_json::json;
 
 fn fixture() -> CreatureExport {
@@ -121,4 +123,82 @@ fn refuses_invalid_width_non_identity_and_aggregate_consumers() {
     let mut before = fixture();
     before.neurons[1].squash = Some("MAXIMUM".into());
     assert!(collapse_identity_target(&before, "relay").is_err());
+}
+
+fn parallel_fixture(existing: f64) -> CreatureExport {
+    parse_creature_json(
+        &json!({"input":1,"output":1,"neurons":[
+            {"type":"hidden","uuid":"relay","bias":0.0,"squash":"IDENTITY"},
+            {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+        ],"synapses":[
+            {"fromUUID":"input-0","toUUID":"output-0","weight":existing},
+            {"fromUUID":"input-0","toUUID":"relay","weight":0.5},
+            {"fromUUID":"relay","toUUID":"output-0","weight":1.0}
+        ]})
+        .to_string(),
+    )
+    .unwrap()
+}
+
+// Issue #909: the #908 no-new-exact-zero invariant.
+#[test]
+fn refuses_a_bypass_whose_relay_edge_is_negative_zero() {
+    let mut before = fixture();
+    before.synapses[1].weight = -0.0;
+    let saved = before.clone();
+    match collapse_identity_target(&before, "relay") {
+        Err(IdentityTargetError::Invalid(message)) => {
+            assert!(message.contains("exact-zero edge"), "{message}");
+            assert!(message.contains("input-1"), "{message}");
+        }
+        other => panic!("expected an exact-zero refusal, got {other:?}"),
+    }
+    assert_eq!(before, saved);
+}
+
+#[test]
+fn refuses_a_bypass_whose_product_underflows_to_zero() {
+    let mut before = fixture();
+    before.synapses[0].weight = 1e-200;
+    before.synapses[3].weight = 1e-200; // 1e-200 * 1e-200 underflows to +0.0
+    match collapse_identity_target(&before, "relay") {
+        Err(IdentityTargetError::Invalid(message)) => {
+            assert!(message.contains("exact-zero edge"), "{message}");
+        }
+        other => panic!("expected an exact-zero refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn refuses_a_bypass_that_cancels_a_parallel_edge_to_exactly_zero() {
+    // existing -0.5 + (0.5 * 1.0) == 0.0
+    let before = parallel_fixture(-0.5);
+    let saved = before.clone();
+    match collapse_identity_target(&before, "relay") {
+        Err(IdentityTargetError::Invalid(message)) => {
+            assert!(message.contains("cancel"), "{message}");
+            assert!(message.contains("exact-zero weight"), "{message}");
+        }
+        other => panic!("expected a cancellation refusal, got {other:?}"),
+    }
+    assert_eq!(before, saved);
+}
+
+#[test]
+fn merges_a_parallel_edge_when_the_sum_is_not_zero() {
+    // existing -0.25 + (0.5 * 1.0) == 0.25
+    let result = collapse_identity_target(&parallel_fixture(-0.25), "relay").unwrap();
+    assert_eq!(result.creature.synapses.len(), 1);
+    assert_eq!(result.creature.synapses[0].weight, 0.25);
+    assert!(result.bypasses[0].merged);
+}
+
+#[test]
+fn adds_a_new_edge_when_the_product_is_not_zero() {
+    let mut before = parallel_fixture(1.0);
+    before.synapses.remove(0);
+    let result = collapse_identity_target(&before, "relay").unwrap();
+    assert_eq!(result.creature.synapses.len(), 1);
+    assert_eq!(result.creature.synapses[0].weight, 0.5);
+    assert!(!result.bypasses[0].merged);
 }
