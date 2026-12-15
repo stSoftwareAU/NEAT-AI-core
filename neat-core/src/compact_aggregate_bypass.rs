@@ -23,11 +23,15 @@
 //! `f32(out * in)`, the consumer's bias gains `f32(out * b)` (see
 //! [`compose_affine`]), an existing untyped edge from the same source is merged
 //! into one (a merged weight of exactly zero drops the edge, never leaving a
-//! zero-weight synapse, Issue #908), and feeders left with no outward synapse go
+//! zero-weight synapse, Issue #908; a hidden consumer that the cancellation
+//! would leave with no inward synapse declines the bypass), and feeders left with no outward synapse go
 //! through the canonical orphan cascade. Consumers whose output an ulp can flip
 //! are left alone: IF, MINIMUM, MAXIMUM and every discontinuous squash. A back
 //! edge (a consumer not listed after the neuron, or a source not listed before
 //! it) is declined, and frozen structure is never touched.
+//!
+//! The result's synapses are re-sorted into canonical `(from, to, type)` order,
+//! because retargeting an edge to an earlier source breaks the sorted list.
 //!
 //! Core scores nothing. A `Candidates` result that is not [`exact`] is kept by
 //! the caller only on a strictly higher paired authoritative score, one paired
@@ -42,6 +46,7 @@ use crate::compact_constant_fold::{listing_positions, untyped};
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
 use crate::creature::{CreatureExport, canonical_input_index, compile_creature, parse_squash_name};
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
+use crate::if_graft::sort_synapses_canonically;
 use crate::squash::SquashType;
 
 /// `weight` and `bias_delta` of an affine producer `scale * x + offset` composed into a consumer edge of weight `out_weight`.
@@ -314,6 +319,15 @@ fn plan_for(
             if !merged.is_finite() {
                 return None;
             }
+            // An exact cancellation drops both edges into the consumer. A hidden
+            // consumer with no other inward edge would be left with none, which is
+            // not a valid hidden neuron, so the bypass is declined.
+            if merged == 0.0
+                && consumer.neuron_type == "hidden"
+                && lookup.inward_of(&consumer.uuid).len() == 2
+            {
+                return None;
+            }
         }
         composed.push(composition);
     }
@@ -407,6 +421,9 @@ pub fn bypass_single_input_aggregates(
         apply(&mut result, &plan);
     }
     if !bypassed.is_empty() {
+        // Retargeting an edge to an earlier source can leave the list out of
+        // `(from, to, type)` order, which `creature_validate` rule 25 rejects.
+        sort_synapses_canonically(&mut result);
         result.prune_memetic();
         check_frozen_topology(creature, &result).map_err(AggregateBypassError::FrozenTopology)?;
     }

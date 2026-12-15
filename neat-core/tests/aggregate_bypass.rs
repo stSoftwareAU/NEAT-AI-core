@@ -6,7 +6,8 @@
 
 use neat_core::{
     AggregateBypass, AggregateBypassError, AggregateBypassScope, CreatureExport, NeuronExport,
-    SynapseExport, bypass_single_input_aggregates, compile_creature, compose_affine,
+    SynapseExport, ValidateOptions, bypass_single_input_aggregates, compile_creature,
+    compose_affine, creature_validate,
 };
 
 const INPUTS: [f32; 6] = [-0.0, 0.0, 1e-45, -2.5, 3.0, 1e30];
@@ -72,6 +73,19 @@ fn single(
     )
 }
 
+/// Full `creature_validate` (Develop's rules 1-25), not just `compile_creature`.
+fn assert_valid(creature: &CreatureExport) {
+    if let Err(failure) = creature_validate(creature, &ValidateOptions::default()) {
+        panic!("invalid creature: {} ({})", failure.reason, failure.message);
+    }
+}
+
+fn run2(creature: &CreatureExport, a: f32, b: f32) -> f32 {
+    compile_creature(creature)
+        .unwrap()
+        .activate(&[a, b], creature.output)[0]
+}
+
 fn run(creature: &CreatureExport, input: f32) -> f32 {
     compile_creature(creature)
         .unwrap()
@@ -81,6 +95,7 @@ fn run(creature: &CreatureExport, input: f32) -> f32 {
 fn bypass(creature: &CreatureExport, scope: AggregateBypassScope) -> AggregateBypass {
     let result = bypass_single_input_aggregates(creature, scope).unwrap();
     assert!(compile_creature(&result.creature).is_ok());
+    assert_valid(&result.creature);
     result
 }
 
@@ -180,8 +195,8 @@ fn identity_into_a_fan_in_consumer_is_only_a_candidate() {
             neuron("output", "output-0", 0.0, "IDENTITY"),
         ],
         vec![
-            synapse("input-1", "output-0", 1.0, None),
             synapse("input-0", "a", 1.0, None),
+            synapse("input-1", "output-0", 1.0, None),
             synapse("a", "output-0", 1.0, None),
         ],
     );
@@ -325,8 +340,8 @@ fn a_back_edge_consumer_is_left_alone() {
         ],
         vec![
             synapse("input-0", "a", 1.0, None),
-            synapse("a", "c", 1.0, None),
             synapse("c", "output-0", 1.0, None),
+            synapse("a", "c", 1.0, None),
         ],
     );
     assert_unchanged(&original);
@@ -377,4 +392,102 @@ fn independent_aggregates_are_bypassed_in_listing_order() {
     assert_eq!(result.removed_neurons, 2);
     assert_eq!(result.removed_synapses, 2);
     assert_bit_identical(&original, &result.creature);
+}
+
+/// Two inputs with edges `input-0 -> a`, `input-1 -> output-0`, `a -> h`,
+/// `h -> output-0`: sorted, and retargeting `a -> h` to `input-0 -> h` puts
+/// source index 0 after source index 1.
+fn sorted_two_input_relay(w_in: f64, bias: f64, w_ah: f64) -> CreatureExport {
+    let original = creature_with(
+        2,
+        vec![
+            neuron("hidden", "a", bias, "MINIMUM"),
+            neuron("hidden", "h", 0.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            synapse("input-0", "a", w_in, None),
+            synapse("input-1", "output-0", 1.0, None),
+            synapse("a", "h", w_ah, None),
+            synapse("h", "output-0", 1.0, None),
+        ],
+    );
+    assert_valid(&original);
+    original
+}
+
+fn assert_sources_non_decreasing(creature: &CreatureExport) {
+    let position = |uuid: &str| -> usize {
+        match uuid.strip_prefix("input-") {
+            Some(n) => n.parse().unwrap(),
+            None => {
+                2 + creature
+                    .neurons
+                    .iter()
+                    .position(|n| n.uuid == uuid)
+                    .unwrap()
+            }
+        }
+    };
+    let sources: Vec<usize> = creature
+        .synapses
+        .iter()
+        .map(|s| position(&s.from_uuid))
+        .collect();
+    assert!(sources.windows(2).all(|w| w[0] <= w[1]), "{sources:?}");
+}
+
+#[test]
+fn an_exact_bypass_keeps_the_synapses_in_canonical_order() {
+    let original = sorted_two_input_relay(1.0, -0.0, 1.0);
+    let result = bypass(&original, AggregateBypassScope::Exact);
+    assert!(result.changed() && result.exact());
+    // input-1 -> output-0, input-0 -> h, h -> output-0 re-sorts to source order 0, 1, h.
+    assert_sources_non_decreasing(&result.creature);
+    assert_eq!(result.creature.synapses[0].from_uuid, "input-0");
+    assert_eq!(result.creature.synapses[0].to_uuid, "h");
+    for (a, b) in [(-0.0f32, 0.0f32), (3.0, -2.5), (1e30, 1e-45)] {
+        assert_eq!(
+            run2(&original, a, b).to_bits(),
+            run2(&result.creature, a, b).to_bits()
+        );
+    }
+}
+
+#[test]
+fn a_candidate_bypass_keeps_the_synapses_in_canonical_order() {
+    // h reads 3 * (2 * x0 + 0.5) = 6 * x0 + 1.5.
+    let original = sorted_two_input_relay(2.0, 0.5, 3.0);
+    assert!(!bypass(&original, AggregateBypassScope::Exact).changed());
+    let result = bypass(&original, AggregateBypassScope::Candidates);
+    assert!(result.changed() && !result.exact());
+    assert_sources_non_decreasing(&result.creature);
+    assert_eq!(edge_weight(&result.creature, "input-0", "h"), Some(6.0));
+    assert_eq!(result.creature.neurons[0].uuid, "h");
+    assert_eq!(result.creature.neurons[0].bias, 1.5);
+    for (a, b) in [(-2.5f32, 1.0f32), (3.0, -0.5)] {
+        assert_eq!(run2(&original, a, b), run2(&result.creature, a, b));
+    }
+}
+
+#[test]
+fn a_cancellation_that_would_strand_a_hidden_consumer_is_declined() {
+    // h = 1 + (-6 * x + 3 * (2 * x)) would cancel both inward edges into h and
+    // leave a hidden neuron with no inward synapse (NO_INWARD_CONNECTIONS).
+    let original = creature_with(
+        1,
+        vec![
+            neuron("hidden", "a", 0.0, "MINIMUM"),
+            neuron("hidden", "h", 1.0, "IDENTITY"),
+            neuron("output", "output-0", 0.0, "IDENTITY"),
+        ],
+        vec![
+            synapse("input-0", "a", 2.0, None),
+            synapse("input-0", "h", -6.0, None),
+            synapse("a", "h", 3.0, None),
+            synapse("h", "output-0", 1.0, None),
+        ],
+    );
+    assert_valid(&original);
+    assert_unchanged(&original);
 }

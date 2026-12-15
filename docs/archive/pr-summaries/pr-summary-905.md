@@ -15,7 +15,9 @@ consumers straight to its source.
   affine case into untyped sum consumers. The new edge weight is `f32(out · in)`
   and the consumer bias gains `f32(out · bias)`. If the consumer already has an
   untyped edge from the source, the two weights are added; when they cancel
-  exactly, the edge is dropped rather than left at zero weight (#908). Core
+  exactly, the edge is dropped rather than left at zero weight (#908); if that
+  would leave a hidden consumer with no inward synapse, the bypass is declined
+  instead. Core
   scores nothing: the caller keeps this result only on a strictly higher paired
   authoritative score, one batched score for the whole result.
 - `compose_affine(out_weight, scale, offset)` is the one affine composition
@@ -24,7 +26,8 @@ consumers straight to its source.
 - Neither scope touches an IF, MINIMUM or MAXIMUM consumer. The Candidates scope
   also leaves every discontinuous consumer alone, STEP and BIPOLAR included.
   Back edges, frozen structure and multi-input aggregates are declined. The
-  aggregate is removed through the #894 orphan cascade, and
+  aggregate is removed through the #894 orphan cascade, the result's synapses
+  are re-sorted into canonical `(from, to, type)` order, and
   `check_frozen_topology` checks the result against the input as a backstop.
 
 Closes #905.
@@ -56,6 +59,14 @@ Closes #905.
   - Any non-aggregate consumer qualifies, STEP and BIPOLAR included, because its
     sum is the same bits. Fan-in identity cases are routed to the Candidates
     scope rather than claimed exact.
+- **The result stays a valid creature.** Retargeting an edge to an earlier source
+  breaks the sorted synapse list (`creature_validate` rule 25, `SORT_FAILURE`),
+  so the list is re-sorted once at the end with `sort_synapses_canonically`. A
+  Candidates cancellation that would drop the last two inward edges of a hidden
+  consumer (rule 17, `NO_INWARD_CONNECTIONS`) is declined rather than rewritten:
+  the unchanged creature is the valid representation. Converting the consumer to
+  a constant, as `remove_neuron_by_bias_fold` does, was left out because the
+  bypass is only a candidate the caller scores anyway.
 - **Composition reads each factor as `f32`, as the scorer does.** The product is
   formed exactly in `f64` and rounded once. A zero or non-finite composed weight
   declines the bypass, so no zero-weight synapse is ever created.
@@ -105,7 +116,7 @@ flowchart LR
 
 ## Test Plan
 
-`neat-core/tests/aggregate_bypass.rs` adds 16 tests. The output oracle compiles
+`neat-core/tests/aggregate_bypass.rs` adds 19 tests. The output oracle compiles
 the original and the result with `compile_creature` and activates both, on
 inputs including -0, 0, a subnormal, negatives and 1e30. Expected weights and
 biases are literals.
@@ -126,6 +137,21 @@ biases are literals.
   `a_collision_with_an_existing_edge_merges_the_weights` and
   `an_exact_cancellation_drops_the_edge_and_its_dead_feeder` (no zero-weight
   synapse is left, and the cascade removes the dead feeder).
+- **Valid result** (review of #986): the test helper now runs the full
+  `creature_validate` on every result, not just `compile_creature`.
+  - `an_exact_bypass_keeps_the_synapses_in_canonical_order` and
+    `a_candidate_bypass_keeps_the_synapses_in_canonical_order` start from a
+    sorted two-input creature whose retargeted edge lands out of order, and
+    assert canonical order and the same outputs.
+  - `a_cancellation_that_would_strand_a_hidden_consumer_is_declined` asserts the
+    creature is returned unchanged (so its nonzero bias contribution is kept) and
+    validates.
+  - Mutation evidence: removing the sort turns both order tests red (and the
+    fan-in test); removing the stranded-consumer decline turns its test red.
+  - Two existing fixtures (`identity_into_a_fan_in_consumer_is_only_a_candidate`,
+    `a_back_edge_consumer_is_left_alone`) listed their synapses out of canonical
+    order; they were reordered so the full validator accepts the input. Their
+    assertions are unchanged.
 - **Declines:**
   - `consumers_that_an_ulp_could_flip_are_left_alone` (IF, MAXIMUM, MINIMUM,
     STEP, BIPOLAR);
@@ -136,7 +162,7 @@ biases are literals.
 - **Batch:** `independent_aggregates_are_bypassed_in_listing_order`.
 - **Red run:** the test file was written first and failed to compile (`E0432`,
   unresolved imports for the new API) before the module existed.
-- No existing test was edited.
+- No existing assertion was changed or removed; the two fixture reorderings are listed above.
 - `./quality.sh < /dev/null` exited 0 on the implementation commit `c3aed90`:
   fmt, clippy `-D warnings`, the full test suite, docs and the release build.
 
