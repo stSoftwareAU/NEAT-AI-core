@@ -10,6 +10,7 @@
 
 use crate::SquashType;
 use crate::creature::{CreatureExport, SynapseExport, parse_squash_name, validate_creature_width};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use std::fmt;
 
 /// One bypass produced by an incoming/outgoing pair, in encounter order.
@@ -52,6 +53,10 @@ pub enum IdentityTargetError {
         /// Existing edge role.
         role: String,
     },
+    /// The collapse would break the frozen-topology rule against the input
+    /// (Issue #964): it removes a frozen neuron, or removes or rewires a synapse
+    /// touching one, or a frozen synapse.
+    FrozenTopology(FrozenTopologyError),
 }
 impl fmt::Display for IdentityTargetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -62,10 +67,20 @@ impl fmt::Display for IdentityTargetError {
                 to_uuid,
                 role,
             } => write!(f, "typed parallel edge {from_uuid} -> {to_uuid} ({role})"),
+            Self::FrozenTopology(error) => {
+                write!(f, "collapse would break the frozen topology: {error}")
+            }
         }
     }
 }
-impl std::error::Error for IdentityTargetError {}
+impl std::error::Error for IdentityTargetError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FrozenTopology(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Remove one hidden IDENTITY target, folding its bias and bypassing its edges.
 ///
@@ -79,6 +94,9 @@ impl std::error::Error for IdentityTargetError {}
 /// # Errors
 /// Refuses invalid widths, non-hidden/non-IDENTITY targets, typed incident edges,
 /// aggregate or missing consumers, bypass self-loops, and typed parallel edges.
+/// Returns [`IdentityTargetError::FrozenTopology`] when the collapse would
+/// remove a frozen neuron, or remove or rewire a synapse touching one, or a
+/// frozen synapse (Issue #964); a frozen target is therefore always refused.
 /// Refusal never mutates the supplied graph.
 pub fn collapse_identity_target(
     creature: &CreatureExport,
@@ -191,6 +209,7 @@ pub fn collapse_identity_target(
     working
         .synapses
         .retain(|s| s.from_uuid != uuid && s.to_uuid != uuid);
+    check_frozen_topology(creature, &working).map_err(IdentityTargetError::FrozenTopology)?;
     Ok(IdentityTargetCollapse {
         creature: working,
         bias_updates,

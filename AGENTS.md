@@ -369,6 +369,25 @@ Where it is enforced:
   what `pinned_by_frozen` pins (struct marks, tags, synapses touching a frozen
   neuron), as compaction's aggressive pass does, and a changed result is checked
   against the input as a backstop.
+- **Host-driven rewrites** — compaction never calls these, so each of these
+  checks its own result against the input: `collapse_identity_target`
+  (`IdentityTargetError::FrozenTopology`), `merge_shared_signature_neurons`
+  (`SignatureMergeError::FrozenTopology`, checked on a merge that is kept; a
+  result its self-guard refuses comes back unchanged), `fold_observed_constants`
+  (`ObservedConstantError::FrozenTopology`; `score_observed_constants` surfaces
+  it as `ObservedFoldScoreError::Observation(..)` before any score),
+  `drop_dominated_aggregate_inputs` / `score_dominated_aggregate_inputs`
+  (`AggregateDominanceError::FrozenTopology`, checked after the drop and its
+  Safe compaction; the score function wraps it in
+  `AggregateDominanceScoreError::Dominance`) and `flatten_corpus_decided_ifs`
+  (`CorpusIfError::FrozenTopology`, for the flatten itself before cleanup and for
+  a cleanup cascade that would remove frozen structure, which is mapped from
+  `CleanupError::FrozenTopology` rather than wrapped in `CorpusIfError::Cleanup`).
+  `propose_smooth_synapse_deletions` / `delete_smooth_synapse` use the shared
+  `pinned_by_frozen` + `frozen_neuron_set` predicate: a synapse with its own
+  mark, or touching a frozen neuron (struct mark or tags) at either endpoint, is
+  not proposed and `delete_smooth_synapse` returns `None`. No error type changes
+  there.
 
 Not covered: the single-rule compaction primitives re-exported from `lib.rs`,
 when called directly, do **not** run `check_frozen_topology`. Compaction
@@ -376,14 +395,7 @@ composes these under `frozen_gated`: `fold_constants`, `bypass_complement`,
 `fold_identity_chain`, `merge_parallel_bridges`, `aggressive_prune` (it reads
 only the indices it is given), `prune_zero_weight_synapses*`,
 `remove_backward_synapses`, `merge_redundant_constants*`, `collapse_constant_if`
-and `simplify_large_weights`. These host-driven rewrites are **not** called by
-compaction and do not run the check themselves: `collapse_identity_target`,
-`merge_shared_signature_neurons`, `fold_observed_constants`,
-`drop_dominated_aggregate_inputs`, `delete_smooth_synapse` (it reads the tags
-only; `score_smooth_synapse_deletions` uses it) and `flatten_corpus_decided_ifs`
-(its cleanup stage runs `cleanup_creature_with`, which refuses a frozen break,
-but its own IF flattening is not checked). Some of these take `CompactionTags`
-or frozen sets and honour them as documented on each. Also not covered:
+and `simplify_large_weights`. Also not covered:
 `fold_traced_constants_indexed` (it works on buffers, with no creature); the
 `compact_recorded_f32` replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`), whose `()`
 return cannot carry a refusal without a three-phase signature change
@@ -394,7 +406,8 @@ Core never chooses which neurons or synapses are frozen and never scores; the
 host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`,
 `frozen_round_trip.rs`, `frozen_entry_points.rs`, `frozen_graft.rs`,
 `frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs`,
-`frozen_prune_cascade.rs` and `frozen_targeted_transforms.rs` (all under
+`frozen_prune_cascade.rs`, `frozen_targeted_transforms.rs`,
+`frozen_host_rewrites.rs` and `frozen_host_scored_rewrites.rs` (all under
 `neat-core/tests/`).
 
 ## Unsafe & SIMD invariants

@@ -17,6 +17,7 @@ use crate::compact_constant_fold::{ConstantFold, fold_observed};
 use crate::compact_creature::CompactOutcome;
 use crate::compact_score_verified::{CandidateScore, ScoreVerifiedError, improves, score_trial};
 use crate::creature::{CreatureExport, compile_creature};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 
 /// One observation input the caller proved takes `value` on every record of the corpus it scores.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,12 +29,16 @@ pub struct ObservedConstant {
 }
 
 /// Why an observed-constant fold was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ObservedConstantError {
     /// The creature does not compile.
     InvalidCreature(String),
     /// An index out of range, a non-finite value, or an input listed twice.
     InvalidObservation(String),
+    /// The fold would break the frozen-topology rule against the input
+    /// (Issue #964): it removes a frozen neuron, or removes or rewires a synapse
+    /// touching one, or a frozen synapse.
+    FrozenTopology(FrozenTopologyError),
 }
 
 impl fmt::Display for ObservedConstantError {
@@ -41,11 +46,21 @@ impl fmt::Display for ObservedConstantError {
         match self {
             Self::InvalidCreature(message) => write!(f, "invalid creature: {message}"),
             Self::InvalidObservation(message) => write!(f, "invalid observation: {message}"),
+            Self::FrozenTopology(error) => {
+                write!(f, "fold would break the frozen topology: {error}")
+            }
         }
     }
 }
 
-impl std::error::Error for ObservedConstantError {}
+impl std::error::Error for ObservedConstantError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FrozenTopology(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Fold synapses from the observed constant inputs into their consumers.
 ///
@@ -58,6 +73,14 @@ impl std::error::Error for ObservedConstantError {}
 ///
 /// The result is a candidate: [`score_observed_constants`] is the gate that
 /// keeps it only on a strictly higher paired score.
+///
+/// # Errors
+/// [`ObservedConstantError::InvalidObservation`] for an index out of range, a
+/// non-finite value or an input listed twice,
+/// [`ObservedConstantError::InvalidCreature`] when the creature does not
+/// compile, and [`ObservedConstantError::FrozenTopology`] when the fold would
+/// remove a frozen neuron, or remove or rewire a synapse touching one, or a
+/// frozen synapse (Issue #964).
 pub fn fold_observed_constants(
     creature: &CreatureExport,
     observed: &[ObservedConstant],
@@ -96,7 +119,10 @@ pub fn fold_observed_constants(
         );
         inputs[constant.input] = constant.value;
     }
-    Ok(fold_observed(creature, &values, &inputs))
+    let fold = fold_observed(creature, &values, &inputs);
+    check_frozen_topology(creature, &fold.creature)
+        .map_err(ObservedConstantError::FrozenTopology)?;
+    Ok(fold)
 }
 
 /// What [`score_observed_constants`] decided.
@@ -143,7 +169,9 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for ObservedFoldScoreError<
 /// rule [`score_verified_prune`](crate::score_verified_prune) uses). An equal
 /// score keeps the original. When nothing folds, only the baseline is scored.
 /// `expired` is polled before each score; a deadline or scorer error returns no
-/// creature.
+/// creature. A fold that would break the frozen topology is refused before any
+/// score as [`ObservedFoldScoreError::Observation`] carrying
+/// [`ObservedConstantError::FrozenTopology`] (Issue #964).
 pub fn score_observed_constants<E>(
     creature: &CreatureExport,
     observed: &[ObservedConstant],

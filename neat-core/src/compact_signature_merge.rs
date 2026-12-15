@@ -100,6 +100,7 @@ use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, parse_squash_name, parse_synapse_type,
     synapse_type_name_from,
 };
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::prune_cleanup::{MAX_SUPPORT_CONSTANTS, SUPPORT_CONSTANT_BIAS};
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
@@ -116,10 +117,11 @@ pub struct SignatureMerge {
     pub removed_neurons: usize,
 }
 
-/// A merge that would produce a non-finite number.
+/// A merge that would produce a non-finite number, or break the frozen
+/// topology.
 ///
 /// The input is never mutated, so the error leaves nothing half-written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SignatureMergeError {
     /// A folded outward weight (`w_A + alpha * w_B`, or `alpha * w_B` for a new
     /// edge) was not finite.
@@ -132,6 +134,10 @@ pub enum SignatureMergeError {
         /// UUID of the target neuron whose bias did not fold.
         neuron_uuid: String,
     },
+    /// The merge would break the frozen-topology rule against the input
+    /// (Issue #964): it removes a frozen neuron, or removes or rewires a synapse
+    /// touching one, or a frozen synapse.
+    FrozenTopology(FrozenTopologyError),
 }
 
 impl fmt::Display for SignatureMergeError {
@@ -145,11 +151,24 @@ impl fmt::Display for SignatureMergeError {
                 f,
                 "signature merge would give neuron {neuron_uuid} a non-finite bias"
             ),
+            Self::FrozenTopology(error) => {
+                write!(
+                    f,
+                    "signature merge would break the frozen topology: {error}"
+                )
+            }
         }
     }
 }
 
-impl std::error::Error for SignatureMergeError {}
+impl std::error::Error for SignatureMergeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FrozenTopology(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// How a removed neuron `B` relates to the survivor `A`: `B = alpha * A + beta`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -308,7 +327,11 @@ struct Candidate<'a> {
 ///
 /// # Errors
 ///
-/// [`SignatureMergeError`] when a folded weight or bias is not finite.
+/// [`SignatureMergeError`] when a folded weight or bias is not finite, or
+/// [`SignatureMergeError::FrozenTopology`] when a merge that would be kept
+/// removes a frozen neuron, or removes or rewires a synapse touching one, or a
+/// frozen synapse (Issue #964). A result the self-guard refuses is returned
+/// unchanged and is not checked.
 ///
 /// # Examples
 ///
@@ -377,6 +400,7 @@ pub fn merge_shared_signature_neurons(
             removed_neurons: 0,
         });
     }
+    check_frozen_topology(creature, &current).map_err(SignatureMergeError::FrozenTopology)?;
     current.prune_memetic();
     Ok(SignatureMerge {
         creature: current,

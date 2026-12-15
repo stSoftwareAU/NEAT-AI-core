@@ -230,6 +230,51 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.41.0` — the host-driven rewrites refuse a frozen-topology break (Issue #964)
+
+Two kinds of break: **signature** and **documented behaviour**.
+
+- **New variants.** `IdentityTargetError::FrozenTopology`,
+  `SignatureMergeError::FrozenTopology`, `ObservedConstantError::FrozenTopology`,
+  `AggregateDominanceError::FrozenTopology` and `CorpusIfError::FrozenTopology`.
+  None is `#[non_exhaustive]`, so an exhaustive `match` on them stops compiling.
+  Each also implements `Error::source` for the new variant.
+- **`Eq` dropped.** `SignatureMergeError` and `ObservedConstantError` no longer
+  derive `Eq` (`FrozenTopologyError` is not `Eq`); they keep `PartialEq`.
+- **Behaviour.** `collapse_identity_target`, `merge_shared_signature_neurons`
+  (on a merge that is kept), `fold_observed_constants`,
+  `drop_dominated_aggregate_inputs`, `score_dominated_aggregate_inputs` and
+  `flatten_corpus_decided_ifs` now refuse where they used to rewrite frozen
+  structure. `score_observed_constants` surfaces the refusal as
+  `ObservedFoldScoreError::Observation(ObservedConstantError::FrozenTopology(_))`
+  before any score, and `score_dominated_aggregate_inputs` wraps it in
+  `AggregateDominanceScoreError::Dominance`. `flatten_corpus_decided_ifs` used to
+  surface a cleanup cascade that would remove frozen structure as
+  `CorpusIfError::Cleanup(CleanupError::FrozenTopology(_))`; it now answers
+  `CorpusIfError::FrozenTopology`. `propose_smooth_synapse_deletions` and
+  `delete_smooth_synapse` widen what they treat as frozen: a synapse with its own
+  `frozen` mark, or touching a frozen neuron (struct mark or tags) at either
+  endpoint, is no longer proposed and `delete_smooth_synapse` returns `None`;
+  before, only the tags' frozen synapse set and a frozen destination were
+  honoured. No error type changes there.
+
+**Migration.** Add a match arm (or a wildcard) for the new variants, and stop
+relying on `Eq` for `SignatureMergeError` and `ObservedConstantError`; match
+`CorpusIfError::FrozenTopology` where `CorpusIfError::Cleanup` was inspected for a
+frozen break. Downstream check: NEAT-AI-Rebase `rebase/src/ockham.rs` and
+NEAT-AI-Ockham `ockham/src/collapse.rs` match `IdentityTargetError` with a
+wildcard arm; NEAT-AI-Forests `forests/src/readout/dead.rs` handles
+`flatten_corpus_decided_ifs` errors through `to_string()`; a GitHub code search
+found no downstream use of the other error types, so they keep compiling.
+
+**Still not covered:** the single-rule compaction primitives re-exported from
+`lib.rs` when called directly (compaction composes them under `frozen_gated`),
+`fold_traced_constants_indexed` (buffers, no creature), the `compact_recorded_f32`
+replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`, whose
+`()` return cannot carry a refusal without a three-phase signature change) and
+the `discovery_compensation` row operations. See AGENTS.md, "One frozen-topology
+rule".
+
 ### `0.40.0` — every public rewrite entry point refuses a frozen-topology break (Issue #964)
 
 Two kinds of break: **signature** and **documented behaviour**.
