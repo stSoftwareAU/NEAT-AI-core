@@ -5,6 +5,7 @@
 //! refusal has an unfrozen control, identical but for the mark, that succeeds
 //! and rewrites: the mark is what holds the structure.
 
+use neat_core::compact_dead_subgraphs::prune_dead_subgraphs;
 use neat_core::compact_tags::CompactionTags;
 use neat_core::prune_cleanup::cleanup_creature_with_tags;
 use neat_core::{
@@ -96,6 +97,79 @@ fn cleanup_creature_with_tags_honours_a_tag_only_frozen_neuron() {
         }
         other => panic!("expected a frozen refusal, got {other:?}"),
     }
+}
+
+#[test]
+fn cleanup_creature_with_tags_leaves_the_callers_tags_unchanged_on_a_frozen_refusal() {
+    let mut tags = CompactionTags::default();
+    tags.frozen_neurons.insert("h-dead".to_string());
+    let before = tags.clone();
+    let result =
+        cleanup_creature_with_tags(&dead_end("", ""), CleanupOptions::default(), &mut tags);
+    assert!(result.is_err(), "the tag-frozen neuron must be refused");
+    // Cleanup prunes the tags to the surviving structure, which would drop
+    // `h-dead`; a refusal must hand the caller back exactly what it passed.
+    assert_eq!(tags, before);
+}
+
+/// `input-0 -> live -> output-0` is the live path; `input-0 -> dead ->
+/// island -> island` never reaches an output, so the dead-subgraph pass
+/// removes `dead`, `island` and their three edges (the shape
+/// `compact_dead_subgraph_parity.rs` uses).
+fn island(island_mark: &str, edge_mark: &str) -> CreatureExport {
+    parse_creature_json(&format!(
+        r#"{{
+          "input":1,"output":1,
+          "neurons":[
+            {{"type":"hidden","uuid":"live","squash":"LOGISTIC","bias":-1}},
+            {{"type":"hidden","uuid":"dead","squash":"LOGISTIC","bias":0.5}},
+            {{"type":"hidden","uuid":"island","squash":"MEAN","bias":-0.25{island_mark}}},
+            {{"type":"output","uuid":"output-0","squash":"LOGISTIC","bias":0}}
+          ],
+          "synapses":[
+            {{"fromUUID":"input-0","toUUID":"live","weight":0.1}},
+            {{"fromUUID":"input-0","toUUID":"dead","weight":0.5}},
+            {{"fromUUID":"live","toUUID":"output-0","weight":0.2}},
+            {{"fromUUID":"dead","toUUID":"island","weight":0.7{edge_mark}}},
+            {{"fromUUID":"island","toUUID":"island","weight":0.7}}
+          ]
+        }}"#
+    ))
+    .expect("fixture parses")
+}
+
+#[test]
+fn prune_dead_subgraphs_refuses_to_remove_a_frozen_island_neuron() {
+    match prune_dead_subgraphs(&island(FROZEN, "")) {
+        Err(CleanupError::FrozenTopology(FrozenTopologyError::NeuronRemoved { uuid })) => {
+            assert_eq!(uuid, "island");
+        }
+        other => panic!("expected a frozen refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn prune_dead_subgraphs_refuses_to_remove_a_frozen_synapse() {
+    match prune_dead_subgraphs(&island("", FROZEN)) {
+        Err(CleanupError::FrozenTopology(FrozenTopologyError::SynapseRemoved {
+            from_uuid,
+            to_uuid,
+            role,
+        })) => {
+            assert_eq!((from_uuid.as_str(), to_uuid.as_str()), ("dead", "island"));
+            assert_eq!(role, None);
+        }
+        other => panic!("expected a frozen refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn prune_dead_subgraphs_removes_the_same_island_when_unfrozen() {
+    let pruned = prune_dead_subgraphs(&island("", "")).expect("prune");
+    let uuids: Vec<_> = pruned.neurons.iter().map(|n| n.uuid.as_str()).collect();
+    assert_eq!(uuids, vec!["live", "output-0"]);
+    // `input-0 -> live` and `live -> output-0` survive.
+    assert_eq!(pruned.synapses.len(), 2);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use crate::creature::{CreatureExport, canonical_input_index};
 use crate::creature_validate::{ValidateOptions, creature_validate};
 use crate::if_graft::validate_creature_topology;
-use crate::prune_cleanup::CleanupError;
+use crate::prune_cleanup::{CleanupError, admit_frozen};
 use crate::reachability::{ReachabilityClass, reachability_diagnostics};
 
 /// Remove hidden/constant neurons which cannot influence any output.
@@ -20,10 +20,17 @@ use crate::reachability::{ReachabilityClass, reachability_diagnostics};
 /// Refuses a malformed topology before allocating the indexed graph. The
 /// returned creature preserves neuron ordering, synapse ordering and live
 /// parameters; only dead rows and their stale memetic references are removed.
+///
+/// Refuses with [`CleanupError::FrozenTopology`] when the removal would break
+/// the frozen-topology rule (Issue #964): a frozen neuron, a frozen synapse or
+/// a synapse touching a frozen neuron in a dead subgraph. Compaction calls
+/// the crate-private validated form instead, and narrows rather than refuses.
 pub fn prune_dead_subgraphs(creature: &CreatureExport) -> Result<CreatureExport, CleanupError> {
     validate_creature_topology(creature).map_err(CleanupError::MalformedResult)?;
     creature_validate(creature, &ValidateOptions::default()).map_err(CleanupError::Invalid)?;
-    Ok(prune_dead_subgraphs_validated(creature))
+    let pruned = prune_dead_subgraphs_validated(creature);
+    admit_frozen(creature, None, &pruned)?;
+    Ok(pruned)
 }
 
 /// Called only after both topology and creature validation have succeeded.

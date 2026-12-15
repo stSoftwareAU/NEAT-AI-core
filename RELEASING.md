@@ -246,7 +246,8 @@ Two kinds of break: **signature** and **documented behaviour**.
   `Refused(String)` / `FrozenTopology(..)`. Both drop `Eq` (they keep
   `PartialEq`).
 - **Behaviour.** `cleanup_creature`, `cleanup_creature_with`,
-  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons`, every `graft_*`,
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons`,
+  `prune_dead_subgraphs`, every `graft_*`,
   `merge_duplicate_synapses`, `repair_inward_synapses`, `remove_hidden_neuron`,
   `remove_neuron_by_bias_fold`, `remove_neuron`, `simplify_creature`,
   `fold_traced_constants`, `merge_affine_target`, `substitute_constant_target`
@@ -257,7 +258,9 @@ Two kinds of break: **signature** and **documented behaviour**.
   `removeHidden` and `mergeDuplicates` `narrow_operation` cases and its
   `repairInward/clear_roles_true` case now record the refusal, with unfrozen
   counterparts added. `score_verified_prune` no longer removes struct-marked
-  frozen structure.
+  frozen structure. `prune_neuron` / `prune_synapse` are unchanged: a cleanup
+  cascade that would remove frozen structure still answers
+  `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, not `PruneError::Cleanup`.
 
 **Migration.** Add the new arms; `SimplifyError { reason }` becomes
 `SimplifyError::Refused { reason }`; `TargetTransformError(s)` becomes

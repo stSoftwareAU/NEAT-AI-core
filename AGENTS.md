@@ -333,10 +333,15 @@ Where it is enforced:
   backstop if a finished result still breaks it. This covers
   `compact_creature*` and the `compact_creature_json` compact modes that call it.
 - **`prune_neuron` / `prune_synapse`** refuse with `PruneError::Frozen`,
-  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result).
+  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result,
+  cleanup cascade included: they settle the cut through the internal
+  `cleanup_creature_with_unchecked`, so a cascade that would remove frozen
+  structure is `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, never a
+  wrapped `PruneError::Cleanup`).
 - **`squash_trial`** honours the struct marks as well as the tags.
 - **Direct cleanup** — `cleanup_creature`, `cleanup_creature_with`,
-  `cleanup_creature_with_tags` and `cleanup_orphaned_neurons` refuse with
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons` and
+  `prune_dead_subgraphs` refuse with
   `CleanupError::FrozenTopology` (the tags' frozen sets are read as well as the
   struct marks). Compaction calls the internal
   `cleanup_creature_with_tags_unchecked` so it can narrow instead.
@@ -351,7 +356,8 @@ Where it is enforced:
   (`TracedConstantError::FrozenTopology`), and `merge_affine_target` /
   `substitute_constant_target` / `ablate_mean_target`
   (`TargetTransformError::FrozenTopology`). A `pub(crate)` unchecked twin exists
-  only where compaction or `squash_trial` needs the raw result:
+  only where compaction, `squash_trial` or the prune paths need the raw
+  result: `cleanup_creature_with_unchecked`,
   `repair_inward_synapses_unchecked`, `remove_neuron_by_bias_fold_unchecked`
   and `remove_neuron_unchecked` (`merge_duplicate_synapses_unchecked` is private
   to its file).
@@ -387,8 +393,9 @@ return cannot carry a refusal without a three-phase signature change
 Core never chooses which neurons or synapses are frozen and never scores; the
 host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`,
 `frozen_round_trip.rs`, `frozen_entry_points.rs`, `frozen_graft.rs`,
-`frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs` and
-`frozen_targeted_transforms.rs` (all under `neat-core/tests/`).
+`frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs`,
+`frozen_prune_cascade.rs` and `frozen_targeted_transforms.rs` (all under
+`neat-core/tests/`).
 
 ## Unsafe & SIMD invariants
 
