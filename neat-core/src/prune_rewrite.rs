@@ -173,6 +173,7 @@ fn inward_edge_count(creature: &CreatureExport, uuid: &str) -> usize {
 fn replacement(squash: SquashType) -> Option<SquashType> {
     let to = match squash {
         // Reducing one term is that term, and all three then add the bias.
+        #[allow(deprecated)] // #978: replacement rule for the deprecated Mean variant
         SquashType::Minimum | SquashType::Maximum | SquashType::Mean => SquashType::Identity,
         _ => return None,
     };
@@ -191,6 +192,7 @@ mod tests {
     use super::*;
 
     /// The answer the table gives for each aggregate, by name.
+    #[allow(deprecated)] // #978: the table names the deprecated Mean variant
     const TABLE: [(SquashType, f64, Option<SquashType>); 4] = [
         (SquashType::Minimum, 0.25, Some(SquashType::Identity)),
         (SquashType::Maximum, 0.25, Some(SquashType::Identity)),
@@ -248,6 +250,7 @@ mod tests {
     /// The clamp guard is what makes the table safe to extend, so it has to
     /// actually refuse a mismatch.
     #[test]
+    #[allow(deprecated)] // #978: exercises the deprecated Mean variant
     fn a_replacement_whose_clamp_moved_is_refused() {
         // `LOGISTIC` bounds at `(0, 1)` where `MEAN` is unbounded, so the guard
         // refuses it however the rule table were written.

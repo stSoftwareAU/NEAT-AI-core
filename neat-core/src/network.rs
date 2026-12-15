@@ -812,6 +812,7 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
+                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
                     SquashType::Mean => {
                         let n = (end_synapse - start_synapse) as f32;
                         if n <= 0.0 {
@@ -958,6 +959,7 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
+                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
                     SquashType::Mean => {
                         let n = (end_synapse - start_synapse) as f32;
                         if n <= 0.0 {
@@ -1178,6 +1180,7 @@ impl CompiledNetwork {
                         // For aggregate functions, hintValue is the same as activation
                         (result, result)
                     }
+                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
                     SquashType::Mean => {
                         let n = num_synapse as f32;
                         let result = if n <= 0.0 {
@@ -1388,6 +1391,7 @@ impl CompiledNetwork {
                             trace3,
                         );
                     }
+                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
                     SquashType::Mean => {
                         Self::process_mean_4way(
                             &self.synapses,
@@ -1838,6 +1842,7 @@ impl CompiledNetwork {
         trace3: &mut Vec<f32>,
     ) {
         let n = num_synapse as f32;
+        #[allow(deprecated)] // #978: backprop helper for the deprecated Mean variant
         let squash = SquashType::Mean;
 
         if n <= 0.0 {

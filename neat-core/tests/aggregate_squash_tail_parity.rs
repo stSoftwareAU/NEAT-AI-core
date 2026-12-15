@@ -26,6 +26,7 @@ use neat_core::{CompiledNetwork, NeuronData, SynapseData};
 /// The aggregate squashes a compiled network may still declare. Issue #831
 /// rejects squash codes 35 and 36 (`HYPOT` / `HYPOTv2`) at load, so the tail
 /// parity below covers the four loadable aggregates.
+#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 const AGGREGATES: [SquashType; 4] = [
     SquashType::Minimum,
     SquashType::Maximum,

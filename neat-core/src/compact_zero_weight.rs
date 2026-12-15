@@ -562,6 +562,7 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 ///   towards zero.
 ///
 /// Point-wise squashes see only the weighted sum, so they are not listed.
+#[allow(deprecated)] // #978: the aggregate list names the deprecated Mean variant
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
