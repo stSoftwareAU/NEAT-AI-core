@@ -207,9 +207,37 @@ Primitives not swept, and why:
 ## 7. Open items before closure
 
 - File the zero-edge producer issue in `stSoftwareAU/NEAT-AI-Examples`
-  (section 4).
-- Private consumers validate separately; no private data was read here (none
-  of the fourteen repositories is private).
+  (section 4). This run's `gh` guard allows writes to NEAT-AI-core only, so the
+  issue below is a draft for an operator to file unchanged, then link from
+  #909:
+
+  > **Title:** Finalise demo creatures through shared core compaction
+  > (zero-edge prevention, stSoftwareAU/NEAT-AI-core#909)
+  >
+  > The topology producers here write creatures without the shared Safe
+  > finalisation from NEAT-AI-core #908: `synthetic_synapse_example.ts`
+  > (weight-0 synthetic edges), `crossover_example.ts` (`(a+b)/2` can cancel to
+  > exact 0) and `crispr_injection.ts` (local graft). Move the NEAT-AI pin to a
+  > release whose core is v0.34.0 or later. Pass every creature these demos
+  > write or promote through NEAT-AI's binding of core `compact_creature` (Safe
+  > mode) before scoring or export. Do not add a local zero-edge filter.
+  > Acceptance: no demo output keeps a redundant exact-zero synapse, and a second
+  > Safe compaction of each output is a no-op. `discovery_at_scale.ts` zeroes
+  > weights deliberately as a fixture and is out of scope.
+- Private consumers validate separately. No private data was read here (none
+  of the fourteen repositories is private), and nothing from a private
+  consumer goes into this record or the tracker. Each private consumer runs the
+  check in its own environment against the core tag it pins:
+  1. `cargo test -p neat-core --test zero_edge_acceptance --test
+     compact_no_zero_manufacture` at that tag. The tag must include this
+     guard. These tests use public synthetic fixtures only.
+  2. Pass each creature it commits through `compact_creature` with
+     `CompactOptions::default()` (Safe). Then pass the result again and require
+     `CompactOutcome::NoOp`.
+  3. Report only pass/fail, the pinned tag and the counts of removed
+     synapses and neurons. Never report creature JSON, weights or corpus data.
+
+  No private consumer has reported here yet.
 - Consumer pins moving to a post-#908 release (Predict, Examples, Refinery's
   harness) is per-repository family-sync work.
 - The `.sha256` comparison and JSR availability of NEAT-AI v9.1.4+ remain

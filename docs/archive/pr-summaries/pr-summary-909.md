@@ -78,7 +78,8 @@ one there. Part of #909.
   zero-edge issue.
 - This run's `gh` writes are confined to NEAT-AI-core, so the Examples issue
   could not be filed from here. It needs filing in
-  `stSoftwareAU/NEAT-AI-Examples` (for example with the worker's `route-issue`
+  `stSoftwareAU/NEAT-AI-Examples` from the draft in section 7 of the record
+  (for example with the worker's `route-issue`
   command).
 
 ## Evidence
@@ -112,15 +113,19 @@ flowchart LR
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — If any producer is not covered, raise linked implementation
-  issue in that repo before closing this tracker — reason: external:
-  NEAT-AI-Examples is an uncovered producer
-  (`docs/research/compaction-zero-edge-acceptance-2026-12-15.md` section 4).
-  This run's GitHub writes are limited to NEAT-AI-core, so an operator must file
-  the issue in `stSoftwareAU/NEAT-AI-Examples`, for example with `route-issue`.
+  issue in that repo before closing this tracker — reviewer: missing — reason:
+  NEAT-AI-Examples is not covered (record section 4) and no issue is filed
+  there yet. This run's `gh` guard allows writes to NEAT-AI-core only, so it
+  cannot file one. Record section 7 now holds an issue draft for an operator
+  to file unchanged and link from #909.
 - **missing** — Private consumers validate separately without publishing private
-  data — reason: external: private consumers are outside this run's reach. All
-  fourteen public family repositories were checked here.
+  data — reviewer: missing — reason: no private consumer has validated yet. That
+  happens outside this repository. Record section 7 now gives the procedure:
+  the public-fixture guards at the pinned tag, a Safe compaction that is a
+  no-op on repeat, and reporting only pass/fail and counts.
 
 ## Test Plan
 
@@ -165,5 +170,5 @@ Not done or not checked:
   because the asset download was blocked.
 - The wasm32 target was not compiled locally; the change has no wasm-specific
   code.
-- The issue states no acceptance-criteria list, so no Spec or Standards reviewer
-  ran.
+- The Spec reviewer ran over the two external criteria above and confirmed
+  both `missing`. No Standards reviewer ran.
