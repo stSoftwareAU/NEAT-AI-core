@@ -896,3 +896,59 @@ fn post_prune_cleanup_removes_an_unfrozen_dead_end_beside_a_frozen_one() {
     assert!(!has_synapse(&out.creature, "input-0", "e"));
     assert_eq!(check_frozen_topology(&input, &out.creature), Ok(()));
 }
+
+/// Frozen dead-end `d` beside an `input-0 -> output-0` edge with a `standard`
+/// role and a tag. Cleanup strips the role, which re-keys the tag.
+fn dead_end_beside_tagged_role(d_frozen: Option<bool>) -> CreatureExport {
+    let mut role = synapse("input-0", "output-0", 1.0, None);
+    role.synapse_type = Some("standard".into());
+    creature(
+        1,
+        vec![
+            neuron("d", "hidden", "ReLU", d_frozen),
+            neuron("output-0", "output", "IDENTITY", None),
+        ],
+        vec![synapse("input-0", "d", 1.0, None), role],
+    )
+}
+
+fn compact_with_role_tag(input: &CreatureExport) -> (CreatureExport, CompactionTags) {
+    let options = CompactOptions {
+        mode: CompactMode::PostPrune,
+        ..CompactOptions::default()
+    };
+    let mut tags = CompactionTags::default();
+    tags.synapses.insert(
+        ("input-0".into(), "output-0".into(), Some("standard".into())),
+        vec![neat_core::compact_tags::CompactTag {
+            name: "why".into(),
+            value: "kept".into(),
+        }],
+    );
+    let report =
+        neat_core::compact_creature_with_tags_until(input, &options, None, &mut tags, || false)
+            .unwrap();
+    assert_eq!(report.outcome, CompactOutcome::Changed);
+    (report.creature, tags)
+}
+
+#[test]
+fn a_narrowed_cleanup_keeps_the_tags_it_re_keyed() {
+    let rekeyed = ("input-0".to_string(), "output-0".to_string(), None);
+
+    // Control: with `d` free, cleanup removes it and the tag follows the edge.
+    let (free, free_tags) = compact_with_role_tag(&dead_end_beside_tagged_role(None));
+    assert!(!has_neuron(&free, "d"));
+    assert_eq!(free_tags.synapses.get(&rekeyed).map(Vec::len), Some(1));
+
+    let input = dead_end_beside_tagged_role(Some(true));
+    let (out, tags) = compact_with_role_tag(&input);
+    assert!(has_neuron(&out, "d"));
+    assert!(has_synapse(&out, "input-0", "d"));
+    assert_eq!(check_frozen_topology(&input, &out), Ok(()));
+    assert_eq!(
+        tags.synapses.get(&rekeyed).map(Vec::len),
+        Some(1),
+        "the tag follows the role-stripped edge"
+    );
+}

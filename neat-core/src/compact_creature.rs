@@ -342,8 +342,8 @@ pub enum CompactError {
     Cleanup(CleanupError),
     /// The finished compaction would have broken the frozen-topology contract
     /// (Issue #964). No creature is returned and the caller's tags are left
-    /// unchanged. Passes that would touch frozen topology are discarded before
-    /// this point, so this is a backstop.
+    /// unchanged. Each rewrite that would break the contract is narrowed or
+    /// skipped before this point, so this is a backstop.
     FrozenTopology(FrozenTopologyError),
     /// The trace-dependent choice refused its candidates or visit order.
     UnusedChoice(UnusedChoiceError),
@@ -401,8 +401,9 @@ impl std::error::Error for CompactError {
 /// a `NaN` threshold, [`CompactError::ParallelBridge`] for a non-finite merge,
 /// [`CompactError::Cleanup`] when cleanup refuses the creature, and
 /// [`CompactError::FrozenTopology`] if a result would break the frozen-topology
-/// contract. Frozen marks on the input are honoured: a pass that would touch
-/// frozen topology is discarded (Issue #964).
+/// contract. Frozen marks on the input are honoured (Issue #964): each rewrite
+/// that would break [`check_frozen_topology`] is narrowed or skipped, and the
+/// other rewrites in the pass still run.
 ///
 /// # Examples
 ///
@@ -507,9 +508,11 @@ pub fn compact_creature_with_mcmc_until(
 /// with their tags.
 ///
 /// Frozen marks on the creature's neurons and synapses are merged with the
-/// caller's frozen tag sets into one contract (Issue #964): a pass that would
-/// touch frozen topology is discarded, and the marks are written back onto the
-/// result.
+/// caller's frozen tag sets into one contract (Issue #964): each rewrite that
+/// would break [`check_frozen_topology`] is narrowed or skipped, the other
+/// rewrites in the pass still run, and the marks are written back onto a
+/// changed result. [`CompactError::FrozenTopology`] is the backstop when a
+/// finished result still breaks the contract.
 ///
 /// # Errors
 /// The same errors as [`compact_creature_until`], including
@@ -1197,15 +1200,57 @@ pub(crate) fn frozen_gated_with_error<E>(
     if !breaks_frozen(tags, &reference, &next) {
         return Ok(Some(next));
     }
-    *tags = saved_tags;
+    let rule_tags = std::mem::replace(tags, saved_tags);
     let restored = restore_frozen_synapses(tags, current, &next)
         .or_else(|| restore_frozen_neurons(tags, current, &next))
         .filter(|restored| !breaks_frozen(tags, &reference, restored))
         .filter(|restored| !same_content(current, restored));
     if let Some(restored) = &restored {
-        tags.retain_for(restored);
+        *tags = narrowed_tags(rule_tags, tags, &next, restored);
     }
     Ok(restored)
+}
+
+/// The tags for a narrowed rewrite: the rule's own tag moves for what it kept,
+/// plus the saved entries for the structure put back (Issue #964). Resetting to
+/// `saved` instead would drop every tag the kept part of the rewrite re-keyed.
+fn narrowed_tags(
+    mut kept: CompactionTags,
+    saved: &CompactionTags,
+    next: &CreatureExport,
+    restored: &CreatureExport,
+) -> CompactionTags {
+    let in_next: HashSet<&str> = next.neurons.iter().map(|n| n.uuid.as_str()).collect();
+    for neuron in restored
+        .neurons
+        .iter()
+        .filter(|n| !in_next.contains(n.uuid.as_str()))
+    {
+        if let Some(entry) = saved.neurons.get(&neuron.uuid) {
+            kept.neurons.insert(neuron.uuid.clone(), entry.clone());
+        }
+    }
+    let next_keys: HashSet<_> = next
+        .synapses
+        .iter()
+        .map(CompactionTags::synapse_key)
+        .collect();
+    for key in restored
+        .synapses
+        .iter()
+        .map(CompactionTags::synapse_key)
+        .filter(|key| !next_keys.contains(key))
+    {
+        if let Some(entry) = saved.synapses.get(&key) {
+            kept.synapses.insert(key, entry.clone());
+        }
+    }
+    kept.frozen_neurons
+        .extend(saved.frozen_neurons.iter().cloned());
+    kept.frozen_synapses
+        .extend(saved.frozen_synapses.iter().cloned());
+    kept.retain_for(restored);
+    kept
 }
 
 /// `next` with every frozen neuron it removed from `current` put back, with
