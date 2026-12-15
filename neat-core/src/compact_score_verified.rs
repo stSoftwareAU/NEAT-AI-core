@@ -21,6 +21,14 @@
 //! preserves its live bias) before the trial is scored, and the creature the
 //! scorer sees is the creature that would be kept.
 //!
+//! Frozen structure (Issue #964) is pinned in every nomination and trial: a
+//! synapse is left alone when it carries `frozen: true`, is in the tags'
+//! frozen synapse set, or touches a neuron marked frozen on the creature or in
+//! the tags, besides the caller's `frozen_synapses` keys. Before a changed
+//! result is returned it is checked against the input with
+//! [`crate::check_frozen_topology`], and a violation is refused as
+//! [`CompactError::FrozenTopology`].
+//!
 //! The result is **approximate**: a trial is accepted only when the caller's
 //! score is strictly higher than the best so far and the out-of-sample score,
 //! when present, does not get worse. Nothing here claims behavioural exactness.
@@ -32,9 +40,11 @@ use crate::aggressive_prune;
 use crate::compact_aggressive_prune::AggressivePruneError;
 use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, compact_creature_with_tags_until,
+    frozen_neuron_set, pinned_by_frozen,
 };
 use crate::compact_tags::CompactionTags;
 use crate::creature::{CreatureExport, SynapseExport, parse_synapse_type, validate_creature_width};
+use crate::frozen_topology::check_frozen_topology;
 use crate::prune_cleanup::SynapseKey;
 use crate::synapse_type::SynapseType;
 
@@ -377,7 +387,20 @@ pub fn score_verified_prune_ranked<E>(
                 .map(|(k, _)| (*k).clone()),
         )
         .collect();
-    let nominated = aggressive_prune(&start, threshold, &caller_frozen(&start, &selection_keys))
+    let mut nominated_pins = caller_frozen(&start, &selection_keys);
+    {
+        // Issue #964: struct marks and tags pin structure here as they do in
+        // compaction's own aggressive pass.
+        let frozen_neurons = frozen_neuron_set(&start, &start_tags);
+        for (index, synapse) in start.synapses.iter().enumerate() {
+            if pinned_by_frozen(&start_tags, &frozen_neurons, synapse)
+                && !nominated_pins.contains(&index)
+            {
+                nominated_pins.push(index);
+            }
+        }
+    }
+    let nominated = aggressive_prune(&start, threshold, &nominated_pins)
         .map_err(|e| compact_err(CompactError::Aggressive(e)))?;
     let surviving: HashSet<SynapseKey> = nominated.creature.synapses.iter().map(key_of).collect();
     let mut ordered: Vec<(usize, &SynapseExport)> = start
@@ -423,13 +446,16 @@ pub fn score_verified_prune_ranked<E>(
         }
 
         let in_group: HashSet<&SynapseKey> = group.iter().collect();
+        let frozen_neurons = frozen_neuron_set(&current, &current_tags);
         let frozen: Vec<usize> = current
             .synapses
             .iter()
             .enumerate()
             .filter(|(_, s)| {
                 let key = key_of(s);
-                !in_group.contains(&key) || caller_keys.contains(&key)
+                !in_group.contains(&key)
+                    || caller_keys.contains(&key)
+                    || pinned_by_frozen(&current_tags, &frozen_neurons, s)
             })
             .map(|(index, _)| index)
             .collect();
@@ -490,6 +516,16 @@ pub fn score_verified_prune_ranked<E>(
     // trial compaction recorded a step of its own: the accepted removals alone
     // invalidate it (the same rule `CompactMode::Aggressive` applies).
     current.memetic = None;
+    // Backstop (Issue #964): the pins above keep frozen structure out of every
+    // trial, so this holds by construction; a violation is refused, not kept.
+    {
+        let mut reference = creature.clone();
+        tags.apply_frozen_marks(&mut reference);
+        let mut result = current.clone();
+        tags.apply_frozen_marks(&mut result);
+        check_frozen_topology(&reference, &result)
+            .map_err(|e| compact_err(CompactError::FrozenTopology(e)))?;
+    }
     current_tags.retain_for(&current);
     *tags = current_tags;
     Ok(ScoreVerifiedReport {

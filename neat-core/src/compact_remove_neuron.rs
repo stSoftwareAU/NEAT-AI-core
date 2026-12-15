@@ -52,6 +52,7 @@ use std::collections::{HashMap, HashSet};
 use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, parse_squash_name, validate_creature_width,
 };
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use crate::if_graft::sort_synapses_canonically;
 use crate::prune_cleanup::zero_inward_activation;
 use crate::squash::SquashType;
@@ -90,6 +91,10 @@ pub enum RemoveNeuronError {
         /// The missing target UUID.
         target: String,
     },
+    /// The removal would break the frozen-topology rule against the input
+    /// (Issue #964): a frozen neuron removed or changed, or a synapse touching
+    /// it, or a frozen synapse, removed.
+    FrozenTopology(FrozenTopologyError),
 }
 
 impl std::fmt::Display for RemoveNeuronError {
@@ -110,11 +115,30 @@ impl std::fmt::Display for RemoveNeuronError {
             RemoveNeuronError::DanglingTarget { target } => {
                 write!(f, "Outward synapse targets unknown neuron {target}")
             }
+            RemoveNeuronError::FrozenTopology(error) => {
+                write!(f, "Removal would break the frozen topology: {error}")
+            }
         }
     }
 }
 
-impl std::error::Error for RemoveNeuronError {}
+impl std::error::Error for RemoveNeuronError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            RemoveNeuronError::FrozenTopology(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Refuse `result` when it breaks the frozen-topology rule against `input`
+/// (Issue #964); an input with nothing frozen is admitted without a check.
+fn admit_frozen(input: &CreatureExport, result: &CreatureExport) -> Result<(), RemoveNeuronError> {
+    if !has_frozen(input) {
+        return Ok(());
+    }
+    check_frozen_topology(input, result).map_err(RemoveNeuronError::FrozenTopology)
+}
 
 /// Whether `removeNeuron` sends a target with this squash down the constant
 /// branch: it does for every squash whose TypeScript activation defines
@@ -201,6 +225,21 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 /// assert!(removed.synapses.is_empty());
 /// ```
 pub fn remove_neuron_by_bias_fold(
+    creature: &CreatureExport,
+    uuid: &str,
+    activation: f64,
+) -> Result<Option<CreatureExport>, RemoveNeuronError> {
+    let result = remove_neuron_by_bias_fold_unchecked(creature, uuid, activation)?;
+    if let Some(folded) = &result {
+        admit_frozen(creature, folded)?;
+    }
+    Ok(result)
+}
+
+/// [`remove_neuron_by_bias_fold`] without the frozen-topology check
+/// (Issue #964), for the unity-constant removal, which runs it as a step and
+/// is admitted by its own caller.
+pub(crate) fn remove_neuron_by_bias_fold_unchecked(
     creature: &CreatureExport,
     uuid: &str,
     activation: f64,
@@ -351,7 +390,9 @@ pub(crate) fn remove_with_orphan_cascade(creature: &mut CreatureExport, uuid: &s
 /// No activation or bias compensation is applied, and unrelated orphans remain.
 ///
 /// # Errors
-/// Returns an error if the width is invalid or UUID is absent/not removable.
+/// Returns an error if the width is invalid or UUID is absent/not removable,
+/// or [`RemoveNeuronError::FrozenTopology`] when the removal (or its cascade)
+/// would break the frozen-topology rule (Issue #964).
 pub fn remove_hidden_neuron(
     creature: &CreatureExport,
     uuid: &str,
@@ -360,6 +401,7 @@ pub fn remove_hidden_neuron(
     let mut result = creature.clone();
     remove_with_orphan_cascade(&mut result, uuid);
     result.memetic = None;
+    admit_frozen(creature, &result)?;
     Ok(result)
 }
 

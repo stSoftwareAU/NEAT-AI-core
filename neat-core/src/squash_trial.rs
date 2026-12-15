@@ -7,7 +7,7 @@
 //! topology operation only: no scoring, scanning, candidate choice or fitness
 //! policy.
 
-use crate::compact_duplicate_synapses::repair_inward_synapses;
+use crate::compact_duplicate_synapses::repair_inward_synapses_unchecked;
 use crate::compact_tags::CompactionTags;
 use crate::creature::{
     CreatureError, CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
@@ -206,8 +206,8 @@ pub fn squash_trial(
         let rows = (0..candidate.synapses.len()).map(|i| vec![i]).collect();
         (candidate, Vec::new(), rows)
     } else {
-        let repair =
-            repair_inward_synapses(&candidate, uuid, true).map_err(SquashTrialError::Repair)?;
+        let repair = repair_inward_synapses_unchecked(&candidate, uuid, true)
+            .map_err(SquashTrialError::Repair)?;
         let rewritten = repair
             .cleared_rows
             .iter()

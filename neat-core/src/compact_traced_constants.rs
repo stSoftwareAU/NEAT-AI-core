@@ -11,6 +11,7 @@
 //! untyped forward graph. Other squashes, role edges and recurrent edges refuse
 //! the entire operation; they must not acquire guessed compensation semantics.
 
+use crate::frozen_topology::{check_frozen_topology, has_frozen};
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,8 @@ pub struct TracedConstantFold {
 }
 
 /// Why a batch was refused. No partial candidate is returned on failure.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TracedConstantError {
     /// The input cannot be compiled as a creature.
     InvalidCreature(String),
@@ -65,6 +67,8 @@ pub enum TracedConstantError {
     UnsupportedGraph(String),
     /// A folded bias would not be finite.
     NonFiniteFold(String),
+    /// The fold would break a frozen mark the input carries (Issue #964).
+    FrozenTopology(crate::frozen_topology::FrozenTopologyError),
 }
 
 impl std::fmt::Display for TracedConstantError {
@@ -74,11 +78,19 @@ impl std::fmt::Display for TracedConstantError {
             Self::InvalidConstant(uuid) => write!(f, "invalid traced hidden neuron: {uuid}"),
             Self::UnsupportedGraph(detail) => write!(f, "unsupported traced fold: {detail}"),
             Self::NonFiniteFold(uuid) => write!(f, "non-finite folded bias: {uuid}"),
+            Self::FrozenTopology(error) => write!(f, "frozen topology: {error}"),
         }
     }
 }
 
-impl std::error::Error for TracedConstantError {}
+impl std::error::Error for TracedConstantError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FrozenTopology(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Fold the supplied observations as one atomic batch, preserving legacy order.
 ///
@@ -89,7 +101,9 @@ impl std::error::Error for TracedConstantError {}
 ///
 /// # Errors
 /// Refuses malformed creatures, unsupported graph semantics, invalid nominations
-/// and non-finite folds without modifying the original creature.
+/// and non-finite folds without modifying the original creature, and
+/// [`TracedConstantError::FrozenTopology`] when the fold would break a frozen
+/// mark of `creature` (Issue #964).
 pub fn fold_traced_constants(
     creature: &CreatureExport,
     constants: &[TracedConstant],
@@ -195,6 +209,9 @@ pub fn fold_traced_constants(
         .map(|&index| creature.synapses[index].clone())
         .collect();
     candidate.memetic = None;
+    if has_frozen(creature) {
+        check_frozen_topology(creature, &candidate).map_err(TracedConstantError::FrozenTopology)?;
+    }
     let records = folded
         .records
         .into_iter()
@@ -348,6 +365,8 @@ fn fold_indexed(
 /// # Errors
 /// Refuses malformed buffers, unsupported graph semantics, non-finite values and
 /// invalid nominations atomically. Runs the same fold as [`fold_traced_constants`].
+/// It carries no creature, so there are no frozen marks to honour here: the
+/// caller that maps the packet back onto a creature owns that check.
 #[allow(clippy::too_many_arguments)]
 pub fn fold_traced_constants_indexed(
     input: u32,

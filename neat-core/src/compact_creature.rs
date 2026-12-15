@@ -14,7 +14,7 @@
 //! | `Safe` | `buildSafeCompact` |
 //! | `Aggressive` | `compactCreatureVariants`: `aggressivePrune` on the safe result, then cleanup; unlike the frozen TypeScript, the prune also runs when the safe pass changed nothing (Issue #895) |
 //! | `PostPrune` | the cleanup tail of `buildSafeCompact` (step 10), run alone |
-//! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`] |
+//! | `TraceDependent` | `compactUnused`: [`choose_unused_neuron`] over the caller's traces and visit order, then [`remove_neuron`](crate::compact_unity_constant::remove_neuron) |
 //!
 //! # Rule order
 //!
@@ -120,7 +120,7 @@ use crate::compact_if_collapse::collapse_constant_if_with_tags;
 use crate::compact_parallel_bridge::{ParallelBridgeMergeError, merge_parallel_bridges_with_tags};
 use crate::compact_simplify_large_weights::{McmcAcceptance, simplify_large_weights};
 use crate::compact_tags::CompactionTags;
-use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron};
+use crate::compact_unity_constant::{NeuronRemovalError, UnitySlot, remove_neuron_unchecked};
 use crate::compact_unused_choice::{
     UnusedChoiceError, UnusedNeuronCandidate, choose_unused_neuron,
 };
@@ -130,7 +130,9 @@ use crate::creature::{
     validate_creature_width,
 };
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
-use crate::prune_cleanup::{CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags};
+use crate::prune_cleanup::{
+    CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
+};
 
 /// The NEAT-AI revision whose `buildSafeCompact` and aggressive pass this
 /// module mirrors.
@@ -172,7 +174,7 @@ pub struct TraceDependentPass {
     pub shuffled: Vec<usize>,
     /// The plank constant the effect subtracts per inbound synapse.
     pub plank_constant: f64,
-    /// The constants a `compact-unity-slot` tag marks. See [`remove_neuron`].
+    /// The constants a `compact-unity-slot` tag marks. See [`remove_neuron`](crate::compact_unity_constant::remove_neuron).
     pub unity_slots: Vec<UnitySlot>,
     /// The UUID a unity constant takes if the removal has to add one.
     pub unity_uuid: String,
@@ -229,7 +231,7 @@ pub enum CompactRule {
     AggressivePrune,
     /// [`cleanup_creature`](crate::prune_cleanup::cleanup_creature).
     Cleanup,
-    /// [`choose_unused_neuron`] then [`remove_neuron`].
+    /// [`choose_unused_neuron`] then [`remove_neuron`](crate::compact_unity_constant::remove_neuron).
     UnusedNeuronRemoval,
 }
 
@@ -1355,6 +1357,37 @@ fn restore_frozen_synapses(
     Some(restored)
 }
 
+/// UUIDs of every neuron `creature` marks `frozen` or `tags` freezes
+/// (Issue #964).
+pub(crate) fn frozen_neuron_set<'a>(
+    creature: &'a CreatureExport,
+    tags: &'a CompactionTags,
+) -> HashSet<&'a str> {
+    creature
+        .neurons
+        .iter()
+        .filter(|n| n.is_frozen())
+        .map(|n| n.uuid.as_str())
+        .chain(tags.frozen_neurons.iter().map(String::as_str))
+        .collect()
+}
+
+/// The one rule for which synapses a speculative low-weight prune must leave
+/// alone because of frozen structure (Issue #964): the synapse's own mark, the
+/// tags' frozen synapse set, or an endpoint in `frozen_neurons` (see
+/// [`frozen_neuron_set`]). The caller's own `frozen_synapses` keys are a
+/// separate, caller-supplied pin and are matched by the callers.
+pub(crate) fn pinned_by_frozen(
+    tags: &CompactionTags,
+    frozen_neurons: &HashSet<&str>,
+    synapse: &SynapseExport,
+) -> bool {
+    synapse.is_frozen()
+        || tags.synapse_frozen(synapse)
+        || frozen_neurons.contains(synapse.from_uuid.as_str())
+        || frozen_neurons.contains(synapse.to_uuid.as_str())
+}
+
 /// The aggressive pass: low-weight pruning over the safe result, then cleanup.
 ///
 /// A frozen key is matched against the safe creature's synapses by its two
@@ -1367,18 +1400,14 @@ fn aggressive_pass(
     steps: &mut Vec<CompactStep>,
     clock: &mut Deadline<'_>,
 ) -> Result<CreatureExport, CompactError> {
+    let frozen_neurons = frozen_neuron_set(&safe, tags);
     let frozen_indices: Vec<usize> = safe
         .synapses
         .iter()
         .enumerate()
         .filter(|(_, synapse)| {
             let role = parse_synapse_type(synapse.synapse_type.as_deref());
-            // Issue #964: a synapse is also frozen when its own mark, the
-            // tags, or either endpoint neuron says so.
-            synapse.is_frozen()
-                || tags.synapse_frozen(synapse)
-                || tags.frozen_neurons.contains(&synapse.from_uuid)
-                || tags.frozen_neurons.contains(&synapse.to_uuid)
+            pinned_by_frozen(tags, &frozen_neurons, synapse)
                 || frozen_synapses.iter().any(|key| {
                     key.from_uuid == synapse.from_uuid
                         && key.to_uuid == synapse.to_uuid
@@ -1435,7 +1464,7 @@ fn cleanup_step_into(
     // The frozen step 10 comprises orphan cleanup followed by dead-subgraph
     // removal. Keep one deadline boundary and one report for that whole rule.
     let whole = frozen_gated(tags, source, |tags| {
-        let outcome = cleanup_creature_with_tags(source, CleanupOptions::default(), tags)
+        let outcome = cleanup_creature_with_tags_unchecked(source, CleanupOptions::default(), tags)
             .map_err(CompactError::Cleanup)?;
         Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
     })?;
@@ -1446,7 +1475,7 @@ fn cleanup_step_into(
         Some(reachable) => reachable,
         None => {
             let orphans = frozen_gated(tags, source, |tags| {
-                cleanup_creature_with_tags(source, CleanupOptions::default(), tags)
+                cleanup_creature_with_tags_unchecked(source, CleanupOptions::default(), tags)
                     .map(|outcome| Some(outcome.creature))
                     .map_err(CompactError::Cleanup)
             })?
@@ -1535,7 +1564,7 @@ fn trace_dependent_pass(
 
     // Issue #908: the zero-weight reconnect is gone, so the caller's
     // `reconnect_draws` (kept on the pass for ABI parity) are never consumed.
-    let removal = remove_neuron(
+    let removal = remove_neuron_unchecked(
         &creature,
         &choice.uuid,
         choice.activation,

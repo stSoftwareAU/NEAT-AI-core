@@ -333,25 +333,69 @@ Where it is enforced:
   backstop if a finished result still breaks it. This covers
   `compact_creature*` and the `compact_creature_json` compact modes that call it.
 - **`prune_neuron` / `prune_synapse`** refuse with `PruneError::Frozen`,
-  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result).
+  `FrozenSynapse` or `FrozenTopology` (the last as a backstop on the result,
+  cleanup cascade included: they settle the cut through the internal
+  `cleanup_creature_with_unchecked`, so a cascade that would remove frozen
+  structure is `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, never a
+  wrapped `PruneError::Cleanup`).
 - **`squash_trial`** honours the struct marks as well as the tags.
+- **Direct cleanup** — `cleanup_creature`, `cleanup_creature_with`,
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons` and
+  `prune_dead_subgraphs` refuse with
+  `CleanupError::FrozenTopology` (the tags' frozen sets are read as well as the
+  struct marks). Compaction calls the internal
+  `cleanup_creature_with_tags_unchecked` so it can narrow instead.
+- **Grafts** — every `graft_*` function refuses with
+  `GraftError::FrozenTopology` (one check, in `validated`).
+- **Narrow operations** — `merge_duplicate_synapses` / `repair_inward_synapses`
+  (`CleanupError::FrozenTopology`), `remove_hidden_neuron` /
+  `remove_neuron_by_bias_fold` (`RemoveNeuronError::FrozenTopology`),
+  `remove_neuron` (wrapping `RemoveNeuronError::FrozenTopology` in
+  `NeuronRemovalError::Remove`), `simplify_creature`
+  (`SimplifyError::FrozenTopology`), `fold_traced_constants`
+  (`TracedConstantError::FrozenTopology`), and `merge_affine_target` /
+  `substitute_constant_target` / `ablate_mean_target`
+  (`TargetTransformError::FrozenTopology`). A `pub(crate)` unchecked twin exists
+  only where compaction, `squash_trial` or the prune paths need the raw
+  result: `cleanup_creature_with_unchecked`,
+  `repair_inward_synapses_unchecked`, `remove_neuron_by_bias_fold_unchecked`
+  and `remove_neuron_unchecked` (`merge_duplicate_synapses_unchecked` is private
+  to its file).
+- **JSON narrow modes** — `simplify`, `tracedConstants`, `repairInward`,
+  `cleanupOrphans`, `removeHidden`, `mergeDuplicates` and `exactZero` answer
+  `FROZEN_TOPOLOGY` (one post-mode check in `standalone_response`, and each
+  mode's own frozen error mapped to the same reason).
+- **`score_verified_prune`** — its nomination and every speculative trial pin
+  what `pinned_by_frozen` pins (struct marks, tags, synapses touching a frozen
+  neuron), as compaction's aggressive pass does, and a changed result is checked
+  against the input as a backstop.
 
-Not covered: `cleanup_creature*` called directly and the `graft_*` functions
-do **not** run the check. `score_verified_prune` is covered in part: its safe
-compactions go through `compact_creature_with_tags_until` (so they can return
-`CompactError::FrozenTopology`), but its speculative `aggressive_prune` trials
-read only the caller's `frozen_synapses` keys, not the struct marks. The
-standalone narrow JSON modes `simplify`, `tracedConstants`, `repairInward`,
-`cleanupOrphans`, `removeHidden` and `mergeDuplicates` bypass
-`compact_creature_with_tags_until` and `compact_creature_variants_until`, so
-they do **not** run the check; they keep their existing parity contracts (for
-example `removeHidden` removes the named neuron and `cleanupOrphans` converts an
-orphan to a constant and drops its mark), which
-`neat-core/tests/compact_narrow_cleanup_json.rs` pins.
+Not covered: the single-rule compaction primitives re-exported from `lib.rs`,
+when called directly, do **not** run `check_frozen_topology`. Compaction
+composes these under `frozen_gated`: `fold_constants`, `bypass_complement`,
+`fold_identity_chain`, `merge_parallel_bridges`, `aggressive_prune` (it reads
+only the indices it is given), `prune_zero_weight_synapses*`,
+`remove_backward_synapses`, `merge_redundant_constants*`, `collapse_constant_if`
+and `simplify_large_weights`. These host-driven rewrites are **not** called by
+compaction and do not run the check themselves: `collapse_identity_target`,
+`merge_shared_signature_neurons`, `fold_observed_constants`,
+`drop_dominated_aggregate_inputs`, `delete_smooth_synapse` (it reads the tags
+only; `score_smooth_synapse_deletions` uses it) and `flatten_corpus_decided_ifs`
+(its cleanup stage runs `cleanup_creature_with`, which refuses a frozen break,
+but its own IF flattening is not checked). Some of these take `CompactionTags`
+or frozen sets and honour them as documented on each. Also not covered:
+`fold_traced_constants_indexed` (it works on buffers, with no creature); the
+`compact_recorded_f32` replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`), whose `()`
+return cannot carry a refusal without a three-phase signature change
+(NEAT-AI-Discovery calls `fold_recorded_constant_f32`); and the
+`discovery_compensation` row operations.
 
 Core never chooses which neurons or synapses are frozen and never scores; the
-host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`
-and `neat-core/tests/frozen_round_trip.rs`.
+host decides and passes the marks in. Gate: `neat-core/tests/frozen_topology.rs`,
+`frozen_round_trip.rs`, `frozen_entry_points.rs`, `frozen_graft.rs`,
+`frozen_narrow_json.rs`, `frozen_rust_narrow_ops.rs`,
+`frozen_prune_cascade.rs` and `frozen_targeted_transforms.rs` (all under
+`neat-core/tests/`).
 
 ## Unsafe & SIMD invariants
 

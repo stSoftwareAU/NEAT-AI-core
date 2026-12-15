@@ -3,7 +3,7 @@
 //! [`prune_neuron`] is the shared answer to "remove this hidden neuron and give
 //! me back something I can score". It cuts the requested neuron out, optionally
 //! compensates the targets that read it using the **caller's** statistics, runs
-//! the Issue #589 [`cleanup_creature_with`]
+//! the Issue #589 [`cleanup_creature_with`](crate::cleanup_creature_with)
 //! fixed point over the wreckage under
 //! [`IfRepair::Rewrite`], and
 //! validates the stable result before returning it. A successful call never
@@ -190,7 +190,7 @@ use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type, squ
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, SynapseKey,
-    cleanup_creature_with, fixed_read, is_observation_uuid, static_condition_branch,
+    cleanup_creature_with_unchecked, fixed_read, is_observation_uuid, static_condition_branch,
 };
 use crate::prune_rewrite::{SquashConversion, convert_single_edge_aggregates};
 use crate::squash::SquashType;
@@ -779,7 +779,7 @@ pub fn prune_neuron(
     // computes the same number on every record, never blanket-downgraded to
     // `IDENTITY`. `cleanup_creature`'s own default is untouched, so the
     // TypeScript-parity captures still have a caller that reproduces them.
-    let outcome = cleanup_creature_with(
+    let outcome = cleanup_creature_with_unchecked(
         &cut,
         CleanupOptions {
             if_repair: IfRepair::Rewrite,

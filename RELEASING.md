@@ -230,6 +230,57 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.40.0` — every public rewrite entry point refuses a frozen-topology break (Issue #964)
+
+Two kinds of break: **signature** and **documented behaviour**.
+
+- **New variants.** `CleanupError::FrozenTopology`,
+  `GraftError::FrozenTopology`, `RemoveNeuronError::FrozenTopology` and
+  `TracedConstantError::FrozenTopology`. `CleanupError`, `GraftError` and
+  `RemoveNeuronError` are not `#[non_exhaustive]`, so an exhaustive `match` on
+  them stops compiling. `TracedConstantError` becomes `#[non_exhaustive]` and
+  loses its `Eq` derive (it keeps `PartialEq`).
+- **`SimplifyError`** changes from a struct with a `reason` field to a
+  `#[non_exhaustive]` enum, `Refused { reason }` / `FrozenTopology(..)`, and
+  **`TargetTransformError`** from a tuple struct to a `#[non_exhaustive]` enum,
+  `Refused(String)` / `FrozenTopology(..)`. Both drop `Eq` (they keep
+  `PartialEq`).
+- **Behaviour.** `cleanup_creature`, `cleanup_creature_with`,
+  `cleanup_creature_with_tags`, `cleanup_orphaned_neurons`,
+  `prune_dead_subgraphs`, every `graft_*`,
+  `merge_duplicate_synapses`, `repair_inward_synapses`, `remove_hidden_neuron`,
+  `remove_neuron_by_bias_fold`, `remove_neuron`, `simplify_creature`,
+  `fold_traced_constants`, `merge_affine_target`, `substitute_constant_target`
+  and `ablate_mean_target` now refuse where they used to rewrite frozen
+  structure. The JSON narrow modes (`simplify`, `tracedConstants`,
+  `repairInward`, `cleanupOrphans`, `removeHidden`, `mergeDuplicates`,
+  `exactZero`) answer `FROZEN_TOPOLOGY`; the golden record's `cleanupOrphans`,
+  `removeHidden` and `mergeDuplicates` `narrow_operation` cases and its
+  `repairInward/clear_roles_true` case now record the refusal, with unfrozen
+  counterparts added. `score_verified_prune` no longer removes struct-marked
+  frozen structure. `prune_neuron` / `prune_synapse` are unchanged: a cleanup
+  cascade that would remove frozen structure still answers
+  `PruneError::FrozenTopology` / `FROZEN_TOPOLOGY`, not `PruneError::Cleanup`.
+
+**Migration.** Add the new arms; `SimplifyError { reason }` becomes
+`SimplifyError::Refused { reason }`; `TargetTransformError(s)` becomes
+`TargetTransformError::Refused(s)`. A GitHub code search over stSoftwareAU found
+no registered consumer naming `CleanupError`, `GraftError`, `RemoveNeuronError`,
+`SimplifyError`, `TracedConstantError` or `TargetTransformError` from neat-core
+(NEAT-AI-Forests and NEAT-AI-Ockham define their own types of the same name).
+
+**Still not covered:** the single-rule compaction primitives re-exported from
+`lib.rs` when called directly (compaction composes some under `frozen_gated`;
+`collapse_identity_target`, `merge_shared_signature_neurons`,
+`fold_observed_constants`, `drop_dominated_aggregate_inputs`,
+`delete_smooth_synapse` and `flatten_corpus_decided_ifs` are host-driven and
+unchecked, the last only in its own IF flattening),
+`fold_traced_constants_indexed` (buffers, no creature), the `compact_recorded_f32`
+replays (`fold_recorded_constant_f32`, `collapse_recorded_branches_f32`, whose
+`()` return cannot carry a refusal without a three-phase signature change) and
+the `discovery_compensation` row operations. See AGENTS.md, "One frozen-topology
+rule".
+
 ### `0.39.0` — creature exports carry `frozen`, and frozen topology is fixed (Issue #964)
 
 Three breaks: two of **signature** and one of **documented behaviour**.

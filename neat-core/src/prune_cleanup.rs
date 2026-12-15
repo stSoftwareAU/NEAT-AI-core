@@ -392,6 +392,12 @@ pub enum CleanupError {
     /// and order-independent legs `creature_validate` does not cover — so it
     /// was not returned.
     MalformedResult(GraftError),
+    /// The cleaned creature would break the frozen-topology contract
+    /// (Issue #964) against the input, with the tags' frozen marks applied to
+    /// both. A frozen neuron or synapse is never rewritten away, so no creature
+    /// was returned. [`crate::compact_creature()`] does not surface this: it
+    /// narrows the rewrite instead.
+    FrozenTopology(crate::frozen_topology::FrozenTopologyError),
 }
 
 impl std::fmt::Display for CleanupError {
@@ -439,6 +445,9 @@ impl std::fmt::Display for CleanupError {
             CleanupError::MalformedResult(e) => {
                 write!(f, "Cleaned creature failed the topology gate: {e}")
             }
+            CleanupError::FrozenTopology(e) => {
+                write!(f, "Cleanup would break the frozen topology: {e}")
+            }
         }
     }
 }
@@ -478,7 +487,8 @@ impl From<CreatureError> for CleanupError {
 /// exist, carries a value that is not finite, would need an inexact merge to
 /// canonicalise, or is invalid in a way cleanup cannot exactly repair — a
 /// backward edge in a `forwardOnly` creature, say. No creature is returned in
-/// any of those cases.
+/// any of those cases. A cleanup that would remove or rewrite frozen structure
+/// is refused as [`CleanupError::FrozenTopology`] (Issue #964).
 ///
 /// # Examples
 ///
@@ -516,7 +526,9 @@ pub fn cleanup_creature(creature: &CreatureExport) -> Result<CleanupOutcome, Cle
 ///
 /// # Errors
 ///
-/// The same [`CleanupError`]s as [`cleanup_creature`].
+/// The same [`CleanupError`]s as [`cleanup_creature`], including
+/// [`CleanupError::FrozenTopology`] when the cleanup would break the frozen
+/// rule (Issue #964).
 ///
 /// # Examples
 ///
@@ -580,17 +592,84 @@ pub fn cleanup_creature_with(
     creature: &CreatureExport,
     options: CleanupOptions,
 ) -> Result<CleanupOutcome, CleanupError> {
+    let outcome = cleanup_creature_with_unchecked(creature, options)?;
+    admit_frozen(creature, None, &outcome.creature)?;
+    Ok(outcome)
+}
+
+/// [`cleanup_creature_with`] without the frozen-topology check (Issue #964),
+/// for `prune_neuron` and `prune_synapse`: each checks its own whole result
+/// with `check_frozen_result`, so a cascade that would remove frozen structure
+/// answers with the prune's own `PruneError::FrozenTopology` rather than a
+/// wrapped `PruneError::Cleanup`.
+pub(crate) fn cleanup_creature_with_unchecked(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+) -> Result<CleanupOutcome, CleanupError> {
     cleanup_creature_impl(creature, options, None)
 }
 
 /// Canonical cleanup with transactional tag preservation through its rewrites.
 /// A refused cleanup leaves the caller's tags unchanged.
+///
+/// # Errors
+///
+/// The same [`CleanupError`]s as [`cleanup_creature_with`]. The frozen rule
+/// (Issue #964) reads the struct marks and the `tags`' frozen sets alike, and
+/// a violation is [`CleanupError::FrozenTopology`] with the tags unchanged.
 pub fn cleanup_creature_with_tags(
     creature: &CreatureExport,
     options: CleanupOptions,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> Result<CleanupOutcome, CleanupError> {
+    // The frozen sets are read as they were before the cleanup, which prunes
+    // them to the surviving structure; nothing frozen costs no clone.
+    let frozen = !tags.frozen_neurons.is_empty()
+        || !tags.frozen_synapses.is_empty()
+        || crate::frozen_topology::has_frozen(creature);
+    let before = frozen.then(|| tags.clone());
+    let outcome = cleanup_creature_impl(creature, options, Some(tags))?;
+    if let Some(before) = before
+        && let Err(e) = admit_frozen(creature, Some(&before), &outcome.creature)
+    {
+        *tags = before;
+        return Err(e);
+    }
+    Ok(outcome)
+}
+
+/// [`cleanup_creature_with_tags`] without the frozen-topology check
+/// (Issue #964), for compaction: it admits each rewrite through
+/// `frozen_gated`, which narrows a rewrite that would break the rule instead
+/// of refusing it, and so needs the unchecked result to narrow.
+pub(crate) fn cleanup_creature_with_tags_unchecked(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> Result<CleanupOutcome, CleanupError> {
     cleanup_creature_impl(creature, options, Some(tags))
+}
+
+/// Refuse `result` when it breaks the frozen-topology rule against `input`,
+/// both read with `tags`' frozen marks applied (Issue #964). Nothing frozen
+/// means nothing to clone.
+pub(crate) fn admit_frozen(
+    input: &CreatureExport,
+    tags: Option<&crate::compact_tags::CompactionTags>,
+    result: &CreatureExport,
+) -> Result<(), CleanupError> {
+    let tagged = tags.filter(|t| !t.frozen_neurons.is_empty() || !t.frozen_synapses.is_empty());
+    if tagged.is_none() && !crate::frozen_topology::has_frozen(input) {
+        return Ok(());
+    }
+    let mut reference = input.clone();
+    let mut after = result.clone();
+    if let Some(tags) = tagged {
+        tags.apply_frozen_marks(&mut reference);
+        tags.apply_frozen_marks(&mut after);
+    }
+    crate::frozen_topology::check_frozen_topology(&reference, &after)
+        .map_err(CleanupError::FrozenTopology)
 }
 
 fn cleanup_creature_impl(
@@ -697,8 +776,16 @@ pub struct OrphanCleanup {
 /// rescaling, IF repair or identity splicing takes place.
 ///
 /// # Errors
-/// Returns errors for invalid width or surviving dangling references.
+/// Returns errors for invalid width or surviving dangling references, and
+/// [`CleanupError::FrozenTopology`] when the cleanup would break the
+/// frozen-topology rule (Issue #964).
 pub fn cleanup_orphaned_neurons(creature: &CreatureExport) -> Result<OrphanCleanup, CleanupError> {
+    let cleaned = cleanup_orphaned_neurons_impl(creature)?;
+    admit_frozen(creature, None, &cleaned.creature)?;
+    Ok(cleaned)
+}
+
+fn cleanup_orphaned_neurons_impl(creature: &CreatureExport) -> Result<OrphanCleanup, CleanupError> {
     validate_creature_width(creature)?;
     let mut engine = Engine::new(creature.clone(), CleanupOptions::default());
     let inward: HashSet<&str> = creature
