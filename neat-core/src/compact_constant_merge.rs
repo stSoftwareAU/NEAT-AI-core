@@ -187,12 +187,33 @@ impl ConstantMerge {
 /// Candidates are the `constant` neurons with a finite bias that are not
 /// canonical. Each consumer is merged on its own. A creature with no rewrite is
 /// returned unchanged, memetic record included.
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// frozen candidate is skipped, and a rewrite that would still break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn merge_redundant_constants(creature: &CreatureExport) -> ConstantMerge {
-    merge_redundant_constants_impl(creature, None)
+    crate::compact_creature::frozen_direct_infallible(creature, None, |tags| {
+        merge_redundant_constants_impl(creature, tags)
+    })
 }
 
 /// The same canonical rewrite, preserving tag metadata at each rewritten edge.
+///
+/// Honours the frozen-topology rule like [`merge_redundant_constants`], over
+/// the tags' frozen sets as well as the struct marks.
 pub fn merge_redundant_constants_with_tags(
+    creature: &CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> ConstantMerge {
+    crate::compact_creature::frozen_direct_infallible(creature, Some(tags), |tags| {
+        merge_redundant_constants_impl(creature, tags)
+    })
+}
+
+/// [`merge_redundant_constants_with_tags`] without the direct-call frozen
+/// check, for compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn merge_redundant_constants_with_tags_unchecked(
     creature: &CreatureExport,
     tags: &mut crate::compact_tags::CompactionTags,
 ) -> ConstantMerge {
@@ -739,4 +760,19 @@ fn robust_additive_sign(
     let bound = (synapses + 2) as f64 * f64::from(f32::EPSILON) * magnitude;
     (magnitude.is_finite() && magnitude <= f64::from(f32::MAX) / 2.0 && sum.abs() > bound)
         .then(|| sum.signum() as f32)
+}
+
+impl crate::compact_creature::DirectRewrite for ConstantMerge {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            removed_neurons: 0,
+            removed_synapses: 0,
+            rewired_synapses: 0,
+        }
+    }
 }

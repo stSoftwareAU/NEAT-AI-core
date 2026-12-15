@@ -17,7 +17,7 @@
 use crate::compact_behaviour_guard::{
     exact_behaviour_preserved, has_discontinuous_squash, has_role_typed_if_structure,
 };
-use crate::compact_constant_fold::fold_constants;
+use crate::compact_constant_fold::fold_constants_unchecked;
 use crate::creature::{CreatureExport, NeuronExport, parse_squash_name, validate_creature_width};
 use crate::frozen_topology::check_frozen_topology;
 use crate::prune_cleanup::{
@@ -134,7 +134,7 @@ pub fn simplify_creature(
             spliced_known_sign = true;
         }
     }
-    next = fold_constants(&next).creature;
+    next = fold_constants_unchecked(&next).creature;
     for neuron in &mut next.neurons {
         match neuron.squash.as_deref() {
             Some("SINE" | "Cosine") => neuron.bias %= std::f64::consts::TAU,

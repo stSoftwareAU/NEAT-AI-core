@@ -15,6 +15,7 @@
 //! operation already uses.
 
 use crate::creature::{CreatureError, CreatureExport, validate_creature_width};
+use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology};
 use crate::prune_cleanup::{
     CleanupError, CleanupOptions, CleanupOutcome, IfRepair, StaticIfRewrite, check_references,
     cleanup_creature_with, flatten_static_if, squash_of, static_condition_branch,
@@ -60,6 +61,10 @@ pub enum CorpusIfError {
     /// The creature broke a rule the shared cleanup enforces, or the cleanup
     /// of the flattened creature failed.
     Cleanup(CleanupError),
+    /// The flatten, or the cleanup after it, would break the frozen-topology
+    /// contract (Issue #964): a frozen `IF` would be retyped, or frozen
+    /// structure would lose a synapse or neuron. Nothing was returned.
+    FrozenTopology(FrozenTopologyError),
 }
 
 impl std::fmt::Display for CorpusIfError {
@@ -82,6 +87,9 @@ impl std::fmt::Display for CorpusIfError {
                 "IF {uuid} was claimed {claimed:?} but its creature alone decides {decided:?}"
             ),
             CorpusIfError::Cleanup(e) => write!(f, "Cleanup error: {e}"),
+            CorpusIfError::FrozenTopology(e) => {
+                write!(f, "Flatten would break the frozen topology: {e}")
+            }
         }
     }
 }
@@ -90,6 +98,7 @@ impl std::error::Error for CorpusIfError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CorpusIfError::Cleanup(e) => Some(e),
+            CorpusIfError::FrozenTopology(e) => Some(e),
             _ => None,
         }
     }
@@ -141,6 +150,9 @@ impl From<CreatureError> for CorpusIfError {
 /// - [`CorpusIfError::RepeatedIf`] — an `IF` appears twice.
 /// - [`CorpusIfError::ContradictsCreature`] — the creature alone decides the
 ///   other branch.
+/// - [`CorpusIfError::FrozenTopology`] — the flatten, or the cascade after it,
+///   would retype a frozen `IF` or remove a frozen neuron or synapse, or a
+///   synapse touching a frozen neuron (Issue #964).
 /// - [`CorpusIfError::Cleanup`] — the creature failed the shared width or
 ///   cleanup rules, including an unknown squash name. The cleanup's reference
 ///   rules (known endpoints, finite weights and biases, …) are applied to the
@@ -235,11 +247,20 @@ pub fn flatten_corpus_decided_ifs(
         removed.extend(flatten_static_if(&mut flattened, &entry.uuid, entry.branch));
     }
 
+    // The flatten retypes an `IF` and drops condition and dead-branch edges
+    // before cleanup runs, so it is checked on its own as well.
+    check_frozen_topology(creature, &flattened).map_err(CorpusIfError::FrozenTopology)?;
+
     let options = CleanupOptions {
         if_repair: IfRepair::Rewrite,
         splice_identity,
     };
-    let mut outcome = cleanup_creature_with(&flattened, options)?;
+    // The cleanup refuses a cascade that would remove frozen structure; the
+    // caller gets the one frozen answer, not a wrapped cleanup error.
+    let mut outcome = cleanup_creature_with(&flattened, options).map_err(|e| match e {
+        CleanupError::FrozenTopology(e) => CorpusIfError::FrozenTopology(e),
+        other => CorpusIfError::Cleanup(other),
+    })?;
 
     let mut static_ifs = decided.to_vec();
     static_ifs.append(&mut outcome.static_if_neurons);

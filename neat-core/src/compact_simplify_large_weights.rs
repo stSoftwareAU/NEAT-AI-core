@@ -145,7 +145,23 @@ fn js_max(a: f64, b: f64) -> f64 {
 /// assert_eq!(result.creature.synapses[0].weight, 1.0);
 /// assert_eq!(result.creature.synapses[1].weight, 1.0);
 /// ```
+///
+/// Called directly, this honours the frozen-topology rule (Issue #964): a
+/// rewrite that would break
+/// [`check_frozen_topology`](crate::check_frozen_topology) returns the input
+/// unchanged.
 pub fn simplify_large_weights(
+    creature: &CreatureExport,
+    mcmc: Option<McmcAcceptance<'_>>,
+) -> SimplifiedLargeWeights {
+    crate::compact_creature::frozen_direct_infallible(creature, None, |_| {
+        simplify_large_weights_unchecked(creature, mcmc)
+    })
+}
+
+/// [`simplify_large_weights`] without the direct-call frozen check, for
+/// compaction, which narrows under its own gate (Issue #964).
+pub(crate) fn simplify_large_weights_unchecked(
     creature: &CreatureExport,
     mut mcmc: Option<McmcAcceptance<'_>>,
 ) -> SimplifiedLargeWeights {
@@ -274,5 +290,18 @@ pub fn simplify_large_weights(
     SimplifiedLargeWeights {
         creature: work,
         rescaled_neurons,
+    }
+}
+
+impl crate::compact_creature::DirectRewrite for SimplifiedLargeWeights {
+    fn rewritten(&self) -> &CreatureExport {
+        &self.creature
+    }
+
+    fn unchanged(input: &CreatureExport) -> Self {
+        Self {
+            creature: input.clone(),
+            rescaled_neurons: 0,
+        }
     }
 }
