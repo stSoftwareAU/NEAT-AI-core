@@ -44,8 +44,11 @@ Closes #900.
 - Threshold 28, fixed. Beyond it the exponential term is at most about
   `exp(-28) ≈ 6.9e-13`, far below 2^-25. That is the smallest term the ELU
   `-1 + e` can absorb, and it is tighter than SELU's `-α + α·e` and logistic's
-  `1 + e`. The scalar f64 SELU path also needs the f64 product `α·λ` to sit at
-  least that far from an f32 rounding midpoint. It does: the gap is 8.8e-8.
+  `1 + e`. The scalar f64 SELU path also needs the f64 product `α·λ` to sit
+  further from an f32 rounding midpoint than its tail term `α·λ·e` (at most
+  about 1.2e-12). It does: the f64 product of the two f32 constants is
+  1.7580993463430303, which rounds to the f32 1.7580993175506592, and the
+  midpoint above that is 1.758099377155304. The gap is about 3.08e-8.
 - Constancy between the two ends comes from this absorption, not from the end
   values alone. The vectorised path is proven by an exhaustive sweep, because
   `exp_approx` clamps its argument below about -87.34, so every distinct input
