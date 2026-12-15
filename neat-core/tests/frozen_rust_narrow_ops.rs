@@ -94,7 +94,18 @@ fn repair_inward_refuses_to_clear_a_frozen_role() {
 #[test]
 fn repair_inward_refuses_to_merge_a_frozen_row() {
     let error = repair_inward_synapses(&duplicate_rows(true), "output-0", false).unwrap_err();
-    frozen(error);
+    // The coalesce folds the two `input-0 -> output-0` rows into one carrying
+    // 0.25 + 0.75 = 1.0, so the frozen 0.75 row's weight changes.
+    assert_eq!(
+        frozen(error),
+        FrozenTopologyError::WeightChanged {
+            from_uuid: "input-0".into(),
+            to_uuid: "output-0".into(),
+            role: None,
+            before: 0.75,
+            after: 1.0,
+        }
+    );
     let control = repair_inward_synapses(&duplicate_rows(false), "output-0", false).unwrap();
     assert_eq!(control.rows.merged, 1);
 }

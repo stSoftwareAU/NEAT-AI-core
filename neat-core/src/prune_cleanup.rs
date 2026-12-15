@@ -592,9 +592,21 @@ pub fn cleanup_creature_with(
     creature: &CreatureExport,
     options: CleanupOptions,
 ) -> Result<CleanupOutcome, CleanupError> {
-    let outcome = cleanup_creature_impl(creature, options, None)?;
+    let outcome = cleanup_creature_with_unchecked(creature, options)?;
     admit_frozen(creature, None, &outcome.creature)?;
     Ok(outcome)
+}
+
+/// [`cleanup_creature_with`] without the frozen-topology check (Issue #964),
+/// for `prune_neuron` and `prune_synapse`: each checks its own whole result
+/// with `check_frozen_result`, so a cascade that would remove frozen structure
+/// answers with the prune's own `PruneError::FrozenTopology` rather than a
+/// wrapped `PruneError::Cleanup`.
+pub(crate) fn cleanup_creature_with_unchecked(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+) -> Result<CleanupOutcome, CleanupError> {
+    cleanup_creature_impl(creature, options, None)
 }
 
 /// Canonical cleanup with transactional tag preservation through its rewrites.

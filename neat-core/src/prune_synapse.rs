@@ -122,7 +122,8 @@ use crate::compact_constant_fold::{is_forward_edge, listing_positions};
 use crate::creature::{CreatureExport, parse_synapse_type, squash_name_from};
 use crate::frozen_topology::has_frozen;
 use crate::prune_cleanup::{
-    CleanupOptions, IfRepair, SynapseKey, canonical_role, cleanup_creature_with, fixed_read,
+    CleanupOptions, IfRepair, SynapseKey, canonical_role, cleanup_creature_with_unchecked,
+    fixed_read,
 };
 use crate::prune_neuron::{
     BiasFold, PruneError, PruneResult, PruneStats, TargetOutcome, UncompensatedReason,
@@ -307,7 +308,7 @@ pub fn prune_synapse(
         std::slice::from_ref(&key.to_uuid),
     )?);
 
-    let outcome = cleanup_creature_with(
+    let outcome = cleanup_creature_with_unchecked(
         &cut,
         CleanupOptions {
             if_repair: IfRepair::Rewrite,
