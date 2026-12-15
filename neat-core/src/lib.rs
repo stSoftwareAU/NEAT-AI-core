@@ -24,6 +24,7 @@ pub mod compact_aggressive_prune;
 pub mod compact_backward_synapse;
 // Issue #814 - the role-typed IF exactness probe; crate-internal, reached through
 // `compact_creature` and `merge_shared_signature_neurons`.
+pub mod compact_aggregate_bypass;
 mod compact_behaviour_guard;
 pub mod compact_complement_bypass;
 pub mod compact_constant_fold;
@@ -222,6 +223,10 @@ pub use compact_observed_constants::{
 };
 // Issue #902 — drop a MINIMUM/MAXIMUM input that never changes the aggregate,
 // and the caller range evidence other corpus-dependent rewrites can reuse.
+pub use compact_aggregate_bypass::{
+    AffineComposition, AggregateBypass, AggregateBypassError, AggregateBypassScope,
+    BypassedAggregate, bypass_single_input_aggregates, compose_affine,
+};
 pub use compact_aggregate_dominance::{
     AggregateDominanceDrop, AggregateDominanceError, AggregateDominanceReport,
     AggregateDominanceScoreError, AggregateTrace, DroppedAggregateInput,
