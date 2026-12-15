@@ -7,6 +7,11 @@
 pub const SELU_ALPHA: f32 = 1.673_263_2;
 /// SELU scale parameter `lambda` (Klambauer et al., 2017).
 pub const SELU_LAMBDA: f32 = 1.050_701;
+/// SELU preactivation cap: the scorer clamps `x` to this value before applying
+/// `lambda`, on both the scalar and the lane path, so the positive side is
+/// linear only up to here (the exponential-overflow guard of the TypeScript
+/// original).
+pub const SELU_PREACTIVATION_CAP: f32 = 709.0;
 
 /// GELU tanh-approximation cubic coefficient.
 pub const GELU_COEFF: f32 = 0.044715;
@@ -359,7 +364,7 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
             if !x.is_finite() {
                 return -JS_MAX_SAFE_INTEGER;
             }
-            let safe_x = (x as f64).min(709.0);
+            let safe_x = (x as f64).min(f64::from(SELU_PREACTIVATION_CAP));
             let fx = if safe_x > 0.0 {
                 safe_x
             } else {
