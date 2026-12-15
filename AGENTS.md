@@ -37,12 +37,12 @@ only what those rules mean **here**, in the shared native core:
   ([principle 8](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#8-rollback-is-versioning-and-pinning-not-duplicate-code)).
   NEAT-AI pins a published revision of this crate — `neatCore.rev` with its
   `assetSha256` — so a bad release is rolled back by re-pinning the last
-  known-good revision and rebuilding the bundle. NEAT-AI-scorer takes no pin at
-  all: it compiles against the tip of `Develop` through a path dependency
-  ([README](README.md#neat-ai-scorer-rust--path-dependency)), so its lever is
-  the semver break signal plus a revert here. Either way the recovery is a
-  version move in this repository — never a second, parallel implementation
-  kept alive as the rollback lever. Version and release mechanics:
+  known-good revision and rebuilding the bundle. The Rust consumers, including
+  NEAT-AI-scorer, pin a `neat-core` release tag
+  ([README](README.md#neat-ai-scorer-rust--release-tag-pin)), so their lever is
+  the same: re-pin the last known-good tag. Either way the recovery is a
+  version move — never a second, parallel implementation kept alive as the
+  rollback lever. Version and release mechanics:
   [`RELEASING.md`](RELEASING.md).
 - **The ownership fence below is
   [principle 10](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md#10-shared-logic-belongs-in-the-lowest-sensible-reusable-component)
@@ -51,10 +51,12 @@ only what those rules mean **here**, in the shared native core:
 
 ## A change that breaks a registered downstream does not merge (Issue #644)
 
-This is a working system. Six repositories compile `neat-core` through a
-`../../NEAT-AI-core/neat-core` path dependency at `Develop` head, and the
-production fleet builds them the same way — so a public-API break here is a
-fleet outage the moment it merges, not a red build in someone else's PR later.
+This is a working system. Every registered consumer pins a `neat-core`
+release tag, and the next pin bump in each one (`scripts/family-pins.sh`)
+moves it onto whatever merged here — so a public-API break is a fleet outage
+waiting at every consumer's next PR, not a red build that someone else can
+ignore. The `downstream-consumers` job overrides each consumer's pin with the
+candidate core and compiles it, so the break is caught here, before it merges.
 That is what `0.12.0` (#633, private `CompiledNetwork` fields) did: signalled
 correctly, no consumer migrated, five of six consumers broken on merge.
 
@@ -65,7 +67,7 @@ and its mechanics live in
 [`RELEASING.md`](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow).
 The registry is
 [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) (add a
-repository there in the PR that gives it the path dependency); the gate is
+repository there in the PR that gives it the dependency); the gate is
 `scripts/check-downstream-consumers.sh` — the `downstream-consumers` CI job,
 required on `Develop`, and locally
 `scripts/check-downstream-consumers.sh --workspace ..` against your sibling
