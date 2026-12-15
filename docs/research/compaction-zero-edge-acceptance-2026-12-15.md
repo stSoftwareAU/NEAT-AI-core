@@ -267,6 +267,18 @@ as `6e066e9` (core #989). Nothing in sections 2 to 7 changed:
   `909 in:body` and `zero-edge`) still finds no zero-edge issue.
 
 Routing for the open Examples item: the owning repository is
-`stSoftwareAU/NEAT-AI-Examples`, on the basis of section 4. An operator files
-the section 7 draft there with the worker's `route-issue` command and links it
-from #909. The items in section 7 remain open, so #909 stays open.
+`stSoftwareAU/NEAT-AI-Examples`, on the basis of section 4. On 2026-12-15 this
+run tried to file the section 7 draft there with `gh issue create`. The
+repository's `permissions` grant `push` and `triage`, but the run's write guard
+refused the call (`WRITE_REPO_BLOCKED`, allowlist `stsoftwareau/neat-ai-core`),
+so no issue exists yet. Examples `Develop` is still at `ffa9624`, so the draft
+is still accurate. An operator files it unchanged with the worker's
+`route-issue` command and links it from #909.
+
+Private consumers: none of the seven repositories in
+`scripts/downstream-consumers.txt` is private (`gh api` reports
+`private=false` for each), and no private consumer is named in #909 or visible
+to this run. The private-consumer check in section 7 therefore cannot run here.
+It stays with each private consumer, and none has reported.
+
+The items in section 7 remain open, so #909 stays open.

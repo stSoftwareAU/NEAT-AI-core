@@ -35,8 +35,9 @@ repository, so this PR is Part of #909.
   record; this PR adds only the re-verification.
 - Every dependency issue #909 lists is closed (Backpropagation #220 as not
   planned, covered by the owner's triage comment on #909).
-- This run's `gh` writes are limited to NEAT-AI-core, so it cannot file the
-  NEAT-AI-Examples issue.
+- This run's `gh` writes are limited to NEAT-AI-core. A `gh issue create` in
+  NEAT-AI-Examples was refused with `WRITE_REPO_BLOCKED`, although the token's
+  repository permissions include `push` and `triage`.
 
 ## Evidence
 
@@ -53,18 +54,25 @@ Documentation only. Checks run on 2026-12-15 against the head:
   v0.30.2, Refinery `^7.0.16`, Examples JSR NEAT-AI 8.0.4.
 - NEAT-AI-Examples at `ffa9624`: no `compact` or `finaliseExactZero` call in the
   three producer files, and no zero-edge issue.
+- `gh api repos/<r> --jq .private` for each repository in
+  `scripts/downstream-consumers.txt`: all seven `false`.
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — If any producer is not covered, raise linked implementation
-  issue in that repo before closing this tracker. — reason: external:
-  NEAT-AI-Examples is not covered (record section 4) and has no issue; an
-  operator files the record's section 7 draft in `stSoftwareAU/NEAT-AI-Examples`
-  with the worker's `route-issue` command and links it from #909.
-- **missing** — Private consumers validate separately without publishing private
-  data. — reason: external: each private consumer runs the procedure in record
-  section 7 in its own environment and reports only pass/fail, its tag and
-  counts.
+  issue in that repo before closing this tracker. — reviewer: missing — reason:
+  external: NEAT-AI-Examples is not covered (record section 4). This run tried
+  `gh issue create` there with the section 7 draft, and the run's write guard
+  refused it (`WRITE_REPO_BLOCKED`, allowlist NEAT-AI-core only). An operator
+  files the draft unchanged with the worker's `route-issue` command and links
+  it from #909.
+- **missing** — Private consumers validate separately without publishing
+  private data. — reviewer: missing — reason: external: no private consumer is
+  visible to this run (all seven registered consumers report `private=false`)
+  and none has reported. Each one runs record section 7 in its own environment
+  and reports only pass/fail, its tag and counts.
 
 ## Test Plan
 
