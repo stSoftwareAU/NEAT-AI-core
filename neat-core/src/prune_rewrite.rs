@@ -190,16 +190,16 @@ mod tests {
     use super::*;
 
     /// The answer the table gives for each aggregate, by name.
-    const TABLE: [(SquashType, f64, Option<SquashType>); 3] = [
-        (SquashType::Minimum, 0.25, Some(SquashType::Identity)),
-        (SquashType::Maximum, 0.25, Some(SquashType::Identity)),
-        (SquashType::If, 0.0, None),
+    const TABLE: [(SquashType, Option<SquashType>); 3] = [
+        (SquashType::Minimum, Some(SquashType::Identity)),
+        (SquashType::Maximum, Some(SquashType::Identity)),
+        (SquashType::If, None),
     ];
 
     #[test]
     fn the_rule_table_answers_what_it_claims_to() {
-        for (squash, bias, expected) in TABLE {
-            assert_eq!(replacement(squash), expected, "{squash:?} at {bias}");
+        for (squash, expected) in TABLE {
+            assert_eq!(replacement(squash), expected, "{squash:?}");
         }
     }
 
