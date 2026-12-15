@@ -5,9 +5,9 @@
 This PR tidies the tests and doctests the HYPOT variant removal (#832) left
 behind:
 
-- In `neat-core/tests/prune_cleanup.rs`, the fold sweep's expected count is
-  now derived instead of `(38 - 3) * 7`. It is the number of live squash codes
-  times `BIASES.len()`, with the derivation written beside the assertion.
+- In `neat-core/tests/prune_cleanup.rs`, the fold sweep's expected count is now
+  derived instead of `(38 - 3) * 7`. It is the number of live squash codes times
+  `BIASES.len()`, with the derivation written beside the assertion.
 - In `neat-core/src/squash.rs`, each retired variant's `compile_fail` doctest
   has its own passing companion, naming a different surviving aggregate:
   `Minimum`/32 beside `Hypotenuse`, `Maximum`/33 beside `HypotenuseV2`, and
@@ -60,8 +60,7 @@ already been removed by #981 and #982. Closes #945.
   a way that conflicts with the issue.
 - The `spec-reviewer` and `standards-reviewer` agents both failed with
   `HTTP 429 … You've reached your Fable limit`. I gave the same briefs to
-  general-purpose reviewers on another model, and the verdicts below are
-  theirs.
+  general-purpose reviewers on another model, and the verdicts below are theirs.
 
 ## Evidence
 
