@@ -230,6 +230,24 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.41.0` — `cost_fx` removed; FX creatures train on `weighted_mse`
+
+A **signature** break: the `cost_fx` module and its re-exports
+`COST_FX_OUTPUTS`, `CostFxShapeError`, `cost_fx_record` and
+`cost_fx_sum_batch_packed` are gone.
+
+- **Why.** GRQ's FX creatures now train and score with the per-horizon
+  weighted MSE in `weighted_mse` (added in `0.37.9`, #959), so CostFX has no
+  caller. GRQ deleted its TypeScript CostFX, and the backprop trainer dropped
+  its `CostFX` cost.
+- **Migrate.** Replace `cost_fx_record` / `cost_fx_sum_batch_packed` with
+  `weighted_mse_record` / `weighted_mse_sum_batch_packed`, passing one weight
+  per output (GRQ uses `1/E[target²]`, normalised to mean 1). The weighted MSE
+  accepts any output count, so `CostFxShapeError` has no replacement.
+- **Tests.** `tests/cost_fx_parity.rs` and its fixture
+  `tests/fixtures/cost_fx_golden.json` go with the module; they pinned the
+  Rust port to GRQ's TypeScript, which no longer exists.
+
 ### `0.40.0` — every public rewrite entry point refuses a frozen-topology break (Issue #964)
 
 Two kinds of break: **signature** and **documented behaviour**.
