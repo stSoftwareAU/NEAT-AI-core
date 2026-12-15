@@ -2,8 +2,8 @@
 
 This document defines how `neat-core` is versioned and released so that
 downstream consumers (notably
-[NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer), which tracks
-the `neat-core` path dependency at head) can **discover breaking changes through
+[NEAT-AI-scorer](https://github.com/stSoftwareAU/NEAT-AI-scorer), which pins a
+`neat-core` release tag) can **discover breaking changes through
 semantic versioning** rather than being broken silently (Issue #251, part of the
 release-process redesign epic #248).
 
@@ -15,9 +15,8 @@ anything:
 of the family-wide
 [engineering principles](https://github.com/stSoftwareAU/NEAT-AI/blob/Develop/docs/ENGINEERING_PRINCIPLES.md).
 NEAT-AI recovers from a bad release by re-pinning the last known-good revision
-— its `neatCore.rev` and `assetSha256` — and NEAT-AI-scorer, which takes no pin
-and tracks the path dependency at head, recovers through the semver break
-signal below plus a revert here. Neither reaches for a superseded
+— its `neatCore.rev` and `assetSha256` — and each Rust consumer, NEAT-AI-scorer
+included, recovers by re-pinning the last known-good release tag. Neither reaches for a superseded
 implementation kept alive as a fallback.
 [`AGENTS.md`](AGENTS.md#family-wide-engineering-principles) reads those
 principles for this crate.
@@ -143,10 +142,11 @@ per-record scoring wrappers.
 
 **The consumer list is a registry, not prose.**
 [`scripts/downstream-consumers.txt`](scripts/downstream-consumers.txt) names
-every repository that depends on this crate — through the
-`../../NEAT-AI-core/neat-core` path dependency, or through a git-tag pin
+every repository that depends on this crate. Every registered consumer now
+pins a release tag,
 `neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v<semver>" }`
-once it has moved (Issue #681).
+(Issue #681); the gate still accepts the older
+`../../NEAT-AI-core/neat-core` path dependency.
 [`scripts/check-downstream-consumers.sh`](scripts/check-downstream-consumers.sh)
 clones each of them at `Develop` beside the candidate core and runs
 `cargo check --workspace --all-targets`; the `downstream-consumers` job in
@@ -166,8 +166,8 @@ to the clone's root manifest before `cargo check`. The patch is keyed by the
 URL that consumer actually declares; a consumer whose manifest already carries
 a `[patch]` for `neat-core` fails the gate rather than compiling a core this
 repository cannot identify. `--workspace` mode writes nothing into the sibling
-checkouts you already have — it is the local shape for consumers still on the
-path dependency. Consumers keep their pins current with
+checkouts you already have, so it compiles them against the candidate core only
+where they still use the path dependency. Consumers keep their pins current with
 [`scripts/family-pins.sh`](scripts/family-pins.sh), the canonical helper each
 one copies byte-for-byte and runs in its own PR — see
 [Canonical `family-pins.sh`](README.md#canonical-family-pinssh-issue-681).
@@ -176,7 +176,7 @@ Why the order matters: `0.12.0` (#633) shipped phase 3 with phase 1 folded into
 the same PR and no phase 2 at all. It was signalled correctly and `version-gate`
 passed — until Issue #644 the policy only checked *how* a break was labelled,
 never *whether anyone still depended on the old surface*. The production fleet
-builds the Rust consumers from this repository's `Develop` at head, so
+then built the Rust consumers from this repository's `Develop` at head, so
 `rust_scorer` stopped compiling on every host within minutes of the merge, and
 the prose consumer list this section used to carry named two of the six
 repositories that broke.
