@@ -71,7 +71,7 @@
 //!   with no outward edge, or an inward source of unknown position, is skipped.
 //! - A removed neuron must feed only listed targets that sum their inputs, or
 //!   `IF` targets with a usable support constant (above). A `constant` target,
-//!   an aggregate target other than `IF` (`MAXIMUM`, `MINIMUM`, `MEAN`) or one
+//!   an aggregate target other than `IF` (`MAXIMUM`, `MINIMUM`) or one
 //!   whose squash name cannot be parsed declines the merge.
 //! - Inward weights must be proportional (relative tolerance `1e-9`); a zero
 //!   against a non-zero weight is not proportional, and neither is a ratio that

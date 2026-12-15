@@ -1,7 +1,7 @@
 //! Rewriting an aggregate the cut left with a single inward edge (Ockham #197).
 //!
 //! A cut takes one term out of a target's sum. Where the target **aggregates**
-//! — `MINIMUM`, `MAXIMUM`, `MEAN` — no bias fold stands in
+//! — `MINIMUM`, `MAXIMUM` — no bias fold stands in
 //! for the term it lost ([`mod@crate::prune_neuron`]), so the target is reported on
 //! [`PruneResult::uncompensated`](crate::prune_neuron::PruneResult::uncompensated)
 //! and left alone. But an aggregate over **one** term is no longer aggregating
@@ -24,7 +24,6 @@
 //! | Aggregate | With one term the forward pass computes | Replacement | Bias |
 //! |---|---|---|---|
 //! | `MINIMUM` / `MAXIMUM` | the extreme of one term, `w·a + b` | `IDENTITY` | unchanged |
-//! | `MEAN` | `w·a / 1 + b` | `IDENTITY` | unchanged |
 //! | `IF` | the branch its condition sum picks | **kept** | — |
 //!
 //! `IF` is never converted. It reads its condition sum to choose a branch
@@ -40,7 +39,7 @@
 //! on the squash. A replacement that clamped differently would compute the same
 //! number and then report a different one, so each rule is checked against the
 //! ranges before it is taken and a rule whose clamp moved is **skipped** rather
-//! than applied. The `MINIMUM`/`MAXIMUM`/`MEAN` rules land on ranges identical
+//! than applied. The `MINIMUM`/`MAXIMUM` rules land on ranges identical
 //! to `IDENTITY`'s.
 //!
 //! # Where the equality stops, said plainly
@@ -172,9 +171,8 @@ fn inward_edge_count(creature: &CreatureExport, uuid: &str) -> usize {
 /// elsewhere in the crate turns a rule off rather than making it wrong.
 fn replacement(squash: SquashType) -> Option<SquashType> {
     let to = match squash {
-        // Reducing one term is that term, and all three then add the bias.
-        #[allow(deprecated)] // #978: replacement rule for the deprecated Mean variant
-        SquashType::Minimum | SquashType::Maximum | SquashType::Mean => SquashType::Identity,
+        // Reducing one term is that term, and both then add the bias.
+        SquashType::Minimum | SquashType::Maximum => SquashType::Identity,
         _ => return None,
     };
     clamps_identically(squash, to).then_some(to)
@@ -192,11 +190,9 @@ mod tests {
     use super::*;
 
     /// The answer the table gives for each aggregate, by name.
-    #[allow(deprecated)] // #978: the table names the deprecated Mean variant
-    const TABLE: [(SquashType, f64, Option<SquashType>); 4] = [
+    const TABLE: [(SquashType, f64, Option<SquashType>); 3] = [
         (SquashType::Minimum, 0.25, Some(SquashType::Identity)),
         (SquashType::Maximum, 0.25, Some(SquashType::Identity)),
-        (SquashType::Mean, 0.25, Some(SquashType::Identity)),
         (SquashType::If, 0.0, None),
     ];
 
@@ -210,7 +206,7 @@ mod tests {
     /// A newly added aggregate must not slip through unconsidered. Rust cannot
     /// enumerate an enum, so the sweep walks every discriminant
     /// [`SquashType::from`] accepts and requires each aggregate it finds to be
-    /// named in [`TABLE`] — a fifth aggregate added to `squash.rs` fails here
+    /// named in [`TABLE`] — a fourth aggregate added to `squash.rs` fails here
     /// rather than being silently kept by the `_` arm of `replacement`.
     #[test]
     fn every_aggregate_the_crate_carries_is_named_in_the_table() {
@@ -228,9 +224,9 @@ mod tests {
             }
             panic!("aggregate {squash:?} (code {code}) has no entry in the rule table");
         }
-        // The four aggregates `SquashType::is_aggregate` names, each reached once
-        // by its own discriminant.
-        assert_eq!(swept, 4, "the sweep did not reach four aggregates");
+        // The three aggregates `SquashType::is_aggregate` names, each reached
+        // once by its own discriminant.
+        assert_eq!(swept, 3, "the sweep did not reach three aggregates");
     }
 
     /// A point-wise squash is not this module's business at any edge count.
@@ -250,10 +246,12 @@ mod tests {
     /// The clamp guard is what makes the table safe to extend, so it has to
     /// actually refuse a mismatch.
     #[test]
-    #[allow(deprecated)] // #978: exercises the deprecated Mean variant
     fn a_replacement_whose_clamp_moved_is_refused() {
-        // `LOGISTIC` bounds at `(0, 1)` where `MEAN` is unbounded, so the guard
-        // refuses it however the rule table were written.
-        assert!(!clamps_identically(SquashType::Mean, SquashType::Logistic));
+        // `LOGISTIC` bounds at `(0, 1)` where `MAXIMUM` is unbounded, so the
+        // guard refuses it however the rule table were written.
+        assert!(!clamps_identically(
+            SquashType::Maximum,
+            SquashType::Logistic
+        ));
     }
 }

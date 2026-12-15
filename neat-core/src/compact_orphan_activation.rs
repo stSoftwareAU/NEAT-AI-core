@@ -126,8 +126,6 @@ pub(crate) fn orphan_bias_activation(squash: SquashType, bias: f64) -> f64 {
             }
         }
         SquashType::Isru => (x / (1.0 + x * x).sqrt()).clamp(-1.0, 1.0),
-        #[allow(deprecated)]
-        // #978: aggregate_squash_patterns! contains the deprecated Mean variant
         aggregate_squash_patterns!() => bias,
     }
 }

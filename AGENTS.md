@@ -700,7 +700,7 @@ removing the feature turns all five of its tests red.
 
 `neuron_activation_scalar` (`neat-core/src/batch_scoring.rs`) is the single home
 of the rule that turns a neuron's synapse range into an activation — constants,
-the four aggregate squashes (Minimum/Maximum/If/Mean),
+the three aggregate squashes (Minimum/Maximum/If),
 the standard weighted-sum fall-through, then `apply_limit_range`. **Every**
 batched kernel that drops to one record at a time (the per-lane aggregate loops
 and the scalar tails in `loss.rs`) calls it, so a record's activation never
@@ -733,13 +733,13 @@ only their scalar fallback goes through `inline_squash`.
 ## One aggregate-squash set for dispatch and hints (Issue #446)
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
-rule that says *which squash types are aggregates* — Minimum, Maximum, If,
-Mean: the four that cannot be lane-vectorised and must
+rule that says *which squash types are aggregates* — Minimum, Maximum, If:
+the three that cannot be lane-vectorised and must
 take the exact single-record kernel. That one predicate drives both dispatch
 (`has_aggregate_squash`, the 8-record and 4-record group loops in
 `batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
 hint semantics (`activate_and_trace` reports the activation itself as the hint;
-`apply_unsquash` prefers the caller's hint). Adding a fifth aggregate type is
+`apply_unsquash` prefers the caller's hint). Adding a fourth aggregate type is
 an edit **there and nowhere else** — do not restate the membership list at a
 call site, because a missed site fails **silently**: the new type would be
 routed down the lane-vectorised weighted-sum path and produce numbers that
@@ -936,8 +936,8 @@ bit-for-bit. It carries no intrinsics and no `cfg`, so the wasm kernels in
 
 Two layers, deliberately distinct:
 
-- **Reference kernels** (`weighted_sum`, `weighted_sum_no_bias`) seed their
-  own accumulator and index safely. Every target's below-threshold count
+- **Reference kernels** (`weighted_sum`) seed their own accumulator and index
+  safely. Every target's below-threshold count
   (`synapse_count(start, end) < SINGLE_RECORD_SIMD_MIN`) falls back to them.
 - **Seed-taking tail helpers** (`tail_sum`) take the caller's **running**
   accumulator, so a SIMD kernel's 0..3 remainder continues the reference f32
@@ -976,11 +976,12 @@ The scaffold helpers at the top of `neat-core/src/simd.rs` — `gather4`,
 wasm kernel walks a synapse span*: chunk into fours, gather weights and
 activations into `f32x4` lanes, fold, reduce the lanes, then finish the 0..3
 remainder from the **running** accumulator through the `scalar::tail_*` helpers
-(Issue #447). Both single-record kernels — `weighted_sum_simd` and
-`weighted_sum_no_bias_simd` — call them, so a change to the walk lands on
-every kernel at once. It previously did not: the Issue #1197 dual-accumulator
-rework reached `weighted_sum_simd` alone and the doc on
-`weighted_sum_no_bias_simd` claimed otherwise for four releases.
+(Issue #447). The single-record kernel, `weighted_sum_simd`, calls them, and
+any future kernel must too, so a change to the walk lands on every kernel at
+once. It previously did not: the Issue #1197 dual-accumulator rework reached
+`weighted_sum_simd` alone and the doc on the no-bias kernel claimed otherwise
+for four releases. (That kernel went with the retired `MEAN` squash in
+Issue #978, as the sum-of-squares kernels went with `HYPOT` in Issue #833.)
 
 Two constraints on anyone editing the scaffold:
 
@@ -989,15 +990,14 @@ Two constraints on anyone editing the scaffold:
   the intrinsics do not compile and the vector arguments do not inline into the
   caller.
 - **The fold stays in each kernel.** These are calls, not a parameterised
-  super-helper: the plain-FMA and no-bias folds are genuinely different, and
-  unifying them would need a mode flag. If a future kernel only fits behind a
-  flag, leave it out of the scaffold instead.
+  super-helper: a future kernel with a genuinely different fold would need a
+  mode flag to share one. If a future kernel only fits behind a flag, leave it
+  out of the scaffold instead.
 
-The dual-accumulator form (two chains, chunks of eight) is still on
-`weighted_sum_simd` only, and the docs now say so; promoting the other kernel is
-a fold-level edit on top of the shared walk.
+The dual-accumulator form (two chains, chunks of eight) lives in
+`weighted_sum_simd`'s own fold, not in the shared walk.
 
-`neat-core/tests/simd_chunk_walk_scaffold.rs` pins the rule: every kernel
+`neat-core/tests/simd_chunk_walk_scaffold.rs` pins the rule: the kernel
 reproduces its `simd::scalar` reference from **any** offset (not just
 `start == 0`), the remainder continues the span rather than restarting it, and a
 reversed span yields the kernel's seed. Those assertions run natively against
@@ -1012,7 +1012,6 @@ edit diff the `f32` bit patterns under WASI, per
 ```mermaid
 flowchart LR
     K1["weighted_sum_simd"] --> G["gather4"]
-    K2["weighted_sum_no_bias_simd"] --> G
     G --> F["fold — stays in each kernel"]
     F --> R["reduce4"]
     R --> T["scalar::tail_* — seed-taking remainder"]

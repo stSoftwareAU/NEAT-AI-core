@@ -558,15 +558,12 @@ fn is_typed(synapse: &crate::creature::SynapseExport) -> bool {
 /// - `If` reads the edge's role, so the row is structural.
 /// - `Minimum` and `Maximum` take the extreme over every term, and a `0` term
 ///   can be that extreme.
-/// - `Mean` divides by the inward edge count, so a zero term moves the mean
-///   towards zero.
 ///
 /// Point-wise squashes see only the weighted sum, so they are not listed.
-#[allow(deprecated)] // #978: the aggregate list names the deprecated Mean variant
 fn a_zero_term_counts(squash: SquashType) -> bool {
     matches!(
         squash,
-        SquashType::If | SquashType::Minimum | SquashType::Maximum | SquashType::Mean
+        SquashType::If | SquashType::Minimum | SquashType::Maximum
     )
 }
 

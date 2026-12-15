@@ -42,9 +42,9 @@
 //! # Deliberate departures from the TypeScript (stricter only)
 //!
 //! 1. TypeScript's aggregation list lacks `MEAN`. A `MEAN` target averages its
-//!    inputs, so replacing two synapses by one is not exact; core refuses it
-//!    because `is_aggregate` includes `MEAN`. Core rejects the `MEAN` name
-//!    since Issue #977, so such a target now takes departure 2 instead.
+//!    inputs, so replacing two synapses by one is not exact. Core rejects the
+//!    `MEAN` name since Issue #977 and removed the variant in Issue #978, so
+//!    such a target takes departure 2 instead.
 //! 2. A target whose squash name core cannot parse is refused: the pass cannot
 //!    prove such a target sums its inputs. TypeScript treats a missing squash
 //!    as non-aggregate, and so does this port (`None` is accepted).

@@ -11,10 +11,7 @@
 use crate::batch_scoring::{inline_squash, load_record};
 use crate::loss::MSE_TILE_LANES;
 use crate::range::apply_limit_range;
-use crate::simd::{
-    weighted_sum_no_bias_simd_unchecked, weighted_sum_simd_4records_unchecked,
-    weighted_sum_simd_unchecked,
-};
+use crate::simd::{weighted_sum_simd_4records_unchecked, weighted_sum_simd_unchecked};
 use crate::squash::SquashType;
 use crate::squash_simd::squash_x4;
 use crate::synapse_type::SynapseType;
@@ -97,7 +94,7 @@ pub enum NetworkError {
     /// compiled network carrying one must fail loudly here rather than
     /// silently computing `IDENTITY`; NEAT-AI reaches core through this numeric
     /// form, so the rejection has to live on the byte itself. Issue #977 adds
-    /// 37, ahead of the `Mean` variant's removal under #978.
+    /// 37, whose `Mean` variant Issue #978 removes.
     RetiredSquashCode {
         /// Index of the offending neuron within the non-input neuron list.
         neuron: usize,
@@ -814,26 +811,6 @@ impl CompiledNetwork {
                             negative_sum + neuron.bias
                         }
                     }
-                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
-                    SquashType::Mean => {
-                        let n = (end_synapse - start_synapse) as f32;
-                        if n <= 0.0 {
-                            neuron.bias
-                        } else {
-                            // Issue #1178 - Use SIMD-optimised weighted sum for Mean
-                            // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                            // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                            let sum = unsafe {
-                                weighted_sum_no_bias_simd_unchecked(
-                                    &self.synapses,
-                                    &self.activations,
-                                    start_synapse,
-                                    end_synapse,
-                                )
-                            };
-                            sum / n + neuron.bias
-                        }
-                    }
                     _ => {
                         // Standard activation: weighted sum + bias, then apply squash
                         // Issue #1178 - Use SIMD-optimised weighted sum
@@ -959,26 +936,6 @@ impl CompiledNetwork {
                             positive_sum + neuron.bias
                         } else {
                             negative_sum + neuron.bias
-                        }
-                    }
-                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
-                    SquashType::Mean => {
-                        let n = (end_synapse - start_synapse) as f32;
-                        if n <= 0.0 {
-                            neuron.bias
-                        } else {
-                            // Issue #1178 - Use SIMD-optimised weighted sum for Mean
-                            // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                            // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                            let sum = unsafe {
-                                weighted_sum_no_bias_simd_unchecked(
-                                    &self.synapses,
-                                    &self.activations,
-                                    start_synapse,
-                                    end_synapse,
-                                )
-                            };
-                            sum / n + neuron.bias
                         }
                     }
                     _ => {
@@ -1182,29 +1139,6 @@ impl CompiledNetwork {
                         // For aggregate functions, hintValue is the same as activation
                         (result, result)
                     }
-                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
-                    SquashType::Mean => {
-                        let n = num_synapse as f32;
-                        let result = if n <= 0.0 {
-                            neuron.bias
-                        } else {
-                            // Issue #1178 - Use SIMD-optimised weighted sum for Mean
-                            // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                            // `from_index`, and `activations` is sized to `num_neurons` (Issue #207).
-                            let sum = unsafe {
-                                weighted_sum_no_bias_simd_unchecked(
-                                    &self.synapses,
-                                    &self.activations,
-                                    start_synapse,
-                                    end_synapse,
-                                )
-                            };
-                            sum / n + neuron.bias
-                        };
-                        self.trace_data_buffer.push(neuron_idx as f32);
-                        self.trace_data_buffer.push(0.0f32);
-                        (result, result)
-                    }
                     _ => {
                         // Standard activation: weighted sum + bias, then apply squash
                         // Issue #1178 - Use SIMD-optimised weighted sum
@@ -1383,30 +1317,6 @@ impl CompiledNetwork {
                             neuron.bias,
                             start_synapse,
                             end_synapse,
-                            hints0,
-                            hints1,
-                            hints2,
-                            hints3,
-                            trace0,
-                            trace1,
-                            trace2,
-                            trace3,
-                        );
-                    }
-                    #[allow(deprecated)] // #978: forward-pass arm for the deprecated Mean variant
-                    SquashType::Mean => {
-                        Self::process_mean_4way(
-                            &self.synapses,
-                            act0,
-                            act1,
-                            act2,
-                            act3,
-                            actual_idx,
-                            neuron_idx,
-                            neuron.bias,
-                            start_synapse,
-                            end_synapse,
-                            num_synapse,
                             hints0,
                             hints1,
                             hints2,
@@ -1817,84 +1727,6 @@ impl CompiledNetwork {
             hint[neuron_idx] = limited;
             trace.push(neuron_idx as f32);
             trace.push(branch);
-        }
-    }
-
-    /// Process Mean aggregate for 4 records
-    #[allow(clippy::too_many_arguments)]
-    fn process_mean_4way(
-        synapses: &[SynapseData],
-        act0: &mut [f32],
-        act1: &mut [f32],
-        act2: &mut [f32],
-        act3: &mut [f32],
-        actual_idx: usize,
-        neuron_idx: usize,
-        bias: f32,
-        start_synapse: usize,
-        end_synapse: usize,
-        num_synapse: usize,
-        hints0: &mut [f32],
-        hints1: &mut [f32],
-        hints2: &mut [f32],
-        hints3: &mut [f32],
-        trace0: &mut Vec<f32>,
-        trace1: &mut Vec<f32>,
-        trace2: &mut Vec<f32>,
-        trace3: &mut Vec<f32>,
-    ) {
-        let n = num_synapse as f32;
-        #[allow(deprecated)] // #978: backprop helper for the deprecated Mean variant
-        let squash = SquashType::Mean;
-
-        if n <= 0.0 {
-            let limited = apply_limit_range(squash, bias);
-            act0[actual_idx] = limited;
-            act1[actual_idx] = limited;
-            act2[actual_idx] = limited;
-            act3[actual_idx] = limited;
-            hints0[neuron_idx] = limited;
-            hints1[neuron_idx] = limited;
-            hints2[neuron_idx] = limited;
-            hints3[neuron_idx] = limited;
-        } else {
-            let mut sum0 = 0.0f32;
-            let mut sum1 = 0.0f32;
-            let mut sum2 = 0.0f32;
-            let mut sum3 = 0.0f32;
-
-            for synapse_idx in start_synapse..end_synapse {
-                let synapse = &synapses[synapse_idx];
-                let from = synapse.from_index as usize;
-                let w = synapse.weight;
-
-                sum0 += act0[from] * w;
-                sum1 += act1[from] * w;
-                sum2 += act2[from] * w;
-                sum3 += act3[from] * w;
-            }
-
-            let results = [
-                sum0 / n + bias,
-                sum1 / n + bias,
-                sum2 / n + bias,
-                sum3 / n + bias,
-            ];
-
-            act0[actual_idx] = apply_limit_range(squash, results[0]);
-            act1[actual_idx] = apply_limit_range(squash, results[1]);
-            act2[actual_idx] = apply_limit_range(squash, results[2]);
-            act3[actual_idx] = apply_limit_range(squash, results[3]);
-
-            hints0[neuron_idx] = act0[actual_idx];
-            hints1[neuron_idx] = act1[actual_idx];
-            hints2[neuron_idx] = act2[actual_idx];
-            hints3[neuron_idx] = act3[actual_idx];
-        }
-
-        for trace in [trace0, trace1, trace2, trace3] {
-            trace.push(neuron_idx as f32);
-            trace.push(0.0f32);
         }
     }
 }

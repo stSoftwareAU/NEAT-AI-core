@@ -597,25 +597,31 @@ deleted here.
   `upgradeTwo`, which rewrites it into `SQUARE`, `SQRT` and `IDENTITY` neurons,
   because core has no exact single-neuron stand-in for a `HYPOT` over two or
   more edges.
-- `SquashType::Mean` outlived them, and is now deprecated too (see below).
+- `SquashType::Mean` outlived them, and went the same way later (see below).
 
-### `MEAN` squash is rejected on load (Issues #976, #977)
+### `MEAN` squash is removed (Issues #976, #977, #978)
 
-`SquashType::Mean` (`MEAN`, code 37) is marked `#[deprecated]`: phase 1 of
-its removal under Issue #975, following the
-[three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow)
-that `HYPOT` took. Since `0.43.0` (Issue #977, phase 2) core no longer loads
-it: `parse_squash_name` answers `CreatureError::UnknownSquash` for `"MEAN"`, and
-a compiled network declaring squash code 37 is refused with
-`NetworkError::RetiredSquashCode`, like codes 35 and 36. NEAT-AI no longer
-offers `MEAN` either.
+The `SquashType::Mean` (`MEAN`, code 37) variant is gone from
+`neat-core/src/squash.rs`, completing the removal planned under Issue #975 by
+the [three-phase flow](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow)
+that `HYPOT` took: deprecated in `0.42.1` (Issue #976, phase 1), its name and
+its compiled networks rejected on load in `0.43.0` (Issue #977, phase 2), and
+the variant deleted in `0.44.0` (Issue #978, phase 3). NEAT-AI no longer offers
+`MEAN` either.
 
-- A caller that names the variant gets a deprecation warning, which fails a
-  build under `-D warnings`. Classify aggregates with
-  `SquashType::is_aggregate()` instead of listing them.
-- `squash::RETIRED_SQUASH_CODES` is the one list of retired codes (35, 36, 37).
-- Phase 3 (Issue #978) deletes the variant and the no-bias weighted-sum
-  kernels that only it uses.
+- `parse_squash_name` answers `CreatureError::UnknownSquash` for `"MEAN"`, and
+  a compiled `.bin` network declaring squash code 37 is refused with
+  `NetworkError::RetiredSquashCode`, like codes 35 and 36.
+  `squash::RETIRED_SQUASH_CODES` is the one list of retired codes (35, 36, 37);
+  none is ever reused.
+- The aggregate squashes are now `MINIMUM`, `MAXIMUM` and `IF`. Classify them
+  with `SquashType::is_aggregate()` instead of listing them.
+- The no-bias weighted-sum kernels that only `MEAN` used are gone with it:
+  `simd::weighted_sum_no_bias_simd`, `simd::weighted_sum_no_bias_simd_unchecked`
+  and `simd::scalar::weighted_sum_no_bias`. A caller wanting the plain sum
+  passes a bias of `0.0` to `weighted_sum_simd` / `scalar::weighted_sum`.
+- Core does not migrate a stored creature: use `MINIMUM`, `MAXIMUM` or a
+  summing squash instead.
 
 ### Flat record input (Issue #386)
 
@@ -1181,14 +1187,8 @@ required role can no longer branch at all.
 | hidden with no inward edge, read through a back edge, stays hidden (Issue #815) | an outward edge into a target listed at or before it is read one tick late, so a constant listed ahead would arrive a tick early; it gets a zero-weight untyped edge from a support constant, so `bias + 1 · 0` leaves its value as it was (exact for every squash whose empty-input value is not `0`; a zero-inward `IF` never gets here: cleanup's own `IF` repair flattens it to `IDENTITY` first, which is then fed or folded like any `IDENTITY`). The fold and the zero-weight prune keep the last inbound edge of such a neuron, so a safe pass does not strip the edge again |
 | constant of value `b` → bias-1 constant | `1 · (w · b)` is the term `b · w` was in real arithmetic; in `f32` it can move a term by one ulp, so a constant whose value reaches an `IF` condition or a discontinuous-squash neuron (`STEP`, `BIPOLAR`, `StdInverse`, `Exponential`, `LogSigmoid` or `TAN`; `SquashType::is_discontinuous`) keeps its bias unless every rescaled term is bit-identical (Issues #819, #820) |
 | two edges from one constant merged | summed at a summing target; the smaller/larger weight at `MINIMUM`/`MAXIMUM` for a constant of bias `b >= 0` (the terms are `b · w`), swapped for `b < 0`, so a constant kept at its own bias merges exactly too (Issue #819). A sum merge into a target whose value reaches a decision, or into an `IF` condition, is made only when the two edges are that sum's only terms and the target's `f32` sum, seeded with its bias as the forward pass seeds it (`0` for an `IF` role sum), is bit-identical in either order: `b + f32(w1) + f32(w2)` equals `b + f32(w1 + w2)`. Otherwise the constants stay apart (Issue #826) |
-| constant cap: two constants' edges into one `MEAN` merged (Issue #810) | the edges' weights sum, so `n` drops by one, and every inward weight of that `MEAN` is scaled by `(n - 1) / n` to restore the divisor; in `f32` the scaled terms can move by a few ulps, and unlike the rescale above this one is **not** withheld near an `IF` condition. The guard is `compact_creature`'s exactness probe (Issue #814), which `Safe` runs whenever the input carries a role-typed `IF` or a discontinuous squash — the shapes an ulp can flip. A direct `cleanup_creature`, `prune_neuron` / `prune_synapse`, or `PostPrune` call runs no probe and accepts that drift |
 | roles stripped at a non-`IF` target | only an `IF` keeps a sum per role; anywhere else the role is unread |
 | hidden `IDENTITY` spliced out | it forwards `bias + Σ w·a` and nothing else, so each `(source → target)` pair it sat between is the one edge `w_in · w_out` and the constant it added is `w_out · bias` at each target |
-
-A `MEAN` target divides by its inward **count**, so merging two edges there
-would change the value — cleanup refuses, keeps the constants apart, and never
-trades correctness for the constant budget. The constant cap alone merges onto a
-`MEAN`, with the `(n - 1) / n` rescale in the table above.
 
 #### Two `IF` repair policies (Issue #591)
 
@@ -1274,9 +1274,9 @@ would not pay for itself:
 |---|---|
 | a **recurrent** creature (`forwardOnly: false`), whatever the caller asked for | a back edge is read one tick late, and the rewire would deliver the value in the same tick — a different function of the record stream |
 | a relay on both ends of one edge (it feeds itself) | the rewire would emit an edge naming the neuron it has just removed; only a recurrent creature can carry one |
-| a target that does not sum its inward terms (`MINIMUM`, `MAXIMUM`, `MEAN`), unless the neuron has exactly one inward edge and bias `0` | those reduce their whole inward range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
+| a target that does not sum its inward terms (`MINIMUM`, `MAXIMUM`), unless the neuron has exactly one inward edge and bias `0` | those reduce their whole inward range, so two terms — or one term plus a bias — cannot become the single term one edge carries |
 | an `IF` target and a non-zero bias, in a creature carrying no support constant | an `IF` adds its bias to **whichever** branch runs, so the relay's constant rides a **role-scoped** edge from a bias-1 support constant instead of the target's bias; with no constant to hang it on, minting a node to retire one is no gain |
-| a rewired edge colliding with an existing one that cleanup's own `merge_weights` will not merge | a `MEAN` reads its inward count, so one row cannot say what two said |
+| a rewired edge colliding with an existing one that cleanup's own `merge_weights` will not merge | an extreme merge at a `MINIMUM` / `MAXIMUM` needs a constant source, and a sum that cancels to exactly zero is never manufactured |
 | a product, bias fold or merged weight the forward pass cannot carry | the compiled network computes in `f32`, so a value past that range reaches it as an infinity however finite the `f64` export looked |
 | more than `MAX_NET_NEW_SYNAPSES_PER_SPLICE` (`9`) net new synapses | past nine, the score's 10:1 neuron-to-synapse ratio stops paying for the trade |
 
@@ -1306,19 +1306,11 @@ fold would move a term, it becomes a constant at its own `f32` value rather
 than a bias-1 support constant, and is still listed on
 `CleanupOutcome::folded_neurons`.
 
-The cap also merges a surplus constant onto a `MEAN` target that both constants
-already feed (Issue #810): the two edges' weights are summed, then every inward
-weight of that `MEAN` is multiplied by `(n - 1) / n`, `n` being its inward edge
-count before the merge, which keeps the output unchanged in real arithmetic. A
-constant kept under Issue #819, or kept apart by the Issue #826 sum-merge rule,
-still leaves a surplus, named on `CleanupOutcome::surplus_constants`. The
-absorbed edge is reported on `CleanupOutcome::removed_synapses` under the host's
-key, as every other cap merge is. The rescale multiplies **every** inward weight
-of that `MEAN`, including the edge of a constant kept at its own bias under
-Issue #819, so that edge is no longer bit-identical to what it was; the owner
-accepted that float-level drift. Where the input carries a role-typed `IF` or a
-discontinuous squash, `Safe` compaction's probe still discards a pass that
-moves an output past `max(1e-5, 1e-4 * scale)`.
+A constant kept under Issue #819, or kept apart by the Issue #826 sum-merge
+rule, still leaves a surplus, named on `CleanupOutcome::surplus_constants`. An
+edge a cap merge absorbs is reported on `CleanupOutcome::removed_synapses` under
+the host's key. (The cap's `(n - 1) / n` rescale onto a `MEAN` target, from
+Issue #810, went with that squash in Issue #978.)
 
 That is a **deliberate divergence** from the TypeScript captures in
 `prune_fixtures.rs`, which carry the folded value in the constant's *bias*
@@ -1387,7 +1379,7 @@ they are refused too rather than turned into a negative residual variance.
 **Where a bias fold means nothing, it is not attempted.** A point-wise squash
 computes `squash(bias + Σ w·a)`, so `W · μ` in the bias stands where the removed
 term was. An aggregate that still has terms to aggregate does not — `MINIMUM`
-takes the smallest inward term, `MEAN` divides by its inward count, and an
+takes the smallest inward term, and an
 `IF` reads its condition sum to pick a branch — so
 those targets are named on `PruneResult::uncompensated` instead, with the same
 entry recording a target left bare because no statistics were supplied at all.
@@ -1409,7 +1401,7 @@ the empty form:
 | Squash | one inward term | no inward term | the fold |
 |---|---|---|---|
 | point-wise (`IDENTITY`, `LOGISTIC`, …) | `squash(bias + W·a)` | `squash(bias)` | `bias += W·μ`, whatever it is left with |
-| `MINIMUM` / `MAXIMUM` / `MEAN` | `W·a + bias` | `bias` | `bias += W·μ` |
+| `MINIMUM` / `MAXIMUM` | `W·a + bias` | `bias` | `bias += W·μ` |
 
 An `IF` is excluded whatever it is left with: rule 12 means an `IF` short an
 edge is short a **role**, and `IfRepair` owns that repair, not a number. Where
@@ -1431,7 +1423,7 @@ own `fold_zero_inward_hidden`, which moves that now-fixed value into its outward
 weights exactly and leaves a bias-1 support constant behind. When such an
 aggregate is read through a back edge (an outward edge into a target listed at
 or before it), cleanup keeps it hidden and feeds it a zero-weight edge, which is
-exact for `MINIMUM`, `MAXIMUM` and `MEAN`. A
+exact for `MINIMUM` and `MAXIMUM`. A
 zero-inward `IF` never reaches cleanup in that state: both `IfRepair` policies
 flatten it to `IDENTITY` first (Issue #815).
 
@@ -1461,7 +1453,6 @@ rather than leaving them implied.
 | Aggregate | With one term the forward pass computes | Replacement |
 |---|---|---|
 | `MINIMUM` / `MAXIMUM` | the extreme of one term, `w·a + bias` | `IDENTITY`, same bias |
-| `MEAN` | `w·a / 1 + bias` | `IDENTITY`, same bias |
 | `IF` | the branch its condition sum picks | **kept** — `IfRepair` owns what a lost role means (validation rule 12) |
 
 The forward pass puts every activation through `apply_limit_range`, whose bounds
@@ -1621,7 +1612,7 @@ activation, so the same compensation table as Issue #590 applies with `W = w`:
 | the creature fixes `a` (a constant, or a source with nothing to sum) and the target reads it through a forward edge, or `a` is `0` | `target.bias += w · a`, exactly; no statistic is needed and a supplied mean never overrides it — `TransformClass::Exact` |
 | the creature fixes a non-zero `a` but the target reads it through a back edge (the source listed at or after the target) | the target reads `0` on a fresh or reset tick and `a` after, so no single bias stands in for it: the row below applies (statistics, or `uncompensated` with `NoStatistics`), and the removal is not `Exact` (Issue #822) |
 | `a` varies and `PruneStats` are supplied | `w · μ` folds into the bias, and a supplied correlated survivor takes `β · w` on its own edge |
-| the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, `MEAN`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
+| the target aggregates and the cut leaves it something to aggregate (`MINIMUM`, `MAXIMUM`, or an `IF` reading one role's sum) | no fold stands in for the term, so none is attempted and the target is named on `PruneResult::uncompensated` with the **role** it lost and the magnitude of what went on `dropped_mean` ([above](#an-aggregate-that-keeps-its-edges-ockham-197)) |
 | the cut leaves the target with **no inward edge at all** | the forward pass reads it from its bias alone, so it takes the fold after all — the prune itself still folds whatever the target's outward edges are; only cleanup's next step changes when the target is read through a back edge, where it keeps the neuron hidden with a zero-weight edge instead of turning it into a support constant (Issue #815) — see [A target left with no inward edge takes the fold](#a-target-left-with-no-inward-edge-takes-the-fold-ockham-196). `IF` is still excluded |
 
 `PruneResult::removed_neuron` is `None` for a synapse prune and
@@ -1668,7 +1659,7 @@ already exchanges — a creature file goes in and a creature file comes out:
   "removedNeuron": "h-1", "removedSynapses": [ /* … */ ], "cascadeNeurons": [ /* … */ ],
   "staticIfNeurons": [ /* … */ ], "biasFolds": [ /* … */ ], "weightShares": [ /* … */ ],
   "uncompensated": [ { "targetUUID": "h-agg", "type": "standard", "weightSum": 0.5,
-                       "squash": "MEAN", "reason": "AGGREGATE_TARGET", "droppedMean": 0.3 } ],
+                       "squash": "MAXIMUM", "reason": "AGGREGATE_TARGET", "droppedMean": 0.3 } ],
   "convertedNeurons": [ { "uuid": "h-agg", "from": "MINIMUM", "to": "IDENTITY" } ],
   "splicedNeurons": [ "if-1" ] }
 { "ok": false, "failure": { "reason": "PROTECTED_NEURON",
@@ -1798,9 +1789,8 @@ boundary: an edge whose source is listed at or after its target is read one tick
 late, so the fold neither treats a neuron fed through one as constant nor folds
 along one, and it keeps the last inbound edge of a neuron read through a back
 edge (Issue #815). The zero-weight prune also keeps an exact-zero untyped
-edge into a `MINIMUM`, `MAXIMUM` or `MEAN` target as well as an
-`IF`, because a zero term still counts there (it is an extreme or a divisor
-term); TypeScript guards only `IF`, so this is a deliberate
+edge into a `MINIMUM` or `MAXIMUM` target as well as an
+`IF`, because a zero term still counts there (it can be the extreme); TypeScript guards only `IF`, so this is a deliberate
 departure (Issue #823). The recorded deviations mean the safe
 result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
@@ -1808,9 +1798,9 @@ has switched to it yet. The rule table and parity captures are in
 
 **Score-verified pruning (Issue #895).** `score_verified_prune` (`neat-core/src/compact_score_verified.rs`) is a native Rust driver that takes a caller-owned scorer closure returning `CandidateScore { score, out_of_sample }` (higher is better). Its candidates are exactly what `aggressive_prune` would remove, ordered by `|weight|` with every `IF` `condition` edge last (the condition compares with zero, so a tiny change can flip the branch); `score_verified_prune_ranked` also takes caller-measured `SynapseContribution`s, nominating an edge only when its contribution is below the threshold too and ordering by contribution where given: `aggressive_prune` pins (never offers) frozen edges, non-finite weights and exact `0.0`/`-0.0` weights (those belong to the exact passes), untyped edges into an `IF`, and role-typed edges into a non-`IF` neuron. A `condition`/`positive`/`negative` edge into an `IF` is a candidate, but each `IF` role and each output keeps at least one inbound edge. The input is first compacted once with `CompactMode::Safe` and that creature is the baseline (and where candidates are nominated), so a score gain the Safe rewrite alone brings is never credited to a pruned batch. A batch is pruned with `aggressive_prune`, recursively compacted with `CompactMode::Safe` (the Issue #894 fixed point) and scored, and is accepted only on a strictly higher score than that like-for-like baseline (or the best so far) with no worse out-of-sample score. When nothing is accepted the input is returned unchanged as a `NoOp`. A rejected batch is bisected depth-first; there is no separate scoring budget, because the search costs at most `2n - 1` trial scores for `n` candidates and the caller's existing deadline bounds it in time. A `Changed` result always drops the memetic record, as every changing compaction does. A deadline or scorer error leaves the caller's tags untouched and returns no creature. The result is approximate and is never claimed exact. The same search is reachable over JSON as `score_verified_prune_json` (`neat-core/src/compact_score_verified_json.rs`), where the caller's scorer receives each trial creature as JSON and answers `{"score", "outOfSample"}`; it accepts an optional `contributions` array, and `score_verified_prune_json_until` takes the caller's deadline as an `expired` callback (an expired deadline answers `DEADLINE_EXCEEDED` with no creature); it is natively tested for parity with the Rust driver. WASM callers reach it as `score_verified_prune(request: string, scorer: (creature: string) => string, expired: () => boolean) -> string`, a thin shim in `wasm_exports.rs` over `score_verified_prune_json_until`: a non-string scorer return or a throw becomes `SCORER_FAILED`, and an `expired` callback that throws or answers a non-boolean stops the search as an expired deadline does (`DEADLINE_EXCEEDED`, no creature). `scripts/check_wasm_score_verified_parity.ts` replays `neat-core/tests/golden/score_verified_wasm_parity.json` against freshly built wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml` (every pull request, before merge). The `score_verified` bench group in `neat-core/benches/compact_creature.rs` times both the accept-everything path and a `*_one_harmful` case that forces bisection down to a single harmful edge.
 
-**Smooth-synapse deletion candidates (Issue #917).** `propose_smooth_synapse_deletions` (`neat-core/src/compact_smooth_deletion.rs`) emits its own candidate class: one uncompensated synapse deletion per candidate. Core proposes; the caller scores, and core scans no corpus. A synapse is proposed only when it is untyped, its weight is finite and non-zero and outside the skipped band `SKIPPED_WEIGHT_BAND_LOW`..=`SKIPPED_WEIGHT_BAND_HIGH` (one-millionth to three-millionths, inclusive, the band that lost when scored as one sweep), its destination is a listed neuron with a smooth squash (neither aggregate nor discontinuous, so STEP, BIPOLAR, MINIMUM, MAXIMUM, IF, MEAN, StdInverse, Exponential, LogSigmoid and TAN edges stay with the passes that own them), the destination keeps at least one other inward synapse, a hidden or constant source keeps at least one other outward synapse, neither the synapse nor the destination is frozen in the caller's `CompactionTags`, and the caller supplied a `SourceRange` for its source. A missing range means no proposal, because nothing is removed on weight alone; a NaN, infinite or negative range, or a source named twice, is refused. Candidates are ordered by `|weight|` times the caller-supplied source range, smallest first, with ties in synapse order. `delete_smooth_synapse` builds the trial: the creature minus exactly that one synapse, every neuron and bias unchanged, no compaction, and the memetic record dropped as every changing compaction does; it answers `None` when the candidate is no longer eligible on that creature. `score_smooth_synapse_deletions` is the optional driver: it scores the input as given, then each candidate in order in its own creature (never batched, since one losing edge in a batch hides a smaller edge that wins alone), and keeps a deletion only when the caller's score is strictly higher than the creature the synapse was removed from (out-of-sample no worse, the same rule `score_verified_prune` uses). A rejected candidate drops only itself. A deadline or scorer error returns no creature and leaves the caller's tags untouched. No JSON or WASM export exists yet.
+**Smooth-synapse deletion candidates (Issue #917).** `propose_smooth_synapse_deletions` (`neat-core/src/compact_smooth_deletion.rs`) emits its own candidate class: one uncompensated synapse deletion per candidate. Core proposes; the caller scores, and core scans no corpus. A synapse is proposed only when it is untyped, its weight is finite and non-zero and outside the skipped band `SKIPPED_WEIGHT_BAND_LOW`..=`SKIPPED_WEIGHT_BAND_HIGH` (one-millionth to three-millionths, inclusive, the band that lost when scored as one sweep), its destination is a listed neuron with a smooth squash (neither aggregate nor discontinuous, so STEP, BIPOLAR, MINIMUM, MAXIMUM, IF, StdInverse, Exponential, LogSigmoid and TAN edges stay with the passes that own them), the destination keeps at least one other inward synapse, a hidden or constant source keeps at least one other outward synapse, neither the synapse nor the destination is frozen in the caller's `CompactionTags`, and the caller supplied a `SourceRange` for its source. A missing range means no proposal, because nothing is removed on weight alone; a NaN, infinite or negative range, or a source named twice, is refused. Candidates are ordered by `|weight|` times the caller-supplied source range, smallest first, with ties in synapse order. `delete_smooth_synapse` builds the trial: the creature minus exactly that one synapse, every neuron and bias unchanged, no compaction, and the memetic record dropped as every changing compaction does; it answers `None` when the candidate is no longer eligible on that creature. `score_smooth_synapse_deletions` is the optional driver: it scores the input as given, then each candidate in order in its own creature (never batched, since one losing edge in a batch hides a smaller edge that wins alone), and keeps a deletion only when the caller's score is strictly higher than the creature the synapse was removed from (out-of-sample no worse, the same rule `score_verified_prune` uses). A rejected candidate drops only itself. A deadline or scorer error returns no creature and leaves the caller's tags untouched. No JSON or WASM export exists yet.
 
-**Caller-observed constant inputs (Issue #899).** `fold_observed_constants(creature, &[ObservedConstant { input, value }])` (`neat-core/src/compact_observed_constants.rs`) folds synapses from observation inputs the caller proved take one value on every record of the corpus it scores, through the same constant fold as `fold_constants`; plain `fold_constants` never treats an observation as constant, and core scans no corpus. A nonzero value folds `weight · value` into the bias of a non-aggregate consumer and drops the edge; a zero value drops it; the consumer always keeps one inward edge; a fold whose bias would not be finite in f32 is refused; and the IF-condition/discontinuous-squash decision guard applies unchanged. A zero value also drops edges into an `IF` while it keeps a condition, a positive, a negative and three inward edges; a nonzero term into an `IF` is merged into an existing edge of the same role from a `constant` neuron (weight `w + t / c`, the producer edge dropped; exact-only on the condition role or into an `IF` that reaches a decision), and `MINIMUM`, `MAXIMUM` and `MEAN` targets keep every observed edge. A hidden neuron whose remaining sources are observed inputs and constants becomes constant at its forward-pass f32 value and folds onward (the upstream cascade); when it feeds an `IF` role with no constant anchor, its edge is rewired in place onto a `constant` neuron listed before the `IF` only when the term stays bit-identical, so the neuron and the edges that only fed it are removed. A hidden neuron whose every inbound weight is zero is constant at `squash(bias)` and folds the same way. Errors are `ObservedConstantError::InvalidObservation` (index out of range, non-finite value, or an input listed twice) and `InvalidCreature`. The result is a corpus-specific candidate: `score_observed_constants(creature, observed, scorer, expired)` scores the creature as given and the candidate on the caller's paired scorer and keeps the candidate only when its score is strictly higher and its out-of-sample score no lower (the `score_verified_prune` rule), returning an `ObservedFoldReport`.
+**Caller-observed constant inputs (Issue #899).** `fold_observed_constants(creature, &[ObservedConstant { input, value }])` (`neat-core/src/compact_observed_constants.rs`) folds synapses from observation inputs the caller proved take one value on every record of the corpus it scores, through the same constant fold as `fold_constants`; plain `fold_constants` never treats an observation as constant, and core scans no corpus. A nonzero value folds `weight · value` into the bias of a non-aggregate consumer and drops the edge; a zero value drops it; the consumer always keeps one inward edge; a fold whose bias would not be finite in f32 is refused; and the IF-condition/discontinuous-squash decision guard applies unchanged. A zero value also drops edges into an `IF` while it keeps a condition, a positive, a negative and three inward edges; a nonzero term into an `IF` is merged into an existing edge of the same role from a `constant` neuron (weight `w + t / c`, the producer edge dropped; exact-only on the condition role or into an `IF` that reaches a decision), and `MINIMUM` and `MAXIMUM` targets keep every observed edge. A hidden neuron whose remaining sources are observed inputs and constants becomes constant at its forward-pass f32 value and folds onward (the upstream cascade); when it feeds an `IF` role with no constant anchor, its edge is rewired in place onto a `constant` neuron listed before the `IF` only when the term stays bit-identical, so the neuron and the edges that only fed it are removed. A hidden neuron whose every inbound weight is zero is constant at `squash(bias)` and folds the same way. Errors are `ObservedConstantError::InvalidObservation` (index out of range, non-finite value, or an input listed twice) and `InvalidCreature`. The result is a corpus-specific candidate: `score_observed_constants(creature, observed, scorer, expired)` scores the creature as given and the candidate on the caller's paired scorer and keeps the candidate only when its score is strictly higher and its out-of-sample score no lower (the `score_verified_prune` rule), returning an `ObservedFoldReport`.
 
 **Dominated MINIMUM / MAXIMUM inputs (Issue #902).** `drop_dominated_aggregate_inputs(creature, &[ObservedRange { uuid, min, max }], &[AggregateTrace { target, sources, records }], feedback_loop)` (`neat-core/src/compact_aggregate_dominance.rs`) removes a MINIMUM input whose f32 product bound lies above the smallest upper bound among the other inputs (MAXIMUM: below the largest lower bound), or ties it at a nonzero value; a tie at zero is kept because the two zeros could differ in sign, and the kept input with the smallest upper bound (largest lower bound) is never dropped, so at least one input stays. NaN products never win the comparison, so the aggregate value is unchanged bit for bit when the bounds hold. An observation is bounded only by the caller's `ObservedRange`; a `constant` neuron by its clamped bias; any other neuron by its squash profile range widened to include 0 (NaN clamps to 0), intersected with a caller range when given (a range that contradicts the profile makes the source unbounded); a backward or self read is widened to include the initial 0; an unbounded source never drops and never dominates. After the drop, Safe compaction (`CompactMode::Safe`, the #894 fixed point) removes what the drop orphans, such as a hidden neuron whose only outward synapse was a dropped input; with no drop the creature is returned unchanged and compaction is not run, and a drop clears the memetic record. `validate_observed_ranges` (`neat-core/src/compact_observed_range.rs`) refuses an unknown uuid, a non-finite or reversed bound, or a uuid listed twice (`ObservedRangeError::InvalidRange`, naming the uuid); the errors are `AggregateDominanceError::{InvalidCreature, Range, Trace, Compact}`. The trace route proves a drop with a full pass instead of bounds: an `AggregateTrace` lists, for one MINIMUM or MAXIMUM neuron, the `f32` value each inbound source read on every record of the caller's corpus (`sources` is exactly the set of the neuron's inbound `from_uuid`s, each once; `records` has one row per record, in `sources` order). Core simulates the forward pass per record in `f32` (`value * (weight as f32)`, MINIMUM keeps the first strictly smaller product from `+INFINITY`, MAXIMUM mirrors, the sentinel leaves the bias alone) and, per neuron after the bounds route, visits the remaining inputs in synapse order, keeping a removal only if on every record the aggregate of the remaining kept inputs is bit-identical to the aggregate of the full original inbound set; ties, signed zero and NaN are decided by that comparison, and the last input is never removed. A trace drop is always corpus-dependent, so the trace must cover every record of the scorer's corpus. A refused trace is `AggregateDominanceError::Trace`, naming the target: an unknown, non-aggregate or constant target, a target traced twice, sources that are missing, extra or repeated, no records, or a record whose length differs from `sources`. Each `DroppedAggregateInput` carries `from_uuid`, `to_uuid`, `dominated_by` (`Some` kept input for a bounds drop, `None` for a trace drop) and `corpus_dependent`. `ObservedRange` is the range evidence other corpus-dependent rewrites can reuse; core scans no corpus. `AggregateDominanceDrop::corpus_dependent()` is true when any drop used a caller range or a trace, and `AggregateDominanceDrop::requires_scoring()` is true when that holds or when Safe compaction rewrote anything after the drop (`AggregateDominanceDrop::compaction` lists the rules; the identity-chain fold and constant rewrites can move an `f32` term by an ulp, and they act on structure unrelated to the drop); such a candidate must go through `score_dominated_aggregate_inputs(creature, ranges, traces, feedback_loop, scorer, expired)`, which scores the creature as given and the candidate and keeps the candidate only on a strictly higher score with no lower out-of-sample score (the `score_verified_prune` rule), returning an `AggregateDominanceReport`. A drop proven by profile and constant bounds alone, with no compaction rewrite after it, is exact for every input (`requires_scoring()` is false) but is not part of the Safe pipeline. There is no JSON or WASM entry point yet.
 
@@ -1833,7 +1823,7 @@ sources in each role, whose condition weights share one positive factor and whos
 positive and negative weights share one factor `k` (a standard edge counts as
 positive), merge as `B = k*A + bias_B - k*bias_A`. It declines
 a group with any recurrent or self-loop member (the whole group is left unmerged) and any removed neuron feeding an aggregate other than `IF`
-(`MAXIMUM`, `MINIMUM`, `MEAN`), a constant or an unparsable-squash target.
+(`MAXIMUM`, `MINIMUM`), a constant or an unparsable-squash target.
 Issue #850 lets a removed neuron feed an `IF` target: the survivor's edge in the
 same role absorbs `alpha * w_B`, the `IF` bias is untouched, and `beta * w_B`
 rides a bias-1 support constant's edge in that role (the first bias-1 constant

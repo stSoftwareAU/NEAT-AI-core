@@ -1,22 +1,22 @@
-//! Micro-benchmark for the single-record weighted-sum primitives (Issue #153).
+//! Micro-benchmark for the single-record weighted-sum primitive (Issue #153).
 //!
-//! Measures the two single-record forward-pass primitives that `activate()` calls
-//! per neuron — the `*_unchecked` forms, which is what the forward pass reaches
-//! after `CompiledNetwork::new` has discharged their index contract (Issue #613).
-//! Timing the safe entry points instead would add the `simd::bounds` pre-pass and
+//! Measures the single-record forward-pass primitive that `activate()` calls
+//! per neuron — the `*_unchecked` form, which is what the forward pass reaches
+//! after `CompiledNetwork::new` has discharged its index contract (Issue #613).
+//! Timing the safe entry point instead would add the `simd::bounds` pre-pass and
 //! stop measuring the hot path. Run with:
 //!
 //! ```sh
 //! cargo run --release --example bench_single_record_weighted_sums
 //! ```
 //!
-//! Prints nanoseconds-per-call for each primitive so the native SIMD dispatch
+//! Prints nanoseconds-per-call for the primitive so the native SIMD dispatch
 //! (AVX2/FMA on x86_64, NEON on aarch64) can be compared against the scalar
 //! baseline. This is a benchmark, not a unit test — correctness is covered by
 //! `tests/simd_weighted_sums.rs`.
 
 use neat_core::network::SynapseData;
-use neat_core::simd::{weighted_sum_no_bias_simd_unchecked, weighted_sum_simd_unchecked};
+use neat_core::simd::weighted_sum_simd_unchecked;
 use std::time::Instant;
 
 fn make_synapse(from_index: u16, weight: f32) -> SynapseData {
@@ -73,13 +73,10 @@ fn main() {
     };
 
     println!("single-record weighted-sum benchmark ({num_synapses} synapses, {iters} iters)");
-    // SAFETY (both): the fixture above builds `from_index = i % num_inputs`
-    // against an `activations` buffer of `num_inputs` floats, and every span is
+    // SAFETY: the fixture above builds `from_index = i % num_inputs` against an
+    // `activations` buffer of `num_inputs` floats, and the span is
     // `0..syn.len()`, so both halves of the `*_unchecked` contract hold.
     bench("weighted_sum_simd", &|syn, act, bias| unsafe {
         weighted_sum_simd_unchecked(syn, act, 0, syn.len(), bias)
-    });
-    bench("weighted_sum_no_bias_simd", &|syn, act, _bias| unsafe {
-        weighted_sum_no_bias_simd_unchecked(syn, act, 0, syn.len())
     });
 }

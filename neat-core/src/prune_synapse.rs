@@ -70,7 +70,7 @@
 //!
 //! | What the removal left | Rewrite |
 //! |---|---|
-//! | a non-`IF` **aggregate** with exactly one inward edge | the point-wise squash that reduces to the same number — `MINIMUM`/`MAXIMUM`/`MEAN` to `IDENTITY` — named on [`PruneResult::converted_neurons`] ([`mod@crate::prune_rewrite`], Ockham #197) |
+//! | a non-`IF` **aggregate** with exactly one inward edge | the point-wise squash that reduces to the same number — `MINIMUM`/`MAXIMUM` to `IDENTITY` — named on [`PruneResult::converted_neurons`] ([`mod@crate::prune_rewrite`], Ockham #197) |
 //!
 //! Neither is a compensation: they restore what the creature *already*
 //! computed once the requested edge was gone, so they never make a prune look
@@ -96,7 +96,7 @@
 //!   removed, so the share lands nowhere and the whole prune is refused with
 //!   [`PruneError::MissingProxyEdge`] rather than half-applied;
 //! - where the target **aggregates** and the cut leaves it something to
-//!   aggregate — `MINIMUM`, `MAXIMUM`, `MEAN`, or an `IF` reading one
+//!   aggregate — `MINIMUM`, `MAXIMUM`, or an `IF` reading one
 //!   role's sum — no bias fold stands in for the term, so none is attempted
 //!   and the target is named on [`PruneResult::uncompensated`] with the role it
 //!   lost. That entry carries the magnitude of what went on

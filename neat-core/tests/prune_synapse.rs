@@ -1900,7 +1900,6 @@ fn unusable_statistics_still_refuse_an_aggregate_prune() {
 }
 
 #[test]
-#[allow(deprecated)] // #978: the bound table names the deprecated Mean variant
 fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     // The guard inside `prune_rewrite` reads `apply_get_range`, so asserting one
     // range against the other would move both sides of the comparison when that
@@ -1911,7 +1910,6 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
     for squash in [
         SquashType::Minimum,
         SquashType::Maximum,
-        SquashType::Mean,
         SquashType::Identity,
     ] {
         assert_eq!(
@@ -1928,7 +1926,6 @@ fn the_replacement_clamps_to_the_bounds_the_rules_rely_on() {
 }
 
 #[test]
-#[allow(deprecated)] // #978: exercises the deprecated Mean variant
 fn the_replacement_clamps_every_converted_activation_the_same_way() {
     // A conversion is only exact if the forward pass's own output clamp treats
     // the replacement as it treated the aggregate, so the rule table is only
@@ -1945,7 +1942,6 @@ fn the_replacement_clamps_every_converted_activation_the_same_way() {
     for (from, to) in [
         (SquashType::Minimum, SquashType::Identity),
         (SquashType::Maximum, SquashType::Identity),
-        (SquashType::Mean, SquashType::Identity),
     ] {
         for value in probes {
             assert_eq!(
