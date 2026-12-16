@@ -64,7 +64,7 @@ The fix is `692f1c5`. `compare/v0.34.0...692f1c5` is `identical` and
 The narrow `exactZero` mode (#967) first ships in v0.38.1 (`83b97ed`). The
 first NEAT-AI release with a #908 bundle is v9.1.4 (`e9ea156`, `neatCore.rev`
 `8de7623`, core v0.38.0); that `>= 9.1.4` JSR requirement is inferred from tag
-order, and its presence on JSR was not verified.
+order, and its presence on JSR was not verified. Section 9 verifies it.
 
 Resolved pins at each consumer's `Develop` head:
 
@@ -146,6 +146,7 @@ where the same steps passed.
 
 Not verified: whether NEAT-AI's `assetSha256` (`a5007258…`) equals the release's
 `.sha256` sidecar. `gh release download` returned `Forbidden` in this sandbox.
+Section 9 verifies the match through the asset's GitHub-computed digest.
 
 ## 6. Core regression guard added for #909
 
@@ -240,8 +241,9 @@ Primitives not swept, and why:
   No private consumer has reported here yet.
 - Consumer pins moving to a post-#908 release (Predict, Examples, Refinery's
   harness) is per-repository family-sync work.
-- The `.sha256` comparison and JSR availability of NEAT-AI v9.1.4+ remain
-  unverified.
+- The bundle digest (through GitHub's asset digest, not the `.sha256`
+  sidecar, which is still refused here) and JSR availability of NEAT-AI
+  v9.1.4+ were verified on 2026-12-16 (section 9).
 
 ## 8. Re-verification at core `f0f94ce` (v0.44.9)
 
@@ -282,3 +284,38 @@ to this run. The private-consumer check in section 7 therefore cannot run here.
 It stays with each private consumer, and none has reported.
 
 The items in section 7 remain open, so #909 stays open.
+
+## 9. Re-verification at core `8bfec6f` (v0.44.11), 2026-12-16
+
+Re-checked by `gh` API reads and one JSR metadata read. This closes the two
+items sections 3 and 5 left unverified:
+
+- **Bundle digest.** NEAT-AI `Develop` (`456a319`, v9.1.24) pins
+  `neatCore.rev` `83b97ed` with `memoryModel` `wasm64` and `assetSha256`
+  `a500725878b2f7ad44601befb57b3ae1a9246b0210a8d449e9a01bd56c9248c0`. The
+  release `wasm-bundle-83b97ed77311c8b90d9f03fbc678f157a66cd9c4` asset
+  `wasm_activation-wasm64-pkg.tar.gz` (asset id 876138800) has the
+  GitHub-computed digest `sha256:a500725878b2f7ad44601befb57b3ae1a9246b0210a8d449e9a01bd56c9248c0`
+  (`gh api repos/stSoftwareAU/NEAT-AI-core/releases/assets/876138800 --jq .digest`).
+  The pin matches the published bundle. Downloading the asset bytes or the
+  `.sha256` sidecar is still refused (`Forbidden`) in this sandbox, so the
+  digest is GitHub's, not one computed here.
+- **JSR availability.** `https://jsr.io/@stsoftware/neat-ai/meta.json` lists
+  `9.1.4` (created 2026-12-13T19:38Z) and reports `latest` `9.1.24`. NEAT-AI
+  tag `v9.1.4` resolves to `e9ea156`, the commit section 3 names. A consumer can
+  therefore resolve a post-#908 NEAT-AI from JSR.
+- **Guard.** `cargo test -p neat-core --test zero_edge_acceptance --test
+  compact_no_zero_manufacture` at `8bfec6f`: 13 and 4 passed.
+  `wasm-bundle.yml` run
+  [49673341070](https://github.com/stSoftwareAU/NEAT-AI-core/actions/runs/49673341070)
+  at `8bfec6f`: success.
+- **Pins and producers unchanged.** Predict (`ff3142b`) still pins core
+  v0.30.2; Refinery `Develop` is still `6627c18`; Examples `Develop` is still
+  `ffa9624` and pins JSR NEAT-AI 8.0.4. NEAT-AI-Examples still has no
+  zero-edge issue: its newest issue is #899 (closed), the earlier compaction
+  audit.
+
+Two items in section 7 stay open, and neither can be done from NEAT-AI-core:
+the NEAT-AI-Examples producer issue (draft in section 7, to be filed with the
+worker's `route-issue` command) and the private-consumer validation. #909 stays
+open.
