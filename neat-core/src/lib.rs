@@ -62,6 +62,9 @@ pub mod compact_unused_choice;
 pub mod compact_unused_tags;
 pub mod compact_zero_weight;
 pub mod condition_quantise;
+// Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
+#[cfg(not(target_family = "wasm"))]
+pub mod corpus;
 pub mod creature;
 pub mod creature_validate;
 pub mod creature_validate_json;
