@@ -1,5 +1,5 @@
 //! Build [`PropagateInput`] from a [`CreatureExport`] and fold reverse-topo
-//! backprop into an export-indexed [`LearningSignal`].
+//! backprop into an export-indexed [`LearningSignal`](crate::backprop_signal::LearningSignal).
 //!
 //! The reverse-topological loop itself lives in [`crate::topological_backprop`],
 //! which also trains the aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM`)
