@@ -299,98 +299,364 @@ impl LearningSignal {
 mod tests {
     use super::*;
 
-    /// Ordinary absolute / relative tolerance for comparing floats.
-    fn nearly_equal(a: f64, b: f64) -> bool {
-        let diff = (a - b).abs();
-        if diff <= 1e-9 {
-            return true;
-        }
-        let scale = a.abs().max(b.abs()).max(1.0);
-        diff <= 1e-6 * scale
-    }
+    /// Absolute tolerance for comparing floats.
+    const FLOAT_ABS_TOL: f64 = 1e-9;
 
     #[test]
-    fn bias_propose_uses_neat_core_calculate_bias() {
+    fn bias_propose_steps_towards_accumulated_mean_without_overshooting() {
         let cfg = BackpropConfig::default();
         let signal = BiasSignal {
             count: 10.0,
             total_adjusted_bias: 5.0,
             no_change: false,
         };
+        // Accumulated evidence says the bias should sit near 5/10; a single
+        // proposal is a partial step towards it, never past it.
+        let mean = signal.total_adjusted_bias / signal.count;
         let proposed = signal.propose(0.0, &cfg, 0.01);
-        let expected = calculate_bias(
-            10.0,
-            5.0,
-            0.0,
-            false,
-            cfg.generations,
-            cfg.plank_constant,
-            0.01,
-            cfg.maximum_bias_adjustment_scale,
-            cfg.limit_bias_scale,
-            0.0,
-            0.0,
+        assert!(
+            proposed > 0.0 && proposed < mean,
+            "expected 0 < {proposed} < {mean}"
         );
-        assert!(nearly_equal(proposed, expected));
+
+        let negative = BiasSignal {
+            total_adjusted_bias: -5.0,
+            ..signal.clone()
+        };
+        let proposed_negative = negative.propose(0.0, &cfg, 0.01);
+        assert!(
+            proposed_negative < 0.0 && proposed_negative > -mean,
+            "expected {} < {proposed_negative} < 0",
+            -mean
+        );
+
+        // A larger learning rate takes a larger step towards the same mean.
+        let faster = signal.propose(0.0, &cfg, 0.02);
+        assert!(faster > proposed && faster < mean, "expected step to grow");
     }
 
     #[test]
-    fn weight_propose_uses_neat_core_calculate_weight() {
+    fn bias_propose_step_never_exceeds_maximum_bias_adjustment_scale() {
+        let cfg = BackpropConfig {
+            maximum_bias_adjustment_scale: 0.25,
+            ..Default::default()
+        };
+        let signal = BiasSignal {
+            count: 10.0,
+            total_adjusted_bias: 1_000_000.0,
+            no_change: false,
+        };
+        let current = 0.0;
+        let proposed = signal.propose(current, &cfg, 0.01);
+        assert!(
+            proposed > current,
+            "an enormous signal still moves the bias"
+        );
+        assert!(
+            (proposed - current).abs() <= cfg.maximum_bias_adjustment_scale + FLOAT_ABS_TOL,
+            "step {} exceeded the clamp {}",
+            proposed - current,
+            cfg.maximum_bias_adjustment_scale
+        );
+    }
+
+    #[test]
+    fn bias_propose_returns_current_bias_when_adjustment_disabled() {
+        let cfg = BackpropConfig {
+            disable_bias_adjustment: true,
+            ..Default::default()
+        };
+        let signal = BiasSignal {
+            count: 10.0,
+            total_adjusted_bias: 5.0,
+            no_change: false,
+        };
+        assert_eq!(signal.propose(0.75, &cfg, 0.01), 0.75);
+    }
+
+    #[test]
+    fn bias_propose_returns_current_bias_without_usable_signal() {
         let cfg = BackpropConfig::default();
-        let signal = WeightSignal {
+        let empty = BiasSignal::default();
+        assert_eq!(empty.propose(0.75, &cfg, 0.01), 0.75);
+
+        let flagged = BiasSignal {
+            count: 10.0,
+            total_adjusted_bias: 5.0,
+            no_change: true,
+        };
+        assert_eq!(flagged.propose(0.75, &cfg, 0.01), 0.75);
+    }
+
+    /// Configuration whose learning rate (0.01) and every decay field differ,
+    /// so a `propose` that read the wrong field would land on another value.
+    fn decaying_config() -> BackpropConfig {
+        BackpropConfig {
+            l1_bias_decay: 0.1,
+            l2_bias_decay: 0.2,
+            l1_weight_decay: 0.3,
+            l2_weight_decay: 0.4,
+            ..BackpropConfig::default()
+        }
+    }
+
+    #[test]
+    fn bias_propose_uses_its_learning_rate_argument_and_the_bias_decay_fields() {
+        let signal = BiasSignal {
+            count: 10.0,
+            total_adjusted_bias: 5.0,
+            no_change: false,
+        };
+        // Hand derivation (accumulate.rs `calculate_bias` then `limit_bias`),
+        // current bias 0, generations 1, argument learning rate 0.5 (the
+        // config's own is 0.01):
+        //   effective generations = min(1, 2*10) = 1
+        //   target = (5 + 0*1) / (10 + 1)            = 5/11
+        //   step   = 0.5 * (5/11 - 0)                = 2.5/11
+        //   (step 0.227 is under the 10.0 clamp, bias far under the limit)
+        //   L2 (0.2): bias *= 1 - 0.5*0.2 = 0.9      -> 2.25/11
+        //   L1 (0.1): penalty = 0.5*0.1 = 0.05       -> 2.25/11 - 0.05 = 1.7/11
+        // 1.7/11 = 0.154545454545...
+        // The config learning rate (0.01) would give about 0.0045; the weight
+        // decay fields (0.3 / 0.4) would give 0.2273*0.8 - 0.15 = 0.0318.
+        let proposed = signal.propose(0.0, &decaying_config(), 0.5);
+        assert!(
+            (proposed - 0.154_545_454_545).abs() < 1e-9,
+            "expected 1.7/11 = 0.154545..., got {proposed}"
+        );
+    }
+
+    /// Signal whose positive activation mass carries `adjusted` units of
+    /// adjusted value per unit of activation — i.e. the accumulated evidence
+    /// argues the weight should be `adjusted`.
+    fn positive_weight_signal(adjusted: f64) -> WeightSignal {
+        WeightSignal {
             count: 4.0,
             total_positive_activation: 2.0,
             total_negative_activation: 0.0,
             count_positive: 4.0,
             count_negative: 0.0,
-            total_positive_adjusted_value: 1.0,
+            total_positive_adjusted_value: adjusted * 2.0,
             total_negative_adjusted_value: 0.0,
-        };
-        let proposed = signal.propose(0.5, &cfg, 0.01);
-        let expected = calculate_weight(
-            4.0,
-            2.0,
-            0.0,
-            4.0,
-            0.0,
-            1.0,
-            0.0,
-            0.5,
-            cfg.generations,
-            cfg.plank_constant,
-            0.01,
-            cfg.maximum_weight_adjustment_scale,
-            cfg.limit_weight_scale,
-            0.0,
-            0.0,
-        );
-        assert!(nearly_equal(proposed, expected));
+        }
     }
 
     #[test]
-    fn learning_signal_does_not_mutate_creature_on_accumulate() {
-        let mut signal = LearningSignal::new(1, 1);
+    fn weight_propose_steps_towards_accumulated_target_without_overshooting() {
+        let cfg = BackpropConfig::default();
+        let current = 0.5;
+
+        let upwards = positive_weight_signal(1.0).propose(current, &cfg, 0.01);
+        assert!(
+            upwards > current && upwards < 1.0,
+            "expected {current} < {upwards} < 1.0"
+        );
+
+        let downwards = positive_weight_signal(0.0).propose(current, &cfg, 0.01);
+        assert!(
+            downwards < current && downwards > 0.0,
+            "expected 0.0 < {downwards} < {current}"
+        );
+
+        let faster = positive_weight_signal(1.0).propose(current, &cfg, 0.02);
+        assert!(faster > upwards && faster < 1.0, "expected step to grow");
+    }
+
+    #[test]
+    fn weight_propose_step_never_exceeds_maximum_weight_adjustment_scale() {
+        let cfg = BackpropConfig {
+            maximum_weight_adjustment_scale: 0.25,
+            ..Default::default()
+        };
+        let current = 0.5;
+        let proposed = positive_weight_signal(500_000.0).propose(current, &cfg, 0.01);
+        assert!(
+            proposed > current,
+            "an enormous signal still moves the weight"
+        );
+        assert!(
+            (proposed - current).abs() <= cfg.maximum_weight_adjustment_scale + FLOAT_ABS_TOL,
+            "step {} exceeded the clamp {}",
+            proposed - current,
+            cfg.maximum_weight_adjustment_scale
+        );
+    }
+
+    #[test]
+    fn weight_propose_returns_current_weight_when_adjustment_disabled() {
+        let cfg = BackpropConfig {
+            disable_weight_adjustment: true,
+            ..Default::default()
+        };
+        assert_eq!(positive_weight_signal(1.0).propose(0.5, &cfg, 0.01), 0.5);
+    }
+
+    #[test]
+    fn weight_propose_returns_current_weight_without_usable_signal() {
+        let cfg = BackpropConfig::default();
+        let empty = WeightSignal::default();
+        assert_eq!(empty.propose(0.5, &cfg, 0.01), 0.5);
+
+        // Counted accumulations carrying no activation mass are not evidence.
+        let no_activation = WeightSignal {
+            count: 4.0,
+            count_positive: 4.0,
+            ..WeightSignal::default()
+        };
+        assert_eq!(no_activation.propose(0.5, &cfg, 0.01), 0.5);
+    }
+
+    #[test]
+    fn weight_propose_uses_its_learning_rate_argument_and_the_weight_decay_fields() {
+        // Hand derivation (accumulate.rs `calculate_weight` then
+        // `limit_weight`), current weight 0.5, generations 1, argument
+        // learning rate 0.5 (the config's own is 0.01):
+        //   positive weight = 2 / 2 = 1; negative weight = 0
+        //   total activation count = 4 + 0 = 4
+        //   weighted sum = 1*4 + 0*0 = 4
+        //   raw generations = 1 + 4 - 4 = 1; capped = min(1, 4*2) = 1
+        //   generational = 0.5 * 1 = 0.5
+        //   target = (4 + 0.5) / (4 + 1)             = 0.9
+        //   step   = 0.5 * (0.9 - 0.5)               = 0.2  -> 0.7
+        //   L2 (0.4): weight *= 1 - 0.5*0.4 = 0.8    -> 0.56
+        //   L1 (0.3): penalty = 0.5*0.3 = 0.15       -> 0.56 - 0.15 = 0.41
+        // The config learning rate (0.01) would give about 0.499; the bias
+        // decay fields (0.1 / 0.2) would give 0.7*0.9-0.05 = 0.58.
+        let proposed = positive_weight_signal(1.0).propose(0.5, &decaying_config(), 0.5);
+        assert!(
+            (proposed - 0.41).abs() < 1e-9,
+            "expected 0.41, got {proposed}"
+        );
+    }
+
+    #[test]
+    fn accumulate_propagate_output_maps_every_field_onto_export_indices() {
+        // Layout with input_count = 2: propagate indices 0 and 1 are virtual
+        // inputs, 2 and 3 map to export biases 0 and 1.
         let output = PropagateOutput {
             neurons: vec![
+                // Input index: must land nowhere, so every value is huge.
+                PropagateOutcome::Standard(StandardOutcome {
+                    bias_count_delta: 99,
+                    total_adjusted_bias_delta: 999.0,
+                    no_change: true,
+                    ..StandardOutcome::default()
+                }),
                 PropagateOutcome::Skipped,
                 PropagateOutcome::Standard(StandardOutcome {
-                    bias_count_delta: 1,
+                    bias_count_delta: 3,
                     total_adjusted_bias_delta: 0.25,
+                    no_change: true,
+                    ..StandardOutcome::default()
+                }),
+                PropagateOutcome::Standard(StandardOutcome {
+                    bias_count_delta: 5,
+                    total_adjusted_bias_delta: -1.5,
+                    no_change: false,
                     ..StandardOutcome::default()
                 }),
             ],
-            synapses: vec![SynapseDelta {
-                count: 1.0,
-                total_positive_activation: 1.0,
-                count_positive: 1.0,
-                total_positive_adjusted_value: 0.5,
-                ..SynapseDelta::default()
-            }],
+            synapses: vec![
+                SynapseDelta {
+                    count: 1.0,
+                    total_positive_activation: 2.0,
+                    total_negative_activation: 3.0,
+                    count_positive: 4.0,
+                    count_negative: 5.0,
+                    total_positive_adjusted_value: 6.0,
+                    total_negative_adjusted_value: 7.0,
+                },
+                SynapseDelta {
+                    count: 8.0,
+                    total_positive_activation: 9.0,
+                    total_negative_activation: 10.0,
+                    count_positive: 11.0,
+                    count_negative: 12.0,
+                    total_positive_adjusted_value: 13.0,
+                    total_negative_adjusted_value: 14.0,
+                },
+            ],
         };
-        // Full layout: [input0, export0] with input_count=1.
-        signal.accumulate_propagate_output(&output, 1);
-        assert!(nearly_equal(signal.biases[0].count, 1.0));
-        assert!(nearly_equal(signal.weights[0].count, 1.0));
+        let mut signal = LearningSignal::new(2, 2);
+        signal.accumulate_propagate_output(&output, 2);
+
+        assert_eq!(signal.biases[0].count, 3.0);
+        assert_eq!(signal.biases[0].total_adjusted_bias, 0.25);
+        assert!(signal.biases[0].no_change);
+        assert_eq!(signal.biases[1].count, 5.0);
+        assert_eq!(signal.biases[1].total_adjusted_bias, -1.5);
+        assert!(!signal.biases[1].no_change);
+
+        let w0 = &signal.weights[0];
+        assert_eq!(w0.count, 1.0);
+        assert_eq!(w0.total_positive_activation, 2.0);
+        assert_eq!(w0.total_negative_activation, 3.0);
+        assert_eq!(w0.count_positive, 4.0);
+        assert_eq!(w0.count_negative, 5.0);
+        assert_eq!(w0.total_positive_adjusted_value, 6.0);
+        assert_eq!(w0.total_negative_adjusted_value, 7.0);
+        let w1 = &signal.weights[1];
+        assert_eq!(w1.count, 8.0);
+        assert_eq!(w1.total_positive_activation, 9.0);
+        assert_eq!(w1.total_negative_activation, 10.0);
+        assert_eq!(w1.count_positive, 11.0);
+        assert_eq!(w1.count_negative, 12.0);
+        assert_eq!(w1.total_positive_adjusted_value, 13.0);
+        assert_eq!(w1.total_negative_adjusted_value, 14.0);
+    }
+
+    #[test]
+    fn merging_weight_signals_sums_every_field() {
+        let mut mine = WeightSignal {
+            count: 1.0,
+            total_positive_activation: 2.0,
+            total_negative_activation: 3.0,
+            count_positive: 4.0,
+            count_negative: 5.0,
+            total_positive_adjusted_value: 6.0,
+            total_negative_adjusted_value: 7.0,
+        };
+        let theirs = WeightSignal {
+            count: 10.0,
+            total_positive_activation: 20.0,
+            total_negative_activation: 30.0,
+            count_positive: 40.0,
+            count_negative: 50.0,
+            total_positive_adjusted_value: 60.0,
+            total_negative_adjusted_value: 70.0,
+        };
+        mine.merge(&theirs);
+        assert_eq!(mine.count, 11.0);
+        assert_eq!(mine.total_positive_activation, 22.0);
+        assert_eq!(mine.total_negative_activation, 33.0);
+        assert_eq!(mine.count_positive, 44.0);
+        assert_eq!(mine.count_negative, 55.0);
+        assert_eq!(mine.total_positive_adjusted_value, 66.0);
+        assert_eq!(mine.total_negative_adjusted_value, 77.0);
+    }
+
+    #[test]
+    fn merging_bias_signals_sums_totals_and_ors_no_change() {
+        let merged = |a: bool, b: bool| {
+            let mut mine = BiasSignal {
+                count: 3.0,
+                total_adjusted_bias: 0.5,
+                no_change: a,
+            };
+            mine.merge(&BiasSignal {
+                count: 4.0,
+                total_adjusted_bias: -2.0,
+                no_change: b,
+            });
+            mine
+        };
+        let both_clear = merged(false, false);
+        assert_eq!(both_clear.count, 7.0);
+        assert_eq!(both_clear.total_adjusted_bias, -1.5);
+        assert!(!both_clear.no_change);
+        assert!(merged(false, true).no_change);
+        assert!(merged(true, false).no_change);
+        assert!(merged(true, true).no_change);
     }
 
     #[test]

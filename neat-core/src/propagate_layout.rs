@@ -8,7 +8,9 @@
 //! shares; the training-data scan and the RNG stay with the trainer.
 
 use crate::backprop_signal::BackpropConfig;
-use crate::creature::{CreatureExport, parse_squash_name, parse_synapse_type};
+use crate::creature::{
+    CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
+};
 use crate::network::CompiledNetwork;
 use crate::range::apply_get_range;
 use crate::squash::SquashType;
@@ -86,7 +88,13 @@ pub struct SparseSelection {
 
 impl PropagateLayout {
     /// Build layout caches from a creature export.
+    ///
+    /// Refuses a creature that fails the observation-width rule
+    /// ([`validate_creature_width`]: `1 <= input <= MAX_NODE_COUNT`,
+    /// `output >= 1`) before sizing anything from the declared `input`, so an
+    /// impossible width costs O(1) rather than one key and template per input.
     pub fn from_creature(creature: &CreatureExport) -> Result<Self, String> {
+        validate_creature_width(creature).map_err(|e| e.to_string())?;
         let input_count = creature.input;
         let output_count = creature.output;
         let neuron_count = input_count + creature.neurons.len();
@@ -192,7 +200,7 @@ impl PropagateLayout {
     /// ~40% slower on a 2 500-neuron creature (the per-neuron hash-set lookups
     /// stop being hoisted). It is the hottest loop in the learning pass — keep
     /// it reading locals.
-    #[inline]
+    #[inline(always)]
     pub fn neuron_inputs(
         &self,
         sparse: &SparseSelection,
@@ -592,12 +600,15 @@ mod tests {
         // o1 = min(h1=1, h2=2) = 1; target 2 ⇒ error 1 routed through h1.
         let (creature, learning) =
             learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "MINIMUM"), 1.0, 2.0);
-        assert!(
-            bias_count(&creature, &learning, "o1") > 0.0,
+        // One record, so every neuron the error reaches counts exactly 1.0.
+        assert_eq!(
+            bias_count(&creature, &learning, "o1"),
+            1.0,
             "aggregate output must accumulate a bias signal"
         );
-        assert!(
-            bias_count(&creature, &learning, "h1") > 0.0,
+        assert_eq!(
+            bias_count(&creature, &learning, "h1"),
+            1.0,
             "the winning branch must receive propagated blame"
         );
         assert_eq!(
@@ -605,7 +616,7 @@ mod tests {
             0.0,
             "the losing branch must not receive blame"
         );
-        assert!(weight_count(&creature, &learning, "h1") > 0.0);
+        assert_eq!(weight_count(&creature, &learning, "h1"), 1.0);
         assert_eq!(weight_count(&creature, &learning, "h2"), 0.0);
     }
 
@@ -614,9 +625,11 @@ mod tests {
         // o1 = max(h1=1, h2=2) = 2; target 3 ⇒ error 1 routed through h2.
         let (creature, learning) =
             learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "MAXIMUM"), 1.0, 3.0);
-        assert!(bias_count(&creature, &learning, "o1") > 0.0);
-        assert!(
-            bias_count(&creature, &learning, "h2") > 0.0,
+        // One record: each trained neuron counts exactly 1.0.
+        assert_eq!(bias_count(&creature, &learning, "o1"), 1.0);
+        assert_eq!(
+            bias_count(&creature, &learning, "h2"),
+            1.0,
             "the winning branch must receive propagated blame"
         );
         assert_eq!(bias_count(&creature, &learning, "h1"), 0.0);
@@ -626,9 +639,11 @@ mod tests {
     fn if_output_propagates_blame_to_the_taken_branch_only() {
         // cond = 1 > 0 ⇒ positive branch (pos=2) is taken; target 4 ⇒ error 2.
         let (creature, learning) = learn_one(IF_OUTPUT, 1.0, 4.0);
-        assert!(bias_count(&creature, &learning, "o1") > 0.0);
-        assert!(
-            bias_count(&creature, &learning, "pos") > 0.0,
+        // One record: each trained neuron counts exactly 1.0.
+        assert_eq!(bias_count(&creature, &learning, "o1"), 1.0);
+        assert_eq!(
+            bias_count(&creature, &learning, "pos"),
+            1.0,
             "the taken branch must receive propagated blame"
         );
         assert_eq!(bias_count(&creature, &learning, "neg"), 0.0);
@@ -644,14 +659,16 @@ mod tests {
         // input -1 ⇒ cond = -1, so the negative branch (neg = -3) is taken;
         // target 0 ⇒ error 3.
         let (creature, learning) = learn_one(IF_OUTPUT, -1.0, 0.0);
-        assert!(bias_count(&creature, &learning, "o1") > 0.0);
-        assert!(
-            bias_count(&creature, &learning, "neg") > 0.0,
+        // One record: each trained neuron counts exactly 1.0.
+        assert_eq!(bias_count(&creature, &learning, "o1"), 1.0);
+        assert_eq!(
+            bias_count(&creature, &learning, "neg"),
+            1.0,
             "the taken negative branch must receive propagated blame"
         );
         assert_eq!(bias_count(&creature, &learning, "pos"), 0.0);
         assert_eq!(bias_count(&creature, &learning, "cond"), 0.0);
-        assert!(weight_count(&creature, &learning, "neg") > 0.0);
+        assert_eq!(weight_count(&creature, &learning, "neg"), 1.0);
         assert_eq!(weight_count(&creature, &learning, "pos"), 0.0);
     }
 
@@ -684,9 +701,10 @@ mod tests {
           ]
         }"#;
         let (creature, learning) = learn_one(NESTED, 1.0, 3.0);
-        assert!(bias_count(&creature, &learning, "o1") > 0.0);
-        assert!(bias_count(&creature, &learning, "x") > 0.0);
-        assert!(bias_count(&creature, &learning, "h2") > 0.0);
+        // One record: each trained neuron on the winning path counts exactly 1.0.
+        assert_eq!(bias_count(&creature, &learning, "o1"), 1.0);
+        assert_eq!(bias_count(&creature, &learning, "x"), 1.0);
+        assert_eq!(bias_count(&creature, &learning, "h2"), 1.0);
         assert_eq!(bias_count(&creature, &learning, "m"), 0.0);
         assert_eq!(bias_count(&creature, &learning, "h1"), 0.0);
     }
@@ -696,15 +714,18 @@ mod tests {
         // activation path: input=1 → h1=1 → o1=1; target=2 ⇒ error at output.
         let (_creature, learning) = learn_one(TINY_CHAIN, 1.0, 2.0);
         // export index 0 = h1, 1 = o1
-        assert!(
-            learning.biases[0].count > 0.0,
+        // One record, so each neuron and each synapse on the path counts
+        // exactly 1.0.
+        assert_eq!(
+            learning.biases[0].count, 1.0,
             "hidden must receive propagated bias signal"
         );
-        assert!(
-            learning.biases[1].count > 0.0,
+        assert_eq!(
+            learning.biases[1].count, 1.0,
             "output must accumulate bias signal"
         );
-        assert!(learning.weights.iter().any(|w| w.count > 0.0));
+        assert_eq!(learning.weights.len(), 2);
+        assert!(learning.weights.iter().all(|w| w.count == 1.0));
     }
 
     #[test]
@@ -726,7 +747,64 @@ mod tests {
         let cfg = BackpropConfig::default();
         let current = creature.neurons[1].bias;
         let proposed = learning.biases[1].propose(current, &cfg, cfg.learning_rate);
-        assert_ne!(proposed, current);
+        // Output o1 activates at 1 against target 2, so its adjusted bias
+        // is the error 1.0 on top of the current bias 0.0: count = 1,
+        // total_adjusted_bias = 1.0 (checked below). calculate_bias then
+        // takes effective_generations = min(generations 1, count * 2) = 1,
+        // total = 1.0 + 0.0 * 1 = 1.0, samples = 1 + 1 = 2, so the target
+        // bias is 0.5. limit_bias steps learning_rate (0.01) of the way:
+        // 0.0 + 0.01 * (0.5 - 0.0) = 0.005, well inside the 10.0 step cap.
+        assert_eq!(learning.biases[1].count, 1.0);
+        assert!((learning.biases[1].total_adjusted_bias - 1.0).abs() < 1e-6);
+        assert_eq!(current, 0.0);
+        assert!(
+            (proposed - 0.005).abs() < 1e-6,
+            "proposed bias {proposed} should be 0.005"
+        );
+    }
+
+    /// A creature declaring `input` inputs and one output neuron, no synapses.
+    fn creature_with_width(input: usize) -> CreatureExport {
+        CreatureExport {
+            input,
+            output: 1,
+            neurons: vec![crate::creature::NeuronExport {
+                neuron_type: "output".to_string(),
+                uuid: "o1".to_string(),
+                ..Default::default()
+            }],
+            synapses: Vec::new(),
+            semantic_version: None,
+            forward_only: true,
+            memetic: None,
+        }
+    }
+
+    #[test]
+    fn a_legal_width_is_accepted() {
+        let layout = PropagateLayout::from_creature(&creature_with_width(3)).unwrap();
+        assert_eq!(layout.input_count, 3);
+        assert_eq!(layout.neuron_count, 4);
+    }
+
+    #[test]
+    fn an_input_width_past_the_ceiling_is_refused_before_it_is_walked() {
+        let declared = crate::network::MAX_NODE_COUNT + 1;
+        // TooManyNodes reports the whole declared node count: 65 536 + 1
+        // inputs plus the one listed neuron.
+        let expected = format!(
+            "Creature has {} nodes, exceeding the maximum of 65536 addressable by a u16 source index",
+            declared + 1
+        );
+        assert_eq!(crate::network::MAX_NODE_COUNT, 65_536);
+        let err = PropagateLayout::from_creature(&creature_with_width(declared)).unwrap_err();
+        assert_eq!(err, expected);
+    }
+
+    #[test]
+    fn a_zero_input_width_is_refused() {
+        let err = PropagateLayout::from_creature(&creature_with_width(0)).unwrap_err();
+        assert_eq!(err, "Must have at least one input neurons was: 0");
     }
 
     /// Four eligible neurons (`a`, `b`, `c`, `o`) chained to the output; `a`
