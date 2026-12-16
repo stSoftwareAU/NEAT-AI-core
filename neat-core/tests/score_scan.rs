@@ -10,13 +10,9 @@ fn test_compute_components_basic() {
     let (total, count, max, second_max) = compute_score_components(&weights, &biases);
 
     assert_eq!(count, 6);
-    assert!((total - 12.0).abs() < 1e-10, "total={}", total);
-    assert!((max - 4.0).abs() < 1e-10, "max={}", max);
-    assert!(
-        (second_max - 3.0).abs() < 1e-10,
-        "second_max={}",
-        second_max
-    );
+    assert!((total - 12.0).abs() < 1e-10, "total={total}");
+    assert!((max - 4.0).abs() < 1e-10, "max={max}");
+    assert!((second_max - 3.0).abs() < 1e-10, "second_max={second_max}");
 }
 
 #[test]
@@ -66,13 +62,9 @@ fn test_compute_components_many_elements() {
     let (total, count, max, second_max) = compute_score_components(&weights, &biases);
 
     assert_eq!(count, 15);
-    assert!((total - 38.5).abs() < 1e-10, "total={}", total);
-    assert!((max - 5.0).abs() < 1e-10, "max={}", max);
-    assert!(
-        (second_max - 4.5).abs() < 1e-10,
-        "second_max={}",
-        second_max
-    );
+    assert!((total - 38.5).abs() < 1e-10, "total={total}");
+    assert!((max - 5.0).abs() < 1e-10, "max={max}");
+    assert!((second_max - 4.5).abs() < 1e-10, "second_max={second_max}");
 }
 
 #[test]
@@ -82,12 +74,8 @@ fn test_scan_max_weight_exclude() {
 
     let (max, second_max) = scan_max_weight(&weights, &biases, 1, 0.1);
 
-    assert!((max - 3.0).abs() < 1e-10, "max={}", max);
-    assert!(
-        (second_max - 2.0).abs() < 1e-10,
-        "second_max={}",
-        second_max
-    );
+    assert!((max - 3.0).abs() < 1e-10, "max={max}");
+    assert!((second_max - 2.0).abs() < 1e-10, "second_max={second_max}");
 }
 
 #[test]
@@ -97,12 +85,8 @@ fn test_scan_max_bias_exclude() {
 
     let (max, second_max) = scan_max_bias(&weights, &biases, 1, 0.2);
 
-    assert!((max - 3.0).abs() < 1e-10, "max={}", max);
-    assert!(
-        (second_max - 2.0).abs() < 1e-10,
-        "second_max={}",
-        second_max
-    );
+    assert!((max - 3.0).abs() < 1e-10, "max={max}");
+    assert!((second_max - 2.0).abs() < 1e-10, "second_max={second_max}");
 }
 
 #[test]
@@ -112,10 +96,6 @@ fn test_scan_max_weight_new_is_largest() {
 
     let (max, second_max) = scan_max_weight(&weights, &biases, 0, 10.0);
 
-    assert!((max - 10.0).abs() < 1e-10, "max={}", max);
-    assert!(
-        (second_max - 3.0).abs() < 1e-10,
-        "second_max={}",
-        second_max
-    );
+    assert!((max - 10.0).abs() < 1e-10, "max={max}");
+    assert!((second_max - 3.0).abs() < 1e-10, "second_max={second_max}");
 }

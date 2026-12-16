@@ -24,8 +24,7 @@ fn test_fused_basic_identity() {
     let error = result[0];
     assert!(
         (error - 0.3).abs() < 1e-5,
-        "error should be ~0.3, got {}",
-        error
+        "error should be ~0.3, got {error}"
     );
 
     // Identity safe zones at moderate inputs should be 1.0
@@ -48,11 +47,7 @@ fn test_fused_basic_identity() {
 
     // activation² weighting: 1²=1, 2²=4, so share1 should be ~4× share0
     let ratio = share1 / share0;
-    assert!(
-        (ratio - 4.0).abs() < 0.5,
-        "ratio should be ~4, got {}",
-        ratio,
-    );
+    assert!((ratio - 4.0).abs() < 0.5, "ratio should be ~4, got {ratio}",);
 }
 
 #[test]
@@ -102,9 +97,7 @@ fn test_fused_single_synapse() {
     // Single synapse gets all the error
     assert!(
         (share - error).abs() < 1e-5,
-        "single synapse should get all error: share={}, error={}",
-        share,
-        error,
+        "single synapse should get all error: share={share}, error={error}",
     );
 }
 
@@ -227,8 +220,6 @@ fn test_fused_wide_neuron_layout_bit_for_bit() {
     let share_sum: f32 = result[1 + count..].iter().sum();
     assert!(
         (share_sum - error).abs() < 1e-5,
-        "shares must sum to error: {} vs {}",
-        share_sum,
-        error
+        "shares must sum to error: {share_sum} vs {error}"
     );
 }

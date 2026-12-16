@@ -81,8 +81,7 @@ fn test_unsquash_roundtrip() {
         let recovered = apply_unsquash(SquashType::Identity, activation, x);
         assert!(
             (recovered - x).abs() < 1e-5,
-            "Identity roundtrip failed for x={}",
-            x
+            "Identity roundtrip failed for x={x}"
         );
 
         // LeakyReLU
@@ -90,8 +89,7 @@ fn test_unsquash_roundtrip() {
         let recovered = apply_unsquash(SquashType::LeakyRelu, activation, x);
         assert!(
             (recovered - x).abs() < 1e-4,
-            "LeakyReLU roundtrip failed for x={}",
-            x
+            "LeakyReLU roundtrip failed for x={x}"
         );
 
         // Complement
@@ -99,8 +97,7 @@ fn test_unsquash_roundtrip() {
         let recovered = apply_unsquash(SquashType::Complement, activation, x);
         assert!(
             (recovered - x).abs() < 1e-5,
-            "Complement roundtrip failed for x={}",
-            x
+            "Complement roundtrip failed for x={x}"
         );
 
         // Cube
@@ -108,8 +105,7 @@ fn test_unsquash_roundtrip() {
         let recovered = apply_unsquash(SquashType::Cube, activation, x);
         assert!(
             (recovered - x).abs() < 1e-5,
-            "Cube roundtrip failed for x={}",
-            x
+            "Cube roundtrip failed for x={x}"
         );
     }
 }

@@ -77,7 +77,7 @@ fn test_equal_split_last_resort() {
     );
     assert_eq!(shares.len(), 3);
     for &s in &shares {
-        assert!((s - 3.0).abs() < 1e-5, "share={}", s);
+        assert!((s - 3.0).abs() < 1e-5, "share={s}");
     }
 }
 
@@ -190,7 +190,7 @@ fn test_error_conservation_many_links() {
         apply_distribute_elastic_error(error, &activations, &safe_zones, &weights, PLANK_CONSTANT);
 
     let sum: f32 = shares.iter().sum();
-    assert!((sum - error).abs() < 1e-3, "sum={}, error={}", sum, error);
+    assert!((sum - error).abs() < 1e-3, "sum={sum}, error={error}");
 }
 
 #[test]

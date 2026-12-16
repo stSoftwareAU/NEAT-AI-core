@@ -1178,7 +1178,7 @@ mod tests {
             PropagateOutcome::NoChange { cached_activation } => {
                 assert!((cached_activation - 1.0).abs() < 1e-6);
             }
-            other => panic!("expected NoChange, got {:?}", other),
+            other => panic!("expected NoChange, got {other:?}"),
         }
     }
 
@@ -1244,7 +1244,7 @@ mod tests {
                 assert_eq!(s.bias_count_delta, 1);
                 assert!(s.trace_activation.is_some());
             }
-            other => panic!("neuron 3: expected Standard, got {:?}", other),
+            other => panic!("neuron 3: expected Standard, got {other:?}"),
         }
 
         // Hidden neuron should have received accumulated error and produced
@@ -1258,7 +1258,7 @@ mod tests {
                 // but with these values it should not.
                 panic!("hidden neuron unexpectedly NoChange");
             }
-            other => panic!("neuron 2: expected Standard, got {:?}", other),
+            other => panic!("neuron 2: expected Standard, got {other:?}"),
         }
 
         // Synapse 2 (hidden→output) should have accumulated a count delta.
@@ -1455,7 +1455,7 @@ mod tests {
         let out = propagate(&input);
         match out.neurons[1] {
             PropagateOutcome::Standard(s) => s.total_error_absolute_delta,
-            other => panic!("expected Standard for the two-path hidden, got {:?}", other),
+            other => panic!("expected Standard for the two-path hidden, got {other:?}"),
         }
     }
 
@@ -1556,7 +1556,7 @@ mod tests {
             // propagated delta that arrived at this neuron via the output.
             match out.neurons[2] {
                 PropagateOutcome::Standard(s) => s.total_error_absolute_delta,
-                other => panic!("expected Standard for hidden, got {:?}", other),
+                other => panic!("expected Standard for hidden, got {other:?}"),
             }
         }
 
