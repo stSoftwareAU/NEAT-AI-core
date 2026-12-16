@@ -27,7 +27,7 @@ This PR changes no code. It records where #995 stands, for the resumed run.
 
 - I made no code change in core. The reviewers' optional notes on the merged
   code are listed under Standards Review: none affects correctness, and the
-  trainers' outputs are what criterion 2 pins.
+  trainers' outputs are what criterion 2 pins. They are filed as #1011.
 - I did not file cut-over issues in either trainer repository. This run's `gh`
   writes reach only NEAT-AI-core, and an issue this run filed itself would not
   count as a dependency anyway.
@@ -164,4 +164,4 @@ diff is this file only.
 ## Test Plan
 
 - No test was added or modified. The diff is this summary only.
-- `./quality.sh < /dev/null` was run on this head; result below.
+- `./quality.sh < /dev/null` exited 0 on this head ("All quality checks passed!").
