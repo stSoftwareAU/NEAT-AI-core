@@ -8,15 +8,15 @@ gap that still stopped NEAT-AI-scorer from deleting its own
 `compute_score_components` and importing core's.
 
 - `score::compute_score_components` re-inlined the width check
-  (`input == 0 || output == 0`), which AGENTS.md's "One width check" rule
-  (Issue #550) forbids. It returned a `ScoreError::InvalidObservationWidth`
-  that carried no detail. It now calls `validate_creature_width`, and the
-  variant is `InvalidObservationWidth(CreatureError)`. `Display` gives that
-  error's reference wording ("Must have at least one input neurons was: 0"),
-  and `source()` returns it.
+  (`input == 0 || output == 0`), which AGENTS.md's "One width check" rule (Issue
+  #550) forbids. It returned a `ScoreError::InvalidObservationWidth` that
+  carried no detail. It now calls `validate_creature_width`, and the variant is
+  `InvalidObservationWidth(CreatureError)`. `Display` gives that error's
+  reference wording ("Must have at least one input neurons was: 0"), and
+  `source()` returns it.
 - The scorer's `tests/input_output_width_guard.rs` pins exactly that wording on
-  `compute_score_components`. Without this change, a scorer that imported
-  core's function would fail that test.
+  `compute_score_components`. Without this change, a scorer that imported core's
+  function would fail that test.
 - This is a breaking change: the variant changes shape, and more than
   `MAX_NODE_COUNT` inputs is now refused with `TooManyNodes`. The commit carries
   the `!` marker, and `RELEASING.md` has a `0.45.0` breaking-change log entry.
@@ -34,9 +34,8 @@ repository. Part of #994
   without dropping its typed width refusal and its reference wording. Fixing
   this in core, the owner, follows AGENTS.md principle 2: fix the canonical
   implementation, never patch around it in a consumer.
-- The change reuses the crate's single width rule rather than adding a new
-  error type, so the scorer's wording comes from `CreatureError`'s existing
-  `Display`.
+- The change reuses the crate's single width rule rather than adding a new error
+  type, so the scorer's wording comes from `CreatureError`'s existing `Display`.
 
 ### Essential Design Decisions
 
@@ -62,33 +61,36 @@ repository. Part of #994
   for `neat-core/src/score.rs`, `neat-core/src/magnitude_penalty.rs`,
   `neat-core/src/lib.rs` and `INTENT.md`. Only `da75228` came back, which is
   #1004, this issue's own earlier PR. There is no `INTENT.md`. I classified the
-  issue **partially superseded**: #1004 delivered criterion 1 and the
-  `v0.44.13` release. The remaining scorer work is actionable.
+  issue **partially superseded**: #1004 delivered criterion 1 and the `v0.44.13`
+  release. The remaining scorer work is actionable.
 - NEAT-AI-scorer is not declared by this repository's manifests, so this run
   cannot push there or declare a cross-repo PR. It has no open issue for the
-  cut-over. The operator step is to file one in
-  `stSoftwareAU/NEAT-AI-scorer` with the worker's `route-issue` command, citing
-  this issue and the runbook under Evidence.
-- The defined `spec-reviewer` and `standards-reviewer` agents failed with
-  HTTP 429 ("You've reached your Fable limit"). Both reviews were run by
-  read-only general-purpose agents with the same brief and inputs.
+  cut-over. The operator step is to file one in `stSoftwareAU/NEAT-AI-scorer`
+  with the worker's `route-issue` command, citing this issue and the runbook
+  under Evidence.
+- The defined `spec-reviewer` and `standards-reviewer` agents failed with HTTP
+  429 ("You've reached your Fable limit"). Both reviews were run by read-only
+  general-purpose agents with the same brief and inputs.
 
 ## Evidence
 
 Library change with no UI files.
 
 - **Red then green.** The replaced width tests did not compile against the old
-  unit variant (`error[E0532]: expected tuple struct or tuple variant, found
-  unit variant ScoreError::InvalidObservationWidth` at `score.rs:474`). After
-  the change, `cargo test -p neat-core --lib score` passes 12 tests.
-- **Downstream.** `scripts/check-downstream-consumers.sh --registry <Ockham,
-  scorer>` reported that both NEAT-AI-Ockham and NEAT-AI-scorer compile against
-  this core.
+  unit variant
+  (`error[E0532]: expected tuple struct or tuple variant, found
+  unit variant ScoreError::InvalidObservationWidth`
+  at `score.rs:474`). After the change, `cargo test -p neat-core --lib score`
+  passes 12 tests.
+- **Downstream.**
+  `scripts/check-downstream-consumers.sh --registry <Ockham,
+  scorer>` reported
+  that both NEAT-AI-Ockham and NEAT-AI-scorer compile against this core.
 - **Scorer cut-over trial (runbook).** I ran this in a scratch clone of
   NEAT-AI-scorer `Develop`, with neat-core patched to this branch, and pushed
   nothing:
-  1. In `rust_scorer/src/scoring.rs`, delete the six functions, `ScoreComponents`
-     and the duplicated constants. Add
+  1. In `rust_scorer/src/scoring.rs`, delete the six functions,
+     `ScoreComponents` and the duplicated constants. Add
      `pub use neat_core::score::{…}` and `pub type ScoringError = ScoreError;`.
   2. `complexity_penalty` returns `f64` in core, so drop the `?` and `.unwrap()`
      after it in `cli.rs`, `multi_score.rs`, `compaction_parity.rs` and
@@ -128,8 +130,8 @@ flowchart LR
   repos, and scorer parity tests pass. — evidence:
   `neat-core/tests/compact_simplify_large_weights.rs::magnitude_penalty_matches_the_shared_corpus`
   (unchanged, passes) — reviewer: partial — reason: external: the scorer's
-  corpus and parity tests passed only in the scratch trial against this
-  branch. They count once the scorer cut-over lands in that repository.
+  corpus and parity tests passed only in the scratch trial against this branch.
+  They count once the scorer cut-over lands in that repository.
 - **partial** — `./quality.sh` passes in both repos. — evidence:
   `./quality.sh < /dev/null` exited 0 in this repository — reviewer: missing —
   reason: external: the scorer's gate runs with its cut-over. The reviewer saw
@@ -159,8 +161,8 @@ flowchart LR
   `CODING-STANDARDS.md`, so the reviewer used `AGENTS.md` and `RELEASING.md`):
   - one width rule (Issue #550/#622): the inline comparison is gone;
   - the breaking signal and the `0.45.0` log entry;
-  - the three-phase flow: no consumer names the variant, and Ockham only
-    formats the error;
+  - the three-phase flow: no consumer names the variant, and Ockham only formats
+    the error;
   - "what" tests with literal expected values (an independent oracle);
   - no vacuous oracle;
   - docs match the code.
@@ -184,9 +186,9 @@ flowchart LR
   with the corpus test unchanged.
 - `cargo test -p neat-core --doc score`: 3 passed.
 - `RUSTDOCFLAGS="-D warnings" cargo doc -p neat-core --no-deps`: clean.
-- `./quality.sh < /dev/null` exited 0 after the code change. The commit after
-  it touched only `AGENTS.md` and `RELEASING.md`, and `markdownlint-cli2`
-  reported 0 issues on that commit.
+- `./quality.sh < /dev/null` exited 0 after the code change. The commit after it
+  touched only `AGENTS.md` and `RELEASING.md`, and `markdownlint-cli2` reported
+  0 issues on that commit.
 
 ## Not checked
 
