@@ -27,17 +27,9 @@ pub fn is_retired_squash_code(code: u8) -> bool {
     RETIRED_SQUASH_CODES.contains(&code)
 }
 
-/// The aggregate squash variants as an or-pattern — the single home of the
-/// membership list behind [`SquashType::is_aggregate`] (Issue #446).
+/// The aggregate squash variants as an or-pattern (Issue #446).
 ///
-/// Prefer `is_aggregate()`; reach for this macro only where an exhaustive
-/// `match` over `SquashType` needs the set as a *pattern* (a guard arm would
-/// forfeit the compiler's exhaustiveness check).
-macro_rules! aggregate_squash_patterns {
-    () => {
-        $crate::squash::SquashType::Minimum
-            | $crate::squash::SquashType::Maximum
-            | $crate::squash::SquashType::If
-    };
-}
-pub(crate) use aggregate_squash_patterns;
+/// Re-exported from `neat-compact-f32`, which owns the single membership list
+/// behind [`SquashType::is_aggregate`]; neat-core's pattern sites import this
+/// same macro rather than keeping a second copy.
+pub(crate) use neat_compact_f32::aggregate_squash_patterns;

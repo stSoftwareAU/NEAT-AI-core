@@ -176,6 +176,8 @@ pub enum SquashType {
 /// Prefer `is_aggregate()`; reach for this macro only where an exhaustive
 /// `match` over `SquashType` needs the set as a *pattern* (a guard arm would
 /// forfeit the compiler's exhaustiveness check).
+#[macro_export]
+#[doc(hidden)]
 macro_rules! aggregate_squash_patterns {
     () => {
         $crate::squash::SquashType::Minimum
