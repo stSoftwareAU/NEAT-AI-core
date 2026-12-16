@@ -192,7 +192,7 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
             .expect_err("a NaN weight must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 1),
-        other => panic!("expected NonFinite, got {:?}", other),
+        other => panic!("expected NonFinite, got {other:?}"),
     }
     let text = error.to_string();
     assert!(text.contains("1"), "the error names the lane: {text}");
@@ -204,7 +204,7 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
             .expect_err("an infinite target must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 2),
-        other => panic!("expected NonFinite, got {:?}", other),
+        other => panic!("expected NonFinite, got {other:?}"),
     }
 
     let activations = [0.5, 0.5, 0.5, f64::NEG_INFINITY];
@@ -214,7 +214,7 @@ fn a_non_finite_weight_target_or_activation_errors_naming_the_lane() {
             .expect_err("an infinite activation must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 3),
-        other => panic!("expected NonFinite, got {:?}", other),
+        other => panic!("expected NonFinite, got {other:?}"),
     }
 }
 
@@ -230,7 +230,7 @@ fn a_computed_non_finite_weight_errors_naming_the_lane() {
             .expect_err("a computed non-finite weight must be refused");
     match error {
         AccumulateBatchError::NonFiniteComputed { lane, .. } => assert_eq!(lane, 0),
-        other => panic!("expected NonFiniteComputed, got {:?}", other),
+        other => panic!("expected NonFiniteComputed, got {other:?}"),
     }
     let text = error.to_string();
     assert!(text.contains("0"), "the error names the lane: {text}");
@@ -246,7 +246,7 @@ fn a_non_finite_bias_input_errors_naming_the_lane() {
             .expect_err("a NaN bias input must be refused");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 1),
-        other => panic!("expected NonFinite, got {:?}", other),
+        other => panic!("expected NonFinite, got {other:?}"),
     }
 }
 
@@ -264,8 +264,7 @@ fn a_short_slice_errors_naming_the_short_slice() {
             .expect_err("a short target slice must be refused");
     assert!(
         matches!(error, AccumulateBatchError::ShortSlice { .. }),
-        "expected ShortSlice, got {:?}",
-        error
+        "expected ShortSlice, got {error:?}"
     );
     let text = error.to_string();
     assert!(
@@ -313,7 +312,7 @@ fn the_8way_weight_batch_names_a_non_finite_lane() {
     .expect_err("a NaN activation must be refused in the 8-way");
     match error {
         AccumulateBatchError::NonFinite { lane, .. } => assert_eq!(lane, 7),
-        other => panic!("expected NonFinite, got {:?}", other),
+        other => panic!("expected NonFinite, got {other:?}"),
     }
 }
 
@@ -441,8 +440,7 @@ fn a_safe_zone_collapse_is_counted() {
     let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.safe_zone_collapses >= 1,
-        "a no-safe-zone neuron must count a collapse: {:?}",
-        counts
+        "a no-safe-zone neuron must count a collapse: {counts:?}"
     );
 }
 
@@ -473,8 +471,7 @@ fn an_equal_split_is_counted() {
     let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.equal_splits >= 1,
-        "an equal split must be counted: {:?}",
-        counts
+        "an equal split must be counted: {counts:?}"
     );
 }
 
@@ -506,8 +503,7 @@ fn a_plank_floor_effective_weight_is_counted() {
     let (_out, counts) = checked(&input).expect("a clean creature passes");
     assert!(
         counts.plank_floors >= 1,
-        "a below-plank effective weight must count a floor: {:?}",
-        counts
+        "a below-plank effective weight must count a floor: {counts:?}"
     );
 }
 

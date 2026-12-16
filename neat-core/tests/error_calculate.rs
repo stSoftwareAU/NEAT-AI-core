@@ -8,8 +8,7 @@ fn test_calculate_error_identity() {
     let error = apply_calculate_error(SquashType::Identity, 0.5, 0.8, 0.5);
     assert!(
         (error - 0.3).abs() < 1e-5,
-        "Identity error should be 0.3, got {}",
-        error
+        "Identity error should be 0.3, got {error}"
     );
 
     // Tiny error should return 0
@@ -23,8 +22,7 @@ fn test_calculate_error_complement() {
     let error = apply_calculate_error(SquashType::Complement, 0.5, 0.8, 0.5);
     assert!(
         (error - (-0.3)).abs() < 1e-5,
-        "Complement error should be -0.3, got {}",
-        error
+        "Complement error should be -0.3, got {error}"
     );
 }
 
@@ -34,8 +32,7 @@ fn test_calculate_error_relu() {
     let error = apply_calculate_error(SquashType::Relu, 2.0, 3.0, 2.0);
     assert!(
         (error - 1.0).abs() < 1e-5,
-        "ReLU active error should be 1.0, got {}",
-        error
+        "ReLU active error should be 1.0, got {error}"
     );
 
     // ReLU: dead neuron uses unSquash fallback
@@ -52,8 +49,7 @@ fn test_calculate_error_tanh() {
     // At x=0, derivative = 1, so error = rawError / 1 = 0.5
     assert!(
         (error - 0.5).abs() < 1e-4,
-        "TANH error at x=0 should be ~0.5, got {}",
-        error
+        "TANH error at x=0 should be ~0.5, got {error}"
     );
 }
 
@@ -66,8 +62,7 @@ fn test_calculate_error_absolute() {
     let error = apply_calculate_error(SquashType::Absolute, 2.0, 1.0, -2.0);
     assert!(
         (error - 1.0).abs() < 1e-5,
-        "Absolute error should be 1.0, got {}",
-        error
+        "Absolute error should be 1.0, got {error}"
     );
 }
 
@@ -77,15 +72,13 @@ fn test_calculate_error_clamping() {
     let large_error = apply_calculate_error(SquashType::Identity, 0.0, 1000.0, 0.0);
     assert!(
         large_error.abs() <= 100.0,
-        "Error should be clamped to +/-100, got {}",
-        large_error
+        "Error should be clamped to +/-100, got {large_error}"
     );
 
     let neg_large_error = apply_calculate_error(SquashType::Identity, 1000.0, 0.0, 1000.0);
     assert!(
         neg_large_error.abs() <= 100.0,
-        "Negative error should be clamped to +/-100, got {}",
-        neg_large_error
+        "Negative error should be clamped to +/-100, got {neg_large_error}"
     );
 }
 

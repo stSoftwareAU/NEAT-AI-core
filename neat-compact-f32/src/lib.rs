@@ -18,6 +18,8 @@
 //! records implement the narrow field traits below, so sharing these mutations
 //! cannot unify parser features or change the consumer's input rounding.
 
+pub mod squash;
+
 /// A caller-owned neuron record. Implementations expose the historical f32
 /// storage boundary while preserving every other field in place.
 pub trait Neuron {

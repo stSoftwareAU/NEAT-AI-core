@@ -656,9 +656,7 @@ mod tests {
             for f in 0..SYNAPSE_FIELDS {
                 assert!(
                     (persistent[f] - batch[batch_base + f]).abs() < 1e-10,
-                    "8way mismatch at synapse {} field {}",
-                    i,
-                    f,
+                    "8way mismatch at synapse {i} field {f}",
                 );
             }
         }

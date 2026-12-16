@@ -32,8 +32,7 @@ fn test_tan_clamped_f32() {
     assert!(result.is_finite(), "TAN f32 near asymptote not finite");
     assert!(
         result.abs() <= 1000.0,
-        "TAN f32 near asymptote exceeded 1000: {}",
-        result
+        "TAN f32 near asymptote exceeded 1000: {result}"
     );
 }
 
@@ -41,21 +40,20 @@ fn test_tan_clamped_f32() {
 fn test_square_clamped_f32() {
     let result = apply_squash(SquashType::Square, 1e15);
     assert!(result.is_finite(), "SQUARE f32 large input not finite");
-    assert!(result <= 1e6, "SQUARE f32 exceeded 1e6: {}", result);
+    assert!(result <= 1e6, "SQUARE f32 exceeded 1e6: {result}");
 }
 
 #[test]
 fn test_cube_clamped_f32() {
     let result = apply_squash(SquashType::Cube, 1e10);
     assert!(result.is_finite(), "CUBE f32 large positive not finite");
-    assert!(result <= 1e6, "CUBE f32 positive exceeded 1e6: {}", result);
+    assert!(result <= 1e6, "CUBE f32 positive exceeded 1e6: {result}");
 
     let result_neg = apply_squash(SquashType::Cube, -1e10);
     assert!(result_neg.is_finite(), "CUBE f32 large negative not finite");
     assert!(
         result_neg >= -1e6,
-        "CUBE f32 negative below -1e6: {}",
-        result_neg
+        "CUBE f32 negative below -1e6: {result_neg}"
     );
 }
 

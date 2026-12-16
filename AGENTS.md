@@ -761,8 +761,10 @@ differ from `activate()` with no panic to flag it.
 
 `apply_unsquash` is the one site that needs the set as a *pattern* rather than a
 predicate — a guard arm would forfeit the compiler's exhaustiveness check over
-`SquashType`. It uses `aggregate_squash_patterns!()`, the `pub(crate)` macro the
-predicate itself is built from, so there is still exactly one list.
+`SquashType`. It uses `aggregate_squash_patterns!()`, the macro the predicate
+itself is built from. The squash maths lives in `neat-compact-f32`, so the macro
+is defined there (`#[macro_export]`, hidden from docs) and `neat-core` re-exports
+that same macro `pub(crate)` — there is still exactly one list.
 `neat-core/tests/aggregate_squash_set.rs` pins the rule: membership, batched-vs-
 single-record parity for every squash type, and both hint semantics.
 
