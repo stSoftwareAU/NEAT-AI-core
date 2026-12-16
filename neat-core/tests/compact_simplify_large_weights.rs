@@ -216,6 +216,44 @@ fn magnitude_penalty_matches_the_shared_corpus() {
 }
 
 #[test]
+fn score_magnitude_penalty_matches_the_shared_corpus() {
+    let r = record("magnitude_penalty_corpus");
+    let tolerance = r["corpus"]["tolerance"].as_f64().unwrap();
+    let cases = r["corpus"]["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let magnitude = case["magnitude"].as_f64().unwrap();
+        let want = case["penalty"].as_f64().unwrap();
+        for signed in [magnitude, -magnitude] {
+            let got = neat_core::score::magnitude_penalty(signed).unwrap();
+            assert!((got - want).abs() <= tolerance, "{signed}: {got} vs {want}");
+        }
+    }
+    // Magnitudes past maxSafeMagnitude are clamped, so infinity costs the same
+    // as the largest corpus case.
+    let largest = cases
+        .iter()
+        .max_by(|a, b| {
+            a["magnitude"]
+                .as_f64()
+                .unwrap()
+                .total_cmp(&b["magnitude"].as_f64().unwrap())
+        })
+        .unwrap();
+    let want = largest["penalty"].as_f64().unwrap();
+    let via_adapter = neat_core::magnitude_penalty(f64::INFINITY).unwrap();
+    let via_score = neat_core::score::magnitude_penalty(f64::INFINITY).unwrap();
+    assert!(
+        (via_adapter - want).abs() <= tolerance,
+        "{via_adapter} vs {want}"
+    );
+    assert!(
+        (via_score - want).abs() <= tolerance,
+        "{via_score} vs {want}"
+    );
+}
+
+#[test]
 fn the_mean_skips_non_finite_values_and_is_zero_when_empty() {
     // log10(10) = 1 -> 0.999 / 12; 0.5 costs nothing; NaN and infinity are
     // skipped, so the mean is over the two finite values.

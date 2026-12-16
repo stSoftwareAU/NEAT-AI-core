@@ -8,9 +8,11 @@
 //! copying the formula, so the reported number can never drift from the
 //! scorer's.
 //!
-//! Ported byte-for-byte from `rust_scorer/src/scoring.rs` (the scorer remains
-//! authoritative until it adopts this module; the shared corpus tests in both
-//! repositories pin the two against each other).
+//! This module is the one owner of the formula and of the per-value magnitude
+//! penalty; `crate::magnitude_penalty` is an adapter over it, not a copy.
+//! NEAT-AI-scorer's `rust_scorer/src/scoring.rs` still holds its own copy until
+//! it imports these from `neat_core::score` (Issue #994); the shared corpus
+//! tests in both repositories pin the two against each other.
 
 use crate::creature::{CreatureExport, parse_squash_name};
 use crate::squash::SquashType;
@@ -20,8 +22,8 @@ use crate::squash::SquashType;
 pub const MAGNITUDE_COST: f64 = 100.0;
 /// Decades of magnitude a single value may cost before the asymptotic tail.
 pub const MAGNITUDE_DECADE_CAP: f64 = 12.0;
-/// Magnitudes at or beyond this are clamped before their penalty is read.
-const MAX_SAFE_MAGNITUDE: f64 = 9_007_199_254_740_991.0;
+/// Largest magnitude charged; bigger ones are clamped to it (`2^53 - 1`).
+pub const MAX_SAFE_MAGNITUDE: f64 = 9_007_199_254_740_991.0;
 /// The semantic-version major the zero version penalty applies to.
 const SEMANTIC_MAJOR_VERSION: u32 = 4;
 
@@ -161,6 +163,10 @@ pub fn value_penalty(value: f64) -> Result<f64, ScoreError> {
 /// before any aggregate overflow guard sees them, and clamping is what keeps
 /// this engine returning the same number as the scorer for the magnitudes
 /// production actually produces.
+///
+/// # Errors
+///
+/// Only [`ScoreError::NonFiniteValue`], for `NaN`; infinities are clamped.
 pub fn magnitude_penalty(value: f64) -> Result<f64, ScoreError> {
     if value.is_nan() {
         return Err(ScoreError::NonFiniteValue { value });
@@ -172,7 +178,7 @@ pub fn magnitude_penalty(value: f64) -> Result<f64, ScoreError> {
 ///
 /// Only the IF aggregate carries a non-zero penalty (3); every other
 /// activation function is free.
-fn squash_complexity_penalty(squash_type: SquashType) -> f64 {
+pub fn squash_complexity_penalty(squash_type: SquashType) -> f64 {
     match squash_type {
         SquashType::If => 3.0,
         _ => 0.0,

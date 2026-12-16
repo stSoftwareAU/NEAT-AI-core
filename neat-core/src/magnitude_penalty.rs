@@ -7,16 +7,12 @@
 //! tail towards 1 beyond, so every decade costs the same and the curve never
 //! reaches 1. Magnitudes past [`MAX_SAFE_MAGNITUDE`] are clamped to it first.
 //!
-//! NEAT-AI-scorer `rust_scorer/src/scoring.rs` holds the existing Rust copy of
-//! this rule. The two must stay identical until the scorer reads this one; this
-//! change does not switch it. Both are pinned to the shared magnitude-penalty
-//! corpus.
+//! This is the `Score.ts` `magnitudePenalty` / `meanMagnitudePenalty` entry
+//! point with its own NaN error type. It delegates to
+//! [`crate::score::magnitude_penalty`] / `value_penalty`, which own the
+//! formula (Issue #994).
 
-/// Number of decades after which the penalty switches to its asymptotic tail.
-pub const MAGNITUDE_DECADE_CAP: f64 = 12.0;
-
-/// Largest magnitude charged; anything bigger is clamped to it (`2^53 - 1`).
-pub const MAX_SAFE_MAGNITUDE: f64 = 9_007_199_254_740_991.0;
+pub use crate::score::{MAGNITUDE_DECADE_CAP, MAX_SAFE_MAGNITUDE};
 
 /// Why [`magnitude_penalty`] refused a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,19 +52,8 @@ impl std::error::Error for MagnitudePenaltyError {}
 /// assert!(magnitude_penalty(f64::NAN).is_err());
 /// ```
 pub fn magnitude_penalty(value: f64) -> Result<f64, MagnitudePenaltyError> {
-    if value.is_nan() {
-        return Err(MagnitudePenaltyError::NotANumber);
-    }
-    let magnitude = value.abs().min(MAX_SAFE_MAGNITUDE);
-    if magnitude <= 1.0 {
-        return Ok(0.0);
-    }
-    let decades = magnitude.log10();
-    Ok(if decades < MAGNITUDE_DECADE_CAP {
-        0.999 * decades / MAGNITUDE_DECADE_CAP
-    } else {
-        0.999 + 0.001 * (1.0 - MAGNITUDE_DECADE_CAP / decades)
-    })
+    // `score::magnitude_penalty` refuses only NaN.
+    crate::score::magnitude_penalty(value).map_err(|_| MagnitudePenaltyError::NotANumber)
 }
 
 /// Mean [`magnitude_penalty`] over the finite values, in order.

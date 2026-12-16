@@ -42,9 +42,10 @@ switched by this change.
 
 ## Magnitude penalty
 
-`magnitude_penalty` in `neat-core/src/magnitude_penalty.rs` restates the rule
-in NEAT-AI-scorer's `rust_scorer/src/scoring.rs`. Both are pinned to the same
-corpus. The scorer is not switched by this change.
+Since Issue #994 `magnitude_penalty` in `neat-core/src/magnitude_penalty.rs`
+delegates to `neat_core::score`, the one copy of the formula in neat-core.
+NEAT-AI-scorer's `rust_scorer/src/scoring.rs` still restates it until it imports
+from `neat_core::score`; both are pinned to the same corpus.
 
 ## Reproduction
 
