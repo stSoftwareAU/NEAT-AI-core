@@ -8,9 +8,10 @@ This PR changes no code. It records where #995 stands, for the resumed run.
   `backprop_signal` and `float_format` to neat-core. Release `v0.45.2` was cut
   from that commit (`gh api …/compare/v0.45.2...9cfc5e3` reports `identical`).
   Every later tag contains it too, up to `v0.46.2`.
-- Step 3 is not done. NEAT-AI-Backpropagation still pins neat-core `v0.44.0`
-  and NEAT-AI-Lamarck pins `v0.44.9`. Both still define all six names on
-  `Develop` (read through `gh api …/contents`).
+- Step 3 is not done. NEAT-AI-Backpropagation still pins neat-core `v0.44.0`.
+  NEAT-AI-Lamarck now pins `v0.46.0`, which already carries the core API, so
+  only its deletions and imports remain. Both still define all six names on
+  `Develop` (read through `gh api …/contents` on 2026-12-16).
 - The remaining step is in those two repositories. This repository's manifests
   do not declare them, so no run here can push there. Part of #995
 
@@ -65,7 +66,8 @@ This is a library repository, and this PR has no UI files and no code.
 steps against its branch, and pushed nothing.
 
 1. Move the neat-core pin with `scripts/family-pins.sh`. It must reach at least
-   `v0.45.2`, and the latest is `v0.46.2`.
+   `v0.45.2`, and the latest is `v0.46.2`. Lamarck's `v0.46.0` pin already
+   qualifies.
 2. In `backprop.rs`, delete `LearningRateStrategy`, `BackpropConfig`,
    `BiasSignal`, `WeightSignal` and `LearningSignal`. Re-export them with
    `pub use neat_core::{…}` so `crate::backprop::X` paths still resolve.
@@ -88,7 +90,7 @@ steps against its branch, and pushed nothing.
 flowchart LR
     C["neat-core v0.45.2+<br/>propagate_layout · backprop_signal · float_format"]
     BP["NEAT-AI-Backpropagation<br/>pin v0.44.0, copies present"] -. "step 3: pin + delete + import" .-> C
-    LM["NEAT-AI-Lamarck<br/>pin v0.44.9, copies present"] -. "step 3: pin + delete + import" .-> C
+    LM["NEAT-AI-Lamarck<br/>pin v0.46.0, copies present"] -. "step 3: delete + import" .-> C
 ```
 
 ## Acceptance Criteria
