@@ -57,15 +57,35 @@ Documentation-only change; no code or UI files are touched.
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — "Verify existing migration releases and current pinned
+  dependencies, including WASM/native parity." — evidence:
+  `docs/research/compaction-zero-edge-acceptance-2026-12-15.md` sections 3, 5
+  and 9 — reviewer: met
 - **missing** — "If any producer is not covered, raise linked implementation
-  issue in that repo before closing this tracker." — reason: external: an
-  operator files the section 7 draft in `stSoftwareAU/NEAT-AI-Examples` with the
-  worker's `route-issue` command and links it from #909; this run's `gh` writes
-  are refused outside NEAT-AI-core.
+  issue in that repo before closing this tracker." — reviewer: missing —
+  reason: external: NEAT-AI-Examples is not covered (record section 4); this
+  run's `gh issue create` there was refused by the run's write guard
+  (`WRITE_REPO_BLOCKED`, NEAT-AI-core only), so an operator files the section 7
+  draft and links it from #909.
 - **missing** — "Private consumers validate separately without publishing
-  private data." — reason: external: each private consumer runs the section 7
-  procedure in its own environment and reports only pass/fail, its pinned tag
-  and counts; none is visible to this run.
+  private data." — reviewer: missing — reason: external: no private consumer
+  is visible to this run and none has reported; each runs the section 7
+  procedure in its own environment and reports only pass/fail, tag and counts.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — no over-claiming: the section 7 bullet said the `.sha256`
+  comparison was verified, but only GitHub's asset digest was checked —
+  evidence: `docs/research/compaction-zero-edge-acceptance-2026-12-15.md:244` —
+  reason: fixed in this diff
+- **clean** — section 9 claims re-checked live (asset digest, NEAT-AI pin,
+  `v9.1.4` tag, JSR metadata, wasm-bundle run, consumer heads); no private data
+  published; documentation only, so no tests owed; markdownlint reports 0
+  issues.
 
 ## Test Plan
 

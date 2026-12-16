@@ -241,8 +241,9 @@ Primitives not swept, and why:
   No private consumer has reported here yet.
 - Consumer pins moving to a post-#908 release (Predict, Examples, Refinery's
   harness) is per-repository family-sync work.
-- The `.sha256` comparison and JSR availability of NEAT-AI v9.1.4+ were
-  verified on 2026-12-16 (section 9).
+- The bundle digest (through GitHub's asset digest, not the `.sha256`
+  sidecar, which is still refused here) and JSR availability of NEAT-AI
+  v9.1.4+ were verified on 2026-12-16 (section 9).
 
 ## 8. Re-verification at core `f0f94ce` (v0.44.9)
 
