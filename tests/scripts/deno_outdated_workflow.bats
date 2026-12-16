@@ -261,30 +261,41 @@ PY
 
 @test "the Deno toolchain is pinned exactly, matching the other Deno jobs" {
   require_python3
-  run python3 - "$WORKFLOW" "${REPO_ROOT}/.github/workflows/ci.yml" <<'PY'
+  run python3 - "$WORKFLOW" "${REPO_ROOT}/.github/workflows/ci.yml" \
+    "${REPO_ROOT}/.deno-version" <<'PY'
+import re
 import sys
 
 import yaml
 
 
-def deno_versions(path):
+def deno_inputs(path):
     data = yaml.safe_load(open(path, encoding="utf-8"))
     return [
-        (step.get("with") or {}).get("deno-version")
+        (
+            (step.get("with") or {}).get("deno-version"),
+            (step.get("with") or {}).get("deno-version-file"),
+        )
         for job in (data.get("jobs") or {}).values()
         for step in job.get("steps") or []
         if "denoland/setup-deno" in str(step.get("uses", ""))
     ]
 
 
-(version,) = deno_versions(sys.argv[1])
-# A floating `v2.x` would change the updater underneath the bump it proposes.
-assert version is not None and "x" not in str(version), (
-    f"deno-version must be an exact release, got {version!r}"
+# The updater reads the same pin file as every ci.yml Deno job, so it cannot
+# drift from them, and no inline `deno-version:` overrides the file.
+(inputs,) = deno_inputs(sys.argv[1])
+assert inputs == (None, ".deno-version"), (
+    f"setup-deno must read deno-version-file: .deno-version only, got {inputs!r}"
 )
-others = set(v for v in deno_versions(sys.argv[2]) if v)
-assert version in others, (
-    f"deno-version {version!r} does not match ci.yml's {sorted(others)}"
+others = set(deno_inputs(sys.argv[2]))
+assert others == {inputs}, (
+    f"setup-deno inputs {inputs!r} do not match ci.yml's {sorted(others, key=str)}"
+)
+# A floating `v2.x` would change the updater underneath the bump it proposes.
+pin = open(sys.argv[3], encoding="utf-8").read()
+assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\n", pin), (
+    f".deno-version must hold one exact release, got {pin!r}"
 )
 PY
   [ "$status" -eq 0 ]
