@@ -43,7 +43,10 @@
 //! `input < 1` or `output < 1` is never accepted — [`parse_creature_json`],
 //! [`compile_creature`], [`creature_to_json`] and [`creature_to_json_pretty`]
 //! all call it and fail with [`CreatureError::InvalidInputCount`] /
-//! [`CreatureError::InvalidOutputCount`]. There is no default and no fallback:
+//! [`CreatureError::InvalidOutputCount`];
+//! [`crate::score::compute_score_components`] calls it too and carries the same
+//! error inside `ScoreError::InvalidObservationWidth`. There is no default and
+//! no fallback:
 //! a missing key is a serde error, a zero is a typed error, and neither is
 //! ever written back out. The rule is bounded at the top as well (Issue #622):
 //! a declared `input` past [`crate::network::MAX_NODE_COUNT`] is
