@@ -2454,3 +2454,34 @@ feature in Discovery too, changing existing f32 JSON input rounding. The separat
 crate shares the rewrite without changing either parser contract. The normal
 quality gate builds an isolated consumer and checks midpoint parsing, and checks
 that the rewrite package's resolved dependency graph remains empty.
+
+### Shared CLI cancellation and logging (Issue #998)
+
+`neat-cli` is a native-only workspace crate holding the one copy of the
+Ctrl-C/SIGTERM cancel handling and the coloured stderr run logger that
+NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck each carry (`cancel.rs`,
+`log.rs`) until they move their pin and import it. `neat_cli::cancel` provides
+`CancelToken` (clones share one flag) and `install_cancel_signals`: the first
+SIGINT/SIGTERM only sets the flag, so the caller's loop polls it and exits
+through its normal path, and a second signal force-quits with exit code 130
+(`FORCE_QUIT_EXIT_CODE`). `neat_cli::log` provides `info`, `ok`, `warn`,
+`detail`, `progress`, `progress_done`, `flush` and `Spinner`, all on stderr so
+stdout stays clean. Colour is on only when stderr is a terminal and neither
+`NO_COLOR` nor the application's own opt-out variable is set.
+
+It is a separate crate, not a `neat-core` module, because `neat-core` is compiled
+into the wasm bundle and linked by every native consumer (the scorer included),
+and signal handling cannot live in wasm. Keeping it apart leaves the wasm bundle
+and `neat-core`'s dependency graph unchanged; `signal-hook` is a dependency of
+`neat-cli` alone. Depend on it from the same released tag as `neat-core`:
+
+```toml
+neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "vX.Y.Z" }
+```
+
+At start-up, call `neat_cli::log::init("<APP>_NO_COLOR")` before the first log
+line, then `neat_cli::cancel::install_cancel_signals(&token)?`. Treat an `Err` as
+fatal and stop the run: without the handlers cancellation would silently do
+nothing. `scripts/check-downstream-consumers.sh` patches every package a consumer
+takes from this repository, so a consumer of `neat-cli` is compiled against the
+candidate too.
