@@ -14,8 +14,8 @@ theirs and import it. The change is additive: no existing public item changes.
   `LearningRateStrategy`, `BiasSignal`, `WeightSignal` and `LearningSignal`
   (`accumulate_*`, `merge`, `propose`, `accumulate_propagate_output`).
 - `neat-core/src/float_format.rs`: `format_g` and `trim_trailing_zeros_and_dot`.
-- All three are re-exported from the crate root, and AGENTS.md lists them in
-  the ownership fence, the repository layout and the width-check section.
+- All three are re-exported from the crate root, and AGENTS.md lists them in the
+  ownership fence, the repository layout and the width-check section.
 
 The cut-over in the two trainers happens in their own repositories, which this
 run cannot push to (see Acceptance Criteria). Part of #995
@@ -95,7 +95,8 @@ This is a library change with no UI files.
    so `crate::backprop::X` paths still resolve.
 3. In `propagate_layout.rs`, delete the layout types, `from_creature`,
    `select_sparse` and Lamarck's `build_neuron_inputs`. Then:
-   - Call `neat_core::select_sparse(creature, &layout, config, |i| rng.random_range(0..=i))`.
+   - Call
+     `neat_core::select_sparse(creature, &layout, config, |i| rng.random_range(0..=i))`.
    - Use `layout.synapse_inputs()` once before the record loop.
    - Per record, use `layout.neuron_inputs(&sparse, network)`, then
      `layout.propagate(&neurons, &synapses, &expected, config)`. Each crate
@@ -114,12 +115,12 @@ Results against this head:
   23 binaries. After the cut-over, 450 passed and 0 failed. The difference is
   the 9 unit tests that moved to core. Every other binary's count is unchanged.
   Clippy `-D warnings` is clean.
-- **NEAT-AI-Lamarck:** 1 077 passed and 1 failed, and every integration
-  binary's count matched the baseline. 16 unit tests moved to core. The one
-  failure is `weight_bench::provenance::tests::real_lock_pins_neat_core_to_its_git_source`.
-  It asserts that `Cargo.lock` sources neat-core from the git URL, which a
-  local `[patch]` path cannot satisfy, so it passes once the pin is a released
-  tag. Clippy `-D warnings` is clean.
+- **NEAT-AI-Lamarck:** 1 077 passed and 1 failed, and every integration binary's
+  count matched the baseline. 16 unit tests moved to core. The one failure is
+  `weight_bench::provenance::tests::real_lock_pins_neat_core_to_its_git_source`.
+  It asserts that `Cargo.lock` sources neat-core from the git URL, which a local
+  `[patch]` path cannot satisfy, so it passes once the pin is a released tag.
+  Clippy `-D warnings` is clean.
 
 ```mermaid
 flowchart LR
@@ -143,13 +144,13 @@ flowchart LR
 
 - **missing** — Neither `backpropagation/src` nor `lamarck/src` defines
   `PropagateLayout`, `select_sparse`, `learn_one`, `split_numbers`, `format_g`
-  or `trim_trailing_zeros_and_dot`. — reviewer: missing — reason: external:
-  the deletions belong to NEAT-AI-Backpropagation and NEAT-AI-Lamarck, which
-  this repository's manifests do not declare, so no run here can push to them.
-  An operator files a cut-over issue in each with `route-issue`. That run moves
-  the pin with `scripts/family-pins.sh` to the release this PR cuts, then
-  applies the runbook under Evidence. The trial showed a grep for the six names
-  comes back empty afterwards.
+  or `trim_trailing_zeros_and_dot`. — reviewer: missing — reason: external: the
+  deletions belong to NEAT-AI-Backpropagation and NEAT-AI-Lamarck, which this
+  repository's manifests do not declare, so no run here can push to them. An
+  operator files a cut-over issue in each with `route-issue`. That run moves the
+  pin with `scripts/family-pins.sh` to the release this PR cuts, then applies
+  the runbook under Evidence. The trial showed a grep for the six names comes
+  back empty afterwards.
 - **partial** — Training outputs on each repo's existing fixtures are unchanged
   (same weights, same tags). — evidence: verbatim port, plus the scratch
   cut-over of both trainers against this head (Backpropagation 450/450, Lamarck
@@ -159,8 +160,8 @@ flowchart LR
   — reviewer: partial — reason: external: the evidence is only a scratch trial
   until each trainer lands its cut-over against the released core.
 - **partial** — `./quality.sh` passes in all three repos. — evidence:
-  `./quality.sh < /dev/null` exited 0 on this head — reviewer: partial —
-  reason: external: the two trainers' gates run with their own cut-over PRs.
+  `./quality.sh < /dev/null` exited 0 on this head — reviewer: partial — reason:
+  external: the two trainers' gates run with their own cut-over PRs.
 - **unrequested** — `PropagateLayout::neuron_inputs`, `synapse_inputs` and
   `propagate` — reviewer: unrequested — reason: these are the per-record steps
   both trainers wrote inline (Lamarck's private `build_neuron_inputs` and
@@ -249,8 +250,8 @@ passed 39 of 39 on the head.
 - **`neat-core/src/backprop_signal.rs`**
   - The 8 `bias_propose_*` / `weight_propose_*` behaviour tests from
     Backpropagation.
-  - `bias_propose_uses_its_learning_rate_argument_and_the_bias_decay_fields`
-    and `weight_propose_uses_its_learning_rate_argument_and_the_weight_decay_fields`,
+  - `bias_propose_uses_its_learning_rate_argument_and_the_bias_decay_fields` and
+    `weight_propose_uses_its_learning_rate_argument_and_the_weight_decay_fields`,
     with hand-derived literals.
   - `accumulate_propagate_output_maps_every_field_onto_export_indices`.
   - Lamarck's three `merging_*` tests, and the new
@@ -265,10 +266,10 @@ passed 39 of 39 on the head.
 
 ## Not checked
 
-- `cargo check -p neat-core --target wasm32-unknown-unknown` was not run
-  because the target is not installed in this container. The new modules have
-  no `cfg(target_family = "wasm")` code.
-- No benchmark was run. `neuron_inputs` keeps its `#[inline(always)]`, but it
-  is now called across a crate boundary, and its cost there was not measured.
+- `cargo check -p neat-core --target wasm32-unknown-unknown` was not run because
+  the target is not installed in this container. The new modules have no
+  `cfg(target_family = "wasm")` code.
+- No benchmark was run. `neuron_inputs` keeps its `#[inline(always)]`, but it is
+  now called across a crate boundary, and its cost there was not measured.
 - The downstream gate was not run locally. CI's `downstream-consumers` job
   compiles all seven registered consumers, and the change is additive.
