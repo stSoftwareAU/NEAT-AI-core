@@ -73,16 +73,16 @@ flowchart LR
   (a 36-byte file) and the head-and-tail path (a 120-byte file).
 - Cross-check against the live consumer copies (completion-retry pass). The
   three `corpus.rs` files were fetched with `gh api` from each repo's default
-  branch: Forests `8027336`, Ockham `cecf080`, Rebase `8980a96`. A scratch
-  crate outside this repo then mounted each file verbatim as a module beside
+  branch: Forests `8027336`, Ockham `cecf080`, Rebase `8980a96`. A scratch crate
+  outside this repo then mounted each file verbatim as a module beside
   `neat_core::corpus`. On the pinned fixture all four printed
   `2a0b70a1dd58babd`. Across 160 more corpora, every one gave the same
   `corpus_info` result in all four implementations. Those corpora varied the
-  widths (1/1, 2/1, 3/2, 7/3, 16/1), the file count (1–4) and the record
-  count (0–36 per file), so they span the head-only and head-and-tail cases
-  and empty files. So the identity is unchanged for the same files under every
-  copy the consumers run today. The harness reads other repos' sources, so it
-  was not committed. The literal test in this repo is the pin.
+  widths (1/1, 2/1, 3/2, 7/3, 16/1), the file count (1–4) and the record count
+  (0–36 per file), so they span the head-only and head-and-tail cases and empty
+  files. So the identity is unchanged for the same files under every copy the
+  consumers run today. The harness reads other repos' sources, so it was not
+  committed. The literal test in this repo is the pin.
 - `neat-core/tests/corpus_identity.rs::serialised_corpus_info_uses_camel_case_keys`
   pins the JSON shape the consumers persist.
 - The `neat-core/src/corpus.rs` unit tests come from the copies:
@@ -108,12 +108,12 @@ once a release containing this change is tagged:
    thin wrapper.
 4. Before deleting the local copy, add a literal test there asserting
    `2a0b70a1dd58babd` on the fixture in `neat-core/tests/corpus_identity.rs`.
-5. Forests only: `forests/src/histogram.rs` also defines a `for_each_chunk`.
-   It is a method on the `ChunkSource` trait (implemented by `MemorySource`)
-   and walks `BinnedChunk`s rather than the corpus. It is a different
-   capability, but read literally it still breaks criterion 1 after the
-   cut-over. The Forests PR should rename it (e.g. `for_each_binned_chunk`) or
-   record the issue owner's agreement that it is out of scope.
+5. Forests only: `forests/src/histogram.rs` also defines a `for_each_chunk`. It
+   is a method on the `ChunkSource` trait (implemented by `MemorySource`) and
+   walks `BinnedChunk`s rather than the corpus. It is a different capability,
+   but read literally it still breaks criterion 1 after the cut-over. The
+   Forests PR should rename it (e.g. `for_each_binned_chunk`) or record the
+   issue owner's agreement that it is out of scope.
 
 ## Acceptance Criteria
 
@@ -193,10 +193,10 @@ once a release containing this change is tagged:
 - `./quality.sh < /dev/null` exited 0 on `ded6380`.
 - Retry pass (summary only, no code change). Re-ran
   `cargo test -p neat-core --lib corpus` (10 passed) and
-  `cargo test -p neat-core --test corpus_identity` (2 passed). The second
-  first failed to compile with "multiple different versions of crate
-  `serde_core`" (both 1.0.230). Scratch crates built against this checkout had
-  written a second `serde_core` rlib into the shared `CARGO_TARGET_DIR`. After
+  `cargo test -p neat-core --test corpus_identity` (2 passed). The second first
+  failed to compile with "multiple different versions of crate `serde_core`"
+  (both 1.0.230). Scratch crates built against this checkout had written a
+  second `serde_core` rlib into the shared `CARGO_TARGET_DIR`. After
   `cargo clean -p serde_core -p serde -p serde_json -p neat-core` it passes.
   That was a stale cache, not a code defect. A spec re-review on this pass
   agreed with every verdict above.
