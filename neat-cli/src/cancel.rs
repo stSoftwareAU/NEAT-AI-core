@@ -40,17 +40,20 @@ impl CancelToken {
     }
 }
 
-/// Exit code used when a second `SIGINT` force-quits an unresponsive run.
+/// Exit code used when a second signal force-quits an unresponsive run.
 ///
-/// `128 + SIGINT`, the shell convention for "terminated by signal 2".
+/// Any second `SIGINT` or `SIGTERM` force-quits with this code, whichever
+/// signal it is. `128 + SIGINT`, the shell convention for "terminated by
+/// signal 2".
 #[cfg(unix)]
 pub const FORCE_QUIT_EXIT_CODE: i32 = 130;
 
 /// Route `SIGINT`/`SIGTERM` into `token` so the run stops gracefully.
 ///
-/// A **second** signal of the same kind force-quits with
-/// [`FORCE_QUIT_EXIT_CODE`], so a run wedged inside a long batch can still be
-/// killed without `SIGKILL`.
+/// The flag is shared by both signals, so a **second** signal of either kind
+/// (`SIGINT` or `SIGTERM`), or the first one after [`CancelToken::cancel`] has
+/// already been called, force-quits with [`FORCE_QUIT_EXIT_CODE`] (always 130),
+/// so a run wedged inside a long batch can still be killed without `SIGKILL`.
 ///
 /// # Errors
 ///
