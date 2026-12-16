@@ -251,7 +251,9 @@ refusal (Issue #994).
 
 Migration: match `ScoreError::InvalidObservationWidth(_)` (or the inner
 `CreatureError`). No registered consumer names `ScoreError`; a GitHub code
-search found none outside this repository.
+search found none outside this repository. NEAT-AI-Ockham calls
+`compute_score_components` and formats the error as a string, so for it only the
+wording of a widthless refusal changes; it still compiles against this release.
 
 ### `0.44.0` — the `Mean` variant and the no-bias kernels are removed (Issue #978)
 

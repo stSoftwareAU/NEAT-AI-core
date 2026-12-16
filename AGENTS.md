@@ -667,8 +667,9 @@ There is no `#[serde(default)]` on either field and there never will be: a
 missing key is a serde error, not a silent zero. Adding a new entry point that
 accepts or emits creature JSON means calling the helper there; do not re-inline
 the comparison. `neat-core/tests/creature_width_contract.rs` pins the rule at
-all four sites (each was mutation-checked individually — dropping any one call
-fails its own tests).
+the four JSON sites (each was mutation-checked individually — dropping any one
+call fails its own tests), and the score pass is pinned by the width tests in
+`neat-core/src/score.rs`'s own test module.
 
 The **upper** bound is there for a different reason and must stay ahead of every
 caller (Issue #622). `input` is a declared count the payload never backs, and
