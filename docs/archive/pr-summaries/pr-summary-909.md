@@ -59,20 +59,20 @@ Documentation-only change; no code or UI files are touched.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — "Verify existing migration releases and current pinned
-  dependencies, including WASM/native parity." — evidence:
+- **met** — "Verify existing migration releases and current pinned dependencies,
+  including WASM/native parity." — evidence:
   `docs/research/compaction-zero-edge-acceptance-2026-12-15.md` sections 3, 5
   and 9 — reviewer: met
 - **missing** — "If any producer is not covered, raise linked implementation
-  issue in that repo before closing this tracker." — reviewer: missing —
-  reason: external: NEAT-AI-Examples is not covered (record section 4); this
-  run's `gh issue create` there was refused by the run's write guard
+  issue in that repo before closing this tracker." — reviewer: missing — reason:
+  external: NEAT-AI-Examples is not covered (record section 4); this run's
+  `gh issue create` there was refused by the run's write guard
   (`WRITE_REPO_BLOCKED`, NEAT-AI-core only), so an operator files the section 7
   draft and links it from #909.
 - **missing** — "Private consumers validate separately without publishing
-  private data." — reviewer: missing — reason: external: no private consumer
-  is visible to this run and none has reported; each runs the section 7
-  procedure in its own environment and reports only pass/fail, tag and counts.
+  private data." — reviewer: missing — reason: external: no private consumer is
+  visible to this run and none has reported; each runs the section 7 procedure
+  in its own environment and reports only pass/fail, tag and counts.
 
 ## Standards Review
 
