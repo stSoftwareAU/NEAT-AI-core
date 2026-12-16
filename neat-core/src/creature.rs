@@ -163,8 +163,10 @@ pub struct NeuronExport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub squash: Option<String>,
     /// Neuron tags (Issue #997). `None` when the key is absent and it stays
-    /// absent on output; `Some(vec![])` round trips as `[]`. Read with the
-    /// family's tolerant rule, see [`crate::compact_tags::deserialize_wire_tags`].
+    /// absent on output; `Some(vec![])` round trips as `[]`. Read tolerantly,
+    /// as the family sidecars read them: a non-array `tags` is absent; each
+    /// object entry with a string `name` is kept, a non-string `value` becomes
+    /// its JSON text and a missing one `""`; other entries are dropped.
     /// Core never interprets tags. Within the compaction JSON ABI the request's
     /// tag sidecar ([`crate::compact_tags::CompactionTags`]) remains the
     /// authority (see `creature_value`).

@@ -344,7 +344,8 @@ struct Candidate<'a> {
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some("IDENTITY".to_string()),
-///     tags: None, frozen: None,
+///     tags: None,
+///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),
