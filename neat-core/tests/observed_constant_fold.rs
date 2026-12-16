@@ -15,6 +15,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        tags: None,
         frozen: None,
     }
 }

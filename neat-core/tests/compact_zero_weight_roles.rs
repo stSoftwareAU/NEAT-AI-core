@@ -47,6 +47,7 @@ fn neuron(uuid: &str, kind: &str, bias: f64, squash: Option<&str>) -> NeuronExpo
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        tags: None,
         frozen: None,
     }
 }

@@ -717,6 +717,7 @@ fn compile_creature_rejects_too_many_nodes() {
             uuid: format!("n{i}"),
             bias: 0.0,
             squash: None,
+            tags: None,
             frozen: None,
         })
         .collect();
@@ -726,6 +727,7 @@ fn compile_creature_rejects_too_many_nodes() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: None,
+        tags: None,
         frozen: None,
     });
 

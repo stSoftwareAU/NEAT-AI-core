@@ -209,6 +209,7 @@ fn two_identity_bridges(weight: f64) -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     };
     let edge = |from: &str, to: &str| SynapseExport {
@@ -365,6 +366,7 @@ fn changed_with_tiny_edge() -> CreatureExport {
         uuid: "hidden-dead".to_string(),
         bias: 0.0,
         squash: Some("TANH".to_string()),
+        tags: None,
         frozen: None,
     });
     creature.synapses.push(SynapseExport {
@@ -608,6 +610,7 @@ fn fixture_neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }
@@ -1164,6 +1167,7 @@ fn if_neuron(kind: &str, uuid: &str, squash: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 0.0,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }

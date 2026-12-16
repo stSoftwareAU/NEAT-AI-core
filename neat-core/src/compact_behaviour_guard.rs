@@ -229,6 +229,7 @@ mod tests {
             uuid: uuid.to_string(),
             bias: 0.0,
             squash: squash.map(str::to_string),
+            tags: None,
             frozen: None,
         }
     }

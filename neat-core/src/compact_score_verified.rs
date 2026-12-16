@@ -276,7 +276,7 @@ pub(crate) fn improves<E>(
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
-///         frozen: None,
+///         tags: None, frozen: None,
 ///     }],
 ///     synapses: vec![edge("input-0", 1.0), edge("input-1", 1e-6)],
 ///     semantic_version: None,

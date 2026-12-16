@@ -162,6 +162,7 @@ mod tests {
             bias,
             squash: squash.map(str::to_string),
             id: None,
+            tags: None,
             frozen: None,
         }
     }

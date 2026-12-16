@@ -925,6 +925,7 @@ fn both_pruning_entry_points_splice_and_report_it() {
             uuid: "h-drop".to_string(),
             bias: 0.0,
             squash: Some("TANH".to_string()),
+            tags: None,
             frozen: None,
         },
     );

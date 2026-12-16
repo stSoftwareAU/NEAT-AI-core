@@ -73,7 +73,7 @@ impl BackwardSynapseRemoval {
 ///     uuid: uuid.to_string(),
 ///     bias: 0.0,
 ///     squash: Some("IDENTITY".to_string()),
-///     frozen: None,
+///     tags: None, frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
 ///     from_uuid: from.to_string(),

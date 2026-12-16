@@ -21,6 +21,7 @@ fn neuron(uuid: &str, kind: &str, squash: &str, frozen: Option<bool>) -> NeuronE
         uuid: uuid.into(),
         bias: 0.0,
         squash: Some(squash.into()),
+        tags: None,
         frozen,
     }
 }

@@ -179,6 +179,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "h-1".to_string(),
                 bias,
                 squash: Some(squash.to_string()),
+                tags: None,
                 frozen: None,
             },
             neat_core::NeuronExport {
@@ -187,6 +188,7 @@ fn stranded_hidden_creature(squash: &str, bias: f64) -> CreatureExport {
                 uuid: "output-0".to_string(),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                tags: None,
                 frozen: None,
             },
         ],
@@ -765,6 +767,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
             uuid: format!("h-{i}"),
             bias: 0.1,
             squash: Some("LOGISTIC".to_string()),
+            tags: None,
             frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
@@ -785,6 +788,7 @@ fn a_long_chain_of_orphaned_feeders_is_cleaned_in_one_call() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
@@ -839,6 +843,7 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
             uuid: format!("h-{i}"),
             bias: 0.01 * i as f64,
             squash: Some("TANH".to_string()),
+            tags: None,
             frozen: None,
         });
         creature.synapses.push(neat_core::SynapseExport {
@@ -855,6 +860,7 @@ fn many_stranded_hidden_neurons_share_a_single_support_constant() {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     });
     creature.synapses.push(neat_core::SynapseExport {
@@ -1689,6 +1695,7 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     };
     let edge = |from: &str, to: &str| neat_core::SynapseExport {
@@ -1708,6 +1715,7 @@ fn zero_inward_read_by_hidden(h_z_first: bool) -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     });
     CreatureExport {

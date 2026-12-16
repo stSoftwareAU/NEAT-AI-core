@@ -162,6 +162,7 @@ fn an_output_keeps_one_inbound_when_the_constant_is_its_only_source() {
             uuid: "only-source".to_string(),
             bias: 0.5,
             squash: None,
+            tags: None,
             frozen: None,
         },
     );
@@ -189,6 +190,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: Option<&str>) -> Neu
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        tags: None,
         frozen: None,
     }
 }

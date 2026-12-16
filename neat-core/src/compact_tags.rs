@@ -1,7 +1,9 @@
-//! Tag metadata carried alongside compaction without changing the public creature structs.
+//! Tag metadata carried alongside compaction.
 //!
-//! Rewrite owners update this sidecar at the same point they create or redirect
-//! edges. Consumers therefore never reconstruct a rewrite to recover its tags.
+//! Compaction still carries tag metadata in this sidecar: rewrite owners update
+//! it at the same point they create or redirect edges, so merges and redirects
+//! keep their tags and consumers never reconstruct a rewrite to recover them.
+//! Outside compaction, `NeuronExport::tags` round-trips neuron tags (Issue #997).
 use crate::creature::{CreatureExport, NeuronExport, SynapseExport};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -13,6 +15,38 @@ pub struct CompactTag {
     pub name: String,
     /// Tag value.
     pub value: String,
+}
+
+/// Read neuron tags from the wire with the tolerant rule the family sidecars
+/// applied (Issue #997); this is the one owner of that rule.
+///
+/// `tags` must be a JSON array, otherwise it is treated as absent. Each entry
+/// that is an object with a string `name` becomes a tag: a string `value` is
+/// kept as is, any other JSON `value` becomes its compact JSON text and a
+/// missing `value` is `""`. Other entries are dropped. [`CompactTag`]'s own
+/// derived `Deserialize` stays strict, which [`parse_request_tags`] relies on
+/// to refuse invalid tag shapes in compaction requests.
+pub(crate) fn deserialize_wire_tags<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<CompactTag>>, D::Error> {
+    let serde_json::Value::Array(entries) = serde_json::Value::deserialize(d)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        entries
+            .into_iter()
+            .filter_map(|entry| {
+                let object = entry.as_object()?;
+                let name = object.get("name")?.as_str()?.to_owned();
+                let value = match object.get("value") {
+                    None => String::new(),
+                    Some(serde_json::Value::String(text)) => text.clone(),
+                    Some(other) => other.to_string(),
+                };
+                Some(CompactTag { name, value })
+            })
+            .collect(),
+    ))
 }
 
 /// Exact wire identity of a tagged synapse.
@@ -248,6 +282,9 @@ pub fn parse_request_tags(request: &str) -> Result<CompactionTags, serde_json::E
 /// Serialise the numerical result and its standard tag metadata together.
 ///
 /// Keys are matched by stable wire identities, including the synapse role.
+/// The sidecar is authoritative for neuron tags: a neuron it has no entry for
+/// is written without `tags`, whatever `NeuronExport::tags` holds, so the
+/// compaction output does not depend on that field (Issue #997).
 /// No structural rewrite or inference takes place during serialisation.
 pub fn creature_value(
     creature: &CreatureExport,
@@ -264,6 +301,8 @@ pub fn creature_value(
             }
             if let Some(values) = tags.neurons.get(&neuron.uuid) {
                 wire["tags"] = serde_json::to_value(values)?;
+            } else if let Some(object) = wire.as_object_mut() {
+                object.remove("tags");
             }
         }
     }
@@ -287,6 +326,45 @@ pub fn creature_value(
 mod json_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_sidecar_is_authoritative_for_neuron_tags_in_compaction_output() {
+        let struct_tag = vec![CompactTag {
+            name: "struct".into(),
+            value: "ignored".into(),
+        }];
+        let creature = CreatureExport {
+            input: 1,
+            output: 1,
+            neurons: vec![NeuronExport {
+                neuron_type: "output".into(),
+                uuid: "output-0".into(),
+                squash: Some("IDENTITY".into()),
+                tags: Some(struct_tag.clone()),
+                ..Default::default()
+            }],
+            synapses: vec![],
+            semantic_version: None,
+            forward_only: false,
+            memetic: None,
+        };
+        let none = creature_value(&creature, &CompactionTags::default()).unwrap();
+        assert!(none["neurons"][0].get("tags").is_none());
+
+        let mut tags = CompactionTags::default();
+        tags.neurons.insert(
+            "output-0".into(),
+            vec![CompactTag {
+                name: "sidecar".into(),
+                value: "wins".into(),
+            }],
+        );
+        let some = creature_value(&creature, &tags).unwrap();
+        assert_eq!(
+            some["neurons"][0]["tags"],
+            json!([{"name":"sidecar","value":"wins"}])
+        );
+    }
 
     #[test]
     fn json_tags_round_trip_without_changing_the_numeric_creature() {

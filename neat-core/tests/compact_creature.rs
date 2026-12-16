@@ -75,6 +75,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }
@@ -357,6 +358,7 @@ fn constant_condition_if() -> CreatureExport {
                 uuid: "const-c".to_string(),
                 bias: 1.0,
                 squash: None,
+                tags: None,
                 frozen: None,
             },
             neuron("hidden", "if-0", 0.0, "IF"),
@@ -424,6 +426,7 @@ fn constants_feeding_an_if_roles() -> CreatureExport {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     CreatureExport {
@@ -488,6 +491,7 @@ fn a_selector_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode(
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     let input = CreatureExport {
@@ -550,6 +554,7 @@ fn an_if_arm_that_rounds_to_zero_in_f32_keeps_the_original_output_in_safe_mode()
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     let input = CreatureExport {
@@ -616,6 +621,7 @@ fn an_if_arm_that_cancels_against_the_if_bias_in_f32_keeps_the_original_output_i
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     let input = CreatureExport {
@@ -676,6 +682,7 @@ fn an_existing_canonical_constant_that_does_not_emit_one_keeps_the_output_in_saf
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     let input = CreatureExport {
@@ -733,6 +740,7 @@ fn an_additive_sum_formed_bias_first_keeps_the_original_output_in_safe_mode() {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     let input = CreatureExport {
@@ -792,6 +800,7 @@ fn a_hidden_source_that_rounds_the_selector_to_zero_keeps_the_original_output_in
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     // `hidden-h` is effectively constant: the f64 route reads 0.36000001430511475
@@ -854,6 +863,7 @@ fn an_untyped_constant_feeding_an_if_condition_source_keeps_the_original_output_
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     };
     // `const-a` -> `hidden-h` is untyped, so the f64 constant fold may move its
@@ -923,6 +933,7 @@ fn a_condition_source_listed_after_the_if_keeps_the_original_output_in_safe_mode
                 uuid: "const-a".to_string(),
                 bias: 0.5,
                 squash: None,
+                tags: None,
                 frozen: None,
             },
             neuron("hidden", "if-0", 0.1, "IF"),
@@ -984,6 +995,7 @@ fn constant_fed_hidden_behind_a_back_edge() -> CreatureExport {
                 uuid: "const-a".to_string(),
                 bias: 0.5,
                 squash: None,
+                tags: None,
                 frozen: None,
             },
             neuron("hidden", "if-0", 0.1, "IF"),
@@ -1301,6 +1313,7 @@ fn safe_compaction_keeps_a_std_inverse_neuron_fed_by_a_constant_at_its_jump() {
                 uuid: "c".to_string(),
                 bias: -0.1,
                 squash: None,
+                tags: None,
                 frozen: None,
             },
             neuron("hidden", "h", 0.3, "StdInverse"),
@@ -1659,6 +1672,7 @@ fn rescale_fixture(const_bias: f64, if_one_bias: f64, positive_weight: f64) -> C
                 uuid: "const-a".to_string(),
                 bias: const_bias,
                 squash: None,
+                tags: None,
                 frozen: None,
             },
             neuron("hidden", "if-1", if_one_bias, "IF"),
@@ -1903,6 +1917,7 @@ fn constant(uuid: &str, bias: f64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     }
 }

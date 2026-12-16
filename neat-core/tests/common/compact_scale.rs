@@ -121,6 +121,7 @@ fn neuron(neuron_type: &str, uuid: String, bias: f64) -> NeuronExport {
         uuid,
         bias,
         squash: Some("TANH".to_string()),
+        tags: None,
         frozen: None,
     }
 }

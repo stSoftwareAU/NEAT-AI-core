@@ -230,6 +230,32 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.46.0` — `NeuronExport` carries `tags` (Issue #997)
+
+One break, of **signature**: `NeuronExport` gains the public field
+`tags: Option<Vec<CompactTag>>`. It is not `#[non_exhaustive]`, so a struct
+literal that omits the field stops compiling. The registered consumers already
+end their literals with `..Default::default()` since the `0.39.0` migration, so
+they keep compiling.
+
+Behaviour: a creature read and written by core keeps its neuron tags byte for
+byte (absent stays absent, `[]` stays `[]`). The read is tolerant, exactly as
+the family sidecars read it: `tags` that is not a JSON array is treated as
+absent; an entry that is not an object with a string `name` is dropped; a string
+`value` is kept, any other JSON `value` becomes its compact JSON text and a
+missing `value` is `""`. Tags are written back as strings. The compaction JSON
+ABI's output is unchanged, because its request sidecar (`CompactionTags`) stays
+authoritative for neuron tags.
+
+Not covered: creature-level `tags` are not modelled by `CreatureExport` (it has
+no `Default`, so a new field there would break every consumer literal and needs
+the three-phase flow), and creature `uuid` is not modelled, so it is still
+dropped on write. A caller that must drop `memetic` sets `creature.memetic =
+None` before writing.
+
+Migration: end struct literals with `..Default::default()`, and replace a
+sidecar's neuron-tag read and re-attach with `neuron.tags`.
+
 ### `0.45.0` — `ScoreError::InvalidObservationWidth` carries the width check's `CreatureError` (Issue #994)
 
 Two breaking counts, both on `compute_score_components`'s width refusal:

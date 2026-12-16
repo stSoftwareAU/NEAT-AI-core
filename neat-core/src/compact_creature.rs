@@ -421,8 +421,8 @@ impl std::error::Error for CompactError {
 ///     input: 1,
 ///     output: 1,
 ///     neurons: vec![
-///         NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: Some("COMPLEMENT".into()), frozen: None },
-///         NeuronExport { id: None, neuron_type: "output".into(), uuid: "output-0".into(), bias: 0.0, squash: Some("IDENTITY".into()), frozen: None },
+///         NeuronExport { id: None, neuron_type: "hidden".into(), uuid: "h".into(), bias: 0.0, squash: Some("COMPLEMENT".into()), tags: None, frozen: None },
+///         NeuronExport { id: None, neuron_type: "output".into(), uuid: "output-0".into(), bias: 0.0, squash: Some("IDENTITY".into()), tags: None, frozen: None },
 ///     ],
 ///     synapses: vec![
 ///         SynapseExport { from_uuid: "input-0".into(), to_uuid: "h".into(), weight: 1.0, synapse_type: None, frozen: None },
@@ -463,7 +463,7 @@ pub fn compact_creature(
 /// let creature = CreatureExport {
 ///     input: 1,
 ///     output: 1,
-///     neurons: vec![NeuronExport { id: None, neuron_type: "output".into(), uuid: "output-0".into(), bias: 0.0, squash: Some("IDENTITY".into()), frozen: None }],
+///     neurons: vec![NeuronExport { id: None, neuron_type: "output".into(), uuid: "output-0".into(), bias: 0.0, squash: Some("IDENTITY".into()), tags: None, frozen: None }],
 ///     synapses: vec![],
 ///     semantic_version: None,
 ///     forward_only: false,
@@ -1710,6 +1710,7 @@ mod fixed_point_loop_tests {
                 uuid: format!("h{i}"),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                tags: None,
                 frozen: None,
             })
             .collect();
@@ -1719,6 +1720,7 @@ mod fixed_point_loop_tests {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            tags: None,
             frozen: None,
         });
         CreatureExport {

@@ -89,6 +89,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
+use crate::compact_tags::CompactTag;
 use crate::network::{CompiledNetwork, MAX_NODE_COUNT, NeuronData, SynapseData};
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
@@ -161,6 +162,18 @@ pub struct NeuronExport {
     /// Activation function name (e.g. "TANH", "ReLU"). Defaults to IDENTITY.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub squash: Option<String>,
+    /// Neuron tags (Issue #997). `None` when the key is absent and it stays
+    /// absent on output; `Some(vec![])` round trips as `[]`. Read with the
+    /// family's tolerant rule, see [`crate::compact_tags::deserialize_wire_tags`].
+    /// Core never interprets tags. Within the compaction JSON ABI the request's
+    /// tag sidecar ([`crate::compact_tags::CompactionTags`]) remains the
+    /// authority (see `creature_value`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::compact_tags::deserialize_wire_tags"
+    )]
+    pub tags: Option<Vec<CompactTag>>,
     /// Frozen mark (Issue #964). NEAT-AI's weight and bias mutation skip it, and
     /// core treats a frozen neuron or synapse as topology-fixed (see
     /// `crate::frozen_topology`). `None` when the key is absent: it stays absent

@@ -65,6 +65,7 @@ fn creature_from(value: &serde_json::Value, with_memetic: bool) -> CreatureExpor
                 uuid: n["uuid"].as_str().unwrap().to_string(),
                 bias: js_number(&n["bias"]),
                 squash: n["squash"].as_str().map(str::to_string),
+                tags: None,
                 frozen: None,
             })
             .collect(),

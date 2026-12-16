@@ -57,6 +57,7 @@ fn neuron(kind: &str, uuid: &str, squash: Option<&str>, bias: f64) -> NeuronExpo
         uuid: uuid.to_string(),
         bias,
         squash: squash.map(str::to_string),
+        tags: None,
         frozen: None,
     }
 }
@@ -150,6 +151,7 @@ fn record_creature(input: &Value) -> CreatureExport {
             uuid: n["uuid"].as_str().unwrap().to_string(),
             bias: n["bias"].as_f64().unwrap(),
             squash: n.get("squash").and_then(Value::as_str).map(str::to_string),
+            tags: None,
             frozen: None,
         })
         .collect();
