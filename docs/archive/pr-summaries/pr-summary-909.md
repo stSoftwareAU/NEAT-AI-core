@@ -70,4 +70,4 @@ Documentation-only change; no code or UI files are touched.
 - No test added or edited; the change is documentation only.
 - `cargo test -p neat-core --test zero_edge_acceptance --test
   compact_no_zero_manufacture` on the head: 13 and 4 passed.
-- `./quality.sh < /dev/null` on the head: see the final commit.
+- `./quality.sh < /dev/null` on `5f6eda4`: exit 0 ("All quality checks passed!").
