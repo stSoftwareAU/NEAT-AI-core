@@ -595,48 +595,8 @@ pub(crate) fn canonical_input_index(uuid: &str) -> Option<usize> {
 /// `MEAN` is rejected the same way since Issue #977 (part of #975), and its
 /// variant is gone since Issue #978; NEAT-AI no longer offers it.
 pub fn parse_squash_name(name: &str) -> Result<SquashType, CreatureError> {
-    match name {
-        "IDENTITY" => Ok(SquashType::Identity),
-        "ReLU" | "RELU" => Ok(SquashType::Relu),
-        "ReLU6" => Ok(SquashType::Relu6),
-        "LeakyReLU" => Ok(SquashType::LeakyRelu),
-        "SELU" => Ok(SquashType::Selu),
-        "ELU" => Ok(SquashType::Elu),
-        // SOFTMAX: NEAT-AI tags multi-class outputs with this name for
-        // loss/intent (Issue #547 / NEAT-AI #3783 / #2793). Per-neuron forward
-        // pass is the logistic surrogate (`wasmAliasName() → LOGISTIC`), so
-        // creature JSON carrying `squash: "SOFTMAX"` compiles as Logistic.
-        "LOGISTIC" | "SOFTMAX" => Ok(SquashType::Logistic),
-        "TANH" => Ok(SquashType::Tanh),
-        "HARD_TANH" | "CLIPPED" => Ok(SquashType::HardTanh),
-        "SOFTSIGN" => Ok(SquashType::Softsign),
-        "Softplus" => Ok(SquashType::Softplus),
-        "Swish" => Ok(SquashType::Swish),
-        "Mish" => Ok(SquashType::Mish),
-        "GELU" => Ok(SquashType::Gelu),
-        "SINE" | "SINUSOID" => Ok(SquashType::Sine),
-        "Cosine" => Ok(SquashType::Cosine),
-        "TAN" => Ok(SquashType::Tan),
-        "ArcTan" => Ok(SquashType::ArcTan),
-        "GAUSSIAN" => Ok(SquashType::Gaussian),
-        "BENT_IDENTITY" => Ok(SquashType::BentIdentity),
-        "BIPOLAR_SIGMOID" => Ok(SquashType::BipolarSigmoid),
-        "BIPOLAR" => Ok(SquashType::Bipolar),
-        "STEP" => Ok(SquashType::Step),
-        "COMPLEMENT" | "INVERSE" => Ok(SquashType::Complement),
-        "ABSOLUTE" => Ok(SquashType::Absolute),
-        "SQUARE" => Ok(SquashType::Square),
-        "Cube" => Ok(SquashType::Cube),
-        "SQRT" => Ok(SquashType::Sqrt),
-        "StdInverse" => Ok(SquashType::StdInverse),
-        "Exponential" => Ok(SquashType::Exponential),
-        "LogSigmoid" => Ok(SquashType::LogSigmoid),
-        "ISRU" => Ok(SquashType::Isru),
-        "MINIMUM" => Ok(SquashType::Minimum),
-        "MAXIMUM" => Ok(SquashType::Maximum),
-        "IF" => Ok(SquashType::If),
-        _ => Err(CreatureError::UnknownSquash(name.to_string())),
-    }
+    neat_compact_f32::squash::squash_type_from_name(name)
+        .ok_or_else(|| CreatureError::UnknownSquash(name.to_string()))
 }
 
 /// Parse a synapse type string into a `SynapseType` enum value.
@@ -663,43 +623,7 @@ pub fn parse_synapse_type(type_str: Option<&str>) -> SynapseType {
 /// Use this when populating [`NeuronExport::squash`] from a Rust
 /// [`SquashType`] before serialising back to JSON.
 pub fn squash_name_from(ty: SquashType) -> &'static str {
-    match ty {
-        SquashType::Identity => "IDENTITY",
-        SquashType::Relu => "RELU",
-        SquashType::Relu6 => "ReLU6",
-        SquashType::LeakyRelu => "LeakyReLU",
-        SquashType::Selu => "SELU",
-        SquashType::Elu => "ELU",
-        SquashType::Logistic => "LOGISTIC",
-        SquashType::Tanh => "TANH",
-        SquashType::HardTanh => "HARD_TANH",
-        SquashType::Softsign => "SOFTSIGN",
-        SquashType::Softplus => "Softplus",
-        SquashType::Swish => "Swish",
-        SquashType::Mish => "Mish",
-        SquashType::Gelu => "GELU",
-        SquashType::Sine => "SINE",
-        SquashType::Cosine => "Cosine",
-        SquashType::Tan => "TAN",
-        SquashType::ArcTan => "ArcTan",
-        SquashType::Gaussian => "GAUSSIAN",
-        SquashType::BentIdentity => "BENT_IDENTITY",
-        SquashType::BipolarSigmoid => "BIPOLAR_SIGMOID",
-        SquashType::Bipolar => "BIPOLAR",
-        SquashType::Step => "STEP",
-        SquashType::Complement => "COMPLEMENT",
-        SquashType::Absolute => "ABSOLUTE",
-        SquashType::Square => "SQUARE",
-        SquashType::Cube => "Cube",
-        SquashType::Sqrt => "SQRT",
-        SquashType::StdInverse => "StdInverse",
-        SquashType::Exponential => "Exponential",
-        SquashType::LogSigmoid => "LogSigmoid",
-        SquashType::Isru => "ISRU",
-        SquashType::Minimum => "MINIMUM",
-        SquashType::Maximum => "MAXIMUM",
-        SquashType::If => "IF",
-    }
+    neat_compact_f32::squash::squash_name(ty)
 }
 
 /// Canonical JSON type string for a [`SynapseType`].
