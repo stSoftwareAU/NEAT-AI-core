@@ -193,6 +193,7 @@ expressible, and the synthetic tests catch header-overrun and undercover cases.
 - **`neat-core/`** — shared native library; **WASM** stays in **NEAT-AI** (`wasm_activation`).
 - **`training_bin_stream`** (`neat-core/src/training_bin_stream.rs`) — **one** chunked `.bin` scan API: pipelined double-buffer reads on native hosts, sequential `File::read` chunks on the wasm family (same `for_each_read_chunk` callback). Used by **NEAT-AI-scorer** for production-sized forward-only scoring.
 - **`reachability`** (`neat-core/src/reachability.rs`, Issue #759) — O(V+E) input→output reachability diagnostics (Live / BiasDriven / DeadEnd / Isolated). The bridge-biased proposal filter is not part of core; it lives solely in the example harness `neat-core/examples/reachability_mutation_experiment.rs`. Diagnostic only: `prune_cleanup` stays the sole rewrite owner, and a BiasDriven neuron is not removable on reachability alone. Experiment harness and results: [`docs/research/reachability-guided-mutation.md`](docs/research/reachability-guided-mutation.md).
+- **`propagate_layout`, `backprop_signal`, `float_format`** (Issue #995) — the per-creature learning primitives NEAT-AI-Backpropagation and NEAT-AI-Lamarck each used to duplicate: the propagate layout and sparse selection, the bias/weight learning signals and `BackpropConfig`, and C `%g`-style score-tag formatting. `select_sparse` takes a caller-supplied index picker (`|i| rng.random_range(0..=i)`), so core needs no `rand` and the draw sequence is unchanged. Learning-rate schedule, apply policy and acceptance rules stay in each trainer.
 - Root **`Cargo.toml`** is a **virtual workspace**; **`[workspace.package].version`** is what the PR **auto-bump** job edits; **`neat-core`** uses `version.workspace = true`.
 - **`scripts/runlib.sh`** (Issue #680) — the canonical build → install → clean helper the NEAT-AI Rust siblings run. It lives **here** and is copied byte-for-byte downstream: change behaviour on `Develop` in this repository and re-copy outward, never edit a sibling's copy. Contract and gate: [README "Canonical `runlib.sh`"](README.md#canonical-runlibsh-issue-680), `tests/scripts/runlib.bats`.
 - **`scripts/lockfile-freshness.sh`** (Issue #695) — the lockfile-freshness gate and re-lock. The version bump edits `[workspace.package].version`, which every lockfile **outside** the root workspace records for the `neat-core` path dependency it resolves, so a root-only re-lock stales the siblings by one bump per merge. `--check` (the `quality` CI job and `quality.sh`) fails while any committed `Cargo.lock` no longer resolves against the manifest beside it; `--update` (the `version-increment` job, after the bump and before the commit) re-locks them with `cargo update --workspace`, which moves local path packages only and leaves the quarantine's remote choices intact. Both modes sweep `find . -name Cargo.lock`, so a third lockfile needs no wiring. Gate: `tests/scripts/lockfile_freshness.bats`.
@@ -233,6 +234,11 @@ these, so they are never deleted or narrowed as "unused":
   (`neat-core/tests/mse_streaming_directory.rs`).
 - The training-data iterators (`training_data`, `training_state`) and the
   topology helpers (`topology_ops`, `topology_export`).
+- The per-creature/per-record learning primitives both trainers call (Issue
+  #995): `propagate_layout` (`PropagateLayout`, `select_sparse`),
+  `backprop_signal` (`BackpropConfig`, `LearningSignal`) and `float_format`
+  (`format_g`). The record loop over a directory, the learning-rate schedule
+  and the apply policy stay in the trainers.
 
 **Stays in NEAT-AI-Backpropagation.** Do not relocate into `neat-core`:
 
@@ -265,6 +271,7 @@ flowchart LR
         P["propagate_topological_loop_with_roles"]
         M["mse_mean_streaming<br/>training_bin_stream"]
         O["topology_ops / topology_export"]
+        L["propagate_layout / backprop_signal"]
     end
     T -->|"one sample per call, FFI"| P
     T -->|"epoch score for accept/rollback"| M

@@ -18,6 +18,7 @@
 
 // Core computation modules
 pub mod accumulate;
+pub mod backprop_signal;
 pub mod batch_scoring;
 pub mod compact_aggregate_dominance;
 pub mod compact_aggressive_prune;
@@ -72,6 +73,7 @@ pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
+pub mod float_format;
 pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
@@ -79,6 +81,7 @@ pub mod loss;
 pub mod magnitude_penalty;
 pub mod network;
 pub mod parallel_scoring;
+pub mod propagate_layout;
 pub mod prune_cleanup;
 pub mod prune_corpus_if;
 pub mod prune_fixtures;
@@ -324,6 +327,9 @@ pub use accumulate::{
     accumulate_weight_batch_8way_checked, calculate_bias, calculate_bias_batch_4way_checked,
     calculate_weight, calculate_weight_batch_4way_checked,
 };
+pub use backprop_signal::{
+    BackpropConfig, BiasSignal, LearningRateStrategy, LearningSignal, WeightSignal,
+};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
@@ -333,6 +339,7 @@ pub use elastic_distribution::{
     apply_distribute_elastic_error_counted,
 };
 pub use error::apply_calculate_error;
+pub use float_format::{format_g, trim_trailing_zeros_and_dot};
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
 pub use fused_error::apply_fused_error_distribution;
@@ -344,6 +351,9 @@ pub use loss::{
     categorical_error_sum_batch_packed, cross_entropy_sum_batch_packed, hinge_sum_batch_packed,
     mae_sum_batch_packed, mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record,
     mse_sum_batch_packed, msle_sum_batch_packed,
+};
+pub use propagate_layout::{
+    NeuronTemplate, PropagateLayout, SparseSelection, SynapseTemplate, select_sparse,
 };
 pub use range::{
     apply_get_range, apply_limit_range, apply_limit_range_bounds, apply_validate_range,
