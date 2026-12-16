@@ -18,10 +18,10 @@ sidecar that re-reads the tags and attaches them again on write.
   So a creature that parses today still parses.
 - **Writing:** a missing `tags` key stays missing, and `[]` is written back as
   `[]`. String-valued tags come back byte for byte.
-- **Compaction JSON is unchanged.** `creature_value` still treats the
-  compaction request's tag sidecar as the source of truth. A neuron with no
-  sidecar entry is written without `tags`, so the new field does not reach any
-  compaction response.
+- **Compaction JSON is unchanged.** `creature_value` still treats the compaction
+  request's tag sidecar as the source of truth. A neuron with no sidecar entry
+  is written without `tags`, so the new field does not reach any compaction
+  response.
 - **Breaking change:** the field breaks struct literals that list every field.
   The commit uses `feat!:`, and `RELEASING.md` has a `0.46.0` entry. Every
   `NeuronExport` literal in this repository now adds `tags: None`.
@@ -65,7 +65,8 @@ creature-level tags are still missing (see below). Part of #997
 - Intent revalidation: unverified — reviewed Develop@5ebe5f115c0b — since
   2026-12-15T23:10:41Z (issue opened). The worker's check was unverified, and
   the five consumer paths it named are not in this repository. I listed the
-  commits on `Develop` since that date with `gh api
+  commits on `Develop` since that date with
+  `gh api
   "repos/stSoftwareAU/NEAT-AI-core/commits?sha=Develop&since=2026-12-15T23:10:41Z&path=<file>"`.
   For `neat-core/src/creature.rs` that returned `5ebe5f1` (#1006, squash maths)
   and `447f43a` (#1005, the score formula); for `RELEASING.md` it returned
@@ -85,8 +86,8 @@ creature-level tags are still missing (see below). Part of #997
 
 This is a library change with no UI files.
 
-- **Red then green.** I wrote `neat-core/tests/neuron_tags_round_trip.rs`
-  first. Against the unchanged struct it failed to compile with
+- **Red then green.** I wrote `neat-core/tests/neuron_tags_round_trip.rs` first.
+  Against the unchanged struct it failed to compile with
   `error[E0609]: no field 'tags' on type 'NeuronExport'`. With the change it
   passes 3 tests.
 - **Compaction JSON unchanged.** `cargo test -p neat-core --tests` passed with
@@ -118,15 +119,15 @@ flowchart LR
   push there. Deleting `CreatureMeta`/`upsert` completely also needs
   creature-level `tags` in core. That is a `CreatureExport` field and needs the
   three-PR flow: first add `Default` to `CreatureExport`, then move every
-  consumer's literals to `..Default::default()`, then add the field. I
-  departed from `partial` because no consumer has changed yet. Core's half is
-  in `neat-core/src/creature.rs` (`NeuronExport::tags`).
+  consumer's literals to `..Default::default()`, then add the field. I departed
+  from `partial` because no consumer has changed yet. Core's half is in
+  `neat-core/src/creature.rs` (`NeuronExport::tags`).
 - **missing** — Each repo's existing tag tests pass with unchanged JSON output.
   — reviewer: partial — reason: external: those tests live in the five consumer
-  repositories and run with their cut-overs. One known difference: a neuron
-  with `"tags": []` now gets `[]` back, where the sidecars dropped it. That
-  follows the issue's byte-for-byte requirement. I departed from `partial`
-  because none of those tests has run against this change yet.
+  repositories and run with their cut-overs. One known difference: a neuron with
+  `"tags": []` now gets `[]` back, where the sidecars dropped it. That follows
+  the issue's byte-for-byte requirement. I departed from `partial` because none
+  of those tests has run against this change yet.
 - **partial** — `./quality.sh` passes everywhere touched. — evidence:
   `./quality.sh < /dev/null` exited 0 in this repository on `1fdb94d` —
   reviewer: missing — reason: external: the consumer repositories' gates run
@@ -170,8 +171,8 @@ flowchart LR
 - Added `the_sidecar_is_authoritative_for_neuron_tags_in_compaction_output` in
   `neat-core/src/compact_tags.rs`. The struct and the sidecar carry different
   tags, so the test can tell which one won.
-- Existing tests and doctests changed only to add `tags: None` to
-  `NeuronExport` literals. No assertion was removed or changed.
+- Existing tests and doctests changed only to add `tags: None` to `NeuronExport`
+  literals. No assertion was removed or changed.
 - `cargo test -p neat-core --test neuron_tags_round_trip`: 3 passed.
 - `cargo test -p neat-core --lib compact_tags`: 3 passed.
 - `RUSTDOCFLAGS="-D warnings" cargo doc -p neat-core --no-deps`: clean.
@@ -185,7 +186,7 @@ flowchart LR
   NEAT-AI-Forests was inspected: its `NeuronExport` literals use
   `..Default::default()`. The `downstream-consumers` CI job compiles all
   registered consumers.
-- The consumer cut-overs and creature-level `tags` are not done (see the
-  missing criteria).
+- The consumer cut-overs and creature-level `tags` are not done (see the missing
+  criteria).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
