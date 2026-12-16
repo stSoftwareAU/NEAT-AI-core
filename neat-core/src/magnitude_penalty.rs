@@ -53,7 +53,14 @@ impl std::error::Error for MagnitudePenaltyError {}
 /// ```
 pub fn magnitude_penalty(value: f64) -> Result<f64, MagnitudePenaltyError> {
     // `score::magnitude_penalty` refuses only NaN.
-    crate::score::magnitude_penalty(value).map_err(|_| MagnitudePenaltyError::NotANumber)
+    match crate::score::magnitude_penalty(value) {
+        Ok(penalty) => Ok(penalty),
+        Err(crate::score::ScoreError::NonFiniteValue { value }) if value.is_nan() => {
+            Err(MagnitudePenaltyError::NotANumber)
+        }
+        // abs() and the clamp rule out every other refusal.
+        Err(other) => unreachable!("score::magnitude_penalty refused {value}: {other}"),
+    }
 }
 
 /// Mean [`magnitude_penalty`] over the finite values, in order.
