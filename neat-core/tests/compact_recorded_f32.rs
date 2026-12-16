@@ -20,6 +20,7 @@ fn neuron(uuid: &str, bias: f64) -> NeuronExport {
         neuron_type: "hidden".into(),
         squash: Some("MAXIMUM".into()),
         bias,
+        tags: None,
         frozen: None,
     }
 }

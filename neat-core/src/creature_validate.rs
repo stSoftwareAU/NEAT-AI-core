@@ -2307,6 +2307,7 @@ mod tests {
             uuid: uuid.to_string(),
             bias,
             squash: None,
+            tags: None,
             frozen: None,
         }
     }

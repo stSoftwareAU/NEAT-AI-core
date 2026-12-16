@@ -129,6 +129,7 @@ fn creature_from_aligned(record: &Value) -> CreatureExport {
             uuid: n["uuid"].as_str().unwrap().to_string(),
             bias: n["bias"].as_f64().unwrap(),
             squash: n["squash"].as_str().map(str::to_string),
+            tags: None,
             frozen: None,
         })
         .collect();

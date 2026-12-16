@@ -1271,6 +1271,7 @@ impl Engine {
             uuid: uuid.clone(),
             bias,
             squash: None,
+            tags: None,
             frozen: None,
         });
         uuid

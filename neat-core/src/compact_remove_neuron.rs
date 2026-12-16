@@ -195,6 +195,7 @@ fn needs_constant_branch(squash: Option<&str>) -> bool {
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some("IDENTITY".to_string()),
+///     tags: None,
 ///     frozen: None,
 /// };
 /// let synapse = |from: &str, to: &str, weight: f64| SynapseExport {

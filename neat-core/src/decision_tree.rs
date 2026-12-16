@@ -169,6 +169,7 @@ fn constant_neuron(uuid: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 1.0,
         squash: None,
+        tags: None,
         frozen: None,
     }
 }
@@ -180,6 +181,7 @@ fn if_neuron(uuid: &str, neuron_type: &str) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 0.0,
         squash: Some(squash_name_from(SquashType::If).to_string()),
+        tags: None,
         frozen: None,
     }
 }
@@ -312,6 +314,7 @@ pub fn linear_base_creature() -> CreatureExport {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            tags: None,
             frozen: None,
         }],
         synapses: vec![SynapseExport {
@@ -347,6 +350,7 @@ pub fn residual_correction_creature() -> CreatureExport {
             uuid: (*uuid).clone(),
             bias: crate::if_graft::GRAFT_CONSTANT_BIAS,
             squash: None,
+            tags: None,
             frozen: None,
         })
         .collect();
@@ -357,6 +361,7 @@ pub fn residual_correction_creature() -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     });
 

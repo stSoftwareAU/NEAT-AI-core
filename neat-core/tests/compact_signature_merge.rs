@@ -37,6 +37,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }
@@ -1156,6 +1157,7 @@ fn if_target_pair_with(role: &str, constants: &[(&str, f64)], b_bias: f64) -> Cr
             uuid: (*uuid).to_string(),
             bias: *bias,
             squash: None,
+            tags: None,
             frozen: None,
         })
         .collect();
@@ -1429,6 +1431,7 @@ fn add_late_constant(c: &mut CreatureExport, uuid: &str, bias: f64) {
             uuid: uuid.to_string(),
             bias,
             squash: None,
+            tags: None,
             frozen: None,
         },
     );

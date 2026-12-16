@@ -28,6 +28,7 @@ fn neuron(neuron_type: &str, uuid: &str, id: i64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 0.5,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     }
 }
@@ -282,6 +283,7 @@ fn constant(uuid: &str, id: i64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias: 1.0,
         squash: None,
+        tags: None,
         frozen: None,
     }
 }

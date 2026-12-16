@@ -36,6 +36,7 @@ fn base_creature() -> CreatureExport {
                 uuid: "hidden-1".to_string(),
                 bias: 0.0,
                 squash: Some("TANH".to_string()),
+                tags: None,
                 frozen: None,
             },
             NeuronExport {
@@ -44,6 +45,7 @@ fn base_creature() -> CreatureExport {
                 uuid: "output-0".to_string(),
                 bias: 0.0,
                 squash: Some("IDENTITY".to_string()),
+                tags: None,
                 frozen: None,
             },
         ],
@@ -827,6 +829,7 @@ fn if_output_creature() -> CreatureExport {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IF".to_string()),
+            tags: None,
             frozen: None,
         }],
         synapses: vec![
@@ -1027,6 +1030,7 @@ fn four_constant_creature() -> CreatureExport {
             uuid: (*uuid).to_string(),
             bias: 1.0,
             squash: None,
+            tags: None,
             frozen: None,
         })
         .collect();
@@ -1036,6 +1040,7 @@ fn four_constant_creature() -> CreatureExport {
         uuid: "output-0".to_string(),
         bias: 0.0,
         squash: Some("IDENTITY".to_string()),
+        tags: None,
         frozen: None,
     });
     let mut synapses = vec![SynapseExport {

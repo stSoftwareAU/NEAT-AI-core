@@ -232,6 +232,7 @@ fn is_eligible(
 ///         uuid: "output-0".to_string(),
 ///         bias: 0.0,
 ///         squash: Some("IDENTITY".to_string()),
+///         tags: None,
 ///         frozen: None,
 ///     }],
 ///     synapses: vec![edge("input-0", 1e-4), edge("input-1", 1e-5)],

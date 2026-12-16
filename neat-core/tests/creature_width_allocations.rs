@@ -154,6 +154,7 @@ fn creature_declaring(input: usize) -> CreatureExport {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            tags: None,
             frozen: None,
         }],
         synapses: vec![SynapseExport {

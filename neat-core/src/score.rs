@@ -355,6 +355,7 @@ mod tests {
                 uuid: "output-0".to_string(),
                 bias: -0.3,
                 squash: Some("IDENTITY".to_string()),
+                tags: None,
                 frozen: None,
             }],
             synapses: vec![SynapseExport {
@@ -432,6 +433,7 @@ mod tests {
                 uuid: "h".to_string(),
                 bias: 0.0,
                 squash: Some("IF".to_string()),
+                tags: None,
                 frozen: None,
             }],
             ..creature_fixture()

@@ -51,6 +51,7 @@ fn neuron(kind: &str, uuid: &str, squash: &str, bias: f64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }

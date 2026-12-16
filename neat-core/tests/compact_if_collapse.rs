@@ -33,6 +33,7 @@ fn constant(uuid: &str, bias: f64) -> NeuronExport {
         uuid: uuid.to_string(),
         bias,
         squash: None,
+        tags: None,
         frozen: None,
     }
 }
@@ -44,6 +45,7 @@ fn neuron(neuron_type: &str, uuid: &str, bias: f64, squash: &str) -> NeuronExpor
         uuid: uuid.to_string(),
         bias,
         squash: Some(squash.to_string()),
+        tags: None,
         frozen: None,
     }
 }

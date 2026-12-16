@@ -1161,6 +1161,7 @@ fn build_grafted(
             uuid: constant.uuid.clone(),
             bias: constant.bias,
             squash: None,
+            tags: None,
             frozen: None,
         });
     }
@@ -1171,6 +1172,7 @@ fn build_grafted(
         uuid: plan.uuid.to_string(),
         bias: plan.bias,
         squash: Some(squash_name_from(plan.squash).to_string()),
+        tags: None,
         frozen: None,
     });
     neurons.extend_from_slice(&creature.neurons[position..]);

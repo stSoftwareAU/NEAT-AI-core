@@ -150,6 +150,7 @@ fn camelcase_field_names_are_symmetric_on_output() {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: Some("IDENTITY".to_string()),
+            tags: None,
             frozen: None,
         }],
         synapses: vec![SynapseExport {
@@ -232,6 +233,7 @@ fn optional_fields_absent_when_none() {
             uuid: "output-0".to_string(),
             bias: 0.0,
             squash: None,
+            tags: None,
             frozen: None,
         }],
         synapses: vec![SynapseExport {

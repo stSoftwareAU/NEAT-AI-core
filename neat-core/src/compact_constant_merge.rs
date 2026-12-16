@@ -458,6 +458,7 @@ fn canonical_neuron(slot: usize) -> NeuronExport {
         uuid: CANONICAL_CONSTANT_UUIDS[slot].to_string(),
         bias: CANONICAL_CONSTANT_BIAS,
         squash: None,
+        tags: None,
         frozen: None,
     }
 }

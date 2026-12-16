@@ -117,6 +117,7 @@ fn js_max(a: f64, b: f64) -> f64 {
 ///     uuid: uuid.to_string(),
 ///     bias,
 ///     squash: Some(squash.to_string()),
+///     tags: None,
 ///     frozen: None,
 /// };
 /// let edge = |from: &str, to: &str, weight: f64| SynapseExport {
