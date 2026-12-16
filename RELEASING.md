@@ -230,6 +230,31 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.45.0` — `ScoreError::InvalidObservationWidth` carries the width check's `CreatureError` (Issue #994)
+
+Two breaking counts, both on `compute_score_components`'s width refusal:
+
+1. **A variant changes shape.** `ScoreError::InvalidObservationWidth` was a unit
+   variant and is now `InvalidObservationWidth(CreatureError)`, so a consumer
+   that names it stops compiling until it matches the payload.
+2. **Documented behaviour.** `compute_score_components` now applies the shared
+   `validate_creature_width` rule. A creature declaring more than
+   `MAX_NODE_COUNT` (65 536) inputs is refused with
+   `CreatureError::TooManyNodes` where it used to be scored, and the message for
+   a widthless creature is now the reference wording ("Must have at least one
+   input neurons was: 0") instead of "creature has no inputs or no outputs".
+
+Why: there is one width rule (Issue #550), and re-inlining the comparison let
+this function drift from it. It also lets NEAT-AI-scorer delete its own
+`compute_score_components` and import this one while keeping its typed width
+refusal (Issue #994).
+
+Migration: match `ScoreError::InvalidObservationWidth(_)` (or the inner
+`CreatureError`). No registered consumer names `ScoreError`; a GitHub code
+search found none outside this repository. NEAT-AI-Ockham calls
+`compute_score_components` and formats the error as a string, so for it only the
+wording of a widthless refusal changes; it still compiles against this release.
+
 ### `0.44.0` — the `Mean` variant and the no-bias kernels are removed (Issue #978)
 
 A **signature** break: the last phase of the `MEAN` removal under #975

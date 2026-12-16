@@ -14,7 +14,7 @@
 //! it imports these from `neat_core::score` (Issue #994); the shared corpus
 //! tests in both repositories pin the two against each other.
 
-use crate::creature::{CreatureExport, parse_squash_name};
+use crate::creature::{CreatureError, CreatureExport, parse_squash_name, validate_creature_width};
 use crate::squash::SquashType;
 
 /// Multiplier of the mean per-value magnitude penalty in
@@ -31,8 +31,12 @@ const SEMANTIC_MAJOR_VERSION: u32 = 4;
 /// structured rejection: malformed input is an error, never a number.
 #[derive(Debug)]
 pub enum ScoreError {
-    /// A creature with no inputs or no outputs cannot be scored.
-    InvalidObservationWidth,
+    /// The creature's declared observation width fails
+    /// [`validate_creature_width`]: no inputs, no outputs, or more inputs than
+    /// [`crate::network::MAX_NODE_COUNT`]. Carries that check's own error, so
+    /// the reason and its wording are the ones every other creature boundary
+    /// reports.
+    InvalidObservationWidth(CreatureError),
     /// A synapse weight is not finite.
     NonFiniteSynapseWeight {
         /// The offending weight.
@@ -76,9 +80,7 @@ pub enum ScoreError {
 impl std::fmt::Display for ScoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ScoreError::InvalidObservationWidth => {
-                write!(f, "creature has no inputs or no outputs")
-            }
+            ScoreError::InvalidObservationWidth(err) => write!(f, "{err}"),
             ScoreError::NonFiniteSynapseWeight { weight, from, to } => {
                 write!(f, "synapse {from} -> {to} weight {weight} is not finite")
             }
@@ -102,7 +104,14 @@ impl std::fmt::Display for ScoreError {
     }
 }
 
-impl std::error::Error for ScoreError {}
+impl std::error::Error for ScoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ScoreError::InvalidObservationWidth(err) => Some(err),
+            _ => None,
+        }
+    }
+}
 
 /// Components extracted from a creature for score calculation.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,12 +196,12 @@ pub fn squash_complexity_penalty(squash_type: SquashType) -> f64 {
 
 /// Extract every score component from a creature in one data-free pass.
 ///
-/// Rejects widthless creatures and non-finite weights or biases the way the
-/// scorer does: a malformed creature is an error, never a scored number.
+/// The observation width is checked by the shared [`validate_creature_width`]
+/// rule (including its `MAX_NODE_COUNT` ceiling), and non-finite weights or
+/// biases are rejected, the way the scorer does: a malformed creature is an
+/// error, never a scored number.
 pub fn compute_score_components(creature: &CreatureExport) -> Result<ScoreComponents, ScoreError> {
-    if creature.input == 0 || creature.output == 0 {
-        return Err(ScoreError::InvalidObservationWidth);
-    }
+    validate_creature_width(creature).map_err(ScoreError::InvalidObservationWidth)?;
 
     let mut max_weight_bias: f64 = 0.0;
     let mut total_weight_bias: f64 = 0.0;
@@ -334,7 +343,7 @@ pub fn calculate_score(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::creature::{NeuronExport, SynapseExport};
+    use crate::creature::{CreatureError, NeuronExport, SynapseExport};
 
     fn creature_fixture() -> CreatureExport {
         CreatureExport {
@@ -463,14 +472,74 @@ mod tests {
     }
 
     #[test]
-    fn a_widthless_creature_is_rejected() {
+    fn a_creature_with_no_inputs_is_refused_with_the_reference_wording() {
         let creature = CreatureExport {
             input: 0,
             ..creature_fixture()
         };
+        let err = compute_score_components(&creature).unwrap_err();
+        assert!(matches!(
+            err,
+            ScoreError::InvalidObservationWidth(CreatureError::InvalidInputCount { found: 0 })
+        ));
+        assert_eq!(
+            err.to_string(),
+            "Must have at least one input neurons was: 0"
+        );
+    }
+
+    #[test]
+    fn a_creature_with_no_outputs_is_refused_with_the_reference_wording() {
+        let creature = CreatureExport {
+            input: 1,
+            output: 0,
+            ..creature_fixture()
+        };
+        let err = compute_score_components(&creature).unwrap_err();
+        assert!(matches!(
+            err,
+            ScoreError::InvalidObservationWidth(CreatureError::InvalidOutputCount { found: 0 })
+        ));
+        assert_eq!(
+            err.to_string(),
+            "Must have at least one output neurons was: 0"
+        );
+    }
+
+    #[test]
+    fn the_input_refusal_wins_when_both_widths_are_zero() {
+        let creature = CreatureExport {
+            input: 0,
+            output: 0,
+            ..creature_fixture()
+        };
         assert!(matches!(
             compute_score_components(&creature),
-            Err(ScoreError::InvalidObservationWidth)
+            Err(ScoreError::InvalidObservationWidth(
+                CreatureError::InvalidInputCount { found: 0 }
+            ))
         ));
+    }
+
+    #[test]
+    fn inputs_past_the_node_ceiling_are_refused_but_the_ceiling_itself_scores() {
+        let over = CreatureExport {
+            input: crate::network::MAX_NODE_COUNT + 1,
+            output: 1,
+            ..creature_fixture()
+        };
+        assert!(matches!(
+            compute_score_components(&over),
+            Err(ScoreError::InvalidObservationWidth(
+                CreatureError::TooManyNodes { .. }
+            ))
+        ));
+
+        let at = CreatureExport {
+            input: crate::network::MAX_NODE_COUNT,
+            output: 1,
+            ..creature_fixture()
+        };
+        assert!(compute_score_components(&at).is_ok());
     }
 }
