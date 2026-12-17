@@ -297,8 +297,9 @@ for entry in "${entries[@]}"; do
     # A [patch] cargo did not use is the silent failure this gate cannot
     # afford: the consumer compiled, but against the release it pins rather
     # than against the candidate core, and reporting that green would be a
-    # pass for a core nothing looked at.
-    if was_patched "$entry" && grep -Eq "neat-(core|compact-f32).*was not used in the crate graph" "$log"; then
+    # pass for a core nothing looked at. Every package patched is a member of
+    # this repository, so each is named neat-*.
+    if was_patched "$entry" && grep -Eq '[Pp]atch `neat-[A-Za-z0-9_-]+ .*was not used in the crate graph' "$log"; then
       echo "❌ $entry: cargo ignored the [patch] override and compiled the release it pins ($((SECONDS - started))s) — log: $log"
       grep "was not used in the crate graph" "$log" | head -n 3 | sed 's/^/    /'
       failed+=("$entry ([patch] not used)")
