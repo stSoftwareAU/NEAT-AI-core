@@ -2,173 +2,193 @@
 
 ## Summary
 
-This PR adds the one shared copy of the Ctrl-C/SIGTERM cancel handling and the
-coloured stderr run logger. NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck
-each carry their own `cancel.rs` and `log.rs`. The shared copy is a new
-native-only workspace crate, `neat-cli`, which holds a `cancel` module and a
-`log` module. Its output, glyphs, colour codes, error strings and exit code are
-byte-for-byte the same as those copies. This is step 1 of the issue. Steps 2 and
-3 are outstanding: releasing the crate, and moving the three trainers onto it
-and deleting their copies. Those trainer repositories are not dependencies this
-repository declares, so this run cannot push to them. Part of #998.
+Steps 1 and 2 of the issue are already on `Develop`. #1012 added the shared
+native-only `neat-cli` crate (`cancel` and `log`), and the release job published
+it in `v0.46.3`. This PR makes two changes that prepare for step 3:
+
+- **Downstream gate fix.** `scripts/check-downstream-consumers.sh` now fails a
+  consumer whose `[patch]` override cargo dropped for any `neat-*` package. It
+  used to check only `neat-core` and `neat-compact-f32`, so a trainer pinning
+  `neat-cli` whose override was ignored would have been reported as compiling
+  against the candidate. A new bats case covers it.
+- **Docs.** The README names `v0.46.3` as the first release containing
+  `neat-cli`. It drops the advice to take `neat-cli` from the same tag as
+  `neat-core`, because `neat-cli` does not depend on `neat-core`. The README and
+  AGENTS.md now say a trainer adds a `neat-cli` pin, rather than moving its core
+  pin.
+
+Step 3, deleting the copies in NEAT-AI-Forests, NEAT-AI-Ockham and
+NEAT-AI-Lamarck, has to happen in those repositories. This repository does not
+declare them as dependencies, so this run pushed nothing there. The trial
+cut-overs below passed in all three and are ready to apply. Part of #998.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The issue offered two places for the shared code: a separate crate or a
-  non-wasm module in `neat-core`. I chose a separate crate, `neat-cli`, beside
-  `neat-core` and `neat-compact-f32`. Every native consumer links `neat-core`,
-  the scorer included, and so does the wasm bundle. A separate crate keeps
-  `signal-hook` out of `neat-core`'s dependency graph and leaves the wasm bundle
-  unchanged.
-- The shared copy follows the existing `neat-compact-f32` pattern. It is a
-  workspace member and is released under the same `v<version>` git tag.
-  `scripts/check-downstream-consumers.sh` already patches every package a
-  consumer takes from this repository's URL, so a consumer of `neat-cli` will be
-  compiled against the candidate too.
+- Read literally, the old README told Ockham (pinned at `neat-core` `v0.43.0`)
+  to move its core pin by three minor releases before it could delete two small
+  files. The trial cut-overs show that is unnecessary. `scripts/family-pins.sh`
+  matches every dependency by this repository's URL, so the next pin bump moves
+  both pins together.
+- All three trainers are in `scripts/downstream-consumers.txt`. Once they depend
+  on `neat-cli`, the gate patches it to the candidate, so an ignored patch must
+  fail as it already did for `neat-core`.
 
 ### Essential Design Decisions
 
-- The logger stays as free functions (`log::info(..)` and so on), so each
-  consumer's call sites do not change. The app-specific opt-out becomes a
-  parameter: `log::init("FORESTS_NO_COLOR")`. Colour is decided when `init`
-  runs. If a consumer logs before calling `init`, the first line decides lazily
-  and honours `NO_COLOR` only. That is a behaviour difference from the copies,
-  which always read their own variable. Each migration must therefore call
-  `init` at start-up. The README and the `init` doc both say so.
-- The shared copy is the superset. It has Lamarck's `progress`, `progress_done`
-  and `Spinner`, plus the `flush` that Forests and Ockham have. The issue allows
-  this ("Lamarck's extra behaviour goes into the shared copy if the others also
-  need it").
-- `install_cancel_signals` keeps the copies' exact behaviour. It registers the
-  conditional shutdown before the flag for both SIGINT and SIGTERM. Exit code
-  130 and the `Err` strings are unchanged. Because the flag is shared, any
-  second signal force-quits, not only a second signal of the same kind. The doc
-  now says so; the Lamarck copy's wording was wrong.
+- The gate matches cargo's warning shape for any `neat-*` package
+  (``[Pp]atch `neat-[A-Za-z0-9_-]+ .*was not used in the crate graph``), not a
+  list of names. The gate only patches packages that have a
+  `$CORE/<package>/Cargo.toml`, and today those are `neat-core`,
+  `neat-compact-f32` and `neat-cli`. A future member whose name does not start
+  with `neat-` would need this pattern widened. Bash 3.2 has no associative
+  arrays, so the gate does not keep a per-consumer list of patched names.
+- Each trainer cut-over swaps its local modules for
+  `pub use neat_cli::{cancel, log};`, so every existing call site compiles
+  unchanged. It also calls `log::init("<APP>_NO_COLOR")` first in `main`, since
+  without that the shared logger honours only `NO_COLOR`.
 
 ### Undiscoverable Facts
 
-- The worker's intent revalidation record said: "Intent revalidation: unverified
-  — reviewed Develop@4ec9ab1f5dcb — since 2026-12-15T23:10:41Z (issue opened)".
-  Classification: **actionable**. The paths the issue names live in the trainer
-  repositories, not here. I read the copies from each trainer's `Develop` with
-  `gh api repos/stSoftwareAU/NEAT-AI-<Repo>/contents/<repo>/src/{cancel,log}.rs`.
-  This repository has no `INTENT.md`, and no commit since the issue opened
-  touches cancel or log code here. The worker's own check was unverified.
-- All three trainers declare
-  `signal-hook = { version = "0.4", default-features = false }` under
-  `cfg(unix)`. Lamarck's lock resolves it to 0.4.6. `neat-cli` takes the same
-  declaration and is locked to 0.4.6 (released 2026-10-31) with
-  `signal-hook-registry` 1.4.9 (released 2026-12-05). Both are outside the
-  24-hour release-age window.
+- The worker's intent revalidation record: "Intent revalidation: unverified —
+  reviewed Develop@992b2aa49984 — since 2026-12-15T23:10:41Z (issue opened)".
+  Classification: **partially superseded**. #1012 (commit `992b2aa`) delivers
+  step 1, and release `v0.46.3` delivers step 2. The paths the issue names are
+  in the trainer repositories. I read them on each trainer's `Develop` with
+  `gh api repos/stSoftwareAU/NEAT-AI-<Repo>/contents/<repo>/src/{cancel,log}.rs`,
+  and all six files still exist. This repository has no `INTENT.md`. The
+  worker's own check was unverified.
+- Cargo 1.99 writes the warning with a capital P:
+  ``Patch `neat-cli v0.16.0 (…)` was not used in the crate graph``. The
+  executor's run saw a lowercase `patch`, so the pattern accepts both.
+- None of the three trainers has an open issue or PR tracking this cut-over.
+  Re-checked on 2026-12-17 with `gh api` and `gh pr list`: all six
+  `{forests,ockham,lamarck}/src/{cancel,log}.rs` files are still on each
+  trainer's `Develop`, and none of the three has an open PR for it. The token
+  can push to those repositories, but this run is assigned only NEAT-AI-core, so
+  it pushed nothing there. The three cut-overs must be routed to
+  NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck with `route-issue`, citing
+  this summary.
 
 ## Evidence
 
-Backend/library change only; there is no UI.
+The diff changes a script, a bats test and documentation; there is no UI.
+
+The trial cut-overs ran on shallow clones of each trainer's `Develop` under
+`/tmp/trial998/`. They were not committed or pushed.
+
+| Trainer | `neat-core` pin (kept) | Tests before → after         | build / clippy `-D warnings` / `./quality.sh`                        | `fn install_cancel_signals` left |
+| ------- | ---------------------- | ---------------------------- | -------------------------------------------------------------------- | -------------------------------- |
+| Forests | `v0.45.1`              | 356 → 354 passed, 0 failed   | pass / pass / pass                                                   | none                             |
+| Ockham  | `v0.43.0`              | 1093 → 1091 passed, 0 failed | pass / pass / pass                                                   | none                             |
+| Lamarck | `v0.46.0`              | 1094 → 1088 passed, 0 failed | pass / pass / pass (after `cargo fmt` reordered the new `use` lines) | none                             |
+
+Only the deleted modules' own unit tests went away. Forests and Ockham each lost
+`clones_share_the_flag` and `paint_is_plain_when_colour_disabled`. Lamarck lost
+five token tests and its real-signal
+`sigint_cancels_the_token_instead_of_terminating`. The shared copies of those
+tests are in `neat-cli/src/cancel.rs` and `neat-cli/src/log.rs`, plus
+`neat-cli/tests/cancel_signal.rs`, `neat-cli/tests/cancel_sigterm.rs` and
+`neat-cli/tests/cancel_force_quit.rs`. No trainer's copy has anything the shared
+copy lacks, so no local wrapper is needed. Ockham defines
+`install_cancel_signals` but never calls it on `Develop`; that predates this
+change.
+
+The cut-over each trainer needs is below, with Lamarck shown. Forests and Ockham
+differ only in the variable name, and they have no `CancelToken` re-export to
+keep.
+
+```diff
+--- lamarck/Cargo.toml
+-[target.'cfg(unix)'.dependencies]
+-signal-hook = { version = "0.4", default-features = false }
++neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.46.3" }
+--- lamarck/src/lib.rs
+-pub mod cancel;
+-pub mod log;
+-pub use cancel::CancelToken;
++pub use neat_cli::cancel::{self, CancelToken};
++pub use neat_cli::log;
+--- lamarck/src/main.rs
+     let cli = Cli::parse();
++    neat_ai_lamarck::log::init("LAMARCK_NO_COLOR");
+```
+
+Then delete `src/cancel.rs` and `src/log.rs`. The trial lockfile gained only
+`neat-cli 0.46.3` (source `…?tag=v0.46.3#992b2aa…`).
 
 ```mermaid
 flowchart LR
-    subgraph core["NEAT-AI-core workspace (one release tag)"]
-        NC["neat-core<br/>(wasm + native)"]
-        F32["neat-compact-f32"]
-        CLI["neat-cli (native-only)<br/>cancel + log<br/>signal-hook under cfg(unix)"]
-    end
-    FR["NEAT-AI-Forests"] -. "after its pin move" .-> CLI
-    OC["NEAT-AI-Ockham"] -. "after its pin move" .-> CLI
-    LA["NEAT-AI-Lamarck"] -. "after its pin move" .-> CLI
+    CLI["neat-cli v0.46.3<br/>cancel + log"]
+    FR["Forests<br/>neat-core v0.45.1"] -->|"trial: pass"| CLI
+    OC["Ockham<br/>neat-core v0.43.0"] -->|"trial: pass"| CLI
+    LA["Lamarck<br/>neat-core v0.46.0"] -->|"trial: pass"| CLI
+    G["downstream-consumers gate"] -->|"[patch] neat-cli → candidate;<br/>ignored patch now fails"| CLI
 ```
-
-- `neat-cli/src/log.rs` tests pin the exact bytes, coloured and plain, of
-  `info`, `ok`, `warn`, `detail`, `progress` and `progress_done`. They also
-  cover the colour rule's truth table through an injected variable lookup and
-  the spinner's frame order.
-- `neat-cli/tests/cancel_signal.rs` and `neat-cli/tests/cancel_sigterm.rs` each
-  send one real signal and assert it sets the token instead of killing the
-  process.
-- `neat-cli/tests/cancel_force_quit.rs` re-runs its own test binary as a child.
-  The child sends SIGINT then SIGINT, or SIGINT then SIGTERM, and the parent
-  asserts the child exits 130. With the `register_conditional_shutdown` call
-  commented out, both tests failed: the child exited 101 with "second signal did
-  not force-quit". With the call restored, both pass.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **missing** — No family repo outside NEAT-AI-core defines
-  `install_cancel_signals`. — reviewer: missing — reason: external: the shared
-  copy is in `neat-cli/src/cancel.rs`, but Forests, Ockham and Lamarck still
-  define their own until each moves its pin to the first release containing
-  `neat-cli`, adds
-  `neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "<that tag>" }`,
-  deletes `src/cancel.rs` and `src/log.rs`, imports `neat_cli::{cancel, log}`,
-  and calls `log::init("<APP>_NO_COLOR")` at start-up. Those are not
-  dependencies this repository declares, so this run cannot push to them. An
-  operator must route one issue to each trainer with `route-issue`, citing #998.
-- **partial** — A cancelled run still stops cleanly and reports it the same way
-  in each repo. — evidence: `neat-cli/tests/cancel_force_quit.rs`,
-  `neat-cli/tests/cancel_signal.rs`, `neat-cli/tests/cancel_sigterm.rs`,
-  `neat-cli/src/log.rs` tests — reviewer: partial — reason: external: the shared
-  cancel and log behaviour matches the copies byte for byte and is pinned here,
-  but no repository uses it until the three trainer cut-overs above land.
+  `install_cancel_signals`. — reviewer: missing — reason: external: Forests,
+  Ockham and Lamarck still define it on `Develop`. Each must apply the trial
+  diff above in its own repository. Those repositories are not dependencies this
+  repository declares, so an operator must route one issue to each with
+  `route-issue`, citing #998.
+- **missing** — A cancelled run still stops cleanly and reports it the same way
+  in each repo. — reviewer: missing — reason: external: the shared behaviour is
+  pinned here by `neat-cli/tests/cancel_force_quit.rs`,
+  `neat-cli/tests/cancel_signal.rs` and `neat-cli/tests/cancel_sigterm.rs`, and
+  each trainer's trial suite passed against it. No trainer uses it until its
+  cut-over lands.
 - **partial** — `./quality.sh` passes in all four repos. — evidence:
-  `./quality.sh < /dev/null` on this branch, see Test Plan — reviewer: partial —
-  reason: external: it passes in NEAT-AI-core; the three trainers' gates belong
-  to their cut-over runs.
-- **unrequested** — README section "Shared CLI cancellation and logging (Issue
-  #998)" and the `neat-cli/` bullet in AGENTS.md "Repository layout" — reviewer:
-  unrequested — reason: the repository documents each new shared component in
-  both places, as with `corpus` (#996).
-- **unrequested** — `colour_wanted` and the `render_*` helpers split out of the
-  logger, and the signal tests kept in separate test binaries — reviewer:
-  unrequested — reason: needed to test the exact output without touching the
-  process environment, and because a second signal in one process force-quits
-  it. Output is unchanged.
+  `./quality.sh < /dev/null` passed on this branch (see Test Plan), and the
+  three trial runs are in Evidence — reviewer: partial — reason: external: the
+  trainers' gates passed only on uncommitted trial clones, and each must pass
+  again on its real cut-over PR.
+- **unrequested** — `scripts/check-downstream-consumers.sh` unused-`[patch]`
+  check widened to every `neat-*` package, with its bats case — reviewer:
+  unrequested — reason: without it, step 3's `neat-cli` pins would pass the
+  downstream gate while compiling the released crate instead of the candidate.
+- **unrequested** — README/AGENTS wording: names `v0.46.3`, drops the same-tag
+  rule and says "add a `neat-cli` pin" — reviewer: unrequested — reason: the old
+  wording told trainers to move their `neat-core` pin first, which the trials
+  show is unnecessary.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — the documented second-signal force-quit (TDD, oracle rule 2)
-  had no test, so deleting `register_conditional_shutdown` stayed green —
-  evidence: `neat-cli/src/cancel.rs:67` — reason: fixed in this diff
-  (`neat-cli/tests/cancel_force_quit.rs`, observed red with the call removed)
-- **clean** — Ownership fence: `neat-core/src` is untouched and `signal-hook` is
-  only in `neat-cli`. Fail-loud: an `Err` naming the signal when a handler
-  cannot be installed. "What" tests with literal oracles, and an injected
-  variable lookup instead of environment mutation. Australian English. The
-  downstream-gate claim was checked against
-  `scripts/check-downstream-consumers.sh`. Additive change, so a patch bump per
-  RELEASING.md. Licences pass `cargo deny`. The only edited existing test,
-  `tests/scripts/lockfile_freshness.bats:145`, gained a path and kept its
-  assertions. Optional notes acted on: the "second signal of the same kind" doc
-  was reworded in `neat-cli/src/cancel.rs`. Optional notes not acted on: `init`
-  and the lazy colour decision are thin wrappers over the tested
-  `colour_wanted`, and the wasm32 check, under Test Plan.
+- **violation** — PR summary described an earlier docs-only head ("This PR
+  changes one README paragraph", "No test changes"), and recorded no red run for
+  the new bats test — evidence: `docs/archive/pr-summaries/pr-summary-998.md:7`
+  — reason: fixed in this diff; the summary was rewritten for the final head,
+  and the red run is recorded in the Test Plan.
+- **clean** — These all hold against the repo: README claims (`v0.46.3` is the
+  first tag with `neat-cli/`, `neat-cli/Cargo.toml` has no `neat-core`
+  dependency, and `family-pins.sh` moves every pin on one URL to the same tag);
+  the AGENTS.md wording; and the script comment that every patched package is
+  named `neat-*`, which is true today. Other checks: the new regex matches cargo
+  1.99's real warning; the new test goes red with `origin/Develop`'s script and
+  green at the head, and its assertions tell an ignored patch apart from both a
+  pass and a compile failure; no existing test's expectation changed;
+  `sed -i.bak` and bash 3.2 portability are fine; AGENTS oracle rule 4 holds,
+  since the test runs the live script with no private copy of the pattern;
+  spelling is Australian English. This repository has no `CODING-STANDARDS.md`,
+  so the reviewer used `AGENTS.md`. Optional, not chased: the new test repeats
+  about 20 lines of fixture setup from the `neat-compact-f32` case.
 
 ## Test Plan
 
-- Added `neat-cli/src/log.rs` unit tests: exact rendered lines, the colour rule
-  and the spinner. Added the `neat-cli/src/cancel.rs` unit tests, ported from
-  Lamarck. Added three integration tests: `neat-cli/tests/cancel_signal.rs`,
-  `neat-cli/tests/cancel_sigterm.rs` and `neat-cli/tests/cancel_force_quit.rs`.
-- Edited `tests/scripts/lockfile_freshness.bats`. Its byte-identical `--update`
-  test copies the workspace members into a scratch tree, and it now copies
-  `neat-cli` too. Without that, cargo cannot load the new member and the test
-  fails, as the first gate run showed. No assertion changed.
-- `cargo test -p neat-cli`: 19 unit tests, 2 force-quit tests and 1 test in each
-  signal file, all passing.
-- `./quality.sh < /dev/null` on the final code exited 0 with "✅ All quality
-  checks passed!". That includes `cargo deny check`, clippy `-D warnings`,
-  `cargo test --workspace`, docs and the bats suites.
-- Not checked: I could not run
-  `cargo check -p neat-cli -p neat-core --target wasm32-unknown-unknown`. The
-  target's `std` is not installed and there is no `rustup` in this container.
-  `bump-deps.sh`'s scheduled wasm32 `--workspace` build will now include
-  `neat-cli`. Reading the code, it should compile there, because the signal code
-  is behind `cfg(unix)` and the rest is plain `std`, but that is unverified.
-- Not done: the change to `scripts/check-downstream-consumers.sh`'s "[patch] not
-  used" check. Its pattern (`neat-(core|compact-f32)`) does not name `neat-cli`,
-  so an unused `neat-cli` patch in a migrated consumer would not be reported. No
-  consumer depends on `neat-cli` yet.
+- Added `tests/scripts/check_downstream_consumers.bats` case "a [patch] cargo
+  ignored for a neat-cli consumer fails the gate rather than passing on its
+  release". Against the unchanged script it failed at `[ "$status" -eq 1 ]`,
+  because the gate printed `✅ stSoftwareAU/Pinned compiles against this core`.
+  With the widened pattern it passes. The whole file passed 23 of 23, including
+  the existing `neat-core` ignored-patch case, which still covers the new
+  pattern. No existing test was edited.
+- `shellcheck scripts/check-downstream-consumers.sh`: clean.
+- `./quality.sh < /dev/null` on the final code commit (`2e03ed2`): passed ("All
+  quality checks passed!"), with the new bats case reported as `ok 161`.
