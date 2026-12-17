@@ -74,7 +74,7 @@ flowchart LR
         F32["neat-compact-f32"]
         CLI["neat-cli (native-only)<br/>cancel + log<br/>signal-hook under cfg(unix)"]
     end
-    FO["NEAT-AI-Forests"] -. "after its pin move" .-> CLI
+    FR["NEAT-AI-Forests"] -. "after its pin move" .-> CLI
     OC["NEAT-AI-Ockham"] -. "after its pin move" .-> CLI
     LA["NEAT-AI-Lamarck"] -. "after its pin move" .-> CLI
 ```
