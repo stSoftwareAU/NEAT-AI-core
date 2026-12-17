@@ -177,7 +177,9 @@ without adding variants to the existing native `CompactMode` enum:
 
 - `mode: "mergeDuplicates"` calls `merge_duplicate_synapses`, sums duplicate
   weights in encounter order and reports `merged`. It preserves the first
-  surviving row and merged tag order, without pruning other structure.
+  surviving row and merged tag order, without pruning other structure. A sum
+  that is not finite (past `f64::MAX`) is refused as `CLEANUP_REFUSED` with no
+  candidate (Issue #1002); `repairInward` refuses the same way.
 - `mode: "repairInward"` requires `neuronUUID` and accepts `clearRoles`
   (default `false`). It calls `repair_inward_synapses` to coalesce only that
   target's inward rows using the same ingestion coalescer. IF roles remain
