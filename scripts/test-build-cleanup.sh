@@ -70,7 +70,7 @@ for outcome in success failure shared; do
   rc=0
   (cd "$repo" && HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
     CARGO_TARGET_DIR="$shared" FAKE_CARGO_EXIT="$expected" TARGET_LOG="$repo/targets" \
-    NEAT_AI_TS_ROOT="$repo" bash "$entry" "${args[@]}") > "$repo/log" 2>&1 || rc=$?
+    NEAT_AI_TS_ROOT="$repo" bash "$entry" ${args[@]+"${args[@]}"}) > "$repo/log" 2>&1 || rc=$?
   if [ "$rc" -ne "$expected" ]; then cat "$repo/log"; echo "wrong status: $rc"; exit 1; fi
   test -s "$repo/targets"
   while IFS= read -r target; do

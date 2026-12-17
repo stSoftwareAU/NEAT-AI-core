@@ -54,6 +54,7 @@ SHIM
   run env PATH="${SHIM_DIR}:${SYSTEM_PATH}" bash "$SCRIPT" --root "${WORK}/target" </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"typos detected"* ]]
+  [[ "$output" == *".codespellrc"* ]]
 }
 
 @test "missing codespell exits 1 with install guidance" {

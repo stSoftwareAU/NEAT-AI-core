@@ -136,9 +136,36 @@ version = "1.4.9"'
 @test "a lockfile with no entry for the crate fails with expected exactly one" {
   make_fixture demo 1.4.9
   printf 'version = 4\n\n[[package]]\nname = "other"\nversion = "1.4.9"\n' >"${DIR}/Cargo.lock"
+  cp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  cp "${DIR}/Cargo.lock" "${DIR}/Cargo.lock.before"
   run bash "$SCRIPT" "${DIR}/Cargo.toml" 1.4.9 "${DIR}/Cargo.lock" </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"expected exactly one"* ]]
+  cmp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  cmp "${DIR}/Cargo.lock" "${DIR}/Cargo.lock.before"
+}
+
+@test "a lockfile with two entries for the crate fails and changes nothing" {
+  make_fixture demo 1.4.9
+  printf '\n[[package]]\nname = "demo"\nversion = "1.4.9"\n' >>"${DIR}/Cargo.lock"
+  cp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  cp "${DIR}/Cargo.lock" "${DIR}/Cargo.lock.before"
+  run bash "$SCRIPT" "${DIR}/Cargo.toml" 1.4.9 "${DIR}/Cargo.lock" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"expected exactly one"* ]]
+  cmp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  cmp "${DIR}/Cargo.lock" "${DIR}/Cargo.lock.before"
+}
+
+@test "a missing lockfile fails with no such lockfile and leaves the manifest unchanged" {
+  make_fixture demo 1.4.9
+  rm "${DIR}/Cargo.lock"
+  cp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  run bash "$SCRIPT" "${DIR}/Cargo.toml" 1.4.9 "${DIR}/Cargo.lock" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no such lockfile"* ]]
+  cmp "${DIR}/Cargo.toml" "${DIR}/Cargo.toml.before"
+  [ ! -e "${DIR}/Cargo.lock" ]
 }
 
 @test "a malformed base version fails" {

@@ -73,22 +73,18 @@ version_cmp() {
   echo 0
 }
 
-# Rewrite the version of a single [[package]] entry in a Cargo.lock.
-update_lockfile() {
-  local lock="$1" pkg="$2" new="$3" tmp
+# Write a Cargo.lock with the version of a single [[package]] entry rewritten to
+# the file $4. Never touches $1; the caller moves $4 into place.
+rewrite_lockfile() {
+  local lock="$1" pkg="$2" new="$3" out="$4"
   [ -f "$lock" ] || die "no such lockfile: $lock"
-  tmp="$(mktemp)"
   awk -v pkg="$pkg" -v new="$new" '
     /^\[\[package\]\]/ { in_pkg = 0 }
     $0 == "name = \"" pkg "\"" { in_pkg = 1 }
     in_pkg && /^version = / { $0 = "version = \"" new "\""; in_pkg = 0; hits++ }
     { print }
     END { if (hits != 1) exit 1 }
-  ' "$lock" >"$tmp" || {
-    rm -f "$tmp"
-    die "expected exactly one [[package]] entry for '$pkg' in $lock"
-  }
-  mv "$tmp" "$lock"
+  ' "$lock" >"$out" || die "expected exactly one [[package]] entry for '$pkg' in $lock"
 }
 
 if [ "${1:-}" = "--print" ]; then
@@ -125,19 +121,27 @@ esac
 IFS='.' read -r major minor patch <<<"$current"
 new="$major.$minor.$((patch + 1))"
 
+# Produce every rewritten file first and only then move them into place, so a
+# lockfile that cannot be rewritten leaves the manifest at its old version
+# (otherwise a re-run would report "already ahead" and keep the stale lock).
 tmp="$(mktemp)"
+lock_tmp=""
+trap 'rm -f "$tmp" "$lock_tmp"' EXIT
+
 awk -v old="$current" -v new="$new" '
   !done && $0 == "version = \"" old "\"" { $0 = "version = \"" new "\""; done = 1 }
   { print }
   END { if (!done) exit 1 }
-' "$manifest" >"$tmp" || {
-  rm -f "$tmp"
-  die "could not rewrite the [package] version in $manifest"
-}
-mv "$tmp" "$manifest"
+' "$manifest" >"$tmp" || die "could not rewrite the [package] version in $manifest"
 
 if [ -n "$lockfile" ]; then
-  update_lockfile "$lockfile" "$package" "$new"
+  lock_tmp="$(mktemp)"
+  rewrite_lockfile "$lockfile" "$package" "$new" "$lock_tmp"
+fi
+
+mv "$tmp" "$manifest"
+if [ -n "$lockfile" ]; then
+  mv "$lock_tmp" "$lockfile"
 fi
 
 echo "auto-version.sh: bumped $package $current -> $new" >&2
