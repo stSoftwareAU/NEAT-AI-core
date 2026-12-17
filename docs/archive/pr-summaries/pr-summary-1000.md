@@ -6,6 +6,10 @@ replayer) can make Ockham's two removals through one function each.
 - `remove_by_mean_ablation` runs `ablate_mean_target` (`bias_j += mean · w_ij`).
 - `remove_by_identity_collapse` runs `collapse_identity_target` (`x → y → z`
   becomes `x → z`).
+- `remove_by_mean_ablation` first refuses an invalid declared width
+  (`TargetRemovalError::InvalidWidth`), as the repository's width contract
+  requires ahead of any walk of the declared input count; the identity collapse
+  already does this itself.
 - Both then run the same finish: core's exact zero-weight prune, then
   `CompactMode::PostPrune` cleanup when the edited creature has any dead or
   orphaned structure. They return the removed neurons in order.
@@ -25,7 +29,9 @@ those criteria stay open. Part of #1000.
   finishing function in core closes it.
 - The finish follows the issue's wording, "then core post-prune cleanup", and
   Rebase's `cleanup_cascade` step for step:
-  - a non-finite weight is refused, never dropped;
+  - a non-finite weight is refused, never dropped (counted on the edited
+    creature itself, not inferred from the pruner's repair counter, which a
+    frozen exact-zero edge resets);
   - the zero-weight prune is kept only when it removed something;
   - `compact_creature(PostPrune)` runs only when the creature has dead or
     orphaned structure;
@@ -178,6 +184,11 @@ This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md (TDD,
     counter;
   - a non-finite mean is refused, with a finite control;
   - collapsing a non-hidden target is refused, with a hidden control.
+- Added two tests to `neat-core/tests/creature_width_allocations.rs`: an
+  oversized declared input (1,000,000 and 4,000,000) is refused by
+  `remove_by_mean_ablation` as `InvalidWidth(TooManyNodes)` with a cost that does
+  not follow the declared width, and a supported-width control completes the
+  removal. Deleting the `validate_creature_width` call turns the first red.
 - No existing test was edited.
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean, and
   `cargo test -p neat-core --test target_removal` passed 10 of 10.

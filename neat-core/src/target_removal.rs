@@ -17,7 +17,7 @@ use crate::compact_identity_target::{
 };
 use crate::compact_target_transforms::{TargetTransformError, ablate_mean_target};
 use crate::compact_zero_weight::prune_zero_weight_synapses;
-use crate::creature::CreatureExport;
+use crate::creature::{CreatureError, CreatureExport, validate_creature_width};
 use std::fmt;
 
 /// A finished target removal: the edit, then core's finalisation.
@@ -57,6 +57,10 @@ pub enum TargetRemovalError {
     Ablation(TargetTransformError),
     /// The IDENTITY collapse refused the request.
     Collapse(IdentityTargetError),
+    /// The creature's declared width is not valid (`input` outside
+    /// `1..=MAX_NODE_COUNT`, or `output` below 1). Refused before any walk of the
+    /// declared width.
+    InvalidWidth(CreatureError),
     /// The edited creature carries this many non-finite synapse weights
     /// (including any already in the input); never silently dropped.
     NonFiniteWeight(usize),
@@ -69,6 +73,7 @@ impl fmt::Display for TargetRemovalError {
         match self {
             Self::Ablation(e) => write!(f, "mean ablation refused: {e}"),
             Self::Collapse(e) => write!(f, "identity collapse refused: {e}"),
+            Self::InvalidWidth(e) => write!(f, "invalid creature width: {e}"),
             Self::NonFiniteWeight(n) => {
                 write!(
                     f,
@@ -85,6 +90,7 @@ impl std::error::Error for TargetRemovalError {
         match self {
             Self::Ablation(e) => Some(e),
             Self::Collapse(e) => Some(e),
+            Self::InvalidWidth(e) => Some(e),
             Self::NonFiniteWeight(_) => None,
             Self::Cleanup(e) => Some(e),
         }
@@ -95,13 +101,17 @@ impl std::error::Error for TargetRemovalError {
 ///
 /// # Errors
 ///
-/// [`TargetRemovalError::Ablation`] when the edit refuses, `NonFiniteWeight`
-/// when it leaves a non-finite weight, `Cleanup` when core refuses the cleanup.
+/// [`TargetRemovalError::InvalidWidth`] when the declared width is invalid (checked
+/// first, so an oversized declaration costs nothing), `Ablation` when the edit
+/// refuses, `NonFiniteWeight` when it leaves a non-finite weight, `Cleanup` when core refuses the cleanup.
 pub fn remove_by_mean_ablation(
     creature: &CreatureExport,
     uuid: &str,
     mean: f64,
 ) -> Result<TargetRemoval, TargetRemovalError> {
+    // The zero-weight prune walks the declared input width, so bound it first.
+    // `remove_by_identity_collapse` gets the same check from the collapse itself.
+    validate_creature_width(creature).map_err(TargetRemovalError::InvalidWidth)?;
     let edited = ablate_mean_target(creature, uuid, mean).map_err(TargetRemovalError::Ablation)?;
     finalise(edited, uuid)
 }
