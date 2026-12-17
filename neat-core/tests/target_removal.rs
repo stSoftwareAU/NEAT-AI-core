@@ -166,6 +166,72 @@ fn identity_collapse_bypasses_and_folds_the_bias() {
     }
 }
 
+fn bypass_fixture(w: f64) -> CreatureExport {
+    creature(
+        vec![n("hidden", "h", 0.0), n("output", "output-0", 0.0)],
+        vec![s("input-0", "h", w), s("h", "output-0", w)],
+    )
+}
+
+#[test]
+fn a_non_finite_bypass_weight_is_refused_not_dropped() {
+    // 1e200 * 1e200 overflows f64 to infinity.
+    assert!(matches!(
+        remove_by_identity_collapse(&bypass_fixture(1e200), "h"),
+        Err(TargetRemovalError::NonFiniteWeight(1))
+    ));
+    // Control: 1e100 * 1e100 = 1e200 is finite and kept.
+    let r = remove_by_identity_collapse(&bypass_fixture(1e100), "h").unwrap();
+    assert_eq!(weight(&r.removal.creature, "input-0", "output-0"), 1e200);
+}
+
+#[test]
+fn an_orphan_left_by_the_ablation_is_folded_by_cleanup() {
+    let before = creature(
+        vec![
+            n("hidden", "h_a", 0.0),
+            n("hidden", "h_b", 0.5),
+            n("output", "output-0", 0.25),
+        ],
+        vec![
+            s("input-0", "h_a", 1.0),
+            s("h_a", "h_b", 2.0),
+            s("h_b", "output-0", 3.0),
+        ],
+    );
+    let r = remove_by_mean_ablation(&before, "h_a", 4.0).unwrap();
+    // h_b bias = 0.5 + 4 * 2 = 8.5 and it has no inbound synapse left.
+    assert!(r.cleaned);
+    assert_eq!(r.removed_neurons[0], "h_a");
+    assert!(r.creature.neurons.iter().all(|x| x.uuid != "h_a"));
+    // Output is constant: 0.25 + 3 * 8.5 = 25.75 whatever the input.
+    let mut net = compile_creature(&r.creature).unwrap();
+    for x in [0.0f32, 5.0] {
+        let out = net.activate(&[x], 1);
+        assert!((out[0] - 25.75).abs() < 1e-4, "got {out:?} at {x}");
+    }
+}
+
+#[test]
+fn pre_existing_dead_structure_is_cleaned_and_reported_with_the_removal() {
+    let mut before = two_hidden();
+    before
+        .neurons
+        .push(serde_json::from_value(n("hidden", "h_dead", 0.0)).unwrap());
+    before
+        .synapses
+        .push(serde_json::from_value(s("input-0", "h_dead", 1.0)).unwrap());
+    let r = remove_by_mean_ablation(&before, "h_a", 0.5).unwrap();
+    assert!(r.cleaned);
+    assert_eq!(r.removed_neurons[0], "h_a");
+    assert!(r.removed_neurons.contains(&"h_dead".to_string()));
+    assert!(r.creature.neurons.iter().all(|x| x.uuid != "h_dead"));
+    // Output at input 1: bias 0.25 + 0.5 * 3 = 1.75, plus h_b path 1 * 1 = 2.75.
+    let mut net = compile_creature(&r.creature).unwrap();
+    let out = net.activate(&[1.0], 1);
+    assert!((out[0] - 2.75).abs() < 1e-4, "got {out:?}");
+}
+
 #[test]
 fn a_non_finite_mean_is_refused_and_a_finite_one_is_accepted() {
     let c = two_hidden();

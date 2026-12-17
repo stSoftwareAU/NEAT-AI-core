@@ -5,7 +5,8 @@
 //! same way. This module owns that pair, so a producer and a replayer reach the
 //! same creature: the raw edit ([`ablate_mean_target`] or
 //! [`collapse_identity_target`]), core's exact zero-weight prune, and, only when
-//! the edit left dead or orphaned structure, [`CompactMode::PostPrune`] cleanup.
+//! the edited creature has dead or orphaned structure (anywhere, not only what
+//! the edit left), [`CompactMode::PostPrune`] cleanup.
 //!
 //! Callers keep candidate selection, replay refusals, idempotence by UUID and
 //! support-UUID bookkeeping. Nothing here sorts synapses, validates the result
@@ -26,11 +27,14 @@ pub struct TargetRemoval {
     pub creature: CreatureExport,
     /// The creature after the edit and the zero-weight prune, before cleanup.
     pub edited: CreatureExport,
-    /// The target first, then every neuron cleanup removed, in order, no duplicates.
+    /// The target first, then every neuron the cleanup removed, in order, no
+    /// duplicates. This can include structure that was already dead or orphaned
+    /// before the edit.
     pub removed_neurons: Vec<String>,
     /// Exact-zero synapses `prune_zero_weight_synapses` removed after the edit.
     pub removed_zero_synapses: usize,
-    /// Whether the edit left dead or orphaned structure, so PostPrune cleanup ran.
+    /// Whether the edited creature had dead or orphaned structure (anywhere, not
+    /// only what the edit left), so PostPrune cleanup ran.
     pub cleaned: bool,
 }
 
@@ -53,7 +57,8 @@ pub enum TargetRemovalError {
     Ablation(TargetTransformError),
     /// The IDENTITY collapse refused the request.
     Collapse(IdentityTargetError),
-    /// The edit produced this many non-finite synapse weights; never silently dropped.
+    /// The edited creature carries this many non-finite synapse weights
+    /// (including any already in the input); never silently dropped.
     NonFiniteWeight(usize),
     /// PostPrune cleanup refused the edited creature.
     Cleanup(CompactError),
@@ -65,7 +70,10 @@ impl fmt::Display for TargetRemovalError {
             Self::Ablation(e) => write!(f, "mean ablation refused: {e}"),
             Self::Collapse(e) => write!(f, "identity collapse refused: {e}"),
             Self::NonFiniteWeight(n) => {
-                write!(f, "the edit produced {n} non-finite synapse weight(s)")
+                write!(
+                    f,
+                    "the edited creature carries {n} non-finite synapse weight(s)"
+                )
             }
             Self::Cleanup(e) => write!(f, "cleanup refused the edited creature: {e}"),
         }
