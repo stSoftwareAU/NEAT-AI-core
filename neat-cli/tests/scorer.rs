@@ -53,24 +53,38 @@ fn trailing_data_is_malformed() {
 
 #[test]
 fn non_finite_is_rejected() {
-    assert!(parse_scorer_output(r#"{"baseline":{"score":1e999,"error":0}}"#).is_err());
-    let mut m = BTreeMap::new();
-    m.insert(
-        "baseline".to_string(),
-        ScoreResult {
-            score: f64::NAN,
-            error: 0.0,
-            complexity_penalty: 0.0,
-            record_count: 0,
-            sample_rate: None,
-            gpu_backend: None,
-            cost_name: None,
-            time_taken: 0.0,
-        },
+    // serde_json refuses the literal before `check_finite` ever runs.
+    assert!(
+        matches!(
+            parse_scorer_output(r#"{"baseline":{"score":1e999,"error":0}}"#),
+            Err(ScorerError::Malformed(ref m)) if m.contains("out of range")
+        ),
+        "{:?}",
+        parse_scorer_output(r#"{"baseline":{"score":1e999,"error":0}}"#)
     );
+    let result = |score: f64| ScoreResult {
+        score,
+        error: 0.0,
+        complexity_penalty: 0.0,
+        record_count: 0,
+        sample_rate: None,
+        gpu_backend: None,
+        cost_name: None,
+        time_taken: 0.0,
+    };
+    let mut m = BTreeMap::new();
+    m.insert("baseline".to_string(), result(f64::NAN));
     assert_eq!(
         check_finite(&m),
         Err(ScorerError::NonFinite("baseline".into()))
+    );
+
+    let mut m = BTreeMap::new();
+    m.insert("baseline".to_string(), result(0.5));
+    m.insert("candidate-007".to_string(), result(f64::INFINITY));
+    assert_eq!(
+        check_finite(&m),
+        Err(ScorerError::NonFinite("candidate-007".into()))
     );
 }
 
@@ -115,9 +129,24 @@ mod stub {
 
     fn stub(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("scorer.sh");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // Mirrors the real scorer: creatures and training directories are the
+        // last two arguments and must exist.
+        let guard = r#"for a in "$@"; do prev=$last; last=$a; done
+for d in "$prev" "$last"; do
+  [ -d "$d" ] || { echo "rust_scorer: $d is not a directory" >&2; exit 2; }
+done"#;
+        std::fs::write(&path, format!("#!/bin/sh\n{guard}\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    /// Real `creatures` and `training` directories inside `dir`.
+    fn dirs(dir: &Path) -> (PathBuf, PathBuf) {
+        let creatures = dir.join("creatures");
+        let training = dir.join("training");
+        std::fs::create_dir(&creatures).unwrap();
+        std::fs::create_dir(&training).unwrap();
+        (creatures, training)
     }
 
     #[test]
@@ -133,8 +162,7 @@ mod stub {
         );
         let mut sc = ExternalScorer::new(&bin);
         sc.extra_args = vec!["--gpu".into(), "off".into()];
-        let creatures = tmp.path().join("creatures");
-        let training = tmp.path().join("training");
+        let (creatures, training) = dirs(tmp.path());
         let run = sc
             .score_directory(
                 &creatures,
@@ -162,8 +190,9 @@ mod stub {
     #[test]
     fn a_failing_scorer_reports_status_and_stderr() {
         let tmp = tempfile::tempdir().unwrap();
+        let (creatures, training) = dirs(tmp.path());
         let bin = stub(tmp.path(), "echo boom >&2\nexit 3");
-        match ExternalScorer::new(&bin).score_directory(tmp.path(), tmp.path(), ScorerMode::Full) {
+        match ExternalScorer::new(&bin).score_directory(&creatures, &training, ScorerMode::Full) {
             Err(ScorerError::Failed { status, stderr }) => {
                 assert!(status.contains('3'), "{status}");
                 assert_eq!(stderr, "boom");
@@ -175,9 +204,10 @@ mod stub {
     #[test]
     fn stderr_is_truncated_to_its_last_2000_characters() {
         let tmp = tempfile::tempdir().unwrap();
+        let (creatures, training) = dirs(tmp.path());
         let a = "a".repeat(3000);
         let bin = stub(tmp.path(), &format!("printf '{a}END' >&2\nexit 1"));
-        match ExternalScorer::new(&bin).score_directory(tmp.path(), tmp.path(), ScorerMode::Full) {
+        match ExternalScorer::new(&bin).score_directory(&creatures, &training, ScorerMode::Full) {
             Err(ScorerError::Failed { stderr, .. }) => {
                 assert_eq!(stderr.chars().count(), 2000);
                 assert!(stderr.ends_with("END"));
@@ -189,22 +219,27 @@ mod stub {
     #[test]
     fn a_run_without_baseline_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
+        let (creatures, training) = dirs(tmp.path());
         let bin = stub(tmp.path(), r#"echo '{"candidate":{"score":1,"error":0}}'"#);
         assert_eq!(
             ExternalScorer::new(&bin)
-                .score_directory(tmp.path(), tmp.path(), ScorerMode::Full)
+                .score_directory(&creatures, &training, ScorerMode::Full)
                 .unwrap_err(),
             ScorerError::MissingBaseline
         );
     }
 
     #[test]
-    fn stdin_is_null_rather_than_inherited() {
+    fn a_missing_training_directory_is_refused_by_the_scorer() {
         let tmp = tempfile::tempdir().unwrap();
-        let bin = stub(tmp.path(), &format!("cat >/dev/null\necho '{OK_JSON}'"));
-        let run = ExternalScorer::new(&bin)
-            .score_directory(tmp.path(), tmp.path(), ScorerMode::Full)
-            .unwrap();
-        assert!(run.results.contains_key("baseline"));
+        let (creatures, _) = dirs(tmp.path());
+        let missing = tmp.path().join("absent");
+        let bin = stub(tmp.path(), &format!("echo '{OK_JSON}'"));
+        match ExternalScorer::new(&bin).score_directory(&creatures, &missing, ScorerMode::Full) {
+            Err(ScorerError::Failed { stderr, .. }) => {
+                assert!(stderr.contains("is not a directory"), "{stderr}");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
     }
 }

@@ -94,7 +94,7 @@ fn duplicate_synapses_are_refused_and_the_control_is_accepted() {
 }
 
 #[test]
-fn equivalence_tolerates_one_ulp_scale_noise_only() {
+fn a_bias_within_the_relative_tolerance_is_equivalent() {
     let a = creature(1.0);
     assert_eq!(creatures_equivalent(&a, &a.clone()), Ok(()));
 
@@ -154,7 +154,6 @@ fn from_creature_checksums_the_serialised_json() {
     let json = creature_to_json(&c).unwrap();
     let inc = Incumbent::from_creature(c, "label").unwrap();
     assert_eq!(inc.checksum, sha256_hex(json.as_bytes()));
-    assert_eq!(inc.short_checksum(), &inc.checksum[..12]);
     assert_eq!(inc.short_checksum().len(), 12);
     assert_eq!(inc.source_path.to_str(), Some("label"));
 }
@@ -171,4 +170,30 @@ fn frozen_marks_survive_loading() {
     assert_eq!(inc.creature.neurons[0].frozen, Some(true));
     assert_eq!(inc.creature.synapses[0].frozen, Some(false));
     assert_eq!(inc.creature.synapses[1].frozen, None);
+}
+
+#[test]
+fn a_loaded_incumbent_reports_the_known_sha256_of_its_text() {
+    // `printf '%s' '<text>' | sha256sum` over exactly this text.
+    let text = r#"{"input":1,"output":1,"semanticVersion":"1.0.0","forwardOnly":true,"neurons":[{"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}],"synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":2.0}]}"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("fixed.json");
+    std::fs::write(&src, text).unwrap();
+    let inc = load_incumbent(&src).unwrap();
+    assert_eq!(
+        inc.checksum,
+        "1f7db8ccb9c19cf3b8aba69d62abaa921ee642e30059f37b1b6cdc0be3e606ae"
+    );
+    assert_eq!(inc.short_checksum(), "1f7db8ccb9c1");
+}
+
+#[test]
+fn now_unix_is_after_2026_and_never_goes_backwards() {
+    // 2026-01-01T00:00:00Z: 56 years after 1970 with 14 leap days
+    // (1972..=2024) gives (56 * 365 + 14) * 86_400 = 1_767_225_600.
+    const START_OF_2026: u64 = 1_767_225_600;
+    let first = neat_core::incumbent::now_unix();
+    let second = neat_core::incumbent::now_unix();
+    assert!(first >= START_OF_2026, "{first}");
+    assert!(second >= first, "{second} < {first}");
 }
