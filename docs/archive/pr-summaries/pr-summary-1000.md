@@ -7,8 +7,10 @@ the rest of step 1, "with the tests from both repos". It adds
 and NEAT-AI-Ockham. Each runs through the core functions and keeps the
 consumer's hand-derived expected values. All 15 pass against core unchanged.
 
-Ockham and Rebase still define their own copies, and this repository cannot push
-to either, so the consumer cut-over is still outstanding. Part of #1000.
+Ockham and Rebase still define their own copies (re-checked on 2026-12-17:
+Rebase `Develop` 112469e1, Ockham `Develop` cecf0807, both unchanged). This run
+is scoped to NEAT-AI-core, so the consumer cut-over is still outstanding. Part
+of #1000.
 
 ## Spec
 
@@ -63,7 +65,10 @@ flowchart LR
 ```
 
 Remaining cut-over: no issue exists for it in either repository, and this run
-can write only to NEAT-AI-core. An operator can file it with `route-issue`:
+is scoped to NEAT-AI-core. The token can push to both repositories, but a
+cut-over there is a pin move, a code change and a quality gate in each
+consumer, so it is that repository's own change, not a push from this one. An
+operator can file it with `route-issue`:
 
 - **NEAT-AI-Rebase** (first, because Forests' pin must agree with it):
   - Move the neat-core pin to `v0.46.5` or later.
@@ -85,8 +90,12 @@ can write only to NEAT-AI-core. An operator can file it with `route-issue`:
 - **missing** — Neither Ockham nor Rebase defines `collapse_identity` or a
   mean-ablation edit. — reviewer: missing — reason: external: the definitions
   are in stSoftwareAU/NEAT-AI-Ockham and stSoftwareAU/NEAT-AI-Rebase. This
-  repository's manifests declare neither, so this run cannot push to them. Each
-  repository's own run makes the cut-over listed under Evidence.
+  repository's manifests declare neither, and this run is scoped to
+  NEAT-AI-core. Re-checked on 2026-12-17: Rebase `rebase/src/ockham.rs` still
+  defines `ablate_mean` and `collapse_identity` (Develop 112469e1), and Ockham
+  `ockham/src/collapse.rs` still defines `collapse_identity` (Develop
+  cecf0807). Each repository's own run makes the cut-over listed under
+  Evidence.
 - **missing** — Rebase replays existing Ockham enhancement fixtures to the same
   creatures as before. — reviewer: missing — reason: external: the fixtures and
   the replay run are in stSoftwareAU/NEAT-AI-Rebase. The reviewer read the
