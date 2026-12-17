@@ -97,6 +97,16 @@ flowchart TD
 **Remaining cut-over.** This runs in each sibling, and an operator can route it
 with `route-issue`.
 
+**Ordering: the sibling step cannot start before this PR merges.** The siblings
+copy the canonical scripts from NEAT-AI-core `Develop` and gate drift against
+those bytes. Backpropagation's `scripts/check-canonical-copies.sh` fetches
+`https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts`,
+and its `family-sync.yml` copies from the same URL (read from the local
+checkout at 39ff513 on 2026-12-17). Until this PR is on `Develop`, `Develop`'s
+`auto-version.sh` has no `--base-ref` mode. A sibling that copied this branch's
+script now would fail its own drift gate, and one that copied `Develop`'s could
+not replace its bump script.
+
 - **NEAT-AI-Lamarck:**
   - Copy `scripts/auto-version.sh` from core `Develop` and add it to
     `scripts/family-sync.sh`.
@@ -117,17 +127,19 @@ with `route-issue`.
   family-sync job fails when a sibling's copy differs. — evidence:
   `scripts/auto-version.sh`, `scripts/spell-check.sh` and
   `scripts/test-build-cleanup.sh`, each with a COPY CONTRACT header (from #1023)
-  — reviewer: partial — reason: external: the family-sync job is each sibling's
-  own `scripts/family-sync.sh`. Each sibling's run must add the three names to
-  its `CANONICAL_NAMES`. This repository does not declare those repositories, so
-  this run cannot push to them.
+  — reviewer: partial — reason: external: the family-sync job and its drift
+  gate are each sibling's own (in Backpropagation, `family-sync.yml` and the
+  `CANONICAL_SCRIPTS` list in `scripts/check-canonical-copies.sh`). Each sibling
+  must add the three names there. This repository does not declare those
+  repositories, so this run cannot push to them, and the sibling step must wait
+  for this PR to merge (see "Ordering" under Evidence).
 - **missing** — Backpropagation and Lamarck bump versions with the shared
   `auto-version.sh`. — reviewer: missing — reason: external: the core side is
   done in this diff. The changed-paths mode and its tests are in
   `tests/scripts/auto_version.bats`, the tests named `paths mode: …`. The switch
   itself is a workflow edit and a script deletion in
   stSoftwareAU/NEAT-AI-Lamarck and stSoftwareAU/NEAT-AI-Backpropagation, listed
-  under Evidence.
+  under Evidence, and it can only start once this PR is on `Develop`.
 - **partial** — `./quality.sh` passes in each repo touched. — evidence:
   `./quality.sh < /dev/null`, exit 0 ("All quality checks passed!") on 8c2682f,
   with the new bats tests in the run — reviewer: partial — reason: external: the
