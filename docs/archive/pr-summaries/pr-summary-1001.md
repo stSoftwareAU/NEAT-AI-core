@@ -2,10 +2,10 @@
 
 PR #1023 made NEAT-AI-core the one home of `auto-version.sh`, `spell-check.sh`
 and `test-build-cleanup.sh`, and added `neat_cli::readme_contract`. One gap
-remained: the issue asks for `auto-version.sh` to be "generic over crate name, so
-Backpropagation and Lamarck can drop their own bump scripts". Those scripts decide
-whether to bump from changed build paths against a git base ref, and the shared
-script could not do that.
+remained: the issue asks for `auto-version.sh` to be "generic over crate name,
+so Backpropagation and Lamarck can drop their own bump scripts". Those scripts
+decide whether to bump from changed build paths against a git base ref, and the
+shared script could not do that.
 
 This PR adds that mode:
 
@@ -17,9 +17,9 @@ It uses the same exit codes their `version-increment` workflows read: 0 bumped,
 1 no bump needed, 2 error. Both modes now share one bump routine, `apply_bump`.
 
 The sibling cut-overs are still outstanding: the `family-sync` lists, the
-re-copies, deleting the local variants, and Backpropagation and Lamarck switching
-to this mode. They live in repositories this repository does not declare. Part of
-#1001.
+re-copies, deleting the local variants, and Backpropagation and Lamarck
+switching to this mode. They live in repositories this repository does not
+declare. Part of #1001.
 
 ## Spec
 
@@ -43,13 +43,13 @@ to this mode. They live in repositories this repository does not declare. Part o
 
 - **Every failure in the new mode exits 2.** Exit 1 means "no bump needed", so
   each write step (`mktemp`, `mv`, the changed-file listing) goes through `die`.
-  A failed `git diff`, such as one with no merge base, is never read as "changes"
-  or "no changes". It exits 2 and quotes git's own first stderr line.
-- **The decision is on versions and paths only.** Backpropagation's "skip when an
-  auto-increment commit exists" rule is not carried over. This follows Lamarck's
-  versions-only rule: a branch whose base caught up is bumped again. An unreadable
-  base version is refused (exit 2), as Lamarck does, where Backpropagation's
-  script carries on without the version checks.
+  A failed `git diff`, such as one with no merge base, is never read as
+  "changes" or "no changes". It exits 2 and quotes git's own first stderr line.
+- **The decision is on versions and paths only.** Backpropagation's "skip when
+  an auto-increment commit exists" rule is not carried over. This follows
+  Lamarck's versions-only rule: a branch whose base caught up is bumped again.
+  An unreadable base version is refused (exit 2), as Lamarck does, where
+  Backpropagation's script carries on without the version checks.
 - **`--base-ref` is required, with no `origin/Develop` default.** Both siblings'
   workflows already pass it.
 - **`--check` with `--lockfile` dry-runs the lockfile rewrite.** A lockfile the
@@ -59,11 +59,11 @@ to this mode. They live in repositories this repository does not declare. Part o
 
 - **Intent revalidation:** unverified — reviewed Develop@c73af587d529 — since
   2026-12-15T23:10:45Z (issue opened). The worker's check was unverified, so I
-  read the history myself. The one commit since the issue opened that touches the
-  named scripts is c73af58, which is PR #1023 for this same issue and delivered
-  its core half. This repository has no INTENT.md. Classification: **partially
-  superseded**. #1023 delivered the canonical copies and the shared tests, and
-  this PR delivers the remainder that can be done here.
+  read the history myself. The one commit since the issue opened that touches
+  the named scripts is c73af58, which is PR #1023 for this same issue and
+  delivered its core half. This repository has no INTENT.md. Classification:
+  **partially superseded**. #1023 delivered the canonical copies and the shared
+  tests, and this PR delivers the remainder that can be done here.
 - **Sibling contract, as read with `gh api` from each `Develop`:**
   - Lamarck's `.github/workflows/version-increment.yml` calls
     `./scripts/bump-lamarck-version.sh --base-ref "origin/${PR_BASE_REF}"`.
@@ -119,8 +119,8 @@ with `route-issue`.
   `scripts/test-build-cleanup.sh`, each with a COPY CONTRACT header (from #1023)
   — reviewer: partial — reason: external: the family-sync job is each sibling's
   own `scripts/family-sync.sh`. Each sibling's run must add the three names to
-  its `CANONICAL_NAMES`. This repository does not declare those repositories,
-  so this run cannot push to them.
+  its `CANONICAL_NAMES`. This repository does not declare those repositories, so
+  this run cannot push to them.
 - **missing** — Backpropagation and Lamarck bump versions with the shared
   `auto-version.sh`. — reviewer: missing — reason: external: the core side is
   done in this diff. The changed-paths mode and its tests are in
@@ -161,8 +161,8 @@ fixed `/tmp` paths, docs agree with code).
     stubs of other repositories' scripts;
   - the temp files go through one EXIT trap;
   - bash 3.2 and BSD-safe constructs;
-  - behaviour tests check status, stdout, stderr and byte-for-byte files, and the
-    path filter is tested both ways;
+  - behaviour tests check status, stdout, stderr and byte-for-byte files, and
+    the path filter is tested both ways;
   - the atomic write was kept in `apply_bump`;
   - the copy contract is respected;
   - Australian English;
@@ -204,8 +204,8 @@ fixed `/tmp` paths, docs agree with code).
   All of them pass now.
 - **Existing tests:** none was edited. The 14 tests of the old modes still pass
   and cover the code moved into `apply_bump`.
-- `bats tests/scripts/auto_version.bats < /dev/null`: 28 of 28 passed on 8c2682f.
-  `shellcheck scripts/auto-version.sh` and `bash -n` were clean.
+- `bats tests/scripts/auto_version.bats < /dev/null`: 28 of 28 passed on
+  8c2682f. `shellcheck scripts/auto-version.sh` and `bash -n` were clean.
 - `./quality.sh < /dev/null`: exit 0 on 8c2682f.
 - **Not done or not checked:**
   - The sibling cut-overs above.
