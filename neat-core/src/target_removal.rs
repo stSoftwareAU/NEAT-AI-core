@@ -126,12 +126,17 @@ pub fn remove_by_identity_collapse(
 /// orphaned structure. With nothing to clean the creature is returned as the
 /// prune left it, constants untouched.
 fn finalise(edited: CreatureExport, target: &str) -> Result<TargetRemoval, TargetRemovalError> {
-    let pruned = prune_zero_weight_synapses(&edited);
-    if pruned.repaired_non_finite > 0 {
-        return Err(TargetRemovalError::NonFiniteWeight(
-            pruned.repaired_non_finite,
-        ));
+    // Counted on the edited creature itself: the pruner declines its whole result
+    // (and its repair counter with it) when it would have to remove frozen structure.
+    let non_finite = edited
+        .synapses
+        .iter()
+        .filter(|s| !s.weight.is_finite())
+        .count();
+    if non_finite > 0 {
+        return Err(TargetRemovalError::NonFiniteWeight(non_finite));
     }
+    let pruned = prune_zero_weight_synapses(&edited);
     let removed_zero_synapses = pruned.removed_zero_synapses;
     let edited = if removed_zero_synapses > 0 {
         pruned.creature

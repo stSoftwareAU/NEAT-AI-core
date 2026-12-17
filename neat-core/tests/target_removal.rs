@@ -185,6 +185,44 @@ fn a_non_finite_bypass_weight_is_refused_not_dropped() {
     assert_eq!(weight(&r.removal.creature, "input-0", "output-0"), 1e200);
 }
 
+/// `bypass_fixture` widened to two inputs, plus an unrelated IDENTITY hidden
+/// `keep` whose `input-1 -> keep` weight-0 edge is frozen, so the zero-weight
+/// prune would have to remove a frozen edge and declines its whole result.
+fn bypass_with_frozen_zero_edge(w: f64) -> CreatureExport {
+    serde_json::from_value(json!({"input":2,"output":1,"forwardOnly":true,
+        "semanticVersion":"4.0.0",
+        "neurons":[n("hidden","h",0.0), n("hidden","keep",0.0), n("output","output-0",0.0)],
+        "synapses":[
+            s("input-0","h",w), s("h","output-0",w),
+            s("input-0","keep",1.0),
+            {"fromUUID":"input-1","toUUID":"keep","weight":0.0,"frozen":true},
+            s("keep","output-0",1.0)]}))
+    .unwrap()
+}
+
+#[test]
+fn a_non_finite_bypass_weight_is_refused_even_when_a_frozen_zero_edge_blocks_the_prune() {
+    // 1e200 * 1e200 overflows f64 to infinity; the frozen zero edge makes the
+    // zero-weight prune decline its whole result.
+    assert!(matches!(
+        remove_by_identity_collapse(&bypass_with_frozen_zero_edge(1e200), "h"),
+        Err(TargetRemovalError::NonFiniteWeight(1))
+    ));
+    // Control: 1e100 * 1e100 = 1e200 is finite, the removal succeeds and the
+    // frozen zero edge survives.
+    let r = remove_by_identity_collapse(&bypass_with_frozen_zero_edge(1e100), "h").unwrap();
+    assert_eq!(weight(&r.removal.creature, "input-0", "output-0"), 1e200);
+    let frozen = r
+        .removal
+        .creature
+        .synapses
+        .iter()
+        .find(|x| x.from_uuid == "input-1" && x.to_uuid == "keep")
+        .expect("the frozen zero edge survives");
+    assert_eq!(frozen.weight, 0.0);
+    assert_eq!(frozen.frozen, Some(true));
+}
+
 #[test]
 fn an_orphan_left_by_the_ablation_is_folded_by_cleanup() {
     let before = creature(

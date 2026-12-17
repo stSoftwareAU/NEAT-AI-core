@@ -74,7 +74,9 @@ flowchart LR
     O["Ockham producer"] --> F
     R["Rebase replayer"] --> F
     F["remove_by_mean_ablation /<br/>remove_by_identity_collapse"] --> E["ablate_mean_target /<br/>collapse_identity_target"]
-    E --> Z["prune_zero_weight_synapses<br/>(non-finite: refuse)"]
+    E --> N{"non-finite weight<br/>on the edited creature?"}
+    N -- yes --> X["NonFiniteWeight, no creature"]
+    N -- no --> Z["prune_zero_weight_synapses"]
     Z --> W{"dead or orphaned<br/>structure?"}
     W -- no --> D["TargetRemoval, cleaned=false"]
     W -- yes --> P["compact_creature(PostPrune)"] --> D2["TargetRemoval, cleaned=true"]
@@ -157,7 +159,7 @@ This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md (TDD,
 
 ## Test Plan
 
-- Added `neat-core/tests/target_removal.rs`, 9 tests:
+- Added `neat-core/tests/target_removal.rs`, 10 tests:
   - mean ablation folds the mean onto the downstream bias, and leaves clean
     structure alone (`cleaned == false`, `creature == edited`);
   - the cascade through an upstream chain left without an outlet, checking the
@@ -168,13 +170,19 @@ This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md (TDD,
   - an orphan left by the ablation is folded, with a constant output of 25.75;
   - dead structure already in the creature is cleaned and reported;
   - a non-finite bypass weight is refused, with a finite control;
+  - the same refusal when an unrelated frozen exact-zero edge makes the zero
+    prune decline its whole result (`NonFiniteWeight(1)`), with a finite
+    control where the removal succeeds and the frozen edge survives; the
+    refusal counts non-finite weights on the edited creature itself, not the
+    pruner's repair counter;
   - a non-finite mean is refused, with a finite control;
   - collapsing a non-hidden target is refused, with a hidden control.
 - No existing test was edited.
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean, and
-  `cargo test -p neat-core --test target_removal` passed 9 of 9.
+  `cargo test -p neat-core --test target_removal` passed 10 of 10.
 - `./quality.sh < /dev/null` passed (exit 0) on the first commit and again on
-  the final code head (6ada477), with the fixes from both reviews.
+  the earlier code head (6ada477), before the frozen-edge fix; it was not re-run
+  on the final head (targeted checks only: rustfmt, clippy, the test file).
 - Not done:
   - I did not port the rest of the consumer test suites (Rebase's
     constant-support and idempotence tests, Ockham's `core_cleanup` and frozen
