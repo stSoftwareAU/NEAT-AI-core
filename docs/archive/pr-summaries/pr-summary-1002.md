@@ -13,17 +13,17 @@ functions' `# Errors` sections and the `mergeDuplicates` entry in
 
 ### Intent and Rationale
 
-- Issue #980 made canonical cleanup's `merge_weights` refuse an overflowing
-  sum. The ingestion pre-pass has its own closure and never calls
-  `merge_weights`, so that fix did not reach it. This change applies the same
-  check, with the same error variant, inside that closure.
+- Issue #980 made canonical cleanup's `merge_weights` refuse an overflowing sum.
+  The ingestion pre-pass has its own closure and never calls `merge_weights`, so
+  that fix did not reach it. This change applies the same check, with the same
+  error variant, inside that closure.
 
 ### Essential Design Decisions
 
-- The issue offered two options: refuse the overflow, or document a
-  pass-through for parity with the TypeScript `mergeDuplicateSynapses`. This
-  change refuses it, and the module doc records this as the one departure from
-  the TypeScript port.
+- The issue offered two options: refuse the overflow, or document a pass-through
+  for parity with the TypeScript `mergeDuplicateSynapses`. This change refuses
+  it, and the module doc records this as the one departure from the TypeScript
+  port.
 - A cancelling sum (exactly `0.0`) is still accepted here. Ingestion
   deliberately differs from canonical cleanup on this point, and
   `neat-core/tests/compact_no_zero_manufacture.rs` pins it.
@@ -38,9 +38,8 @@ functions' `# Errors` sections and the `mergeDuplicates` entry in
   2026-12-15T23:23:52Z (issue opened). The worker's check was unverified. I
   listed the commits with
   `gh api "repos/stSoftwareAU/NEAT-AI-core/commits?sha=Develop&since=2026-12-15T23:23:52Z&path=…"`.
-  No commit has touched `neat-core/src/compact_duplicate_synapses.rs` since
-  that date, and the repository has no `INTENT.md`. Classification:
-  **actionable**.
+  No commit has touched `neat-core/src/compact_duplicate_synapses.rs` since that
+  date, and the repository has no `INTENT.md`. Classification: **actionable**.
 
 ## Evidence
 
@@ -53,8 +52,8 @@ working.
   Each uses two `input-0 -> h-1` rows into an `IDENTITY` target, and each has a
   small-weight control that must sum normally:
   - `merge_duplicate_synapses_refuses_an_overflowing_sum`: two rows of
-    `f64::MAX / 1.5` give `NonFiniteWeight` with endpoints `input-0` → `h-1`
-    and weight `inf`. Control: `0.5 + 0.5` gives `merged == 1` and a weight of
+    `f64::MAX / 1.5` give `NonFiniteWeight` with endpoints `input-0` → `h-1` and
+    weight `inf`. Control: `0.5 + 0.5` gives `merged == 1` and a weight of
     exactly `1.0`.
   - `repair_inward_synapses_refuses_an_overflowing_negative_sum`: two rows of
     `-f64::MAX / 1.5` give the same refusal with weight `-inf`. Control:
