@@ -398,3 +398,50 @@ touch_src() {
   run --separate-stderr bash "$SCRIPT" --check crate/Cargo.toml crate/src </dev/null
   [ "$status" -eq 2 ]
 }
+
+@test "paths mode: a manifest that cannot be written exits 2, not 1" {
+  if [ "$(id -u)" -eq 0 ]; then
+    skip "root ignores directory permissions"
+  fi
+  make_repo
+  touch_src
+  snapshot
+  cd "${DIR}/repo"
+  chmod 0555 "${DIR}/repo/crate"
+  run --separate-stderr bash "$SCRIPT" --base-ref base crate/Cargo.toml crate/src </dev/null
+  chmod 0755 "${DIR}/repo/crate"
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"could not write"* ]]
+  assert_unchanged
+  # Positive control: the same fixture with the directory writable bumps.
+  run --separate-stderr bash "$SCRIPT" --base-ref base crate/Cargo.toml crate/src </dev/null
+  [ "$status" -eq 0 ]
+  [ "$output" = "1.2.4" ]
+}
+
+@test "paths mode: --check with a lockfile missing the crate entry exits 2" {
+  make_repo
+  touch_src
+  printf 'version = 4\n\n[[package]]\nname = "other"\nversion = "1.2.3"\n' >"${DIR}/repo/Cargo.lock"
+  snapshot
+  cd "${DIR}/repo"
+  run --separate-stderr bash "$SCRIPT" --check --base-ref base --lockfile Cargo.lock crate/Cargo.toml crate/src </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"expected exactly one"* ]]
+  assert_unchanged
+}
+
+@test "paths mode: an option after the manifest is a usage error" {
+  make_repo
+  touch_src
+  snapshot
+  cd "${DIR}/repo"
+  run --separate-stderr bash "$SCRIPT" --base-ref base crate/Cargo.toml --check crate/src </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"usage"* ]]
+  assert_unchanged
+  # Control: after an explicit `--` the same words are ordinary arguments.
+  run --separate-stderr bash "$SCRIPT" --base-ref base -- crate/Cargo.toml crate/src </dev/null
+  [ "$status" -eq 0 ]
+  [ "$output" = "1.2.4" ]
+}

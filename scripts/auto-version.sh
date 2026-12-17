@@ -36,6 +36,10 @@
 #       pathspecs, passed verbatim) changed in `git diff <ref>...HEAD`. It
 #       exists so NEAT-AI-Backpropagation and NEAT-AI-Lamarck can drop their
 #       own `bump-*-version.sh` (their path list is passed as <path>...).
+#       Options must come before <manifest>; --base-ref, --check or --lockfile
+#       after it is a usage error unless an explicit -- precedes <manifest>.
+#       With --check and --lockfile the lockfile rewrite is dry-run too, so --check
+#       also refuses a lockfile the real run would refuse.
 #       The decision is on versions and paths only. Exit status:
 #         0  bumped (with --check: would bump; nothing is written)
 #         1  no bump needed (already ahead of <ref>, or no changes under <path>...)
@@ -114,7 +118,7 @@ rewrite_lockfile() {
 # (otherwise a re-run would report "already ahead" and keep the stale lock).
 apply_bump() {
   local manifest="$1" package="$2" current="$3" new="$4" lockfile="${5:-}"
-  tmp="$(mktemp)"
+  tmp="$(mktemp)" || die "could not create a temporary file"
   lock_tmp=""
   awk -v old="$current" -v new="$new" '
     !done && $0 == "version = \"" old "\"" { $0 = "version = \"" new "\""; done = 1 }
@@ -123,13 +127,13 @@ apply_bump() {
   ' "$manifest" >"$tmp" || die "could not rewrite the [package] version in $manifest"
 
   if [ -n "$lockfile" ]; then
-    lock_tmp="$(mktemp)"
+    lock_tmp="$(mktemp)" || die "could not create a temporary file"
     rewrite_lockfile "$lockfile" "$package" "$new" "$lock_tmp"
   fi
 
-  mv "$tmp" "$manifest"
+  mv "$tmp" "$manifest" || die "could not write $manifest"
   if [ -n "$lockfile" ]; then
-    mv "$lock_tmp" "$lockfile"
+    mv "$lock_tmp" "$lockfile" || die "could not write $lockfile"
   fi
   echo "auto-version.sh: bumped $package $current -> $new" >&2
 }
@@ -154,6 +158,7 @@ case "${1:-}" in
     base_ref=""
     check=0
     lockfile=""
+    after_dashdash=0
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --base-ref)
@@ -172,6 +177,7 @@ case "${1:-}" in
           ;;
         --)
           shift
+          after_dashdash=1
           break
           ;;
         -*)
@@ -186,6 +192,15 @@ case "${1:-}" in
     [ "$#" -ge 2 ] || die "$usage"
     manifest="$1"
     shift
+    if [ "$after_dashdash" -eq 0 ]; then
+      for arg in "$@"; do
+        case "$arg" in
+          --base-ref | --check | --lockfile)
+            die "option $arg after the manifest ($usage)"
+            ;;
+        esac
+      done
+    fi
 
     [ -f "$manifest" ] || die "no such manifest: $manifest"
     current="$(manifest_field "$manifest" version)"
@@ -213,7 +228,7 @@ case "${1:-}" in
         ;;
     esac
 
-    git_err="$(mktemp)"
+    git_err="$(mktemp)" || die "could not create a temporary file"
     if ! changed="$(git diff --name-only "${base_ref}...HEAD" -- "$@" 2>"$git_err")"; then
       die "git diff ${base_ref}...HEAD failed: $(head -n 1 "$git_err")"
     fi
@@ -223,11 +238,16 @@ case "${1:-}" in
       exit 1
     fi
     echo "auto-version.sh: changed under $* vs $base_ref:" >&2
-    printf '%s\n' "$changed" | sed 's/^/  /' >&2
+    printf '%s\n' "$changed" | sed 's/^/  /' >&2 || die "could not list the changed files"
 
     IFS='.' read -r major minor patch <<<"$current"
     new="$major.$minor.$((patch + 1))"
     if [ "$check" -eq 1 ]; then
+      if [ -n "$lockfile" ]; then
+        # Dry run of the lockfile rewrite, so --check refuses a lockfile the real run would refuse.
+        lock_tmp="$(mktemp)" || die "could not create a temporary file"
+        rewrite_lockfile "$lockfile" "$package" "$new" "$lock_tmp"
+      fi
       echo "auto-version.sh: would bump $package $current -> $new" >&2
       printf '%s\n' "$new"
       exit 0
