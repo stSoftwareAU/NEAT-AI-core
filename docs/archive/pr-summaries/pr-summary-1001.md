@@ -1,92 +1,113 @@
 ## Summary
 
-NEAT-AI-core is now the one home of `scripts/auto-version.sh`,
-`scripts/spell-check.sh` and `scripts/test-build-cleanup.sh`. Each carries a
-COPY CONTRACT header like `runlib.sh`'s. `auto-version.sh` and `spell-check.sh`
-each get one shared bats gate, replacing the per-repo
-`<crate>/tests/auto_version.rs` copies. The README flag-contract check that
-Forests and Ockham each copy is now `neat_cli::readme_contract`.
+PR #1023 made NEAT-AI-core the one home of `auto-version.sh`, `spell-check.sh`
+and `test-build-cleanup.sh`, and added `neat_cli::readme_contract`. One gap
+remained: the issue asks for `auto-version.sh` to be "generic over crate name, so
+Backpropagation and Lamarck can drop their own bump scripts". Those scripts decide
+whether to bump from changed build paths against a git base ref, and the shared
+script could not do that.
 
-The sibling side lives in other repositories that this repository's manifests do
-not declare, so it stays open. That work is adding the names to each sibling's
-own `family-sync` list, re-copying, deleting the local variants, and moving
-Backpropagation and Lamarck to `auto-version.sh`. Part of #1001.
+This PR adds that mode:
+
+```text
+auto-version.sh --base-ref <ref> [--check] [--lockfile <file>] <manifest> <path>...
+```
+
+It uses the same exit codes their `version-increment` workflows read: 0 bumped,
+1 no bump needed, 2 error. Both modes now share one bump routine, `apply_bump`.
+
+The sibling cut-overs are still outstanding: the `family-sync` lists, the
+re-copies, deleting the local variants, and Backpropagation and Lamarck switching
+to this mode. They live in repositories this repository does not declare. Part of
+#1001.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The three scripts were copied around the family with no owner, so they would
-  drift. Giving them the same one-home contract as `runlib.sh` /
-  `family-pins.sh` lets each sibling's existing `family-sync` job fetch them
-  from `Develop`.
-- The README flag check becomes a library helper, not a script: `neat-cli` is
-  the native-only crate the issue names for cancel/logging, and both consumers
-  already run it as a Rust test.
+- `bump-lamarck-version.sh` and `bump-backpropagation-version.sh` do the same
+  job:
+  - They read the base version with `git show <ref>:<manifest>` and refuse a
+    downgrade with exit 2.
+  - They skip with exit 1 when the version is already ahead, or when
+    `git diff <ref>...HEAD -- <paths>` is empty.
+  - Otherwise they bump the patch in the manifest and in that crate's
+    `Cargo.lock` entry.
+
+  The new mode does exactly this with the path list passed in, so each sibling
+  only has to rename the script its workflow calls and pass its paths.
+- The two existing modes are unchanged, still exiting 1 on error, because
+  Forests, Ockham, Rebase and Refinery call them.
 
 ### Essential Design Decisions
 
-- `.cargo/config.toml` (`target-cpu=native`) is **not** given a canonical copy
-  here. AGENTS.md "Build profiles" says "Never add `-C target-cpu=native` to
-  this repo", and `tests/scripts/rust_build_profiles.bats` fails on that flag
-  under `.cargo/` or `scripts/`. The issue title lists the file, but the
-  standard wins; the README "Build profiles" section still documents the snippet
-  a consumer uses.
-- `auto-version.sh` is generic over the crate: the package name and version come
-  from the manifest given. It is **not** a drop-in for `bump-lamarck-version.sh`
-  / `bump-backpropagation-version.sh`. Those decide on changed build paths
-  first, use exit codes 0/1/2, and take `--base-ref`. Each of those repositories
-  keeps its path check and calls the shared script for the bump itself, as part
-  of its own cut-over.
-- The canonical copies differ from the sibling copies in a few ways:
-  - Each gains the COPY CONTRACT header.
-  - Citations of other repositories' issues (`Issue #22`, `Issue #45`) are
-    dropped.
-  - `spell-check.sh` uses `#!/usr/bin/env bash` and no longer points at a README
-    "Spell check" section, which a family repository may not have.
-  - Two defects found in review are fixed (see Standards Review).
-
-  So each sibling's first re-copy changes bytes, which is the point of the
-  contract.
-- `test-build-cleanup.sh` exercises a sibling's own `quality.sh` and
-  `scripts/report-experiments.sh`, which core does not have. It runs in the
-  sibling, and its only checks here are CI's shellcheck and `bash -n` over
-  `scripts/`.
+- **Every failure in the new mode exits 2.** Exit 1 means "no bump needed", so
+  each write step (`mktemp`, `mv`, the changed-file listing) goes through `die`.
+  A failed `git diff`, such as one with no merge base, is never read as "changes"
+  or "no changes". It exits 2 and quotes git's own first stderr line.
+- **The decision is on versions and paths only.** Backpropagation's "skip when an
+  auto-increment commit exists" rule is not carried over. This follows Lamarck's
+  versions-only rule: a branch whose base caught up is bumped again. An unreadable
+  base version is refused (exit 2), as Lamarck does, where Backpropagation's
+  script carries on without the version checks.
+- **`--base-ref` is required, with no `origin/Develop` default.** Both siblings'
+  workflows already pass it.
+- **`--check` with `--lockfile` dry-runs the lockfile rewrite.** A lockfile the
+  real run would refuse is refused by `--check` too.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed Develop@f97b9f545c4e — since
-  2026-12-15T23:10:45Z (issue opened). The worker's check was unverified. None
-  of the files the issue names exist on this repository's `Develop`, and this
-  repository has no INTENT.md, so no newer change contradicts the issue.
-  Classification: **actionable**.
-- The `family-sync` job lives in each sibling (for example
-  `scripts/family-sync.sh` in NEAT-AI-scorer lists
-  `CANONICAL_NAMES=("runlib.sh" "family-pins.sh" "cargo-build-cleanup.sh")`).
-  "Fails when a sibling's copy differs" therefore needs each sibling to add the
-  new names to its own list.
-- The sibling copies were read with `gh api` from `Develop`:
-  - `scripts/spell-check.sh` from Forests (identical in Backpropagation,
-    Lamarck, Ockham and scorer, with a variant in Predict).
-  - `scripts/auto-version.sh` from Forests.
-  - `scripts/test-build-cleanup.sh` from Forests and Lamarck (identical).
+- **Intent revalidation:** unverified — reviewed Develop@c73af587d529 — since
+  2026-12-15T23:10:45Z (issue opened). The worker's check was unverified, so I
+  read the history myself. The one commit since the issue opened that touches the
+  named scripts is c73af58, which is PR #1023 for this same issue and delivered
+  its core half. This repository has no INTENT.md. Classification: **partially
+  superseded**. #1023 delivered the canonical copies and the shared tests, and
+  this PR delivers the remainder that can be done here.
+- **Sibling contract, as read with `gh api` from each `Develop`:**
+  - Lamarck's `.github/workflows/version-increment.yml` calls
+    `./scripts/bump-lamarck-version.sh --base-ref "origin/${PR_BASE_REF}"`.
+  - That workflow treats exit 1 as "no change" and any other non-zero exit as a
+    failure.
+  - Backpropagation's script takes its paths from
+    `scripts/build-affecting-paths.sh`.
+- **No tracking issues in the siblings:** on 2026-12-17, none of Lamarck,
+  Backpropagation, Forests, Ockham or scorer had an open issue for the cut-over.
 
 ## Evidence
 
-Backend/CLI and script change only; no UI surface.
+Script and documentation change only; no UI surface.
 
 ```mermaid
-flowchart LR
-    C["NEAT-AI-core Develop<br/>scripts/auto-version.sh<br/>scripts/spell-check.sh<br/>scripts/test-build-cleanup.sh"] --> S["each sibling's own<br/>scripts/family-sync.sh"]
-    S --> D["byte-for-byte copy<br/>in the sibling"]
-    N["neat-cli readme_contract"] --> T["Forests / Ockham<br/>tests/readme_contract.rs"]
+flowchart TD
+    A["auto-version.sh --base-ref REF ... manifest paths..."] --> B{"base version<br/>readable at REF?"}
+    B -- no --> E2["exit 2"]
+    B -- yes --> C{"head vs base"}
+    C -- behind --> E2
+    C -- ahead --> E1["exit 1: no bump needed"]
+    C -- equal --> D{"git diff REF...HEAD -- paths"}
+    D -- "git error" --> E2
+    D -- empty --> E1
+    D -- changed --> F{"--check?"}
+    F -- yes --> E0c["exit 0: would bump<br/>(lockfile dry-run)"]
+    F -- no --> G["apply_bump: manifest + lock entry"] --> E0["exit 0: bumped"]
+    G -- "write fails" --> E2
 ```
 
-Routing of the remainder: the sibling work belongs to
-stSoftwareAU/NEAT-AI-Backpropagation, NEAT-AI-Forests, NEAT-AI-Lamarck,
-NEAT-AI-Ockham, NEAT-AI-scorer, NEAT-AI-Rebase, NEAT-AI-Refinery and
-NEAT-AI-Predict. This repository's manifests do not declare any of them, so this
-run pushed nothing there.
+**Remaining cut-over.** This runs in each sibling, and an operator can route it
+with `route-issue`.
+
+- **NEAT-AI-Lamarck:**
+  - Copy `scripts/auto-version.sh` from core `Develop` and add it to
+    `scripts/family-sync.sh`.
+  - Replace the call in `version-increment.yml` with
+    `./scripts/auto-version.sh --base-ref "origin/${PR_BASE_REF}" --lockfile Cargo.lock lamarck/Cargo.toml lamarck/src lamarck/Cargo.toml Cargo.lock`.
+  - Delete `bump-lamarck-version.sh` and its test.
+- **NEAT-AI-Backpropagation:** do the same, passing the output of
+  `build_affecting_pathspecs` as `<path>...`. Then delete
+  `bump-backpropagation-version.sh`.
+- **Forests, Ockham, Rebase, Refinery, scorer and Predict:** add the three names
+  to each `family-sync` list and re-copy.
 
 ## Acceptance Criteria
 
@@ -94,102 +115,99 @@ run pushed nothing there.
 
 - **partial** — Each script above has one canonical copy here and the
   family-sync job fails when a sibling's copy differs. — evidence:
-  `scripts/auto-version.sh`, `scripts/spell-check.sh`,
-  `scripts/test-build-cleanup.sh`, `neat-cli/src/readme_contract.rs` — reviewer:
-  partial — reason: the three scripts and the flag-contract helper are canonical
-  here, but the family-sync job is each sibling's own `scripts/family-sync.sh`.
-  Adding these names to it is work in those repositories, which this repository
-  does not declare and this run cannot push to. `.cargo/config.toml` is
-  deliberately kept out (see Essential Design Decisions).
+  `scripts/auto-version.sh`, `scripts/spell-check.sh` and
+  `scripts/test-build-cleanup.sh`, each with a COPY CONTRACT header (from #1023)
+  — reviewer: partial — reason: external: the family-sync job is each sibling's
+  own `scripts/family-sync.sh`. Each sibling's run must add the three names to
+  its `CANONICAL_NAMES`. This repository does not declare those repositories,
+  so this run cannot push to them.
 - **missing** — Backpropagation and Lamarck bump versions with the shared
-  `auto-version.sh`. — reviewer: missing — reason: this is a cut-over in
-  stSoftwareAU/NEAT-AI-Backpropagation and stSoftwareAU/NEAT-AI-Lamarck, each
-  keeping its build-path check and exit-code contract and calling
-  `scripts/auto-version.sh <manifest> <base-version> [lockfile]` for the bump.
-  Neither repository is declared by this repository's manifests.
+  `auto-version.sh`. — reviewer: missing — reason: external: the core side is
+  done in this diff. The changed-paths mode and its tests are in
+  `tests/scripts/auto_version.bats`, the tests named `paths mode: …`. The switch
+  itself is a workflow edit and a script deletion in
+  stSoftwareAU/NEAT-AI-Lamarck and stSoftwareAU/NEAT-AI-Backpropagation, listed
+  under Evidence.
 - **partial** — `./quality.sh` passes in each repo touched. — evidence:
-  `./quality.sh < /dev/null` exit 0 on this branch after the final code commit
-  (ed4556b) — reviewer: missing — reason: the reviewer could not run the gate;
-  it passed here. The sibling repositories are untouched, so their gates belong
-  to their cut-overs.
-- **unrequested** — `readme_contract::section` and `help_text` beside the flag
-  checks — reviewer: unrequested — reason: both are shared verbatim by the two
-  consumers' copies (`section` in both, `help_text` replacing each copy's
-  `--help` runner); without them each consumer would keep its own copy.
-- **unrequested** — the `spell-check.sh` shebang changed to
-  `#!/usr/bin/env bash`, and sibling-issue citations were dropped — reviewer:
-  unrequested — reason: the canonical copy should not cite another repository's
-  issue numbers; env bash matches the other family scripts.
+  `./quality.sh < /dev/null`, exit 0 ("All quality checks passed!") on 8c2682f,
+  with the new bats tests in the run — reviewer: partial — reason: external: the
+  reviewer saw no gate run in the diff, and it passed here. The sibling
+  repositories are not touched yet, so their gates run with their cut-overs.
+- **unrequested** — the `--check` dry-run flag and the 0/1/2 exit-code contract
+  of the new mode — reviewer: unrequested — reason: these are the exact contract
+  of the two `bump-*-version.sh` scripts the issue wants dropped. Lamarck's
+  `version-increment.yml` branches on exit 1, so without them the switch would
+  break that workflow.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Fail loud: a bad lockfile left the manifest already bumped,
-  and a re-run then reported "already ahead" — evidence:
-  `scripts/auto-version.sh:136` — reason: fixed in this diff. Both files are
-  rewritten to temp files before either is moved; the three lockfile-failure
-  tests now assert both files are unchanged, and they failed against the old
-  script.
-- **violation** — macOS bash 3.2: `"${args[@]}"` on an empty array under
-  `set -u` — evidence: `scripts/test-build-cleanup.sh:73` — reason: fixed in
-  this diff (`${args[@]+"${args[@]}"}`).
-- **violation** — Docs agree with code: the usage text and the typo message
-  pointed at a README "Spell check" section core does not have — evidence:
-  `scripts/spell-check.sh:34` — reason: fixed in this diff. Both now name
-  `.codespellrc`, and the typos test asserts it.
-- **clean** — the copy-contract headers and the README/AGENTS.md entries match
-  the scripts; TDD (new bats gates and a Rust gate); "what" tests with literal
-  expected values and a same-version decoy lockfile entry (oracle rule 3); temp
-  paths stay inside `BATS_TEST_TMPDIR` / a per-test temp dir; no
-  `target-cpu=native`; `help_text` fails loud; an additive public API only (no
-  three-phase flow needed); Australian English; shellcheck clean. The reviewer's
-  optional notes (`manifest_field` reads the first `version =` line rather than
-  scoping to `[package]`, which is unchanged from the sibling copy; `section`
-  matches the heading as a substring, as the consumers' copies did) are left as
-  inherited behaviour.
+This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md and
+the fleet rules (fail loud, bash 3.2 and BSD portability, behaviour tests, no
+fixed `/tmp` paths, docs agree with code).
+
+- **violation** — Fail loud: in the new mode a failed `mv` or `mktemp`, or the
+  listing pipeline, exited 1 under `set -e`. Exit 1 means "no bump needed", so a
+  failed write would have been read as success. — evidence:
+  `scripts/auto-version.sh:134` — reason: fixed in this diff. Each step now ends
+  `|| die …` (exit 2). The new test "paths mode: a manifest that cannot be
+  written exits 2, not 1" failed with status 1 before the fix and passes now.
+- **clean** — areas checked and found compliant:
+  - docs agree with the code (the AGENTS.md bullet, both README rows and the
+    script's Usage header);
+  - the named tests exist;
+  - the tests build real git repositories under `$BATS_TEST_TMPDIR`, with no
+    stubs of other repositories' scripts;
+  - the temp files go through one EXIT trap;
+  - bash 3.2 and BSD-safe constructs;
+  - behaviour tests check status, stdout, stderr and byte-for-byte files, and the
+    path filter is tested both ways;
+  - the atomic write was kept in `apply_bump`;
+  - the copy contract is respected;
+  - Australian English;
+  - no existing test was edited.
+- **optional items taken:**
+  - `--check` now dry-runs the lockfile rewrite.
+  - `--base-ref`, `--check` or `--lockfile` given after the manifest is a usage
+    error.
+
+  Both have tests.
+- **optional items left:**
+  - `parse_field` reads the first `version = "…"` line, as `manifest_field`
+    already did.
+  - The no-merge-base test relies on git's `no merge base` wording. The test
+    observed it from the real git; Apple's git 2.39 uses the same wording.
 
 ## Test Plan
 
-- `tests/scripts/auto_version.bats` (new, 14 tests) covers:
-  - `--print`, and `--print` on a malformed version.
-  - A patch bump with the manifest and exactly the crate's own lockfile entry
-    rewritten (two other packages share the version).
-  - Two crate names.
-  - A `v`-prefixed base.
-  - Head ahead of base, with both files unchanged byte for byte.
-  - A downgrade.
-  - A lockfile with no entry, two entries, or no lockfile at all, each leaving
-    both files unchanged.
-  - A malformed base, a missing manifest, and the wrong argument count.
-  - A same-version `[dependencies]` line left untouched.
-
-  The three lockfile-failure tests failed against the pre-fix script
-  ("Cargo.toml … differ: byte 40, line 3") and pass now.
-- `tests/scripts/spell_check.bats` (new, 8 tests) uses a codespell shim
-  recording its working directory. It covers:
-  - A clean run in the `--root` directory.
-  - The default root being the repository that holds the script.
-  - Typos (exit 1, "typos detected", names `.codespellrc`).
-  - Codespell missing.
-  - A missing root, `--root` with no value, and an unknown option.
-  - `--help`.
-- `neat-cli/tests/readme_contract.rs` (new, 8 tests) covers:
-  - `long_flags`, with the Forests fixture plus mid-word, upper-case and
-    trailing-dash cases.
-  - `section`: stops at the next heading, absent heading, last section.
-  - `undocumented_flags` and `unknown_flags`, with literal expected lists and
-    the foreign-flag excuse.
-  - `help_text` concatenating top-level and subcommand `--help` from a script
-    fixture, and returning `Err` naming a failing subcommand.
-- No existing test was edited.
-- `bats tests/scripts/auto_version.bats tests/scripts/spell_check.bats < /dev/null`:
-  22 passed, re-run after the last `auto-version.sh` header edit (the dropped
-  `Issue #45` citation; `grep -n 'Issue #' scripts/auto-version.sh` now shows
-  only `#1001`), with shellcheck clean.
-- `cargo test -p neat-cli --test readme_contract < /dev/null`: 8 passed.
-- `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on ed4556b.
-
-Not done or not checked: the sibling cut-overs above. The scripts were not run
-on a macOS host; the bash 3.2 fix was reviewed, not executed under 3.2.
-`test-build-cleanup.sh` was not executed (it needs a sibling's files).
+- `tests/scripts/auto_version.bats` gains 14 tests, all `paths mode: …`. Each
+  builds its own git repository in `$BATS_TEST_TMPDIR`. They cover:
+  - a source change at an equal version, which bumps the manifest and only the
+    crate's lock entry (a same-version dependency line and another lock package
+    stay at 1.2.3);
+  - `--check`, which writes nothing;
+  - a change outside the path list (exit 1), with a positive control that adds
+    `docs` to the paths (exit 0);
+  - already ahead (exit 1);
+  - a downgrade (exit 2);
+  - an unknown base ref (exit 2);
+  - a manifest absent at the base ref (exit 2);
+  - no merge base (exit 2, quoting git's `no merge base`);
+  - a lockfile with no entry for the crate, both bumping and with `--check`
+    (exit 2, both files unchanged);
+  - an unwritable manifest directory (exit 2 with `could not write`, plus a
+    writable control that exits 0; skipped as root);
+  - usage errors, including an option after the manifest, with a `--` control.
+- **Red runs:** the first 11 new tests failed against the unchanged script. The
+  last 3 failed against the first version of the mode, on `[ "$status" -eq 2 ]`.
+  All of them pass now.
+- **Existing tests:** none was edited. The 14 tests of the old modes still pass
+  and cover the code moved into `apply_bump`.
+- `bats tests/scripts/auto_version.bats < /dev/null`: 28 of 28 passed on 8c2682f.
+  `shellcheck scripts/auto-version.sh` and `bash -n` were clean.
+- `./quality.sh < /dev/null`: exit 0 on 8c2682f.
+- **Not done or not checked:**
+  - The sibling cut-overs above.
+  - The script was not run on a macOS host. Its bash 3.2 and BSD safety was
+    reviewed, not executed there.
