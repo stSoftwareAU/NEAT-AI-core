@@ -101,8 +101,8 @@ with `route-issue`.
 copy the canonical scripts from NEAT-AI-core `Develop` and gate drift against
 those bytes. Backpropagation's `scripts/check-canonical-copies.sh` fetches
 `https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts`,
-and its `family-sync.yml` copies from the same URL (read from the local
-checkout at 39ff513 on 2026-12-17). Until this PR is on `Develop`, `Develop`'s
+and its `family-sync.yml` copies from the same URL (read from the local checkout
+at 39ff513 on 2026-12-17). Until this PR is on `Develop`, `Develop`'s
 `auto-version.sh` has no `--base-ref` mode. A sibling that copied this branch's
 script now would fail its own drift gate, and one that copied `Develop`'s could
 not replace its bump script.
@@ -127,8 +127,8 @@ not replace its bump script.
   family-sync job fails when a sibling's copy differs. — evidence:
   `scripts/auto-version.sh`, `scripts/spell-check.sh` and
   `scripts/test-build-cleanup.sh`, each with a COPY CONTRACT header (from #1023)
-  — reviewer: partial — reason: external: the family-sync job and its drift
-  gate are each sibling's own (in Backpropagation, `family-sync.yml` and the
+  — reviewer: partial — reason: external: the family-sync job and its drift gate
+  are each sibling's own (in Backpropagation, `family-sync.yml` and the
   `CANONICAL_SCRIPTS` list in `scripts/check-canonical-copies.sh`). Each sibling
   must add the three names there. This repository does not declare those
   repositories, so this run cannot push to them, and the sibling step must wait
