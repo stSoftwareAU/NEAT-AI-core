@@ -184,7 +184,9 @@ run pushed nothing there.
     fixture, and returning `Err` naming a failing subcommand.
 - No existing test was edited.
 - `bats tests/scripts/auto_version.bats tests/scripts/spell_check.bats < /dev/null`:
-  22 passed on the final code commit.
+  22 passed, re-run after the last `auto-version.sh` header edit (the dropped
+  `Issue #45` citation; `grep -n 'Issue #' scripts/auto-version.sh` now shows
+  only `#1001`), with shellcheck clean.
 - `cargo test -p neat-cli --test readme_contract < /dev/null`: 8 passed.
 - `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on ed4556b.
 

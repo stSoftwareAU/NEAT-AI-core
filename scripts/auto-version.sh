@@ -14,7 +14,7 @@
 # the manifest (the contract NEAT-AI-core's `scripts/runlib.sh` uses). A PR
 # that changes code without changing the version therefore ships nothing — the
 # machines keep running the stale binary. CI runs this script on every PR so the
-# bump happens whether or not the author remembered it (Issue #45).
+# bump happens whether or not the author remembered it.
 #
 # Usage:
 #   auto-version.sh --print <manifest>
