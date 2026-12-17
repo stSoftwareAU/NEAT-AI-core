@@ -1,6 +1,7 @@
 # Virtual workspace: shared native Rust (`neat-core`). WASM stays in NEAT-AI.
 [workspace]
-members = ["neat-core", "neat-compact-f32"]
+# Issue #998 - neat-cli is the native-only CLI helper crate (cancel signals + run logger), kept out of neat-core so the wasm bundle and core's dependency graph are unchanged.
+members = ["neat-core", "neat-compact-f32", "neat-cli"]
 # Issue #509 - research-only WASM benchmark harness; excluded so the shipped
 # crate set (and therefore `quality.sh`, the version bump and `cargo deny`)
 # is unchanged.
@@ -11,7 +12,7 @@ resolver = "2"
 # Issue #251: retro-bumped 0.1.46 -> 0.2.0 to signal the #177 breaking change
 # (SynapseData::from_index u32 -> u16). Pre-1.0, a breaking change is a
 # major-equivalent (minor) bump. See RELEASING.md.
-version = "0.46.2"
+version = "0.46.3"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/stSoftwareAU/NEAT-AI-core"
