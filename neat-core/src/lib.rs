@@ -105,6 +105,7 @@ mod squash_profile;
 pub mod squash_simd;
 pub mod squash_trial;
 pub mod synapse_type;
+pub mod target_removal;
 pub mod topological_backprop;
 pub mod topology_export;
 pub mod topology_invariants;
@@ -178,6 +179,10 @@ pub use compact_identity_target::{
 pub use compact_target_transforms::{
     AffineAbsorption, AffineTargetMerge, TargetTransformError, ablate_mean_target,
     merge_affine_target, substitute_constant_target,
+};
+pub use target_removal::{
+    IdentityRemoval, TargetRemoval, TargetRemovalError, remove_by_identity_collapse,
+    remove_by_mean_ablation,
 };
 // Issue #777 — exact parallel-bridge merging from the safe compact pass.
 pub use compact_parallel_bridge::{

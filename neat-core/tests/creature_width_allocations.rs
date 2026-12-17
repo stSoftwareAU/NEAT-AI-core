@@ -39,9 +39,9 @@ use neat_core::if_graft::{GraftError, validate_creature_topology};
 use neat_core::network::MAX_NODE_COUNT;
 use neat_core::{
     CleanupError, CorpusIfError, CreatureError, CreatureExport, MemeticExport,
-    MemeticWeightRowExport, MemeticWeights, NeuronExport, SynapseExport, ValidateOptions,
-    ValidationFailure, ValidationStats, compile_creature, creature_validate,
-    flatten_corpus_decided_ifs, validate_synapse_and_memetic_rules,
+    MemeticWeightRowExport, MemeticWeights, NeuronExport, SynapseExport, TargetRemovalError,
+    ValidateOptions, ValidationFailure, ValidationStats, compile_creature, creature_validate,
+    flatten_corpus_decided_ifs, remove_by_mean_ablation, validate_synapse_and_memetic_rules,
 };
 use std::collections::BTreeMap;
 
@@ -244,6 +244,68 @@ fn corpus_flattening_refuses_an_oversized_declared_input_without_paying_for_it()
             )))
         )
     });
+}
+
+/// `input-0 -> h_a -(3)-> out`, `input-0 -> h_b -(1)-> out`: removing `h_a` leaves
+/// `h_b` with an inlet and an outlet, so no cleanup runs and only the zero-weight
+/// prune could walk the declared width.
+fn two_hidden_declaring(input: usize) -> CreatureExport {
+    let mut c = creature_declaring(input);
+    let hidden = |uuid: &str| NeuronExport {
+        id: None,
+        neuron_type: "hidden".to_string(),
+        uuid: uuid.to_string(),
+        bias: 0.0,
+        squash: Some("IDENTITY".to_string()),
+        tags: None,
+        frozen: None,
+    };
+    let edge = |from: &str, to: &str, weight: f64| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: to.to_string(),
+        weight,
+        synapse_type: None,
+        frozen: None,
+    };
+    c.neurons = vec![hidden("h_a"), hidden("h_b"), c.neurons[0].clone()];
+    c.synapses = vec![
+        edge("input-0", "h_a", 1.0),
+        edge("input-0", "h_b", 1.0),
+        edge("h_a", "output-0", 3.0),
+        edge("h_b", "output-0", 1.0),
+    ];
+    c
+}
+
+#[test]
+fn mean_ablation_refuses_an_oversized_declared_input_without_paying_for_it() {
+    // The zero-weight prune that finishes the removal materialises one `String`
+    // per declared input, so the width ceiling must answer ahead of it.
+    assert_cost_does_not_follow_the_width("remove_by_mean_ablation", |input| {
+        let creature = two_hidden_declaring(input);
+        THREAD_BYTES.with(|counter| counter.set(0));
+        let answer = remove_by_mean_ablation(&creature, "h_a", 0.5);
+        let spent = THREAD_BYTES.with(Cell::get);
+        assert!(
+            matches!(
+                answer,
+                Err(TargetRemovalError::InvalidWidth(
+                    CreatureError::TooManyNodes { .. }
+                ))
+            ),
+            "a declared input of {input} must be refused for its width, got {answer:?}"
+        );
+        spent
+    });
+}
+
+#[test]
+fn mean_ablation_completes_at_a_supported_width() {
+    // Control: the same creature at a width the ceiling allows is removed, so the
+    // refusal above comes from the width and not from the fixture.
+    let removal = remove_by_mean_ablation(&two_hidden_declaring(1), "h_a", 0.5).unwrap();
+    assert_eq!(removal.removed_neurons, vec!["h_a".to_string()]);
+    assert!(!removal.cleaned);
 }
 
 /// Whether a validator answered with the ceiling refusal (Issue #639).
