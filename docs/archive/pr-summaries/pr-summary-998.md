@@ -66,10 +66,10 @@ cut-overs below passed in all three and are ready to apply. Part of #998.
   Re-checked on 2026-12-17 with `gh api` and `gh pr list`: all six
   `{forests,ockham,lamarck}/src/{cancel,log}.rs` files are still on each
   trainer's `Develop`, and none of the three has an open PR for it. The token
-  can push to those repositories, but this run is assigned only NEAT-AI-core,
-  so it pushed nothing there. The three cut-overs must be routed to
-  NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck with `route-issue`,
-  citing this summary.
+  can push to those repositories, but this run is assigned only NEAT-AI-core, so
+  it pushed nothing there. The three cut-overs must be routed to
+  NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck with `route-issue`, citing
+  this summary.
 
 ## Evidence
 
