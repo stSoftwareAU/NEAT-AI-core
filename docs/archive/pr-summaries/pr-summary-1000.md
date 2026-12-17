@@ -107,7 +107,7 @@ This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md (TDD,
   - collapsing a non-hidden target is refused, with a hidden control.
 - No existing test was edited.
 - `cargo clippy -p neat-core --all-targets -- -D warnings` was clean, and `cargo test -p neat-core --test target_removal` passed 9 of 9.
-- `./quality.sh < /dev/null` exited 0 on the first commit. The final head adds only tests and doc wording; the gate's result on the final head is in the run log.
+- `./quality.sh < /dev/null` passed (exit 0) on the first commit and again on the final code head (6ada477), with the fixes from both reviews.
 - Not done:
   - I did not port the rest of the consumer test suites (Rebase's constant-support and idempotence tests, Ockham's `core_cleanup` and frozen cases). They test caller policy or core rules that already have their own tests.
   - No test covers the `TargetRemovalError::Cleanup` path, because I found no input that passes both edits and then fails PostPrune.
