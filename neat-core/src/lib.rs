@@ -77,9 +77,15 @@ pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
 pub mod float_format;
+// Issue #999 — shared creature-JSON test builders, behind `test-fixtures`.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fixtures;
 pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
+// Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
+#[cfg(not(target_family = "wasm"))]
+pub mod incumbent;
 pub mod loss;
 pub mod magnitude_penalty;
 pub mod network;

@@ -480,6 +480,7 @@ against the candidate core.
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `parallel` | off | Native-only data-parallel record scoring via `rayon` (Issue #179). Adds `CompiledNetwork::score_records_parallel_flat`, which chunks records across the rayon pool. Off by default, so the default build and the `wasm32` build pull in **no** `rayon` symbols and keep their single-thread path. |
+| `test-fixtures` | off | Exposes `neat_core::fixtures` (the `neuron`, `synapse` and `typed_synapse` creature-JSON builders, Issue #999) for a consumer's tests. Enable it from `[dev-dependencies]` only. |
 | `checked-gather4` | off | Restores bounds-checked indexing in the `wasm32` `gather4` scaffold helper (Issue #509). By default that helper elides the checks under the load-time `InvalidSynapseIndex` invariant — worth ~20% on the isolated kernel and ~2% on production-sized end-to-end inference, bit-identical either way. This is the A/B control and the one-flag way back out; no effect on native builds. See [`docs/research/wasm-gather4-unchecked-loads.md`](docs/research/wasm-gather4-unchecked-loads.md). |
 
 Scoring a production-size dataset pushes many records through one [creature](#glossary-creature) — an
@@ -2488,3 +2489,55 @@ fatal and stop the run: without the handlers cancellation would silently do
 nothing. `scripts/check-downstream-consumers.sh` patches every package a consumer
 takes from this repository, so a consumer of `neat-cli` is compiled against the
 candidate too.
+
+### Shared incumbent loading and scorer runner (Issue #999)
+
+Two more copies that NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Rebase each
+carry now live here. Consumers migrate after a release (phase 2 of
+[`RELEASING.md`](RELEASING.md#changing-or-removing-public-api-the-three-phase-flow));
+this change does not touch them.
+
+**`neat_core::incumbent`** (`neat-core/src/incumbent.rs`) loads the creature a
+run starts from. It does file IO, so it is compiled only off wasm
+(`cfg(not(target_family = "wasm"))`) and adds one native-only dependency,
+`sha2` 0.10. It provides `sha256_hex`, `IncumbentError` (`Io`, `Creature`,
+`RoundTrip`, `CopyDrift`), `Incumbent` (`source_path`, `text`, `checksum`,
+`creature`, with `from_creature`, `short_checksum` and `write_copy`),
+`validate_creature`, `creatures_equivalent`, `load_incumbent` and `now_unix`.
+`load_incumbent` reads the source once and never writes it. `write_copy` writes
+`incumbent.json` into a workspace byte for byte and verifies its checksum.
+`validate_creature` compiles the creature, refuses duplicate synapses and
+requires the serialise-then-parse round trip to be equivalent;
+`creatures_equivalent` compares structure, allows a `1e-12` relative tolerance on
+biases and weights, and compares `frozen` marks exactly. Each consumer keeps its
+own policy on top (Ockham's forward-only, `creature_validate` and frozen guards;
+Forests' trailing-output rule) and its own `incumbent.meta.json`.
+
+**`neat_core::fixtures`** (`neat-core/src/fixtures.rs`) holds the `neuron`,
+`synapse` and `typed_synapse` creature-JSON builders, behind the new
+off-by-default `test-fixtures` feature. A consumer enables it from
+`[dev-dependencies]`:
+
+```toml
+neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "vX.Y.Z", features = ["test-fixtures"] }
+```
+
+**`neat_cli::scorer`** (`neat-cli/src/scorer.rs`) is the `rust_scorer`
+directory-mode runner and its fail-closed output parsing. It lives in
+`neat-cli`, not `neat-core`, because it spawns a process: that keeps it native
+only and keeps it out of the wasm bundle. `ScorerMode` is `Full`, `Cohort` or
+`Sample { rate, phase }`; only `Full` is authoritative, and `args()` renders the
+flags. `parse_scorer_output` refuses a missing `baseline`, malformed JSON,
+duplicate stems, trailing data and non-finite numbers, as `ScorerError`
+(`Spawn`, `Failed`, `Malformed`, `MissingBaseline`, `NonFinite`); `check_finite`
+and `BASELINE_STEM` are exported with it. `ExternalScorer` (`binary`,
+`extra_args`) spawns the binary with stdin null, turns a non-zero exit into
+`Failed` carrying the last 2000 characters of stderr, and
+`score_directory` returns a `ScorerRun { results, stderr }` so a consumer can
+read its own `[cohort]` note. Each consumer keeps its `DirectoryScorer` trait,
+its reserved-flag and cohort policy, its scorer identity and any result check of
+its own (Forests' `validate_scores`).
+
+`neat-cli` gains `serde` and `serde_json` for this — the same crates `neat-core`
+already uses, with the same `float_roundtrip` parser — and still does not depend
+on `neat-core`.

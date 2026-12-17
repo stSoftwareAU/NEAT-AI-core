@@ -41,12 +41,18 @@ parallel = ["dep:rayon"]
 # back out.
 checked-gather4 = []
 
+# Issue #999 - shared creature-JSON test builders (`neat_core::fixtures`) for
+# downstream test suites. Off by default, so no consumer's build carries them.
+test-fixtures = []
+
 # Issue #541 - keyed on the wasm *family*, not `wasm32`. A
 # `wasm64-unknown-unknown` build reports `target_arch = "wasm64"`, so the
 # previous `wasm32` tables silently dropped wasm-bindgen and silently pulled
 # rayon into a wasm64 build.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 rayon = { version = "1.12", optional = true }
+# Issue #999 - incumbent checksum (`neat_core::incumbent`), native only.
+sha2 = "0.10"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2.127"
