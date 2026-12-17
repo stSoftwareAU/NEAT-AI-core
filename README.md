@@ -2460,11 +2460,11 @@ that the rewrite package's resolved dependency graph remains empty.
 `neat-cli` is a native-only workspace crate holding the one copy of the
 Ctrl-C/SIGTERM cancel handling and the coloured stderr run logger that
 NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck each carry (`cancel.rs`,
-`log.rs`) until they move their pin and import it. `neat_cli::cancel` provides
-`CancelToken` (clones share one flag) and `install_cancel_signals`: the first
-SIGINT/SIGTERM only sets the flag, so the caller's loop polls it and exits
-through its normal path, and a second signal force-quits with exit code 130
-(`FORCE_QUIT_EXIT_CODE`). `neat_cli::log` provides `info`, `ok`, `warn`,
+`log.rs`) until they add a `neat-cli` pin and import it. `neat_cli::cancel`
+provides `CancelToken` (clones share one flag) and `install_cancel_signals`:
+the first SIGINT/SIGTERM only sets the flag, so the caller's loop polls it and
+exits through its normal path, and a second signal force-quits with exit code
+130 (`FORCE_QUIT_EXIT_CODE`). `neat_cli::log` provides `info`, `ok`, `warn`,
 `detail`, `progress`, `progress_done`, `flush` and `Spinner`, all on stderr so
 stdout stays clean. Colour is on only when stderr is a terminal and neither
 `NO_COLOR` nor the application's own opt-out variable is set.

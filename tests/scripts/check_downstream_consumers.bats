@@ -471,3 +471,42 @@ TOML
   [ "$status" -eq 0 ]
   [[ "$output" == *"✅ stSoftwareAU/Pinned compiles against this core"* ]]
 }
+
+@test "a [patch] cargo ignored for a neat-cli consumer fails the gate rather than passing on its release" {
+  command -v cargo >/dev/null || skip "cargo is required to compile the fixture consumer"
+  use_local_family_remotes
+  # Same shape as the neat-core case above, for a package that is neither
+  # neat-core nor neat-compact-f32: the candidate is 0.16.0 and the consumer
+  # asks for 0.15, so cargo drops the override and compiles the release.
+  write_candidate_core 0.16.0
+  mkdir -p "$WORK/candidate/neat-cli/src"
+  cat >"$WORK/candidate/neat-cli/Cargo.toml" <<'TOML'
+[package]
+name = "neat-cli"
+version = "0.16.0"
+edition = "2021"
+TOML
+  printf 'pub fn candidate_only() -> u32 { 1 }\n' >"$WORK/candidate/neat-cli/src/lib.rs"
+  sed -i.bak 's/\["neat-core"\]/["neat-core", "neat-cli"]/' "$WORK/candidate/Cargo.toml"
+  rm -f "$WORK/candidate/Cargo.toml.bak"
+  mkdir -p "$WORK/released/neat-cli/src"
+  cat >"$WORK/released/neat-cli/Cargo.toml" <<'TOML'
+[package]
+name = "neat-cli"
+version = "0.15.9"
+edition = "2021"
+TOML
+  printf 'pub fn released_only() -> u32 { 0 }\n' >"$WORK/released/neat-cli/src/lib.rs"
+  printf '[workspace]\nmembers = ["neat-cli"]\nresolver = "2"\n' >"$WORK/released/Cargo.toml"
+  make_bare_repo "$WORK/remotes/NEAT-AI-core" main "$WORK/released" v0.15.9
+  PIN_DEP_LINE='neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.9", version = "0.15" }'
+  APP_BODY='pub fn go() -> u32 { neat_cli::released_only() }'
+  export PIN_DEP_LINE APP_BODY
+  publish_pinned_consumer
+  run "$SCRIPT" --registry "$REGISTRY" --core "$WORK/candidate"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cargo ignored the [patch] override"* ]]
+  [[ "$output" == *"was not used in the crate graph"* ]]
+  [[ "$output" == *"([patch] not used)"* ]]
+  [[ "$output" != *"✅ stSoftwareAU/Pinned compiles"* ]]
+}
