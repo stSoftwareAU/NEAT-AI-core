@@ -34,7 +34,7 @@ functions' `# Errors` sections and the `mergeDuplicates` entry in
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed Develop@c73af587d529 — since
+- Intent revalidation: unverified — reviewed Develop@a29943b21069 — since
   2026-12-15T23:23:52Z (issue opened). The worker's check was unverified. I
   listed the commits with
   `gh api "repos/stSoftwareAU/NEAT-AI-core/commits?sha=Develop&since=2026-12-15T23:23:52Z&path=…"`.
@@ -74,7 +74,7 @@ working.
   - `frozen_rust_narrow_ops`: 8 passed.
   - `squash_trial`: 24 passed.
 - `cargo clippy -p neat-core --all-targets -- -D warnings`: clean.
-- `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on eb46f17.
+- `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on the head after the merge of Develop@a29943b.
   The run included `duplicate_row_merge_overflow`.
 
 Not done or not checked: the NEAT-AI TypeScript `mergeDuplicateSynapses` still
