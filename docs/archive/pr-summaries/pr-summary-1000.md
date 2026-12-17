@@ -172,10 +172,10 @@ This repository has no CODING-STANDARDS.md, so the reviewer used AGENTS.md (TDD,
   - dead structure already in the creature is cleaned and reported;
   - a non-finite bypass weight is refused, with a finite control;
   - the same refusal when an unrelated frozen exact-zero edge makes the zero
-    prune decline its whole result (`NonFiniteWeight(1)`), with a finite
-    control where the removal succeeds and the frozen edge survives; the
-    refusal counts non-finite weights on the edited creature itself, not the
-    pruner's repair counter;
+    prune decline its whole result (`NonFiniteWeight(1)`), with a finite control
+    where the removal succeeds and the frozen edge survives; the refusal counts
+    non-finite weights on the edited creature itself, not the pruner's repair
+    counter;
   - a non-finite mean is refused, with a finite control;
   - collapsing a non-hidden target is refused, with a hidden control.
 - No existing test was edited.
