@@ -63,9 +63,13 @@ cut-overs below passed in all three and are ready to apply. Part of #998.
   ``Patch `neat-cli v0.16.0 (…)` was not used in the crate graph``. The
   executor's run saw a lowercase `patch`, so the pattern accepts both.
 - None of the three trainers has an open issue or PR tracking this cut-over.
-  This run's `gh` writes reach only NEAT-AI-core, so the three cut-overs must be
-  routed to NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck with
-  `route-issue`, citing this summary.
+  Re-checked on 2026-12-17 with `gh api` and `gh pr list`: all six
+  `{forests,ockham,lamarck}/src/{cancel,log}.rs` files are still on each
+  trainer's `Develop`, and none of the three has an open PR for it. The token
+  can push to those repositories, but this run is assigned only NEAT-AI-core,
+  so it pushed nothing there. The three cut-overs must be routed to
+  NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck with `route-issue`,
+  citing this summary.
 
 ## Evidence
 
