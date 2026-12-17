@@ -116,6 +116,9 @@ safe-fall-back invariants; see
 | `neat-core/benches/` | Opt-in Criterion harnesses: `hot_paths` (core hot paths) and `parallel_scoring` (data-parallel scoring, needs `--features parallel`); see `neat-core/benches/README.md`. |
 | `scripts/runlib.sh` | Canonical build → install → clean helper for the NEAT-AI Rust siblings (Issue #680). It lives here and is copied byte-for-byte downstream — see [Canonical `runlib.sh`](#canonical-runlibsh-issue-680). Gated by `tests/scripts/runlib.bats`. |
 | `scripts/family-pins.sh` | Canonical helper that moves a consumer's NEAT-AI family git-tag pins to the latest release (Issue #681). It lives here and is copied byte-for-byte downstream — see [Canonical `family-pins.sh`](#canonical-family-pinssh-issue-681). Gated by `tests/scripts/family_pins.bats`. |
+| `scripts/auto-version.sh` | Canonical crate-version bumper so unattended machines rebuild (Issue #1001) — see [Canonical family scripts](#canonical-family-scripts-issue-1001). Gated by `tests/scripts/auto_version.bats`. |
+| `scripts/spell-check.sh` | Canonical local codespell preflight (Issue #1001) — see [Canonical family scripts](#canonical-family-scripts-issue-1001). Gated by `tests/scripts/spell_check.bats`. |
+| `scripts/test-build-cleanup.sh` | Canonical build-cleanup harness (Issue #1001) — see [Canonical family scripts](#canonical-family-scripts-issue-1001). Runs in the sibling, so it has no gate here beyond CI's shellcheck and `bash -n` over `scripts/`. |
 | `scripts/lockfile-freshness.sh` | Lockfile-freshness gate and re-lock (Issue #695). `--check` fails when any committed `Cargo.lock` no longer resolves against the manifest beside it; `--update` re-locks them, which is what the CI `version-increment` job runs after its version bump so the lockfiles outside the root workspace stop naming a superseded `neat-core`. Both modes sweep every `Cargo.lock` in the tree, so a third lockfile is covered without being wired in by hand. Gated by `tests/scripts/lockfile_freshness.bats`. |
 | `quality.sh` | Local gate (fmt, clippy, tests, doc, deny, bats). `bats` is required, not optional: it is the only gate that *runs* the shell scripts (`bash -n` and shellcheck only read them), so a missing binary — or a missing/empty `tests/scripts` suite — fails the run rather than warning and continuing (Issue #631). Install with `brew install bats-core` or `sudo apt-get install -y bats`. |
 | `.github/workflows/ci.yml` | CI gate. Runs on **pull requests** and `workflow_dispatch` only — `Develop` is PR-only, so a push to it is the merge of an already-gated PR and re-running there duplicated the gating run (Issue #580). On pull requests the `quality` job — the full PR pipeline — runs the lint gate (`cargo clippy -D warnings`), which compiles the workspace; the `rust-gates` job carries the same lint gate plus the explicit compile/syntax gate (`cargo check --all-targets`) and is skipped on PRs rather than compiling the workspace twice (Issue #337), leaving `workflow_dispatch` as its on-demand lane. |
@@ -474,6 +477,44 @@ The core side of the same move is in
 `scripts/check-downstream-consumers.sh` appends a cargo `[patch]` override to
 each cloned consumer, so a consumer that pins a release is still compiled
 against the candidate core.
+
+### Canonical family scripts (Issue #1001)
+
+Three more scripts share the copy contract of `runlib.sh` and `family-pins.sh`:
+each has one home on `Develop` in this repository, is copied byte-for-byte
+downstream, and is changed here, never in a sibling.
+
+| Script | What it does | Copied by | Gate |
+|--------|--------------|-----------|------|
+| `scripts/auto-version.sh` | Keeps a crate version moving so unattended machines rebuild. `--print <manifest>` prints the `[package]` version; `<manifest> <base-version> [lockfile]` fails loud on a downgrade against the base branch, leaves a version already ahead alone, and bumps the patch (the manifest and, when given, that crate's own `Cargo.lock` entry) when equal. Generic over crate: name and version come from the manifest given. | Forests, Ockham, Rebase, Refinery. Backpropagation and Lamarck still run their own `bump-*-version.sh` until they move to it. | `tests/scripts/auto_version.bats`, the one shared test replacing each sibling's `<crate>/tests/auto_version.rs` |
+| `scripts/spell-check.sh` | Local codespell preflight using the repository's own `.codespellrc`; `--root <dir>` sets the tree. Exits 1 on typos or a missing codespell. | Backpropagation, Forests, Lamarck, Ockham, scorer (Predict carries a variant). | `tests/scripts/spell_check.bats` |
+| `scripts/test-build-cleanup.sh` | Harness that exercises the sibling's own `quality.sh` and `scripts/report-experiments.sh` against `scripts/cargo-build-cleanup.sh` with stubbed tools. | Forests, Lamarck. | None here: it runs in the sibling (core has neither file), beyond CI's shellcheck and `bash -n` over `scripts/`. |
+
+```mermaid
+flowchart LR
+    C["NEAT-AI-core Develop:<br/>scripts/*.sh"] --> S["each sibling's<br/>scripts/family-sync.sh"]
+    S --> D["byte-for-byte copy<br/>in the sibling"]
+```
+
+The README flag contract has a shared helper too: the `readme_contract` module
+of `neat-cli` (`neat-cli/src/readme_contract.rs`) offers `long_flags`,
+`section`, `SELF_FLAGS`, `undocumented_flags(readme, help)`,
+`unknown_flags(readme, help, foreign)` and `help_text(bin, subcommands)`, which
+fails loud on a non-zero `--help`. It replaces the copies of `long_flags`,
+`readme_documents_every_cli_flag` and `readme_mentions_no_unknown_flags` in
+Forests' and Ockham's `tests/readme_contract.rs`; each consumer keeps its own
+foreign-flag list, subcommand list and charter/layout checks. Gate:
+`neat-cli/tests/readme_contract.rs`.
+
+The sibling side is done in each sibling, not here: the `family-sync` job is
+each sibling's own (its `scripts/family-sync.sh` lists the canonical names it
+fetches from NEAT-AI-core `Develop`), so adding these names to that list,
+re-copying, deleting the local variants, and Backpropagation and Lamarck
+moving to `auto-version.sh` all happen there.
+
+`.cargo/config.toml` (`target-cpu=native`) is deliberately not a canonical file
+here, because this repository never pins `target-cpu=native`; see
+[Build profiles](#build-profiles-issue-546).
 
 ## Cargo features
 
