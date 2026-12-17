@@ -3,7 +3,9 @@
 //! owned and gated here, not only in each consumer.
 //!
 //! Every expected value is the hand-derived literal the original test used,
-//! with its derivation kept beside it. Nothing is computed by calling core.
+//! with its derivation kept beside it. Expected values are never computed by
+//! calling core; `prune_zero_weight_synapses` is called only to observe that a
+//! result has no redundant zero left.
 //!
 //! Sources, read as data:
 //!
@@ -28,7 +30,27 @@
 //!   same two UUIDs), so it is not repeated.
 //! - `exact_cancellation_is_refused`, `negative_zero_incoming_edge_is_refused`
 //!   and `underflowing_product_is_refused` are already pinned by
-//!   `compact_identity_target.rs`.
+//!   `compact_identity_target.rs`, as
+//!   `refuses_a_bypass_that_cancels_a_parallel_edge_to_exactly_zero`,
+//!   `refuses_a_bypass_whose_relay_edge_is_negative_zero` and
+//!   `refuses_a_bypass_whose_product_underflows_to_zero`.
+//! - NEAT-AI-Ockham `ockham/src/ablation.rs` (same commit
+//!   `cecf08073dcecf746a3c1346a91e0167996c5a47`):
+//!   `core_cleanup_strips_a_chain_that_reaches_no_output`,
+//!   `core_cleanup_folds_a_hidden_neuron_left_with_nothing_to_sum`,
+//!   `core_cleanup_records_surplus_constants_core_merges` and
+//!   `core_cleanup_fails_loud_on_a_creature_core_refuses` pin Ockham's own
+//!   `core_cleanup` finish (`cleanup_creature_with`), which the cut-over
+//!   replaces with this finish, so their expected creatures are not this
+//!   function's. The stranded-chain and orphan-fold cases are covered here and
+//!   in `target_removal.rs` through the core finish. `growth_units_count_...`
+//!   and `every_skip_names_...` are Ockham's selection and reporting policy.
+//! - Ockham `collapse.rs` tests `zero_bypass_products_are_pruned_not_emitted`
+//!   and `an_outputs_structural_inbound_zero_is_kept` are not ported because
+//!   core's collapse refuses an exact-zero bypass (at Ockham's current pin,
+//!   neat-core `v0.43.0`, the collapse had no such refusal, so Ockham builds the
+//!   bypass and then prunes or keeps the zero), so Ockham's output changes there
+//!   at cut-over; the refusal is pinned in `compact_identity_target.rs`.
 use neat_core::{
     CreatureExport, IdentityTargetError, TargetRemovalError, compile_creature, creature_to_json,
     prune_zero_weight_synapses, remove_by_identity_collapse, remove_by_mean_ablation,
@@ -165,6 +187,7 @@ fn target_collapse_preserves_parallel_cross_products_and_both_biases() {
         // Existing 5 + 2*4, then the other three incoming*outgoing products.
         assert_eq!(weight_of(&result, from, to), expected);
     }
+    // Two inputs times two outputs, one bypass edge each.
     assert_eq!(result.synapses.len(), 2 * 2);
 }
 
@@ -472,7 +495,12 @@ fn a_non_cancelling_bypass_applies_and_leaves_no_zero_edge() {
     no_zero_edges(&out);
     // Bypass 0.5 * 2 = 1.0 merges into the direct -0.5, leaving 0.5.
     assert_eq!(weight_of(&out, "input-0", "output-0"), 0.5);
+    // 5 synapses in, minus `input-0 -> y` and `y -> output-0`, with the bypass
+    // merged into the existing direct `input-0 -> output-0`, leaves
+    // `input-0 -> output-0`, `input-0 -> h_keep` and `h_keep -> output-0`.
     assert_eq!(out.synapses.len(), 3);
+    assert_eq!(weight_of(&out, "input-0", "h_keep"), 1.0);
+    assert_eq!(weight_of(&out, "h_keep", "output-0"), 1.0);
     // x * 0.5 (merged edge) + x * 1.0 (h_keep).
     assert_matches_at(&out, |x| 1.5 * x);
 }
@@ -499,6 +527,7 @@ fn overflowing_product_fails_closed() {
     let saved = parent.clone();
     assert!(matches!(
         remove_by_identity_collapse(&parent, "y"),
+        // One infinite edge: the bypass `input-0 -> output-0`.
         Err(TargetRemovalError::NonFiniteWeight(1))
     ));
     assert_eq!(parent, saved);
@@ -648,6 +677,8 @@ fn required_zero_roles_survive_and_the_prune_is_idempotent() {
         .filter(|s| s.to_uuid == "h_min" && s.weight == 0.0)
         .count();
     assert_eq!(zero_into_min, 1, "{:?}", result.creature.synapses);
+    // The finish removed no zero: the only zero is a MINIMUM term.
+    assert_eq!(result.removed_zero_synapses, 0);
     // Idempotence: a second finalisation pass removes nothing.
     assert_eq!(
         prune_zero_weight_synapses(&result.creature).removed_zero_synapses,
