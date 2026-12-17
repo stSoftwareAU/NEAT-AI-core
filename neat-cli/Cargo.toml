@@ -5,10 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native-only command-line helpers shared by the NEAT-AI trainers: cooperative SIGINT/SIGTERM cancellation and coloured stderr logging."
+description = "Native-only command-line helpers shared by the NEAT-AI trainers: cooperative SIGINT/SIGTERM cancellation, coloured stderr logging and the external-scorer runner."
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4", default-features = false }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# Same exact float parser neat-core uses, so a score parses identically whether
+# or not core is in the dependency graph.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true
