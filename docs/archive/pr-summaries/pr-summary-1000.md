@@ -3,13 +3,12 @@
 PR #1018 added `neat_core::target_removal` (`remove_by_mean_ablation`,
 `remove_by_identity_collapse`), and it shipped in `v0.46.5`. This PR delivers
 the rest of step 1, "with the tests from both repos". It adds
-`neat-core/tests/target_removal_replay.rs`: 15 tests ported from
-NEAT-AI-Rebase and NEAT-AI-Ockham. Each runs through the core functions and
-keeps the consumer's hand-derived expected values. All 15 pass against core
-unchanged.
+`neat-core/tests/target_removal_replay.rs`: 15 tests ported from NEAT-AI-Rebase
+and NEAT-AI-Ockham. Each runs through the core functions and keeps the
+consumer's hand-derived expected values. All 15 pass against core unchanged.
 
-Ockham and Rebase still define their own copies, and this repository cannot
-push to either, so the consumer cut-over is still outstanding. Part of #1000.
+Ockham and Rebase still define their own copies, and this repository cannot push
+to either, so the consumer cut-over is still outstanding. Part of #1000.
 
 ## Spec
 
@@ -38,10 +37,10 @@ push to either, so the consumer cut-over is still outstanding. Part of #1000.
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed Develop@df832d14fb86 — since
-  2026-12-15T23:10:42Z (issue opened). Classification: **partially
-  superseded**. PR #1018 (df832d1, merged 2026-12-17) delivered the core
-  functions, and release `v0.46.5` contains them. The worker's check was
-  unverified, so I checked the named files myself with `gh api`:
+  2026-12-15T23:10:42Z (issue opened). Classification: **partially superseded**.
+  PR #1018 (df832d1, merged 2026-12-17) delivered the core functions, and
+  release `v0.46.5` contains them. The worker's check was unverified, so I
+  checked the named files myself with `gh api`:
   - Rebase `rebase/src/ockham.rs` and Ockham `ockham/src/collapse.rs` still
     define `collapse_identity` on `Develop` (112469e1, cecf0807).
   - Neither repository has an issue or PR tracking the cut-over.
@@ -97,9 +96,9 @@ can write only to NEAT-AI-core. An operator can file it with `route-issue`:
   ported here, and core passes them. The only difference left is Rebase's
   renaming of folded constants, which stays in the adapter.
 - **partial** — `./quality.sh` passes in all three repos. — evidence:
-  `./quality.sh < /dev/null` in NEAT-AI-core, exit 0 on head ccc3e39 —
-  reviewer: partial — reason: external: Ockham and Rebase run their own gate
-  when their cut-over PRs land.
+  `./quality.sh < /dev/null` in NEAT-AI-core, exit 0 on head ccc3e39 — reviewer:
+  partial — reason: external: Ockham and Rebase run their own gate when their
+  cut-over PRs land.
 
 ## Standards Review
 
