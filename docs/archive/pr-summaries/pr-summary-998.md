@@ -54,8 +54,8 @@ cut-overs below passed in all three and are ready to apply. Part of #998.
 - The worker's intent revalidation record: "Intent revalidation: unverified —
   reviewed Develop@992b2aa49984 — since 2026-12-15T23:10:41Z (issue opened)".
   Classification: **partially superseded**. #1012 (commit `992b2aa`) delivers
-  step 1, and release `v0.46.3` delivers step 2. The paths the issue names are in
-  the trainer repositories. I read them on each trainer's `Develop` with
+  step 1, and release `v0.46.3` delivers step 2. The paths the issue names are
+  in the trainer repositories. I read them on each trainer's `Develop` with
   `gh api repos/stSoftwareAU/NEAT-AI-<Repo>/contents/<repo>/src/{cancel,log}.rs`,
   and all six files still exist. This repository has no `INTENT.md`. The
   worker's own check was unverified.
@@ -74,21 +74,22 @@ The diff changes a script, a bats test and documentation; there is no UI.
 The trial cut-overs ran on shallow clones of each trainer's `Develop` under
 `/tmp/trial998/`. They were not committed or pushed.
 
-| Trainer | `neat-core` pin (kept) | Tests before → after | build / clippy `-D warnings` / `./quality.sh` | `fn install_cancel_signals` left |
-|---|---|---|---|---|
-| Forests | `v0.45.1` | 356 → 354 passed, 0 failed | pass / pass / pass | none |
-| Ockham | `v0.43.0` | 1093 → 1091 passed, 0 failed | pass / pass / pass | none |
-| Lamarck | `v0.46.0` | 1094 → 1088 passed, 0 failed | pass / pass / pass (after `cargo fmt` reordered the new `use` lines) | none |
+| Trainer | `neat-core` pin (kept) | Tests before → after         | build / clippy `-D warnings` / `./quality.sh`                        | `fn install_cancel_signals` left |
+| ------- | ---------------------- | ---------------------------- | -------------------------------------------------------------------- | -------------------------------- |
+| Forests | `v0.45.1`              | 356 → 354 passed, 0 failed   | pass / pass / pass                                                   | none                             |
+| Ockham  | `v0.43.0`              | 1093 → 1091 passed, 0 failed | pass / pass / pass                                                   | none                             |
+| Lamarck | `v0.46.0`              | 1094 → 1088 passed, 0 failed | pass / pass / pass (after `cargo fmt` reordered the new `use` lines) | none                             |
 
 Only the deleted modules' own unit tests went away. Forests and Ockham each lost
 `clones_share_the_flag` and `paint_is_plain_when_colour_disabled`. Lamarck lost
-five token tests and its real-signal `sigint_cancels_the_token_instead_of_terminating`.
-The shared copies of those tests are in `neat-cli/src/cancel.rs` and
-`neat-cli/src/log.rs`, plus `neat-cli/tests/cancel_signal.rs`,
-`neat-cli/tests/cancel_sigterm.rs` and `neat-cli/tests/cancel_force_quit.rs`.
-No trainer's copy has anything the shared copy lacks, so no local wrapper is
-needed. Ockham defines `install_cancel_signals` but never calls it on `Develop`;
-that predates this change.
+five token tests and its real-signal
+`sigint_cancels_the_token_instead_of_terminating`. The shared copies of those
+tests are in `neat-cli/src/cancel.rs` and `neat-cli/src/log.rs`, plus
+`neat-cli/tests/cancel_signal.rs`, `neat-cli/tests/cancel_sigterm.rs` and
+`neat-cli/tests/cancel_force_quit.rs`. No trainer's copy has anything the shared
+copy lacks, so no local wrapper is needed. Ockham defines
+`install_cancel_signals` but never calls it on `Develop`; that predates this
+change.
 
 The cut-over each trainer needs is below, with Lamarck shown. Forests and Ockham
 differ only in the variable name, and they have no `CancelToken` re-export to
@@ -126,21 +127,64 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **missing** — No family repo outside NEAT-AI-core defines `install_cancel_signals`. — reviewer: missing — reason: external: Forests, Ockham and Lamarck still define it on `Develop`. Each must apply the trial diff above in its own repository. Those repositories are not dependencies this repository declares, so an operator must route one issue to each with `route-issue`, citing #998.
-- **missing** — A cancelled run still stops cleanly and reports it the same way in each repo. — reviewer: missing — reason: external: the shared behaviour is pinned here by `neat-cli/tests/cancel_force_quit.rs`, `neat-cli/tests/cancel_signal.rs` and `neat-cli/tests/cancel_sigterm.rs`, and each trainer's trial suite passed against it. No trainer uses it until its cut-over lands.
-- **partial** — `./quality.sh` passes in all four repos. — evidence: `./quality.sh < /dev/null` passed on this branch (see Test Plan), and the three trial runs are in Evidence — reviewer: partial — reason: external: the trainers' gates passed only on uncommitted trial clones, and each must pass again on its real cut-over PR.
-- **unrequested** — `scripts/check-downstream-consumers.sh` unused-`[patch]` check widened to every `neat-*` package, with its bats case — reviewer: unrequested — reason: without it, step 3's `neat-cli` pins would pass the downstream gate while compiling the released crate instead of the candidate.
-- **unrequested** — README/AGENTS wording: names `v0.46.3`, drops the same-tag rule and says "add a `neat-cli` pin" — reviewer: unrequested — reason: the old wording told trainers to move their `neat-core` pin first, which the trials show is unnecessary.
+- **missing** — No family repo outside NEAT-AI-core defines
+  `install_cancel_signals`. — reviewer: missing — reason: external: Forests,
+  Ockham and Lamarck still define it on `Develop`. Each must apply the trial
+  diff above in its own repository. Those repositories are not dependencies this
+  repository declares, so an operator must route one issue to each with
+  `route-issue`, citing #998.
+- **missing** — A cancelled run still stops cleanly and reports it the same way
+  in each repo. — reviewer: missing — reason: external: the shared behaviour is
+  pinned here by `neat-cli/tests/cancel_force_quit.rs`,
+  `neat-cli/tests/cancel_signal.rs` and `neat-cli/tests/cancel_sigterm.rs`, and
+  each trainer's trial suite passed against it. No trainer uses it until its
+  cut-over lands.
+- **partial** — `./quality.sh` passes in all four repos. — evidence:
+  `./quality.sh < /dev/null` passed on this branch (see Test Plan), and the
+  three trial runs are in Evidence — reviewer: partial — reason: external: the
+  trainers' gates passed only on uncommitted trial clones, and each must pass
+  again on its real cut-over PR.
+- **unrequested** — `scripts/check-downstream-consumers.sh` unused-`[patch]`
+  check widened to every `neat-*` package, with its bats case — reviewer:
+  unrequested — reason: without it, step 3's `neat-cli` pins would pass the
+  downstream gate while compiling the released crate instead of the candidate.
+- **unrequested** — README/AGENTS wording: names `v0.46.3`, drops the same-tag
+  rule and says "add a `neat-cli` pin" — reviewer: unrequested — reason: the old
+  wording told trainers to move their `neat-core` pin first, which the trials
+  show is unnecessary.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — PR summary described an earlier docs-only head ("This PR changes one README paragraph", "No test changes"), and recorded no red run for the new bats test — evidence: `docs/archive/pr-summaries/pr-summary-998.md:7` — reason: fixed in this diff; the summary was rewritten for the final head, and the red run is recorded in the Test Plan.
-- **clean** — These all hold against the repo: README claims (`v0.46.3` is the first tag with `neat-cli/`, `neat-cli/Cargo.toml` has no `neat-core` dependency, and `family-pins.sh` moves every pin on one URL to the same tag); the AGENTS.md wording; and the script comment that every patched package is named `neat-*`, which is true today. Other checks: the new regex matches cargo 1.99's real warning; the new test goes red with `origin/Develop`'s script and green at the head, and its assertions tell an ignored patch apart from both a pass and a compile failure; no existing test's expectation changed; `sed -i.bak` and bash 3.2 portability are fine; AGENTS oracle rule 4 holds, since the test runs the live script with no private copy of the pattern; spelling is Australian English. This repository has no `CODING-STANDARDS.md`, so the reviewer used `AGENTS.md`. Optional, not chased: the new test repeats about 20 lines of fixture setup from the `neat-compact-f32` case.
+- **violation** — PR summary described an earlier docs-only head ("This PR
+  changes one README paragraph", "No test changes"), and recorded no red run for
+  the new bats test — evidence: `docs/archive/pr-summaries/pr-summary-998.md:7`
+  — reason: fixed in this diff; the summary was rewritten for the final head,
+  and the red run is recorded in the Test Plan.
+- **clean** — These all hold against the repo: README claims (`v0.46.3` is the
+  first tag with `neat-cli/`, `neat-cli/Cargo.toml` has no `neat-core`
+  dependency, and `family-pins.sh` moves every pin on one URL to the same tag);
+  the AGENTS.md wording; and the script comment that every patched package is
+  named `neat-*`, which is true today. Other checks: the new regex matches cargo
+  1.99's real warning; the new test goes red with `origin/Develop`'s script and
+  green at the head, and its assertions tell an ignored patch apart from both a
+  pass and a compile failure; no existing test's expectation changed;
+  `sed -i.bak` and bash 3.2 portability are fine; AGENTS oracle rule 4 holds,
+  since the test runs the live script with no private copy of the pattern;
+  spelling is Australian English. This repository has no `CODING-STANDARDS.md`,
+  so the reviewer used `AGENTS.md`. Optional, not chased: the new test repeats
+  about 20 lines of fixture setup from the `neat-compact-f32` case.
 
 ## Test Plan
 
-- Added `tests/scripts/check_downstream_consumers.bats` case "a [patch] cargo ignored for a neat-cli consumer fails the gate rather than passing on its release". Against the unchanged script it failed at `[ "$status" -eq 1 ]`, because the gate printed `✅ stSoftwareAU/Pinned compiles against this core`. With the widened pattern it passes. The whole file passed 23 of 23, including the existing `neat-core` ignored-patch case, which still covers the new pattern. No existing test was edited.
+- Added `tests/scripts/check_downstream_consumers.bats` case "a [patch] cargo
+  ignored for a neat-cli consumer fails the gate rather than passing on its
+  release". Against the unchanged script it failed at `[ "$status" -eq 1 ]`,
+  because the gate printed `✅ stSoftwareAU/Pinned compiles against this core`.
+  With the widened pattern it passes. The whole file passed 23 of 23, including
+  the existing `neat-core` ignored-patch case, which still covers the new
+  pattern. No existing test was edited.
 - `shellcheck scripts/check-downstream-consumers.sh`: clean.
-- `./quality.sh < /dev/null` on the final code commit (`2e03ed2`): passed ("All quality checks passed!"), with the new bats case reported as `ok 161`.
+- `./quality.sh < /dev/null` on the final code commit (`2e03ed2`): passed ("All
+  quality checks passed!"), with the new bats case reported as `ok 161`.
