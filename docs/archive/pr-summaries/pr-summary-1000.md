@@ -117,9 +117,10 @@ Move Rebase before Forests, because their neat-core pins must agree.
   Rebase's `cleanup_cascade` (the reviewer confirmed it matches step for step),
   but the replay check has to run in Rebase after its pin moves.
 - **partial** — `./quality.sh` passes in all three repos. — evidence:
-  `./quality.sh < /dev/null` in NEAT-AI-core, exit 0 — reviewer: partial —
-  reason: external: NEAT-AI-core passes here; Ockham and Rebase run their own
-  gate when their cut-over PRs land.
+  `./quality.sh < /dev/null` in NEAT-AI-core, exit 0 on the earlier code head
+  (6ada477), not re-run on the final head (see the Test Plan) — reviewer:
+  partial — reason: external: Ockham and Rebase run their own gate when their
+  cut-over PRs land.
 - **unrequested** — AGENTS.md "Repository layout" entry for `target_removal` —
   reviewer: unrequested — reason: this repository documents every
   shared-ownership module there (see the `corpus` and `neat-cli` entries), and

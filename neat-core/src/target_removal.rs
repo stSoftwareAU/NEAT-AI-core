@@ -122,9 +122,10 @@ pub fn remove_by_identity_collapse(
     Ok(IdentityRemoval { collapse, removal })
 }
 
-/// Zero-weight prune, then PostPrune cleanup when the edit left dead or
-/// orphaned structure. With nothing to clean the creature is returned as the
-/// prune left it, constants untouched.
+/// Refuse a non-finite weight, run the zero-weight prune, then PostPrune
+/// cleanup when the edited creature has dead or orphaned structure anywhere
+/// (not only what the edit left). With nothing to clean the creature is
+/// returned as the prune left it, constants untouched.
 fn finalise(edited: CreatureExport, target: &str) -> Result<TargetRemoval, TargetRemovalError> {
     // Counted on the edited creature itself: the pruner declines its whole result
     // (and its repair counter with it) when it would have to remove frozen structure.
