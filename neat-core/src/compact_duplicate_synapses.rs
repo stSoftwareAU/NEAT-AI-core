@@ -5,6 +5,10 @@
 //! untyped versus positive). The first row and first defined role win. This
 //! intentionally differs from canonical cleanup's aggregate/role semantics;
 //! both operations share the same coalescing traversal in `prune_cleanup`.
+//! The one departure from the TypeScript port is that a merged weight that is
+//! not finite (a sum past `f64::MAX`) is refused as
+//! [`CleanupError::NonFiniteWeight`], as canonical cleanup refuses it, instead
+//! of being written.
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -34,7 +38,8 @@ pub struct DuplicateSynapseMerge {
 /// # Errors
 /// Propagates a refusal from the shared coalescer, and refuses a merge that
 /// breaks the frozen-topology rule as [`CleanupError::FrozenTopology`]
-/// (Issue #964).
+/// (Issue #964). A merged weight that is not finite is refused as
+/// [`CleanupError::NonFiniteWeight`].
 pub fn merge_duplicate_synapses(
     creature: &CreatureExport,
 ) -> Result<DuplicateSynapseMerge, CleanupError> {
@@ -103,7 +108,8 @@ pub struct InwardSynapseRepair {
 /// # Errors
 /// Refuses invalid declared widths, an absent target, or a failure from the shared coalescer,
 /// and a repair that breaks the frozen-topology rule as
-/// [`CleanupError::FrozenTopology`] (Issue #964).
+/// [`CleanupError::FrozenTopology`] (Issue #964). A merged weight that is not
+/// finite is refused as [`CleanupError::NonFiniteWeight`].
 pub fn repair_inward_synapses(
     creature: &CreatureExport,
     target: &str,
@@ -182,6 +188,14 @@ fn merge_ingestion_row(
     incoming: &SynapseExport,
 ) -> Result<(), CleanupError> {
     existing.weight += incoming.weight;
+    // A sum past `f64::MAX` overflows to infinity; refuse rather than write it (Issue #1002).
+    if !existing.weight.is_finite() {
+        return Err(CleanupError::NonFiniteWeight {
+            from_uuid: existing.from_uuid.clone(),
+            to_uuid: existing.to_uuid.clone(),
+            weight: existing.weight,
+        });
+    }
     if existing.synapse_type.is_none() {
         existing.synapse_type.clone_from(&incoming.synapse_type);
     }
