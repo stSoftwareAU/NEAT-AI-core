@@ -2473,7 +2473,10 @@ It is a separate crate, not a `neat-core` module, because `neat-core` is compile
 into the wasm bundle and linked by every native consumer (the scorer included),
 and signal handling cannot live in wasm. Keeping it apart leaves the wasm bundle
 and `neat-core`'s dependency graph unchanged; `signal-hook` is a dependency of
-`neat-cli` alone. Depend on it from the same released tag as `neat-core`:
+`neat-cli` alone. It was first released in `v0.46.3`. It does not depend on
+`neat-core`, so a consumer can take it from that tag or later without moving its
+`neat-core` pin first. After that, `scripts/family-pins.sh` moves the two pins
+together, because it matches every dependency on this repository's URL:
 
 ```toml
 neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "vX.Y.Z" }
