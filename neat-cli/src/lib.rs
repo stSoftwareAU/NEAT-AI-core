@@ -10,6 +10,9 @@
 //! - [`log`] — coloured stderr logging with a spinner.
 //! - [`scorer`] — the external `rust_scorer` directory-mode runner and its
 //!   fail-closed output parsing (Issue #999).
+//! - [`readme_contract`] — the README-as-contract flag check (Issue #1001): every
+//!   long flag the binary's `--help` lists is documented, and the README names no
+//!   flag the binary lacks.
 //!
 //! It is native-only and deliberately lives outside `neat-core`, so the wasm
 //! bundle and core's dependency graph are unchanged. Consumers depend on it by
@@ -17,4 +20,5 @@
 
 pub mod cancel;
 pub mod log;
+pub mod readme_contract;
 pub mod scorer;
