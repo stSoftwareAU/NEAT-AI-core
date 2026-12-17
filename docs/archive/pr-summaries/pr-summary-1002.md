@@ -74,8 +74,9 @@ working.
   - `frozen_rust_narrow_ops`: 8 passed.
   - `squash_trial`: 24 passed.
 - `cargo clippy -p neat-core --all-targets -- -D warnings`: clean.
-- `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on the head after the merge of Develop@a29943b.
-  The run included `duplicate_row_merge_overflow`.
+- `./quality.sh < /dev/null`: exit 0 ("All quality checks passed!") on the head
+  after the merge of Develop@a29943b. The run included
+  `duplicate_row_merge_overflow`.
 
 Not done or not checked: the NEAT-AI TypeScript `mergeDuplicateSynapses` still
 writes the overflowing sum. That code is in another repository and this issue
