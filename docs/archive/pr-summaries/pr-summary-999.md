@@ -82,17 +82,17 @@ flowchart LR
         S["neat_cli::scorer<br/>ExternalScorer + parse_scorer_output"]
     end
     subgraph consumers["Consumers (phase 2, after release)"]
-        FO["Forests: trailing-output rule,<br/>reserved flags, cohort, validate_scores"]
-        OC["Ockham: forward-only, frozen guards,<br/>cohort note"]
-        RB["Rebase: Cohort mode, judge"]
+        FRS["Forests: trailing-output rule,<br/>reserved flags, cohort, validate_scores"]
+        OCK["Ockham: forward-only, frozen guards,<br/>cohort note"]
+        RBS["Rebase: Cohort mode, judge"]
     end
-    I --> FO
-    I --> OC
-    S --> FO
-    S --> OC
-    S --> RB
-    F -. dev-dependency .-> OC
-    F -. dev-dependency .-> RB
+    I --> FRS
+    I --> OCK
+    S --> FRS
+    S --> OCK
+    S --> RBS
+    F -. dev-dependency .-> OCK
+    F -. dev-dependency .-> RBS
 ```
 
 ## Acceptance Criteria
