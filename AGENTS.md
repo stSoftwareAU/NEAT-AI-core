@@ -637,11 +637,12 @@ its interpretation of the roles from here rather than inventing one.
 
 `sort_synapses_canonically` (public since Issue #1030) is the one canonical
 wire-order sorter — `(from index, to index, role)`, stable, unknown endpoints
-last — that grafts, pruning, compaction rewrites and consumers such as
-NEAT-AI-Rebase call rather than restating the key. `compact_unity_constant.rs`
+last — that grafts, pruning and compaction rewrites call, and that consumers such as
+NEAT-AI-Rebase can call rather than restating the key. `compact_unity_constant.rs`
 keeps its own key because it resolves `input-N` loosely (`parse::<usize>`, input
 wins over a neuron of that name) and `compact_constant_fold.rs` sorts observed
-inputs by a different key, so neither reuses it. Gate:
+inputs by a different key, so neither reuses it; both still build their key once
+per synapse or input (`sort_by_cached_key`). Gate:
 `neat-core/tests/canonical_synapse_order.rs`.
 
 `validate_creature_topology` is the gate at both ends. It **reuses**

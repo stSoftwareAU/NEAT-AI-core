@@ -113,3 +113,9 @@ harness = false
 [[example]]
 name = "reachability_mutation_experiment"
 test = true
+
+# Issue #1030 - the enclosing public workloads of the unity-constant merge re-sort
+# and the observed-input ordering, runnable unchanged on the base commit.
+[[bench]]
+name = "sort_site_workloads"
+harness = false

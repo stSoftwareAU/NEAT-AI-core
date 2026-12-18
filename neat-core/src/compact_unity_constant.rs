@@ -653,7 +653,10 @@ fn merge_second_holder(
     }
     merged.neurons.remove(second_at);
     // `compareSynapses`: runtime `from`, then `to`, then role. The sort is stable
-    // and the keys are unique once the duplicate check above has passed.
+    // and the keys are unique once the duplicate check above has passed. The key
+    // is built once per synapse (Issue #1030). It stays here rather than calling
+    // `sort_synapses_canonically` because `input-N` resolves loosely (`parse::<usize>`,
+    // and an input wins over a neuron of that name).
     let input = merged.input;
     let runtime: HashMap<String, usize> = merged
         .neurons
@@ -670,7 +673,7 @@ fn merge_second_holder(
     };
     merged
         .synapses
-        .sort_by_key(|s| (index(&s.from_uuid), index(&s.to_uuid), role_rank(s)));
+        .sort_by_cached_key(|s| (index(&s.from_uuid), index(&s.to_uuid), role_rank(s)));
     Ok(Some(merged))
 }
 
