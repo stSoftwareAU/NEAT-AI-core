@@ -119,3 +119,8 @@ test = true
 [[bench]]
 name = "sort_site_workloads"
 harness = false
+
+# Issue #1031 - the saturated-input drop filter, binary search against a monotonic cursor, and the enclosing drop_saturated_inputs call.
+[[bench]]
+name = "saturated_input_drop"
+harness = false
