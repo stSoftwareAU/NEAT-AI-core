@@ -41,9 +41,12 @@ Closes #1031.
   density drop every removable edge instead (98 of each neuron's 99 inward edges
   in the bench). The filter group's `all` does remove every index, because it
   drives the filter directly.
-- The change is kept. The filter is faster at every drop density above one, and
-  level at zero or one drop. Allocations and peak memory are identical, and the
-  enclosing call shows no change beyond the drift its no-drop control shows.
+- The change is kept. The filter is faster at every drop density from 1% up
+  (1.0x to 1.3x at 1%, 1.2x to 1.6x at 10%, 1.1x to 2.1x at 50%, 2.0x to 7.5x at
+  `all`, across the four sizes). At zero or one drop it is 0.5% to 4.0% slower
+  (table below); zero drops never reaches the filter in production. Allocations
+  and peak memory are identical, and the enclosing call shows no change beyond
+  the drift its no-drop control shows.
 
 ### Undiscoverable Facts
 
@@ -69,61 +72,121 @@ Backend/library change: no UI surface.
   run and the change run in all 20 cases. For example, 100 000 synapses at `all`
   is 882 205 allocations and a 19 317 624-byte peak.
 
-**Command.**
+**Commands.** Run for this review on the committed bench, with no time flags,
+so the bench's own settings apply.
 
 ```text
-# on the base source of compact_saturated_input.rs (origin/Develop 3516556)
-cargo bench -p neat-core --bench saturated_input_drop -- enclosing --save-baseline before --warm-up-time 1 --measurement-time 3
-# on the change
-cargo bench -p neat-core --bench saturated_input_drop -- --baseline-lenient before --warm-up-time 1 --measurement-time 3
+# filter group: before and after are both in the bench, so one run gives both
+cargo bench -p neat-core --bench saturated_input_drop -- filter
+
+# enclosing group, on the base source of compact_saturated_input.rs
+# (git show origin/Develop:neat-core/src/compact_saturated_input.rs, merge base 3516556)
+cargo bench -p neat-core --bench saturated_input_drop -- enclosing --save-baseline before
+# then on the change
+cargo bench -p neat-core --bench saturated_input_drop -- enclosing --baseline-lenient before
 ```
+
+What the bench collects. The bench pins its own settings and they take
+precedence over the command line, so no `--sample-size`, `--warm-up-time` or
+`--measurement-time` flag was passed. An earlier version of this summary quoted
+`--warm-up-time 1 --measurement-time 3` and 100 samples per cell; neither
+applied to the committed bench.
+
+| group     | samples per cell                      | warm-up | measurement time |
+| --------- | ------------------------------------- | ------- | ---------------- |
+| filter    | 20                                    | 500 ms  | 2 s              |
+| enclosing | 20, or 10 for 10 000 or more synapses | 500 ms  | Criterion default (5 s), extended by Criterion when the samples do not fit |
 
 **Host.**
 
-- Hardware: aarch64, 7 vCPU, 7 GiB RAM. It is a shared container running other
-  work in parallel.
+- Hardware: aarch64, 21 vCPU, 54 GiB RAM, a shared container (load average
+  about 1 during the runs).
 - Toolchain: `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, release profile
   (`opt-level = 3`, fat LTO, one codegen unit).
 
-**Timings.** These are indicative only: shared, parallel host, and nothing gates
-on them. The figures are Criterion medians, and each is the centre of a 95%
-interval quoted in full in the run log. Each cell has 100 samples, or 10 for
-enclosing cases of 10 000 or more synapses.
+**Timings.** These are indicative only: shared host, one run of each command,
+and nothing gates on them. Each cell is Criterion's point estimate with the
+lower and upper bounds of its 95% confidence interval in brackets, copied from
+the run log.
 
-The affected operation, the retained-synapse filter, at 100 000 synapses:
+The affected operation, the retained-synapse filter, before and after:
 
-| density | before (binary search) | after (cursor) |
-| ------- | ---------------------- | -------------- |
-| none    | 5.91 ms                | 5.85 ms        |
-| single  | 5.84 ms                | 5.79 ms        |
-| 1%      | 6.86 ms                | 5.74 ms        |
-| 10%     | 7.80 ms                | 5.32 ms        |
-| 50%     | 6.79 ms                | 3.39 ms        |
-| all     | 1.59 ms                | 0.215 ms       |
+| synapses | density | before (binary search) | after (cursor) |
+| -------- | ------- | ---------------------- | -------------- |
+| 100 | none | 5.3554 µs (5.3310 µs – 5.3953 µs) | 5.3805 µs (5.3642 µs – 5.4015 µs) |
+| 100 | single | 5.6683 µs (5.6572 µs – 5.6806 µs) | 5.7040 µs (5.6968 µs – 5.7128 µs) |
+| 100 | 1pct | 5.8481 µs (5.8443 µs – 5.8516 µs) | 5.2760 µs (5.2683 µs – 5.2862 µs) |
+| 100 | 10pct | 5.5335 µs (5.5110 µs – 5.5595 µs) | 4.0507 µs (4.0457 µs – 4.0576 µs) |
+| 100 | 50pct | 3.0578 µs (3.0485 µs – 3.0657 µs) | 2.7056 µs (2.7006 µs – 2.7113 µs) |
+| 100 | all | 416.99 ns (416.72 ns – 417.25 ns) | 211.39 ns (210.82 ns – 211.80 ns) |
+| 1 000 | none | 53.327 µs (53.233 µs – 53.398 µs) | 54.341 µs (54.241 µs – 54.415 µs) |
+| 1 000 | single | 53.926 µs (53.849 µs – 53.993 µs) | 54.363 µs (54.216 µs – 54.497 µs) |
+| 1 000 | 1pct | 55.548 µs (55.513 µs – 55.576 µs) | 54.082 µs (54.031 µs – 54.139 µs) |
+| 1 000 | 10pct | 58.732 µs (58.650 µs – 58.812 µs) | 49.812 µs (49.753 µs – 49.880 µs) |
+| 1 000 | 50pct | 46.659 µs (46.629 µs – 46.684 µs) | 30.201 µs (30.155 µs – 30.233 µs) |
+| 1 000 | all | 6.8143 µs (6.7785 µs – 6.8447 µs) | 1.9759 µs (1.9533 µs – 1.9977 µs) |
+| 10 000 | none | 528.92 µs (526.00 µs – 533.23 µs) | 549.96 µs (545.57 µs – 555.26 µs) |
+| 10 000 | single | 519.55 µs (519.15 µs – 520.22 µs) | 528.08 µs (526.81 µs – 530.07 µs) |
+| 10 000 | 1pct | 625.42 µs (624.93 µs – 625.88 µs) | 541.92 µs (541.42 µs – 542.58 µs) |
+| 10 000 | 10pct | 669.89 µs (668.97 µs – 670.43 µs) | 496.07 µs (495.67 µs – 496.33 µs) |
+| 10 000 | 50pct | 582.41 µs (581.82 µs – 582.82 µs) | 305.94 µs (305.32 µs – 306.46 µs) |
+| 10 000 | all | 112.47 µs (112.43 µs – 112.52 µs) | 20.016 µs (20.001 µs – 20.034 µs) |
+| 100 000 | none | 5.2817 ms (5.2797 ms – 5.2834 ms) | 5.3447 ms (5.3426 ms – 5.3469 ms) |
+| 100 000 | single | 5.2545 ms (5.2517 ms – 5.2568 ms) | 5.3171 ms (5.3155 ms – 5.3187 ms) |
+| 100 000 | 1pct | 6.7787 ms (6.7758 ms – 6.7821 ms) | 5.2669 ms (5.2621 ms – 5.2706 ms) |
+| 100 000 | 10pct | 7.6694 ms (7.6620 ms – 7.6753 ms) | 4.8024 ms (4.7975 ms – 4.8058 ms) |
+| 100 000 | 50pct | 6.5387 ms (6.5357 ms – 6.5432 ms) | 3.0674 ms (3.0624 ms – 3.0713 ms) |
+| 100 000 | all | 1.5074 ms (1.5067 ms – 1.5082 ms) | 201.06 µs (200.76 µs – 201.27 µs) |
 
-At 10 000 synapses, 50% is 620 → 336 µs and `all` is 119 → 21.5 µs. At 100
-synapses, `none` read 5.77 → 6.35 µs and `all` 450 → 227 ns. Zero drops never
-reaches the filter in production, because the function returns early.
+The filter's gain is clear of the intervals from 1% density up (for example
+100 000 synapses at 10%: 7.669 ms against 4.802 ms, intervals 7.662 to 7.675 ms
+and 4.798 to 4.806 ms). At `none` and `single` the cursor is 0.5% to 4.0%
+slower, with non-overlapping intervals in most cells: at 100 000 synapses `none`
+is 5.282 ms against 5.345 ms, and the widest gap is 10 000 synapses at `none`
+(528.9 µs against 550.0 µs, intervals 526.0 to 533.2 µs and 545.6 to 555.3 µs).
+That is small beside the host's drift in the enclosing control below, but it
+should be read as a small real cost on a short drop list, not as no change.
+Zero drops never reaches the filter in production, because the function returns
+early.
 
 The enclosing workload, the whole `drop_saturated_inputs` call. The change
-column is Criterion's change estimate:
+estimate is Criterion's comparison of the change run against the saved
+base-source run, with its 95% interval and p-value:
 
-| synapses | none  | single       | 10%          | 50%          | all   |
-| -------- | ----- | ------------ | ------------ | ------------ | ----- |
-| 100      | +3.8% | +2.7%        | +0.8% (n.s.) | +1.1%        | +1.1% |
-| 1 000    | +1.1% | +0.6% (n.s.) | +0.7% (n.s.) | +1.7%        | +1.1% |
-| 10 000   | +2.6% | +0.7% (n.s.) | +0.5% (n.s.) | +0.2% (n.s.) | +1.0% |
-| 100 000  | +8.0% | +11.1%       | +6.4%        | +1.9%        | −3.6% |
+| synapses | density | before (base source) | after (change) | change estimate (95% interval) | p |
+| -------- | ------- | -------------------- | -------------- | ------------------------------ | - |
+| 100 | none | 35.022 µs (34.967 µs – 35.090 µs) | 35.014 µs (34.973 µs – 35.051 µs) | +0.0587% (−0.1213% to +0.2087%) | 0.53 |
+| 100 | single | 43.193 µs (43.101 µs – 43.315 µs) | 43.353 µs (43.238 µs – 43.522 µs) | +0.2570% (−0.0542% to +0.5486%) | 0.12 |
+| 100 | 10pct | 732.65 µs (731.11 µs – 734.46 µs) | 730.74 µs (727.71 µs – 733.84 µs) | −0.3652% (−0.6651% to −0.0551%) | 0.03 |
+| 100 | 50pct | 729.58 µs (728.67 µs – 731.15 µs) | 741.98 µs (738.11 µs – 745.74 µs) | +0.8132% (+0.1196% to +1.5054%) | 0.03 |
+| 100 | all | 758.25 µs (750.23 µs – 764.47 µs) | 739.08 µs (733.91 µs – 744.36 µs) | −0.8049% (−1.9783% to +0.3298%) | 0.20 |
+| 1 000 | none | 281.59 µs (280.58 µs – 283.18 µs) | 287.29 µs (286.20 µs – 288.54 µs) | +1.5461% (+0.9124% to +2.1446%) | 0.00 |
+| 1 000 | single | 338.86 µs (338.10 µs – 339.98 µs) | 344.53 µs (343.55 µs – 345.40 µs) | +1.3648% (+0.9724% to +1.7151%) | 0.00 |
+| 1 000 | 10pct | 1.1237 ms (1.1233 ms – 1.1240 ms) | 1.1382 ms (1.1327 ms – 1.1427 ms) | +0.9500% (+0.6569% to +1.2778%) | 0.00 |
+| 1 000 | 50pct | 3.9429 ms (3.9371 ms – 3.9513 ms) | 3.9704 ms (3.9493 ms – 3.9905 ms) | +0.4165% (−0.0858% to +0.8198%) | 0.07 |
+| 1 000 | all | 7.4412 ms (7.4353 ms – 7.4463 ms) | 7.4803 ms (7.4641 ms – 7.4963 ms) | +0.4772% (+0.2855% to +0.6904%) | 0.00 |
+| 10 000 | none | 4.9660 ms (4.9615 ms – 4.9757 ms) | 5.1431 ms (5.0853 ms – 5.1938 ms) | +4.6219% (+2.8023% to +6.3707%) | 0.00 |
+| 10 000 | single | 5.5752 ms (5.5650 ms – 5.6028 ms) | 5.8067 ms (5.7350 ms – 5.8511 ms) | +3.5504% (+2.4274% to +4.6239%) | 0.00 |
+| 10 000 | 10pct | 15.244 ms (15.226 ms – 15.257 ms) | 15.613 ms (15.491 ms – 15.751 ms) | +2.1018% (+1.4044% to +2.7714%) | 0.00 |
+| 10 000 | 50pct | 50.487 ms (50.398 ms – 50.592 ms) | 51.235 ms (50.997 ms – 51.664 ms) | +1.8888% (+0.9199% to +3.1231%) | 0.00 |
+| 10 000 | all | 93.867 ms (93.603 ms – 94.162 ms) | 95.667 ms (95.186 ms – 96.365 ms) | +1.4919% (+0.4780% to +2.4841%) | 0.01 |
+| 100 000 | none | 292.07 ms (290.73 ms – 293.03 ms) | 286.11 ms (284.23 ms – 288.41 ms) | −2.0403% (−2.7900% to −1.1576%) | 0.00 |
+| 100 000 | single | 302.36 ms (302.04 ms – 302.68 ms) | 286.25 ms (284.49 ms – 288.18 ms) | −5.3277% (−5.8758% to −4.7367%) | 0.00 |
+| 100 000 | 10pct | 562.92 ms (561.03 ms – 564.60 ms) | 542.48 ms (539.36 ms – 545.88 ms) | −3.6312% (−4.2777% to −3.0130%) | 0.00 |
+| 100 000 | 50pct | 1.5439 s (1.5419 s – 1.5456 s) | 1.5542 s (1.5420 s – 1.5680 s) | +0.6722% (−0.0792% to +1.5791%) | 0.16 |
+| 100 000 | all | 2.7706 s (2.7656 s – 2.7761 s) | 2.9050 s (2.8766 s – 2.9320 s) | +4.8508% (+3.8196% to +5.8383%) | 0.00 |
 
-At 100 000 synapses `all` took 3.12 s before and 3.01 s after.
+The `none` rows are the control. With no drop the function returns before the
+filter, so before and after run identical code, yet the change estimate ranged
+from −2.0% (100 000 synapses) to +4.6% (10 000 synapses), and `single` ranged
+from −5.3% to +3.6%. Run-to-run drift on this host is therefore about ±5%, and
+every enclosing row sits inside that range, the largest being 100 000 synapses
+at `all` (+4.9%). The filter's saving at 100 000 synapses (about 1.3 ms at `all`)
+is under 0.1% of a 2.8 s call, so it is not visible in the enclosing call, and
+the sign of the enclosing changes tracks the drift, not the filter. These
+figures replace the earlier run's, which carried no intervals.
 
-The `none` column is the control. With no drop the function returns before the
-filter, so before and after run identical code, yet it moved +1% to +8%.
-Run-to-run drift on this host is therefore at least that large. The filter's
-saving at 100 000 synapses (about 1.4 ms at `all`) is under 0.1% of a 3 s call,
-so it is not visible in the enclosing call.
-
-Owner step: rerun both commands on a quiet machine to get a clean enclosing
+Owner step: rerun the commands on a quiet machine for a cleaner enclosing
 comparison.
 
 Provenance numbers this diff adds: #1031: Traverse sorted saturated-input
