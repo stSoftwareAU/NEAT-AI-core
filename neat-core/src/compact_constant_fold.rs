@@ -822,8 +822,9 @@ fn fold_one(
         .iter()
         .map(|(uuid, &value)| (uuid, value))
         .collect();
+    // Each input index is parsed once (Issue #1030).
     observed_inputs
-        .sort_by_key(|(uuid, _)| uuid.trim_start_matches("input-").parse::<usize>().ok());
+        .sort_by_cached_key(|(uuid, _)| uuid.trim_start_matches("input-").parse::<usize>().ok());
     producers.extend(
         observed_inputs
             .into_iter()
