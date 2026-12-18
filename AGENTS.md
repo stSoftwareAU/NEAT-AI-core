@@ -695,7 +695,10 @@ the comparison. `neat-core/tests/creature_width_contract.rs` pins the rule at
 the four JSON sites (each was mutation-checked individually — dropping any one
 call fails its own tests), and the score pass and the propagate layout are
 pinned by the width tests in `neat-core/src/score.rs`'s and
-`neat-core/src/propagate_layout.rs`'s own test modules.
+`neat-core/src/propagate_layout.rs`'s own test modules. The propagate layout's
+refusal is also measured for cost by
+`neat-core/tests/creature_width_allocations.rs` (Issue #1011), so moving its
+width check behind the input walk fails there.
 
 The **upper** bound is there for a different reason and must stay ahead of every
 caller (Issue #622). `input` is a declared count the payload never backs, and
