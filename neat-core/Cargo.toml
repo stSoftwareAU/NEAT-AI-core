@@ -104,6 +104,12 @@ harness = false
 name = "graft_workload"
 harness = false
 
+# Issue #1030 - the unity-constant merge re-sort and the observed-input ordering,
+# each `sort_by_key` against `sort_by_cached_key` with its own verbatim key.
+[[bench]]
+name = "sort_key_sites"
+harness = false
+
 [[example]]
 name = "reachability_mutation_experiment"
 test = true
