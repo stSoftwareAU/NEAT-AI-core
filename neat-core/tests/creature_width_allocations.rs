@@ -30,6 +30,10 @@
 //! a prune that *succeeds* rather than a refusal, and the outcome is asserted
 //! beside the cost so a prune that silently did nothing cannot read as a pass.
 //!
+//! `PropagateLayout::from_creature` (Issue #1011) sizes one UUID key and one
+//! neuron template per declared input, so it carries the same ceiling and is
+//! measured here exactly as the refusals above are.
+//!
 //! Modelled on `tests/topology_ops_allocations.rs`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -37,6 +41,7 @@ use std::cell::Cell;
 
 use neat_core::if_graft::{GraftError, validate_creature_topology};
 use neat_core::network::MAX_NODE_COUNT;
+use neat_core::propagate_layout::PropagateLayout;
 use neat_core::{
     CleanupError, CorpusIfError, CreatureError, CreatureExport, MemeticExport,
     MemeticWeightRowExport, MemeticWeights, NeuronExport, SynapseExport, TargetRemovalError,
@@ -345,6 +350,27 @@ fn the_synapse_half_refuses_an_oversized_declared_input_without_paying_for_it() 
             &mut stats,
         ))
     });
+}
+
+#[test]
+fn propagate_layout_refuses_an_oversized_declared_input_without_paying_for_it() {
+    // Issue #1011 — `PropagateLayout::from_creature` sizes one UUID key and one
+    // neuron template per declared input, so the width ceiling must answer ahead of it.
+    assert_width_is_not_walked("PropagateLayout::from_creature", |creature| {
+        match PropagateLayout::from_creature(creature) {
+            Err(message) if message.contains("exceeding the maximum") => true,
+            Err(message) => panic!("refused, but not for its declared width: {message}"),
+            Ok(_) => panic!("a declared width past the ceiling was accepted"),
+        }
+    });
+}
+
+#[test]
+fn propagate_layout_builds_at_a_supported_width() {
+    // Control: the same fixture at width 1 is accepted, so the refusal above
+    // comes from the width and not from the fixture.
+    let layout = PropagateLayout::from_creature(&creature_declaring(1)).unwrap();
+    assert_eq!(layout.input_count, 1);
 }
 
 /// One UUID-keyed memetic weight row.
