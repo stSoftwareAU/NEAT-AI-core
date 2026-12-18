@@ -1221,14 +1221,19 @@ fn build_grafted(
 ///
 /// Appending a graft's synapses to the base creature's list leaves them out of
 /// order, so the assembled creature is re-sorted rather than emitted piecemeal.
-/// An endpoint naming no neuron sorts last (`u32::MAX`) instead of being
+/// An endpoint naming no neuron sorts last (`usize::MAX`) instead of being
 /// dropped, so the validator still reports it rather than the graft quietly
-/// reordering a broken creature. The sort is stable, so synapses sharing a
-/// triple keep their relative order and remain reportable as duplicates.
-pub(crate) fn sort_synapses_canonically(creature: &mut CreatureExport) {
+/// reordering a broken creature. The sort is stable (`sort_by_cached_key` is),
+/// so synapses sharing a triple keep their relative order and remain
+/// reportable as duplicates.
+///
+/// This is the supported public API for consumers that need canonical wire
+/// order, such as NEAT-AI-Rebase (Issue #1030). The `(from index, to index,
+/// role)` key is built once per synapse rather than once per comparison.
+pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
     let map = index_map(creature);
     let resolve = |uuid: &str| -> usize { map.get(uuid).copied().unwrap_or(usize::MAX) };
-    creature.synapses.sort_by_key(|s| {
+    creature.synapses.sort_by_cached_key(|s| {
         (
             resolve(&s.from_uuid),
             resolve(&s.to_uuid),

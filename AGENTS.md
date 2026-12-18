@@ -635,6 +635,15 @@ rejection is a typed `GraftError` with **no creature produced** — a caller nev
 hand-edits neuron/synapse JSON to add a decision node, and NEAT-AI-Forests reads
 its interpretation of the roles from here rather than inventing one.
 
+`sort_synapses_canonically` (public since Issue #1030) is the one canonical
+wire-order sorter — `(from index, to index, role)`, stable, unknown endpoints
+last — that grafts, pruning, compaction rewrites and consumers such as
+NEAT-AI-Rebase call rather than restating the key. `compact_unity_constant.rs`
+keeps its own key because it resolves `input-N` loosely (`parse::<usize>`, input
+wins over a neuron of that name) and `compact_constant_fold.rs` sorts observed
+inputs by a different key, so neither reuses it. Gate:
+`neat-core/tests/canonical_synapse_order.rs`.
+
 `validate_creature_topology` is the gate at both ends. It **reuses**
 `validate_creature_width`, `validate_topology_typed`,
 `validate_structural_integrity` and `validate_no_duplicate_synapses` — do not

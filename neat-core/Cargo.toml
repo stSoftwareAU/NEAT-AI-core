@@ -94,6 +94,16 @@ harness = false
 name = "compact_creature"
 harness = false
 
+# Issue #1030 - canonical synapse sort before/after (`sort_by_key` against
+# `sort_by_cached_key`) with allocation counts, and the enclosing graft workload.
+[[bench]]
+name = "canonical_synapse_sort"
+harness = false
+
+[[bench]]
+name = "graft_workload"
+harness = false
+
 [[example]]
 name = "reachability_mutation_experiment"
 test = true
