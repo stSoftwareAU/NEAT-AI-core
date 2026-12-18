@@ -223,11 +223,21 @@ pub fn drop_saturated_inputs(
         .collect();
 
     let mut candidate = creature.clone();
+    // One monotonic pass: synapse indices ascend and `drops` is sorted, so each
+    // drop is met in order; repeats (two listed neurons sharing a uuid) are all
+    // consumed at their index (Issue #1031).
+    let mut pending = drops.iter().map(|&(d, _)| d).peekable();
     candidate.synapses = creature
         .synapses
         .iter()
         .enumerate()
-        .filter(|(i, _)| drops.binary_search_by_key(i, |&(d, _)| d).is_err())
+        .filter(|&(i, _)| {
+            let mut dropped = false;
+            while pending.next_if_eq(&i).is_some() {
+                dropped = true;
+            }
+            !dropped
+        })
         .map(|(_, s)| s.clone())
         .collect();
 
