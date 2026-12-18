@@ -48,6 +48,8 @@ pub mod compact_parallel_bridge;
 pub mod compact_recorded_f32;
 pub mod compact_remove_neuron;
 pub mod compact_saturated_input;
+#[cfg(test)]
+mod compact_saturated_input_differential;
 pub mod compact_score_verified;
 pub mod compact_score_verified_json;
 pub mod compact_signature_merge;
