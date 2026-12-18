@@ -72,9 +72,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::creature::{
-    CreatureError, CreatureExport, NeuronExport, SynapseExport, input_wire_uuid, is_if_squash,
-    parse_squash_name, parse_synapse_type, squash_name_from, synapse_type_name_from,
-    validate_creature_width, validate_no_duplicate_synapses,
+    CreatureError, CreatureExport, NeuronExport, SynapseExport, canonical_input_index,
+    input_wire_uuid, is_if_squash, parse_squash_name, parse_synapse_type, squash_name_from,
+    synapse_type_name_from, validate_creature_width, validate_no_duplicate_synapses,
 };
 use crate::frozen_topology::check_frozen_topology;
 use crate::squash::SquashType;
@@ -584,13 +584,11 @@ impl From<CreatureError> for GraftError {
 /// [`validate_creature_width`]** (Issue #622). `creature.input` is a declared
 /// count with no backing data, and this walk turns it into one owned `String`
 /// per declared input — so an unbounded width sets the memory spent here from
-/// a payload under 100 bytes. Every route in reaches that check first, by one
-/// of two paths: [`validate_creature_topology`] calls it directly (and every
-/// `graft_*` entry point calls that before [`place_and_build`]), while
-/// [`sort_synapses_canonically`] is reached from
-/// [`crate::prune_cleanup::cleanup_creature_with`], which calls it at its own
-/// boundary, and from [`crate::decision_tree`]'s own fixtures. A new caller
-/// owes the same check.
+/// a payload under 100 bytes. Every route in reaches that check first:
+/// [`validate_creature_topology`] calls it directly (and every `graft_*` entry
+/// point calls that before [`place_and_build`]). A new caller owes the same
+/// check. ([`sort_synapses_canonically`] does not come through here; it
+/// resolves `input-N` arithmetically.)
 fn index_map(creature: &CreatureExport) -> HashMap<String, usize> {
     let mut map = HashMap::with_capacity(creature.input + creature.neurons.len());
     for i in 0..creature.input {
@@ -1230,10 +1228,32 @@ fn build_grafted(
 /// This is the supported public API for consumers that need canonical wire
 /// order, such as NEAT-AI-Rebase (Issue #1030). The `(from index, to index,
 /// role)` key is built once per synapse rather than once per comparison.
+///
+/// It never walks the declared width — `input-N` endpoints resolve
+/// arithmetically — so it is safe on a creature whose width has not been
+/// validated (Issue #1030).
 pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
-    let map = index_map(creature);
-    let resolve = |uuid: &str| -> usize { map.get(uuid).copied().unwrap_or(usize::MAX) };
-    creature.synapses.sort_by_cached_key(|s| {
+    let CreatureExport {
+        neurons,
+        synapses,
+        input,
+        ..
+    } = creature;
+    let input = *input;
+    // Listed neurons only; later duplicates overwrite earlier ones, as in
+    // `index_map`.
+    let mut map: HashMap<&str, usize> = HashMap::with_capacity(neurons.len());
+    for (j, neuron) in neurons.iter().enumerate() {
+        map.insert(neuron.uuid.as_str(), input + j);
+    }
+    let resolve = |uuid: &str| -> usize {
+        map.get(uuid).copied().unwrap_or_else(|| {
+            canonical_input_index(uuid)
+                .filter(|&i| i < input)
+                .unwrap_or(usize::MAX)
+        })
+    };
+    synapses.sort_by_cached_key(|s| {
         (
             resolve(&s.from_uuid),
             resolve(&s.to_uuid),

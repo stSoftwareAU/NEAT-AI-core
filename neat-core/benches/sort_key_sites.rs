@@ -9,6 +9,13 @@
 //! and `after/{n}`. The clone is excluded from every timing. Each fixture
 //! asserts at setup that both forms give the identical ordered result.
 //!
+//! Each group also times `keys_only/{n}`: the cost of building the keys alone
+//! (for `unity_resort` the index map plus the `n` keys, for
+//! `observed_inputs_sort` parsing the `n` keys). Before criterion starts, two
+//! Markdown tables of allocation counts and peak bytes per sort call (clone
+//! excluded), one per group, are printed to stderr, measured with a counting
+//! global allocator.
+//!
 //! ```text
 //! cargo bench -p neat-core --bench sort_key_sites
 //! ```
@@ -17,8 +24,58 @@
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use neat_core::{CreatureExport, NeuronExport, SynapseExport, parse_synapse_type};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashMap;
+use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
+
+struct CountingAlloc;
+
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: every call is forwarded unchanged to `System`; the counters only
+// observe sizes and never touch the returned memory.
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract, which is
+        // exactly `System`'s.
+        let ptr = unsafe { System.alloc(layout) };
+        if !ptr.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            let now = CURRENT.fetch_add(layout.size(), Relaxed) + layout.size();
+            PEAK.fetch_max(now, Relaxed);
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        CURRENT.fetch_sub(layout.size(), Relaxed);
+        // SAFETY: `ptr` and `layout` come from a matching `alloc` above.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: forwarded unchanged under the caller's `realloc` contract.
+        let out = unsafe { System.realloc(ptr, layout, new_size) };
+        if !out.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            if new_size >= layout.size() {
+                let now =
+                    CURRENT.fetch_add(new_size - layout.size(), Relaxed) + new_size - layout.size();
+                PEAK.fetch_max(now, Relaxed);
+            } else {
+                CURRENT.fetch_sub(layout.size() - new_size, Relaxed);
+            }
+        }
+        out
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
 
 const SIZES: [usize; 4] = [100, 1_000, 10_000, 100_000];
 const ORDERS: [&str; 2] = ["nearly_sorted", "shuffled"];
@@ -190,6 +247,73 @@ fn rows(c: &CreatureExport) -> Vec<Row> {
         .collect()
 }
 
+/// Build the index map and the `n` keys alone (no sort), as `unity_resort`
+/// does before sorting.
+fn unity_keys(creature: &CreatureExport) -> Vec<(usize, usize, u8)> {
+    let input = creature.input;
+    let runtime: HashMap<String, usize> = creature
+        .neurons
+        .iter()
+        .enumerate()
+        .map(|(position, neuron)| (neuron.uuid.clone(), input + position))
+        .collect();
+    let index = |uuid: &str| -> usize {
+        uuid.strip_prefix("input-")
+            .and_then(|i| i.parse::<usize>().ok())
+            .filter(|&i| i < input)
+            .or_else(|| runtime.get(uuid).copied())
+            .unwrap_or(usize::MAX)
+    };
+    creature
+        .synapses
+        .iter()
+        .map(|s| (index(&s.from_uuid), index(&s.to_uuid), role_rank(s)))
+        .collect()
+}
+
+/// Allocation count and peak bytes above the starting level for one call of
+/// `run` on `input`; the caller's clone is made before the counters reset.
+fn measure<T>(input: T, run: impl FnOnce(&mut T)) -> (usize, usize) {
+    let mut input = input;
+    let base = CURRENT.load(Relaxed);
+    ALLOCS.store(0, Relaxed);
+    PEAK.store(base, Relaxed);
+    run(&mut input);
+    let allocs = ALLOCS.load(Relaxed);
+    let peak = PEAK.load(Relaxed).saturating_sub(base);
+    black_box(&input);
+    (allocs, peak)
+}
+
+fn report_memory(_c: &mut Criterion) {
+    eprintln!("unity_resort");
+    eprintln!("| variant | order | n | allocations | peak bytes |");
+    eprintln!("|---|---|---|---|---|");
+    for n in SIZES {
+        let shuffled = fixture(n);
+        for order in ORDERS {
+            for form in FORMS {
+                let c = ordered(&shuffled, order);
+                let (allocs, peak) = measure(c, |c| unity_resort(c, form));
+                eprintln!("| {} | {order} | {n} | {allocs} | {peak} |", form.name());
+            }
+        }
+    }
+    eprintln!();
+    eprintln!("observed_inputs_sort");
+    eprintln!("| variant | n | allocations | peak bytes |");
+    eprintln!("|---|---|---|---|");
+    for n in OBSERVED_SIZES {
+        let uuids = observed_uuids(n);
+        for form in FORMS {
+            let base: Vec<(&String, f64)> = uuids.iter().map(|u| (u, 1.0)).collect();
+            let (allocs, peak) = measure(base, |v| observed_sort(v, form));
+            eprintln!("| {} | {n} | {allocs} | {peak} |", form.name());
+        }
+    }
+    eprintln!();
+}
+
 fn bench_unity_resort(c: &mut Criterion) {
     let mut group = c.benchmark_group("unity_resort");
     group.sample_size(20);
@@ -222,6 +346,9 @@ fn bench_unity_resort(c: &mut Criterion) {
                 );
             }
         }
+        group.bench_with_input(BenchmarkId::new("keys_only", n), &shuffled, |b, c| {
+            b.iter(|| black_box(unity_keys(c)));
+        });
     }
     group.finish();
 }
@@ -239,6 +366,16 @@ fn observed_sort(inputs: &mut [(&String, f64)], form: Form) {
     }
 }
 
+/// The shuffled `input-{i}` uuids for `n` observed inputs.
+fn observed_uuids(n: usize) -> Vec<String> {
+    let mut rng = SplitMix64(0x0B5E_0000 + n as u64);
+    let mut order: Vec<usize> = (0..n).collect();
+    for i in (1..n).rev() {
+        order.swap(i, rng.below(i + 1));
+    }
+    order.iter().map(|i| format!("input-{i}")).collect()
+}
+
 fn bench_observed_inputs(c: &mut Criterion) {
     let mut group = c.benchmark_group("observed_inputs_sort");
     group.sample_size(20);
@@ -246,12 +383,7 @@ fn bench_observed_inputs(c: &mut Criterion) {
     group.warm_up_time(Duration::from_millis(500));
     for n in OBSERVED_SIZES {
         group.throughput(Throughput::Elements(n as u64));
-        let mut rng = SplitMix64(0x0B5E_0000 + n as u64);
-        let mut order: Vec<usize> = (0..n).collect();
-        for i in (1..n).rev() {
-            order.swap(i, rng.below(i + 1));
-        }
-        let uuids: Vec<String> = order.iter().map(|i| format!("input-{i}")).collect();
+        let uuids = observed_uuids(n);
         let base: Vec<(&String, f64)> = uuids.iter().map(|u| (u, 1.0)).collect();
         let mut b = base.clone();
         let mut a = base.clone();
@@ -270,9 +402,23 @@ fn bench_observed_inputs(c: &mut Criterion) {
                 );
             });
         }
+        group.bench_with_input(BenchmarkId::new("keys_only", n), &base, |bch, base| {
+            bch.iter(|| {
+                let keys: Vec<Option<usize>> = base
+                    .iter()
+                    .map(|(uuid, _)| uuid.trim_start_matches("input-").parse::<usize>().ok())
+                    .collect();
+                black_box(keys)
+            });
+        });
     }
     group.finish();
 }
 
-criterion_group!(benches, bench_unity_resort, bench_observed_inputs);
+criterion_group!(
+    benches,
+    report_memory,
+    bench_unity_resort,
+    bench_observed_inputs
+);
 criterion_main!(benches);

@@ -6,8 +6,8 @@
 
 use neat_core::incumbent::sha256_hex;
 use neat_core::{
-    CompactOptions, CreatureExport, IfCorrectionSpec, NeuronExport, SynapseExport,
-    compact_creature, compile_creature, creature_to_json, graft_if_correction,
+    AggregateBypassScope, CreatureExport, IfCorrectionSpec, NeuronExport, SynapseExport,
+    bypass_single_input_aggregates, compile_creature, creature_to_json, graft_if_correction,
     linear_base_creature, parse_synapse_type, prune_neuron, sort_synapses_canonically,
     validate_creature_topology,
 };
@@ -365,19 +365,8 @@ fn key(s: &SynapseExport) -> (String, String, u8) {
     )
 }
 
-fn assert_pipeline_output(
-    case: &str,
-    out: &CreatureExport,
-    rows: &[Vec<f32>],
-    already_canonical: bool,
-) {
+fn assert_pipeline_output(case: &str, out: &CreatureExport, rows: &[Vec<f32>]) {
     assert_matches_reference(case, out);
-    // A pass that does not re-sort (compaction) is compared in canonical order.
-    let mut out = out.clone();
-    if !already_canonical {
-        reference_sort(&mut out);
-    }
-    let out = &out;
     // Unique keys make the canonical order unique, so any correct sorter agrees.
     let mut keys: Vec<_> = out.synapses.iter().map(key).collect();
     keys.sort();
@@ -460,18 +449,59 @@ fn graft_output_is_canonical_and_scores_the_same_through_the_reference_order() {
         "graft",
         &out,
         &[vec![0.0], vec![0.4], vec![0.9], vec![-3.0]],
-        true,
     );
 }
 
 #[test]
 fn prune_output_is_canonical_and_scores_the_same_through_the_reference_order() {
     let result = prune_neuron(&small_graph(), "h1", None).expect("prune");
-    assert_pipeline_output("prune", &result.creature, &rows(), true);
+    assert_pipeline_output("prune", &result.creature, &rows());
 }
 
 #[test]
-fn compact_output_is_canonical_and_scores_the_same_through_the_reference_order() {
-    let report = compact_creature(&small_graph(), &CompactOptions::default()).expect("compact");
-    assert_pipeline_output("compact", &report.creature, &rows(), false);
+fn aggregate_bypass_output_is_canonical_and_scores_the_same_through_the_reference_order() {
+    let mut minimum = neuron("hidden", "m", "MINIMUM");
+    minimum.bias = -0.0;
+    let mut o1 = neuron("output", "o1", "IDENTITY");
+    o1.bias = -0.0;
+    let mut original = creature(
+        2,
+        vec![
+            neuron("hidden", "h0", "TANH"),
+            minimum,
+            neuron("output", "o0", "IDENTITY"),
+            o1,
+        ],
+        vec![
+            syn("input-0", "h0", 0.5, None),
+            syn("input-1", "m", 1.0, None),
+            syn("h0", "o0", 0.9, None),
+            syn("m", "o1", 0.7, None),
+        ],
+    );
+    original.output = 2;
+
+    let result = bypass_single_input_aggregates(&original, AggregateBypassScope::Exact)
+        .expect("aggregate bypass");
+
+    // Hand-derived: the sole-input MINIMUM "m" (weight 1.0, bias -0.0) feeding an
+    // IDENTITY consumer with bias -0.0 is bypassed bit-exactly, so input-1 -> m
+    // and m -> o1 collapse into input-1 -> o1. The rewrite appends that edge
+    // after h0 -> o0; canonical order (from index, to index) puts it before
+    // h0 -> o0 because input-1 precedes every hidden neuron. Positive control:
+    // exactly one bypass, of "m".
+    assert_eq!(result.bypassed.len(), 1, "one aggregate is bypassed");
+    assert_eq!(result.bypassed[0].uuid, "m");
+    let order: Vec<(&str, &str)> = result
+        .creature
+        .synapses
+        .iter()
+        .map(|s| (s.from_uuid.as_str(), s.to_uuid.as_str()))
+        .collect();
+    assert_eq!(order, [("input-0", "h0"), ("input-1", "o1"), ("h0", "o0")]);
+    assert_pipeline_output(
+        "aggregate bypass",
+        &result.creature,
+        &[vec![0.0, 0.0], vec![1.0, -1.0], vec![0.3, -2.0]],
+    );
 }
