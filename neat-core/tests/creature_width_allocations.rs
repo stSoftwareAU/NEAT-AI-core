@@ -34,6 +34,10 @@
 //! neuron template per declared input, so it carries the same ceiling and is
 //! measured here exactly as the refusals above are.
 //!
+//! `sort_synapses_canonically` (Issue #1030) is public, so an out-of-crate caller
+//! can hand it an unvalidated creature; like the prune it succeeds, and is
+//! measured for doing so without walking the declared width.
+//!
 //! Modelled on `tests/topology_ops_allocations.rs`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -46,7 +50,8 @@ use neat_core::{
     CleanupError, CorpusIfError, CreatureError, CreatureExport, MemeticExport,
     MemeticWeightRowExport, MemeticWeights, NeuronExport, SynapseExport, TargetRemovalError,
     ValidateOptions, ValidationFailure, ValidationStats, compile_creature, creature_validate,
-    flatten_corpus_decided_ifs, remove_by_mean_ablation, validate_synapse_and_memetic_rules,
+    flatten_corpus_decided_ifs, remove_by_mean_ablation, sort_synapses_canonically,
+    validate_synapse_and_memetic_rules,
 };
 use std::collections::BTreeMap;
 
@@ -448,4 +453,42 @@ fn pruning_a_memetic_record_does_not_walk_the_declared_input_width() {
     // arithmetically instead, so the cost follows the payload; `cost_of_pruning`
     // asserts the prune still resolved both vocabularies while spending it.
     assert_cost_does_not_follow_the_width("CreatureExport::prune_memetic", cost_of_pruning);
+}
+
+/// Bytes this thread allocated sorting synapses on a creature declaring
+/// `input` observations — and the assertion that the sort actually sorted.
+///
+/// The rows start as `input-1 -> output-0`, `input-0 -> output-0`; the
+/// canonical order is by from index, so `input-0` (index 0) must come first.
+/// A sort that did nothing fails here rather than reading as a cheap pass.
+fn cost_of_canonical_sort(input: usize) -> usize {
+    let mut creature = creature_declaring(input);
+    let row = |from: &str| SynapseExport {
+        from_uuid: from.to_string(),
+        to_uuid: "output-0".to_string(),
+        weight: 1.0,
+        synapse_type: None,
+        frozen: None,
+    };
+    creature.synapses = vec![row("input-1"), row("input-0")];
+
+    THREAD_BYTES.with(|counter| counter.set(0));
+    sort_synapses_canonically(&mut creature);
+    let spent = THREAD_BYTES.with(Cell::get);
+
+    let order: Vec<&str> = creature
+        .synapses
+        .iter()
+        .map(|s| s.from_uuid.as_str())
+        .collect();
+    assert_eq!(order, vec!["input-0", "input-1"]);
+    spent
+}
+
+#[test]
+fn canonical_sort_does_not_walk_an_oversized_declared_input() {
+    // Issue #1030 — public, so reachable with a width nothing has validated.
+    // `input-N` endpoints resolve arithmetically; `cost_of_canonical_sort`
+    // asserts the rows still came out in canonical order.
+    assert_cost_does_not_follow_the_width("sort_synapses_canonically", cost_of_canonical_sort);
 }
