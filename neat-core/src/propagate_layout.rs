@@ -9,7 +9,7 @@
 
 use crate::backprop_signal::BackpropConfig;
 use crate::creature::{
-    CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
+    CreatureExport, input_wire_uuid, parse_squash_name, parse_synapse_type, validate_creature_width,
 };
 use crate::network::CompiledNetwork;
 use crate::range::apply_get_range;
@@ -101,15 +101,14 @@ impl PropagateLayout {
 
         let mut uuid_to_prop: HashMap<String, usize> = HashMap::new();
         for i in 0..input_count {
-            uuid_to_prop.insert(format!("input-{i}"), i);
+            uuid_to_prop.insert(input_wire_uuid(i), i);
         }
         for (i, n) in creature.neurons.iter().enumerate() {
             uuid_to_prop.insert(n.uuid.clone(), input_count + i);
         }
 
         let mut neuron_templates = Vec::with_capacity(neuron_count);
-        for i in 0..input_count {
-            let _ = i;
+        for _ in 0..input_count {
             let (lo, hi) = apply_get_range(SquashType::Identity);
             neuron_templates.push(NeuronTemplate {
                 squash_type: SquashType::Identity as u8,
