@@ -66,19 +66,17 @@ fn in_canonical_order(
     neurons: &[NeuronExport],
     synapses: Vec<SynapseExport>,
 ) -> Vec<SynapseExport> {
-    let index = |uuid: &str| -> usize {
-        match uuid.strip_prefix("input-") {
-            Some(i) => i.parse().expect("input index"),
-            None => inputs + neurons.iter().position(|n| n.uuid == uuid).expect("known"),
-        }
-    };
     let positions: std::collections::HashMap<&str, usize> = neurons
         .iter()
         .enumerate()
         .map(|(p, n)| (n.uuid.as_str(), inputs + p))
         .collect();
-    let index =
-        |uuid: &str| -> usize { positions.get(uuid).copied().unwrap_or_else(|| index(uuid)) };
+    let index = |uuid: &str| -> usize {
+        match uuid.strip_prefix("input-") {
+            Some(i) => i.parse().expect("input index"),
+            None => positions[uuid],
+        }
+    };
     let mut keyed: Vec<_> = synapses
         .into_iter()
         .map(|s| ((index(&s.from_uuid), index(&s.to_uuid)), s))
