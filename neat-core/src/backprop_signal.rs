@@ -273,8 +273,8 @@ impl LearningSignal {
     /// which would move the low-order bits from run to run.
     ///
     /// A signal of a different shape is a bug in the caller, not something to
-    /// paper over: merging stops at the shorter side and the mismatch is
-    /// reported.
+    /// paper over: a shape mismatch is refused with `Err` before anything is
+    /// merged, so `self` is left unchanged.
     pub fn merge(&mut self, other: &Self) -> Result<(), String> {
         if self.biases.len() != other.biases.len() || self.weights.len() != other.weights.len() {
             return Err(format!(
