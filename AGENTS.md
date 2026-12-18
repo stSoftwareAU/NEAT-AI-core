@@ -635,6 +635,16 @@ rejection is a typed `GraftError` with **no creature produced** — a caller nev
 hand-edits neuron/synapse JSON to add a decision node, and NEAT-AI-Forests reads
 its interpretation of the roles from here rather than inventing one.
 
+`sort_synapses_canonically` (public since Issue #1030) is the one canonical
+wire-order sorter — `(from index, to index, role)`, stable, unknown endpoints
+last — that grafts, pruning and compaction rewrites call, and that consumers such as
+NEAT-AI-Rebase can call rather than restating the key. It resolves `input-N` endpoints arithmetically (`canonical_input_index`) and never walks the declared width, so it is safe on an unvalidated creature; `neat-core/tests/creature_width_allocations.rs` pins that. `compact_unity_constant.rs`
+keeps its own key because it resolves `input-N` loosely (`parse::<usize>`, input
+wins over a neuron of that name) and `compact_constant_fold.rs` sorts observed
+inputs by a different key, so neither reuses it; both still build their key once
+per synapse or input (`sort_by_cached_key`). Gate:
+`neat-core/tests/canonical_synapse_order.rs`.
+
 `validate_creature_topology` is the gate at both ends. It **reuses**
 `validate_creature_width`, `validate_topology_typed`,
 `validate_structural_integrity` and `validate_no_duplicate_synapses` — do not
@@ -712,9 +722,9 @@ bypasses it needs its own.
 `neat-core/tests/creature_width_allocations.rs` is the oracle: a counting global
 allocator asserts that answering an impossible width costs O(1) bytes — for the
 routes that refuse it, so re-ordering the check back behind the walk fails even
-though the returned error would be unchanged; and for the prune, which succeeds,
-so re-materialising the input range fails even though the pruned record would be
-unchanged.
+though the returned error would be unchanged; and for the prune and the canonical sort
+(`sort_synapses_canonically`), which succeed, so re-materialising the input range
+fails even though the pruned record or the sorted order would be unchanged.
 
 ## `serde_json` keeps `float_roundtrip` (PR #571)
 

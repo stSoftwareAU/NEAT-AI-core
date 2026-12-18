@@ -173,7 +173,8 @@ pub use decision_tree::{
 };
 pub use if_graft::{
     GraftEdge, GraftError, IfCorrectionSpec, IfNodeSpec, RelaySpec, graft_if_correction,
-    graft_if_node, graft_if_nodes, graft_if_tree, graft_relay_node, validate_creature_topology,
+    graft_if_node, graft_if_nodes, graft_if_tree, graft_relay_node, sort_synapses_canonically,
+    validate_creature_topology,
 };
 pub use network::{CompiledNetwork, NetworkError, NeuronData, SynapseData, hot_synapse_soa};
 // Issue #779 — IDENTITY relay fold and backward-synapse removal from the safe compact pass.
