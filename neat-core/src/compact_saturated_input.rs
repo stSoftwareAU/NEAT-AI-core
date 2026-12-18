@@ -212,8 +212,6 @@ pub fn drop_saturated_inputs(
         });
     }
     drops.sort_by_key(|&(i, _)| i);
-    // Each synapse feeds one neuron and is tried once, so the indices are unique.
-    debug_assert!(drops.windows(2).all(|w| w[0].0 < w[1].0));
 
     let dropped: Vec<DroppedSaturatedInput> = drops
         .iter()
@@ -225,13 +223,21 @@ pub fn drop_saturated_inputs(
         .collect();
 
     let mut candidate = creature.clone();
-    // One monotonic pass: synapse indices ascend and `drops` is sorted (Issue #1031).
+    // One monotonic pass: synapse indices ascend and `drops` is sorted, so each
+    // drop is met in order; repeats (two listed neurons sharing a uuid) are all
+    // consumed at their index (Issue #1031).
     let mut pending = drops.iter().map(|&(d, _)| d).peekable();
     candidate.synapses = creature
         .synapses
         .iter()
         .enumerate()
-        .filter(|&(i, _)| pending.next_if_eq(&i).is_none())
+        .filter(|&(i, _)| {
+            let mut dropped = false;
+            while pending.next_if_eq(&i).is_some() {
+                dropped = true;
+            }
+            !dropped
+        })
         .map(|(_, s)| s.clone())
         .collect();
 

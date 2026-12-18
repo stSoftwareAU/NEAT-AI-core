@@ -3,7 +3,7 @@
 //!
 //! Group `saturated_input_drop/filter/{before|after}/{n}/{density}` times the
 //! affected operation alone: keeping the synapses whose index is not in the
-//! sorted, unique drop list. `before` tests each index with `binary_search_by_key`;
+//! sorted drop list (repeats allowed). `before` tests each index with `binary_search_by_key`;
 //! `after` walks a monotonic cursor over the drop list. `n` is the synapse count
 //! (100 to 100 000) and `density` is `none`, `single`, `1pct`, `10pct`, `50pct`
 //! or `all`. The drop indices come from a fixed-seed SplitMix64 and are identical
@@ -149,7 +149,7 @@ fn neuron(kind: &str, uuid: String, squash: &str, bias: f64) -> NeuronExport {
 
 // ---------------------------------------------------------------- filter ---
 
-/// The drop list for a density: ascending and unique, as production builds it.
+/// The drop list for a density: ascending, as production builds it (repeats are allowed there; this one has none).
 fn drops_for(n: usize, density: &str) -> Vec<(usize, bool)> {
     let mut rng = SplitMix64(0x1031_D120_0000_0000 ^ n as u64);
     let k = match density {
@@ -196,7 +196,13 @@ fn filter_after(synapses: &[SynapseExport], drops: &[(usize, bool)]) -> Vec<Syna
     synapses
         .iter()
         .enumerate()
-        .filter(|&(i, _)| pending.next_if_eq(&i).is_none())
+        .filter(|&(i, _)| {
+            let mut dropped = false;
+            while pending.next_if_eq(&i).is_some() {
+                dropped = true;
+            }
+            !dropped
+        })
         .map(|(_, s)| s.clone())
         .collect::<Vec<_>>()
 }

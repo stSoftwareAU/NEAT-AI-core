@@ -400,8 +400,8 @@ fn nothing_is_removed_when_every_candidate_is_unsaturated() {
 
 #[test]
 fn the_first_synapse_index_is_dropped() {
-    // h = ReLU(-5 + [0,1] + [0,1]) = 0; input-0 -> h is synapse 0 and goes
-    // (remaining [-5,-4]); input-1 is the last inward edge and stays: 1 drop.
+    // h = ReLU(-6 + [0,1] + [0,1]) = 0; input-0 -> h is synapse 0 and goes
+    // (remaining [-6,-5]); input-1 is the last inward edge and stays: 1 drop.
     let (h, synapses) = saturated_relu("h", &[0, 1]);
     let creature = creature_with(
         2,
@@ -439,7 +439,7 @@ fn the_last_synapse_index_is_dropped() {
 
 #[test]
 fn adjacent_synapse_indices_are_dropped() {
-    // One ReLU neuron reads four inputs at bias -5: full [-5,-1] is flat, and
+    // One ReLU neuron reads four inputs at bias -6: full [-6,-2] is flat, and
     // the first three inward edges (adjacent indices 0, 1, 2) go: 3 drops.
     let (h, synapses) = saturated_relu("h", &[0, 1, 2, 3]);
     let creature = creature_with(
@@ -477,7 +477,7 @@ fn sparse_synapse_indices_are_dropped_from_a_shuffled_list() {
 
 #[test]
 fn every_candidate_saturated_drops_one_edge_from_each() {
-    // Six ReLU neurons of two inputs each at bias -5: every one is a candidate,
+    // Six ReLU neurons of two inputs each at bias -6: every one is a candidate,
     // each drops its first inward edge: 6 drops of 18 synapses.
     let mut neurons = vec![neuron("output", "output-0", 0.0, "IDENTITY")];
     let mut synapses = Vec::new();
@@ -507,10 +507,36 @@ fn the_most_removable_case_still_keeps_one_inward_edge_per_neuron() {
 }
 
 #[test]
+fn repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference() {
+    // Two listed hidden neurons share the uuid "h", so each collects the same
+    // inward synapses (indices 0, 1, 2 of input-0..2 -> h). Each is
+    // -6 + [0,3] = [-6,-3], flat: its first two inward edges go, the last
+    // stays, so the drop list holds indices 0, 0, 1, 1. `g` (bias -6, inputs
+    // 3 and 4, indices 4 and 5) comes later and drops index 4: a cursor that
+    // stalls on a repeat would retain it. Total 4 + 1 = 5 drops.
+    let (h, mut synapses) = saturated_relu("h", &[0, 1, 2]);
+    let (h_again, _) = saturated_relu("h", &[0, 1, 2]);
+    let (g, g_synapses) = saturated_relu("g", &[3, 4]);
+    synapses.extend(g_synapses);
+    let creature = creature_with(
+        5,
+        vec![h, h_again, g, neuron("output", "output-0", 0.0, "IDENTITY")],
+        synapses,
+    );
+    let result = assert_same("repeated indices", &creature, &unit_ranges(5), 5);
+    let from_h = result
+        .dropped
+        .iter()
+        .filter(|d| d.from_uuid == "input-0" && d.to_uuid == "h")
+        .count();
+    assert_eq!(from_h, 2, "input-0 -> h is dropped once per listed neuron");
+}
+
+#[test]
 fn a_source_feeding_two_saturated_neurons_is_dropped_from_each() {
-    // Repeated drop indices are not reachable: each synapse feeds one neuron
-    // and is tried once, so the index list is unique (the debug_assert in
-    // `drop_saturated_inputs` guards it). What can repeat is the source:
+    // Here the drop indices are distinct; repeated indices are covered by
+    // `repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference`.
+    // What can repeat is the source:
     // input-0 feeds both h1 (index 0) and h2 (index 2), each with input-1.
     // Each neuron is -6 + [0,2] = [-6,-4], flat; its input-0 edge goes and the
     // last inward edge stays: 2 drops.
@@ -656,7 +682,8 @@ fn an_orphaned_hidden_source_is_removed_by_the_cascade() {
     );
     let ranges = [range("b", -1.0, 1.0), range("input-1", -1.0, 1.0)];
     let result = assert_same("orphan cascade", &creature, &ranges, 1);
-    assert!(result.removed_neurons > 0);
+    // Only `b` is orphaned and removed.
+    assert_eq!(result.removed_neurons, 1);
 }
 
 #[test]
@@ -675,7 +702,7 @@ fn a_randomised_sweep_matches_the_reference() {
                 let start = rng.below(inputs);
                 let picks: Vec<usize> = (0..width).map(|k| (start + k) % inputs).collect();
                 if rng.unit() < fraction {
-                    // Saturated: bias -5 with at most three inputs in [0,1]
+                    // Saturated: bias -6 with at most three inputs in [0,1]
                     // leaves `width - 1` drops.
                     let (n, s) = saturated_relu(&name, &picks);
                     neurons.push(n);
