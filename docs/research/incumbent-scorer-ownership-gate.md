@@ -78,8 +78,8 @@ bats tests/scripts/incumbent_scorer_ownership.bats
 The suite runs the real check over temporary workspaces. It covers:
 
 - `pub fn creatures_equivalent(a: &CreatureExport`,
-  `pub(crate) fn parse_scorer_output(stdout: &str)` and
-  `    fn load_incumbent(path: &Path)` inside `mod tests` are reported with their
+  `pub(crate) fn parse_scorer_output(stdout: &str)` and an indented
+  `fn load_incumbent(path: &Path)` inside `mod tests` are reported with their
   lines;
 - the three names across two checkouts are reported in path and line order;
 - imports, calls (`load_incumbent(&p)`), a `// fn parse_scorer_output` comment,
