@@ -313,6 +313,65 @@ fn cached_sort_matches_pre_change_order_when_a_neuron_aliases_an_input_uuid() {
     assert_all_orders("alias-input-3", &c, 17);
 }
 
+// ------------------------------------- unrepresentable indices (Issue #1035)
+//
+// The sort is public and documented as safe on an unvalidated width, so a
+// Rust caller can declare `input` within `neurons.len()` of `usize::MAX`. The
+// pre-change reference cannot serve as the oracle here (it walks the declared
+// width), so each expected order below is derived by hand from the documented
+// key: listed neuron `j` sits at index `input + j`, an index past `usize::MAX`
+// sorts last like an unknown endpoint (`usize::MAX`), and ties keep input
+// order.
+
+fn weights(c: &CreatureExport) -> Vec<f64> {
+    c.synapses.iter().map(|s| s.weight).collect()
+}
+
+#[test]
+fn sort_places_a_neuron_past_usize_max_last_instead_of_overflowing() {
+    // `input = usize::MAX`: n0 sits at `usize::MAX + 0 = usize::MAX`; n1 at
+    // `usize::MAX + 1`, which has no index and so sorts as `usize::MAX`.
+    let neurons = vec![
+        neuron("hidden", "n0", "TANH"),
+        neuron("output", "n1", "IDENTITY"),
+    ];
+    let synapses = vec![
+        syn("n1", "n0", 1.0, None),      // (MAX, MAX)
+        syn("input-1", "n1", 2.0, None), // (1,   MAX)
+        syn("input-0", "n0", 3.0, None), // (0,   MAX)
+    ];
+    let mut c = creature(usize::MAX, neurons, synapses);
+    sort_synapses_canonically(&mut c);
+    // Ascending by from: input-0 (0), input-1 (1), n1 (MAX). A wrapped index
+    // would put n1 at 0, colliding with input-0, giving [1.0, 3.0, 2.0].
+    assert_eq!(weights(&c), vec![3.0, 2.0, 1.0]);
+}
+
+#[test]
+fn sort_keeps_representable_neurons_in_place_and_ties_the_overflowed_one_with_unknowns() {
+    // `input = usize::MAX - 1`: h0 = MAX-1, h1 = MAX, h2 = MAX+1 (no index, so
+    // MAX — tied with h1 and with the unknown `ghost`).
+    let neurons = vec![
+        neuron("hidden", "h0", "TANH"),
+        neuron("hidden", "h1", "TANH"),
+        neuron("output", "h2", "IDENTITY"),
+    ];
+    let synapses = vec![
+        syn("ghost", "h0", 1.0, None),   // (MAX,   MAX-1)
+        syn("h2", "h0", 2.0, None),      // (MAX,   MAX-1)
+        syn("h0", "h1", 3.0, None),      // (MAX-1, MAX)
+        syn("h1", "h2", 4.0, None),      // (MAX,   MAX)
+        syn("input-0", "h2", 5.0, None), // (0,     MAX)
+        syn("h2", "ghost", 6.0, None),   // (MAX,   MAX)
+    ];
+    let mut c = creature(usize::MAX - 1, neurons, synapses);
+    sort_synapses_canonically(&mut c);
+    // from 0 (5.0), from MAX-1 (3.0), then the from-MAX group by to: MAX-1
+    // ties 1.0, 2.0 in input order, then MAX ties 4.0, 6.0 in input order.
+    // A wrapped h2 (index 0) would give [5.0, 2.0, 6.0, 3.0, 4.0, 1.0].
+    assert_eq!(weights(&c), vec![5.0, 3.0, 1.0, 2.0, 4.0, 6.0]);
+}
+
 // --------------------------------------------------------- random sweep
 
 #[test]
