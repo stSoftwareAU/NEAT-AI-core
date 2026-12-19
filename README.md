@@ -2572,6 +2572,15 @@ nothing. `scripts/check-downstream-consumers.sh` patches every package a consume
 takes from this repository, so a consumer of `neat-cli` is compiled against the
 candidate too.
 
+`scripts/check-cancel-log-ownership.sh --workspace ..` (Issue #1017) is the
+read-only check that the trainers have switched over. It exits 1, listing each
+one, while a family checkout other than core still defines
+`install_cancel_signals`, `CancelToken` or `FORCE_QUIT_EXIT_CODE`, or still has
+`forests/src/cancel.rs`, `ockham/src/log.rs` or another of the six trainer files
+`neat-cli` replaced. It is run by hand, not in CI, until the three cut-overs
+land. Contract:
+[`docs/research/cancel-log-ownership-gate.md`](docs/research/cancel-log-ownership-gate.md).
+
 ### Shared incumbent loading and scorer runner (Issue #999)
 
 Two more copies that NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Rebase each

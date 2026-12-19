@@ -6,7 +6,9 @@
 # that recognises a Rust item definition (rust_definition_ere), the comment
 # stripper it is matched through, the per-checkout scan, and the CLI driver, so
 # a later check for another symbol set (#1017, #1022) reuses them instead of
-# copying the regex. Contract: docs/research/backprop-ownership-gate.md.
+# copying the regex. A check may also name retired paths (#1017): files a
+# checkout must no longer have at all. Contract:
+# docs/research/backprop-ownership-gate.md.
 #
 # Nothing here touches the network or writes a file. The caller sets its own
 # shell options; these functions report failure through their exit status.
@@ -170,46 +172,116 @@ scan_rust_definitions() {
   return 1
 }
 
-# rust_ownership_usage TOOL — print the shared CLI synopsis for TOOL.
-rust_ownership_usage() {
-  printf 'Usage: %s --workspace DIR\n       %s --list-checkouts | --list-owned-symbols\n' "$1" "$1"
+# rust_ownership_retired_ok CHECKOUTS PATH... — return 0 when every PATH is a
+# retired-path entry `<checkout>/<relative path>` whose checkout is one of the
+# newline-separated CHECKOUTS and whose relative path has no empty, `.` or `..`
+# segment. Otherwise name the first bad entry on stderr and return 2, so a
+# malformed policy cannot pass by pointing at a file that never exists.
+rust_ownership_retired_ok() {
+  local checkouts=$'\n'"$1"$'\n' path repo rest segment
+  shift
+  for path in "$@"; do
+    repo="${path%%/*}"
+    rest="${path#*/}"
+    if [[ "$path" != */* || -z "$repo" || -z "$rest" || "$path" == */ ]]; then
+      echo "retired path is not <checkout>/<path>: '$path'" >&2
+      return 2
+    fi
+    if [[ "$checkouts" != *$'\n'"$repo"$'\n'* ]]; then
+      echo "retired path names a checkout outside the scope: '$path'" >&2
+      return 2
+    fi
+    while IFS= read -r -d / segment; do
+      if [[ -z "$segment" || "$segment" == . || "$segment" == .. ]]; then
+        echo "retired path has an empty, '.' or '..' segment: '$path'" >&2
+        return 2
+      fi
+    done <<<"$rest/"
+  done
 }
 
-# rust_ownership_main NAME... -- ARG... — the CLI every ownership check shares.
-# NAME... is the check's owned-symbol policy; ARG... is the check's own argv.
+# scan_retired_paths WORKSPACE REPO PATH... — print `<path>: retired` for every
+# PATH that starts with `REPO/` and still exists under WORKSPACE (a file, a
+# directory or a symbolic link, dangling or not), in PATH order. Returns 0 when
+# none exists and 1 when at least one does.
+scan_retired_paths() {
+  local workspace="$1" repo="$2" path found=0
+  shift 2
+  for path in "$@"; do
+    [[ "$path" == "$repo"/* ]] || continue
+    if [[ -e "$workspace/$path" || -L "$workspace/$path" ]]; then
+      echo "$path: retired"
+      found=1
+    fi
+  done
+  return "$found"
+}
+
+# rust_ownership_usage TOOL [RETIRED] — print the shared CLI synopsis for TOOL;
+# a non-empty RETIRED adds the --list-retired option.
+rust_ownership_usage() {
+  printf 'Usage: %s --workspace DIR\n       %s --list-checkouts | --list-owned-symbols%s\n' \
+    "$1" "$1" "${2:+ | --list-retired}"
+}
+
+# rust_ownership_main NAME... [--retired PATH...] -- ARG... — the CLI every
+# ownership check shares. NAME... is the check's owned-symbol policy; PATH... is
+# its optional retired-path policy, each `<checkout>/<relative path>` (a file
+# that checkout must no longer have); ARG... is the check's own argv.
 #   --workspace DIR       scan the family checkouts under DIR
 #   --list-checkouts      print the checkouts in scope
 #   --list-owned-symbols  print the owned-symbol policy
-# Exit status: 0 no definition found, 1 a definition found or a checkout
-# missing or unscannable, 2 a usage or dependency error.
+#   --list-retired        print the retired-path policy (only when it has one)
+# Exit status: 0 no definition and no retired path found, 1 a definition or a
+# retired path found or a checkout missing or unscannable, 2 a usage or
+# dependency error (an empty or malformed policy included).
 rust_ownership_main() {
-  local -a owned=()
-  while [[ $# -gt 0 && "$1" != -- ]]; do
+  local -a owned=() retired=()
+  while [[ $# -gt 0 && "$1" != -- && "$1" != --retired ]]; do
     owned+=("$1")
     shift
   done
+  if [[ "${1:-}" == --retired ]]; then
+    shift
+    while [[ $# -gt 0 && "$1" != -- ]]; do
+      retired+=("$1")
+      shift
+    done
+    if [[ ${#retired[@]} -eq 0 ]]; then
+      echo 'rust_ownership_main: --retired names no path' >&2
+      return 2
+    fi
+  fi
   if [[ $# -eq 0 ]]; then
     echo 'rust_ownership_main: missing -- before the command-line arguments' >&2
     return 2
   fi
   shift
-  local tool
+  local tool checkouts
   tool="$(basename "$0")"
   # An empty or malformed policy is a dependency error, whatever was asked.
   rust_definition_ere "${owned[@]}" >/dev/null || return 2
+  checkouts="$(rust_ownership_checkouts)" || return 2
+  rust_ownership_retired_ok "$checkouts" "${retired[@]}" || return 2
 
   if [[ $# -eq 1 ]]; then
     case "$1" in
-      --list-checkouts) rust_ownership_checkouts; return ;;
+      --list-checkouts) printf '%s\n' "$checkouts"; return 0 ;;
       --list-owned-symbols) printf '%s\n' "${owned[@]}"; return 0 ;;
+      --list-retired)
+        if [[ ${#retired[@]} -gt 0 ]]; then
+          printf '%s\n' "${retired[@]}"
+          return 0
+        fi
+        ;;
       -h | --help)
-        rust_ownership_usage "$tool"
+        rust_ownership_usage "$tool" "${retired[*]}"
         return 0
         ;;
     esac
   fi
   if [[ $# -ne 2 || "$1" != --workspace || ! -d "$2" ]]; then
-    rust_ownership_usage "$tool" >&2
+    rust_ownership_usage "$tool" "${retired[*]}" >&2
     return 2
   fi
   local dep
@@ -220,14 +292,16 @@ rust_ownership_main() {
     }
   done
 
-  local workspace checkouts repo status hits=0 missing=0 unscanned=0
+  local workspace repo status hits=0 missing=0 unscanned=0
   workspace="$(cd "$2" && pwd -P)"
-  checkouts="$(rust_ownership_checkouts)" || return 2
   while IFS= read -r repo; do
     if [[ ! -d "$workspace/$repo" ]]; then
       echo "$repo: missing checkout"
       missing=$((missing + 1))
       continue
+    fi
+    if [[ ${#retired[@]} -gt 0 ]]; then
+      scan_retired_paths "$workspace" "$repo" "${retired[@]}" || hits=1
     fi
     status=0
     scan_rust_definitions "$workspace/$repo" "$repo" "${owned[@]}" || status=$?
@@ -238,10 +312,14 @@ rust_ownership_main() {
     esac
   done <<<"$checkouts"
 
+  local what="defines a name ${RUST_OWNERSHIP_OWNER} owns"
+  [[ ${#retired[@]} -eq 0 ]] || what+=" or keeps a retired path"
   if [[ "$hits" -ne 0 || "$missing" -ne 0 || "$unscanned" -ne 0 ]]; then
-    echo "FAIL: a family checkout still defines a name ${RUST_OWNERSHIP_OWNER} owns, or a checkout is missing or unscannable." >&2
+    echo "FAIL: a family checkout still ${what}, or a checkout is missing or unscannable." >&2
     return 1
   fi
-  echo "PASS: no family checkout defines a name ${RUST_OWNERSHIP_OWNER} owns; this does not prove training outputs are unchanged." >&2
+  local none="defines a name ${RUST_OWNERSHIP_OWNER} owns"
+  [[ ${#retired[@]} -eq 0 ]] || none+=" or keeps a retired path"
+  echo "PASS: no family checkout ${none}; this does not prove training outputs are unchanged." >&2
   return 0
 }
