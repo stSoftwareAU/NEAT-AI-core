@@ -17,6 +17,7 @@ use crate::compact_observed_range::{ObservedRange, listed_positions, validate_ob
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
 use crate::compact_saturated_input::{
     DroppedSaturatedInput, SaturatedInputDrop, SaturatedInputError, drop_saturated_inputs,
+    retain_undropped,
 };
 use crate::compact_tags::CompactionTags;
 use crate::creature::{
@@ -507,13 +508,13 @@ fn the_most_removable_case_still_keeps_one_inward_edge_per_neuron() {
 }
 
 #[test]
-fn repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference() {
-    // Two listed hidden neurons share the uuid "h", so each collects the same
-    // inward synapses (indices 0, 1, 2 of input-0..2 -> h). Each is
-    // -6 + [0,3] = [-6,-3], flat: its first two inward edges go, the last
-    // stays, so the drop list holds indices 0, 0, 1, 1. `g` (bias -6, inputs
-    // 3 and 4, indices 4 and 5) comes later and drops index 4: a cursor that
-    // stalls on a repeat would retain it. Total 4 + 1 = 5 drops.
+fn neurons_sharing_a_uuid_are_refused_identically() {
+    // Two listed hidden neurons share the uuid "h", so each would collect the
+    // same inward synapses (indices 0, 1, 2 of input-0..2 -> h). Before Issue
+    // #1038 the creature compiled and both sides reported the shared drops once
+    // per listed neuron: five drops for three removed synapses. A repeated
+    // neuron uuid is now refused at compile time, so both sides answer with the
+    // same InvalidCreature error naming it, and nothing is reported dropped.
     let (h, mut synapses) = saturated_relu("h", &[0, 1, 2]);
     let (h_again, _) = saturated_relu("h", &[0, 1, 2]);
     let (g, g_synapses) = saturated_relu("g", &[3, 4]);
@@ -523,20 +524,49 @@ fn repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference() {
         vec![h, h_again, g, neuron("output", "output-0", 0.0, "IDENTITY")],
         synapses,
     );
-    let result = assert_same("repeated indices", &creature, &unit_ranges(5), 5);
-    let from_h = result
-        .dropped
+    let result = compare("shared uuid", &creature, &unit_ranges(5));
+    assert_eq!(
+        result,
+        Err(SaturatedInputError::InvalidCreature(
+            "Duplicate neuron UUID: h".to_string()
+        ))
+    );
+}
+
+#[test]
+fn repeated_drop_indices_are_consumed_whole_and_do_not_stall_the_cursor() {
+    // Issue #1038 made repeated indices unreachable through the public entry
+    // point (it refuses two listed neurons sharing a uuid), so the cursor is
+    // driven directly with the drop list the old shared-uuid fixture produced:
+    // indices 0, 0, 1, 1 and 4. Six synapses tagged by weight; the survivors
+    // are indices 2, 3 and 5. A cursor that stalls on a repeat would stop at
+    // the first 0 and retain index 4 (and the second copy of each).
+    let synapses: Vec<SynapseExport> = (0..6)
+        .map(|i| synapse(&format!("input-{i}"), "h", f64::from(i)))
+        .collect();
+    let drops = [0_usize, 0, 1, 1, 4];
+
+    let kept = retain_undropped(&synapses, drops);
+
+    // Reference: the pre-change binary-search filter, an independent route.
+    let sorted: Vec<(usize, bool)> = drops.iter().map(|&d| (d, false)).collect();
+    let expected: Vec<SynapseExport> = synapses
         .iter()
-        .filter(|d| d.from_uuid == "input-0" && d.to_uuid == "h")
-        .count();
-    assert_eq!(from_h, 2, "input-0 -> h is dropped once per listed neuron");
+        .enumerate()
+        .filter(|(i, _)| sorted.binary_search_by_key(i, |&(d, _)| d).is_err())
+        .map(|(_, s)| s.clone())
+        .collect();
+    let weights: Vec<f64> = kept.iter().map(|s| s.weight).collect();
+    assert_eq!(weights, vec![2.0, 3.0, 5.0], "hand-derived survivors");
+    assert_eq!(kept, expected);
 }
 
 #[test]
 fn a_source_feeding_two_saturated_neurons_is_dropped_from_each() {
-    // Here the drop indices are distinct; repeated indices are covered by
-    // `repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference`.
-    // What can repeat is the source:
+    // Drop indices are always distinct: a repeated neuron uuid, the one shape
+    // that could repeat one, is refused by
+    // `neurons_sharing_a_uuid_are_refused_identically`. What can repeat is the
+    // source:
     // input-0 feeds both h1 (index 0) and h2 (index 2), each with input-1.
     // Each neuron is -6 + [0,2] = [-6,-4], flat; its input-0 edge goes and the
     // last inward edge stays: 2 drops.

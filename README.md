@@ -512,6 +512,26 @@ fetches from NEAT-AI-core `Develop`), so adding these names to that list,
 re-copying, deleting the local variants, and Backpropagation and Lamarck
 moving to the changed-paths mode of `auto-version.sh` all happen there.
 
+Whether those cut-overs have landed is one local, read-only command run from
+this repository against a workspace holding the sibling checkouts (Issue #1027):
+
+```sh
+scripts/check-family-script-copies.sh --workspace ..
+```
+
+It fails (exit 1) for every listed sibling whose copy of `auto-version.sh`,
+`spell-check.sh` or `test-build-cleanup.sh` is missing or differs in any byte
+from this repository's, in the working tree or in the committed `HEAD`; while
+Lamarck or Backpropagation still carries `bump-lamarck-version.sh` or
+`bump-backpropagation-version.sh`; and for a checkout that is missing, is not a
+checkout root or has no commit. Every finding is listed, not just the first.
+Exit 0 means all copies match; exit 2 is a usage or dependency error. The
+policy lists live once, in the script (`--list-copies`, `--list-retired`,
+`--list-checkouts`), and `tests/scripts/family_script_copies.bats` builds its
+synthetic workspaces from them. CI has no family workspace, so it runs only
+that suite, not the check against real siblings, and the check does not read
+any sibling's `family-sync` list.
+
 `.cargo/config.toml` (`target-cpu=native`) is deliberately not a canonical file
 here, because this repository never pins `target-cpu=native`; see
 [Build profiles](#build-profiles-issue-546).
@@ -1024,6 +1044,27 @@ flowchart LR
     F -. "no" .-> Z["Err(UnknownSourceUuid)"]
     F -- "yes" --> C["CompiledNetwork<br/>one synapse per declared edge"]
 ```
+
+### One neuron per UUID (Issue #1038)
+
+`compile_creature` maps every UUID to one node index, and it used to take each
+listed neuron's `uuid` without looking. Two listed neurons sharing a UUID
+therefore compiled: the later one silently took the mapping, every synapse
+naming the UUID was wired to it, and both stayed listed. Every edit that walks
+`neurons` by UUID then saw those synapses twice — `drop_saturated_inputs`
+reported one removed synapse once per listed neuron.
+
+A listed UUID that is already taken is now
+`CreatureError::DuplicateNeuronUuid { uuid }`, naming the first repeat in
+declaration order. Taken means an earlier listed neuron carries it, or it is
+one of the creature's own input wire UUIDs (`input-N` with `N` below `input`,
+in the spelling core writes). An input-shaped UUID past the declared width
+names no observation and is not a repeat. The check runs right after the width
+rule and before the duplicate-synapse rule, because a shared neuron UUID is what
+makes two edges look like one. `cleanup_creature_with` already refused the same
+shape (`CleanupError::DuplicateUuid`), so the compile path was the outlier. A
+creature whose listed UUIDs are distinct — every creature this crate and
+NEAT-AI emit — compiles exactly as before.
 
 ### Creature weights parse to the exact `f64`
 
@@ -2531,6 +2572,15 @@ nothing. `scripts/check-downstream-consumers.sh` patches every package a consume
 takes from this repository, so a consumer of `neat-cli` is compiled against the
 candidate too.
 
+`scripts/check-cancel-log-ownership.sh --workspace ..` (Issue #1017) is the
+read-only check that the trainers have switched over. It exits 1, listing each
+one, while a family checkout other than core still defines
+`install_cancel_signals`, `CancelToken` or `FORCE_QUIT_EXIT_CODE`, or still has
+`forests/src/cancel.rs`, `ockham/src/log.rs` or another of the six trainer files
+`neat-cli` replaced. It is run by hand, not in CI, until the three cut-overs
+land. Contract:
+[`docs/research/cancel-log-ownership-gate.md`](docs/research/cancel-log-ownership-gate.md).
+
 ### Shared incumbent loading and scorer runner (Issue #999)
 
 Two more copies that NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Rebase each
@@ -2582,3 +2632,12 @@ its own (Forests' `validate_scores`).
 `neat-cli` gains `serde` and `serde_json` for this — the same crates `neat-core`
 already uses, with the same `float_roundtrip` parser — and still does not depend
 on `neat-core`.
+
+`scripts/check-incumbent-scorer-ownership.sh --workspace ..` (Issue #1022) is
+the read-only check that the consumers have switched over. It exits 1, listing
+each one, while a family checkout other than core still defines
+`creatures_equivalent`, `load_incumbent` or `parse_scorer_output`. A trainer's
+own `incumbent.rs`, `scorer.rs` or `fixtures.rs` is not a hit, because it keeps
+that trainer's policy. It is run by hand, not in CI, until the Forests, Ockham
+and Rebase cut-overs land. Contract:
+[`docs/research/incumbent-scorer-ownership-gate.md`](docs/research/incumbent-scorer-ownership-gate.md).
