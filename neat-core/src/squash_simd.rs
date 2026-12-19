@@ -27,8 +27,8 @@
 //! remains the single source of truth for correctness.
 
 use crate::squash::{
-    GELU_COEFF, LEAKY_RELU_ALPHA, SELU_ALPHA, SELU_LAMBDA, SELU_PREACTIVATION_CAP, SOFTSIGN_LIMIT,
-    SQRT_2_OVER_PI, SquashType, bent_identity, isru,
+    GELU_COEFF, LEAKY_RELU_ALPHA, SELU_ALPHA, SELU_LAMBDA, SELU_PREACTIVATION_CAP, SQRT_2_OVER_PI,
+    SquashType, bent_identity, isru, softsign,
 };
 
 /// Documented maximum absolute error of the vectorised squashes versus the
@@ -295,17 +295,13 @@ fn bipolar_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
 }
 
 /// `Softsign` (`x / (1 + |x|)`, clamped to the JS `±0.99` limit) over a lane
-/// array. Reproduces the scalar clamp bit-for-bit so numerics are unchanged.
+/// array — calls the scalar helper per lane so it stays bit-identical to
+/// `apply_squash`, non-finite lanes included (NEAT-AI-Discovery#2618).
 #[inline]
 fn softsign_lanes<const N: usize>(x: [f32; N]) -> [f32; N] {
-    // Same limit as scalar `apply_squash`: the next f32 below 0.99 so clamped
-    // values stay within the JS (f64) bounds.
-    let limit = f32::from_bits(SOFTSIGN_LIMIT.to_bits() - 1);
     let mut out = [0.0_f32; N];
     for i in 0..N {
-        let v = x[i];
-        let y = v / (1.0 + v.abs());
-        out[i] = y.max(-limit).min(limit);
+        out[i] = softsign(x[i]);
     }
     out
 }
