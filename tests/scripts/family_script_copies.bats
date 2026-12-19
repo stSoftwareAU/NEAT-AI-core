@@ -40,16 +40,38 @@ make_family() {
   done < <(bash "$GUARD" --list-checkouts)
 }
 
-@test "the policy lists are not empty" {
-  run bash "$GUARD" --list-copies
-  [ "$status" -eq 0 ]
-  [ -n "$output" ]
-  run bash "$GUARD" --list-retired
-  [ "$status" -eq 0 ]
-  [ -n "$output" ]
-  run bash "$GUARD" --list-checkouts
-  [ "$status" -eq 0 ]
-  [ -n "$output" ]
+@test "the listings are the policy the check enforces: copies exist in core, retired files do not, checkouts are exactly their repositories" {
+  local -a copies retired
+  mapfile -t copies < <(bash "$GUARD" --list-copies)
+  mapfile -t retired < <(bash "$GUARD" --list-retired)
+  [ "${#copies[@]}" -ge 1 ]
+  [ "${#retired[@]}" -ge 1 ]
+  local entry repo path extra
+  # Every copy is "<repository> <path>", and <path> is a canonical regular file
+  # in this repository: that is what the sibling's copy is compared against.
+  for entry in "${copies[@]}"; do
+    read -r repo path extra <<<"$entry"
+    [ -n "$repo" ]
+    [ -n "$path" ]
+    [ -z "$extra" ]
+    [ -f "$CORE/$path" ]
+    [ ! -L "$CORE/$path" ]
+  done
+  # Every retired file is "<repository> <path>", and core holds no such file:
+  # the shared script replaced it.
+  for entry in "${retired[@]}"; do
+    read -r repo path extra <<<"$entry"
+    [ -n "$repo" ]
+    [ -n "$path" ]
+    [ -z "$extra" ]
+    [ ! -e "$CORE/$path" ]
+  done
+  # The checkouts are derived, not a third list: exactly the sorted, unique
+  # repositories the other two listings name.
+  local expected actual
+  expected="$(printf '%s\n' "${copies[@]}" "${retired[@]}" | cut -d' ' -f1 | sort -u)"
+  actual="$(bash "$GUARD" --list-checkouts)"
+  [ "$actual" = "$expected" ]
 }
 
 @test "a clean family workspace passes" {

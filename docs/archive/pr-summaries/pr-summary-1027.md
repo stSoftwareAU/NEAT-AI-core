@@ -55,14 +55,11 @@ Closes #1027. Part of #1001.
 
 ## Evidence
 
-`bats` and `shellcheck` are not installed in the environment this was written
-in, and nothing was installed. The evidence below comes from `bash -n`, from
-running the script by hand against synthetic workspaces, and from a throwaway
-bats stand-in: a short script outside the repository that turns each `@test`
-block into a function and runs it under `set -eE` with its own
-`BATS_TEST_TMPDIR`. Before it was used for this suite, it was checked against
-the existing `tests/scripts/compaction_ownership.bats`, where all 18 tests
-passed. CI runs the real `bats` and `shellcheck`.
+`bats tests/scripts/family_script_copies.bats` passes 14 of 14 with the real
+`bats`, and `shellcheck -s bash scripts/check-family-script-copies.sh` is
+clean. The first write-up of this PR ran without either tool and used a
+throwaway bats stand-in kept outside the repository for the two mutation runs
+below; those tests are unchanged, so the results carry over.
 
 | Run | Result |
 |-----|--------|
@@ -72,6 +69,19 @@ passed. CI runs the real `bats` and `shellcheck`.
 
 Both mutations were made in copies outside the repository and never touched
 the committed script.
+
+Review round: the standalone test that only checked `--list-*` for exit 0 and
+non-empty output was replaced by "the listings are the policy the check
+enforces". It asserts the relationships the listings owe the check: every
+`--list-copies` entry is `<repository> <path>` with `<path>` a regular,
+non-symlink file in this repository, every `--list-retired` entry is
+`<repository> <path>` with no such file in this repository, and
+`--list-checkouts` is exactly the sorted, unique repositories of the other two.
+It restates no repository or file. Mutations on copies of the script, each
+turning that test red: `--list-checkouts` printing an unrelated line; an
+expected copy naming a path core does not have (`scripts/nope.sh`); a retired
+entry naming a file core does have (`scripts/auto-version.sh`). None was
+committed.
 
 By hand, on a seven-checkout synthetic workspace: clean gives exit 0; a
 same-length one-byte change in Ockham's `auto-version.sh`, a deleted
@@ -88,8 +98,8 @@ into a tree without the canonical files gives exit 2.
   through `--list-*` and does not restate them.
 - [x] Mutation evidence recorded above; both mutations were reverted (never
   committed).
-- [ ] `./quality.sh` passes, including shellcheck and the new bats suite: left
-  to CI, because `bats` and `shellcheck` could not be run here.
+- [x] The new bats suite and shellcheck pass locally; the full `./quality.sh`
+  runs in CI.
 
 ## Test Plan
 
