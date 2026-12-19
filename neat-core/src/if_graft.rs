@@ -1231,7 +1231,9 @@ fn build_grafted(
 ///
 /// It never walks the declared width — `input-N` endpoints resolve
 /// arithmetically — so it is safe on a creature whose width has not been
-/// validated (Issue #1030).
+/// validated (Issue #1030). A listed neuron whose index `input + j` would pass
+/// `usize::MAX` has no representable index and sorts last, as an unknown
+/// endpoint does, rather than overflowing (Issue #1035).
 pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
     let CreatureExport {
         neurons,
@@ -1241,10 +1243,12 @@ pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
     } = creature;
     let input = *input;
     // Listed neurons only; later duplicates overwrite earlier ones, as in
-    // `index_map`.
+    // `index_map`. The width is unvalidated here, so `input + j` can pass
+    // `usize::MAX` (Issue #1035); saturating puts such a neuron last, with the
+    // unknown endpoints, instead of panicking or wrapping onto a real input.
     let mut map: HashMap<&str, usize> = HashMap::with_capacity(neurons.len());
     for (j, neuron) in neurons.iter().enumerate() {
-        map.insert(neuron.uuid.as_str(), input + j);
+        map.insert(neuron.uuid.as_str(), input.saturating_add(j));
     }
     let resolve = |uuid: &str| -> usize {
         map.get(uuid).copied().unwrap_or_else(|| {
