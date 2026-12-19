@@ -45,7 +45,7 @@ Closes #1038.
 `CreatureError` is not `#[non_exhaustive]`, so adding a variant breaks an
 exhaustive `match`, and refusing creatures that used to compile changes
 documented behaviour. The commit carries `feat(creature)!:` and a
-`BREAKING CHANGE:` footer, so `version-increment` takes the minor (0.46.13 to
+`BREAKING CHANGE:` footer, so `version-increment` takes the minor (0.46.15 to
 0.47.0). This follows the `0.19.0` precedent (`UnknownTargetUuid`, Issue #682):
 an additive variant on a non-`#[non_exhaustive]` enum, not a three-phase
 removal. A code search across the registered consumers found no exhaustive
@@ -57,9 +57,15 @@ removal. A code search across the registered consumers found no exhaustive
   `compact_saturated_input_differential::repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference`.
 - **Obsolete base behaviour:** a creature with two listed neurons sharing a uuid
   compiled, and `drop_saturated_inputs` reported five drops for three removed
-  synapses (one per listed neuron). Issue #1038 requires that creature to be
-  refused ("a listed uuid that is already taken is refused"), so the fixture can
-  no longer reach the drain loop with a repeated index.
+  synapses (one per listed neuron). Issue #1038 asks for exactly this change.
+  Its suggested fix reads "Refuse a creature with a repeated neuron uuid at
+  compile time with a named `CreatureError`, in the same fail-closed style as
+  `CreatureError::DuplicateSynapse`, with a test for the refusal." and ends
+  "Either way, update the differential test above, which pins the current
+  double report." So the fixture can no longer reach the drain loop with a
+  repeated index. The issue's own failure scenario names this test:
+  "its differential test `repeated_drop_indices_from_neurons_sharing_a_uuid_match_the_reference`
+  ... records it: a fixture with three removed synapses reports five drops."
 - **Remaining behaviour and covering tests:**
   - the same fixture must now be refused identically by production and the
     verbatim pre-change reference:
