@@ -138,7 +138,10 @@ scan_rust_definitions() {
   shift 2
   local alternation hits='' status=0 file code name ere line
   rust_definition_ere "$@" >/dev/null || return 2
-  alternation="$(IFS='|'; printf '%s' "$*")"
+  alternation=''
+  for name in "$@"; do
+    alternation+="${alternation:+|}$name"
+  done
   # grep only nominates files that mention a name as a whole word; each is then
   # stripped of comments and matched against the definition pattern.
   local candidates
