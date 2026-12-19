@@ -45,7 +45,7 @@ Closes #1038.
 `CreatureError` is not `#[non_exhaustive]`, so adding a variant breaks an
 exhaustive `match`, and refusing creatures that used to compile changes
 documented behaviour. The commit carries `feat(creature)!:` and a
-`BREAKING CHANGE:` footer, so `version-increment` takes the minor (0.46.16 to
+`BREAKING CHANGE:` footer, so `version-increment` takes the minor (0.46.18 to
 0.47.0). This follows the `0.19.0` precedent (`UnknownTargetUuid`, Issue #682):
 an additive variant on a non-`#[non_exhaustive]` enum, not a three-phase
 removal. A code search across the registered consumers found no exhaustive
