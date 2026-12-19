@@ -230,6 +230,46 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.47.0` — `CreatureError::DuplicateNeuronUuid` (Issue #1038)
+
+Two breaking counts, both on `compile_creature`'s UUID map:
+
+1. **`CreatureError` gains a variant.** The enum is not `#[non_exhaustive]`, so a
+   downstream exhaustive `match` on it stops compiling until it handles
+   `DuplicateNeuronUuid { uuid: String }`.
+2. **Documented runtime behaviour.** A creature listing a neuron whose `uuid` is
+   already taken — by an earlier listed neuron, or as one of its own input wire
+   UUIDs (`input-N`, `N < input`) — used to **compile**; it is now refused,
+   naming the first repeat in declaration order. The check runs before the
+   duplicate-synapse rule, so such a creature whose shared name also made two
+   edges one repeated triple now reports `DuplicateNeuronUuid` where it used to
+   report `DuplicateSynapse`.
+
+The later neuron used to take the UUID's index silently, so every synapse naming
+it was wired to that one neuron while both stayed listed, and every edit walking
+`neurons` by UUID saw those synapses twice: `drop_saturated_inputs` reported one
+removed synapse once per listed neuron. Through it and every other caller that
+compiles first, such a creature is now refused (`drop_saturated_inputs` answers
+`SaturatedInputError::InvalidCreature("Duplicate neuron UUID: <uuid>")`).
+
+No registered consumer matches exhaustively on `CreatureError`: a GitHub code
+search found only `matches!` and `.to_string()` uses (NEAT-AI-scorer,
+NEAT-AI-Forests), and Backpropagation and Lamarck record that they match on no
+variant. Nothing on the JSON wire changed, and a creature whose listed UUIDs are
+distinct compiles byte-identically to `0.46.x`.
+
+**Migration** — add an arm (or a `_ =>` catch-all) for the new variant, and give
+every listed neuron its own UUID:
+
+```rust
+match err {
+    // … existing arms …
+    CreatureError::DuplicateNeuronUuid { uuid } => {
+        eprintln!("two neurons share the UUID {uuid}");
+    }
+}
+```
+
 ### `0.46.0` — `NeuronExport` carries `tags` (Issue #997)
 
 One break, of **signature**: `NeuronExport` gains the public field

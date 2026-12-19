@@ -64,6 +64,14 @@
 //! target, which keeps a sum per role; anywhere else a repeated pair is
 //! [`CreatureError::TypedDuplicateSynapse`].
 //!
+//! **One neuron per UUID (Issue #1038).** [`compile_creature`] maps every UUID
+//! to one node index, so a listed neuron reusing a UUID that is already taken —
+//! by an earlier listed neuron, or as one of the creature's own `input-N` wire
+//! UUIDs — is [`CreatureError::DuplicateNeuronUuid`]. It is checked right after
+//! the width rule and before the synapse rules, because it is the cause a
+//! repeated synapse would otherwise be blamed for. Until #1038 the later neuron
+//! silently took the mapping and the creature compiled.
+//!
 //! **Validator extension (Issue #559).** [`NeuronExport::id`] and
 //! [`CreatureExport::memetic`] carry the two pieces
 //! [`crate::creature_validate::creature_validate`] needs and nothing else in
@@ -513,6 +521,21 @@ pub enum CreatureError {
         /// `toUUID` of the repeated pair — the non-`IF` target.
         to_uuid: String,
     },
+    /// A listed neuron's `uuid` was already taken (Issue #1038): by an earlier
+    /// entry in [`CreatureExport::neurons`], or by an input wire UUID
+    /// (`input-N` for `N` below the declared `input`).
+    ///
+    /// [`compile_creature`] maps each UUID to one node index, so a repeated
+    /// UUID used to let the later neuron silently take the mapping: every
+    /// synapse naming it was wired to that one neuron while both were still
+    /// listed. Every edit that walks `neurons` by UUID then saw the same
+    /// synapses twice. The creature is refused instead, in the same
+    /// fail-closed style as [`CreatureError::DuplicateSynapse`], naming the
+    /// first repeat in declaration order.
+    DuplicateNeuronUuid {
+        /// The UUID that was already in use.
+        uuid: String,
+    },
 }
 
 impl std::fmt::Display for CreatureError {
@@ -555,6 +578,9 @@ impl std::fmt::Display for CreatureError {
                     "Synapses from {from_uuid} to {to_uuid} carry different roles, \
                      but {to_uuid} is not an 'IF' neuron"
                 )
+            }
+            CreatureError::DuplicateNeuronUuid { uuid } => {
+                write!(f, "Duplicate neuron UUID: {uuid}")
             }
         }
     }
@@ -882,6 +908,14 @@ pub fn creature_to_json_pretty(creature: &CreatureExport) -> Result<String, Crea
 /// neuron and never an input: `input-N` resolves as a source only. Until #682
 /// the destination had no check at all, and an edge naming one the creature did
 /// not carry was silently dropped from the compiled network.
+///
+/// **Every listed neuron has its own UUID.** A listed `uuid` already taken by an
+/// earlier listed neuron, or equal to one of the creature's own input wire
+/// UUIDs (`input-N`, `N < input`), is [`CreatureError::DuplicateNeuronUuid`],
+/// naming the first repeat in declaration order (Issue #1038). It runs before
+/// the duplicate-synapse rule, so two neurons sharing a UUID are reported as
+/// that rather than as the repeated synapse the shared name makes of their
+/// edges. Until #1038 the later neuron silently took the UUID's index.
 pub fn compile_creature(creature: &CreatureExport) -> Result<CompiledNetwork, CreatureError> {
     compile_creature_impl(creature, true)
 }
@@ -895,11 +929,37 @@ pub(crate) fn compile_creature_after_edge_removal(
     compile_creature_impl(creature, false)
 }
 
+/// The UUIDs of [`CreatureExport::neurons`], refusing one already taken
+/// (Issue #1038).
+///
+/// A listed UUID is taken when an earlier listed neuron carries it, or when it
+/// is the wire UUID of one of the creature's own inputs (`input-N`, `N` below
+/// `input`, spelled as [`input_wire_uuid`] writes it). Either way the
+/// UUID-to-index map would give it one node, so the later neuron silently took
+/// every synapse naming it. The first repeat in declaration order is named.
+fn unique_listed_uuids(creature: &CreatureExport) -> Result<HashSet<&str>, CreatureError> {
+    let mut listed: HashSet<&str> = HashSet::with_capacity(creature.neurons.len());
+    for neuron in &creature.neurons {
+        let uuid = neuron.uuid.as_str();
+        let names_an_input =
+            canonical_input_index(uuid).is_some_and(|index| index < creature.input);
+        if names_an_input || !listed.insert(uuid) {
+            return Err(CreatureError::DuplicateNeuronUuid {
+                uuid: neuron.uuid.clone(),
+            });
+        }
+    }
+    Ok(listed)
+}
+
 fn compile_creature_impl(
     creature: &CreatureExport,
     check_duplicates: bool,
 ) -> Result<CompiledNetwork, CreatureError> {
     validate_creature_width(creature)?;
+    // Issue #1038 - before the synapse rules: a repeated neuron UUID is what
+    // makes two edges look like one, so it is the refusal that names the cause.
+    let listed_neurons = unique_listed_uuids(creature)?;
     if check_duplicates {
         validate_no_duplicate_synapses(creature)?;
     }
@@ -950,11 +1010,6 @@ fn compile_creature_impl(
     // from the compiled network while this function returned `Ok`. Walk
     // `creature.synapses` in declaration order rather than the map, so the UUID
     // reported is the first offending row and not whichever a hash map yielded.
-    let listed_neurons: HashSet<&str> = creature
-        .neurons
-        .iter()
-        .map(|neuron| neuron.uuid.as_str())
-        .collect();
     for synapse in &creature.synapses {
         if !listed_neurons.contains(synapse.to_uuid.as_str()) {
             return Err(CreatureError::UnknownTargetUuid(synapse.to_uuid.clone()));

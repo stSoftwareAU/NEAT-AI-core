@@ -102,6 +102,33 @@ impl std::error::Error for SaturatedInputError {
     }
 }
 
+/// The synapses whose index is not in `drops`, in order.
+///
+/// One monotonic pass: synapse indices ascend and `drops` is sorted, so each
+/// drop is met in order (Issue #1031). A repeated index is consumed whole, so a
+/// repeat can never stall the cursor and retain a later drop. Through
+/// `drop_saturated_inputs` indices are distinct, because `compile_creature`
+/// refuses two listed neurons sharing a uuid (Issue #1038); the repeat case is
+/// kept covered by testing this helper directly.
+pub(crate) fn retain_undropped(
+    synapses: &[SynapseExport],
+    drops: impl IntoIterator<Item = usize>,
+) -> Vec<SynapseExport> {
+    let mut pending = drops.into_iter().peekable();
+    synapses
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| {
+            let mut dropped = false;
+            while pending.next_if_eq(&i).is_some() {
+                dropped = true;
+            }
+            !dropped
+        })
+        .map(|(_, s)| s.clone())
+        .collect()
+}
+
 /// The squash types whose flat sides allow a drop, as a closed set.
 fn is_piecewise_flat(squash: SquashType) -> bool {
     matches!(
@@ -223,23 +250,7 @@ pub fn drop_saturated_inputs(
         .collect();
 
     let mut candidate = creature.clone();
-    // One monotonic pass: synapse indices ascend and `drops` is sorted, so each
-    // drop is met in order; repeats (two listed neurons sharing a uuid) are all
-    // consumed at their index (Issue #1031).
-    let mut pending = drops.iter().map(|&(d, _)| d).peekable();
-    candidate.synapses = creature
-        .synapses
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| {
-            let mut dropped = false;
-            while pending.next_if_eq(&i).is_some() {
-                dropped = true;
-            }
-            !dropped
-        })
-        .map(|(_, s)| s.clone())
-        .collect();
+    candidate.synapses = retain_undropped(&creature.synapses, drops.iter().map(|&(d, _)| d));
 
     let before = candidate.neurons.len();
     let mut seen: Vec<&str> = Vec::new();

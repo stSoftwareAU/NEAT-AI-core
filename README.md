@@ -1045,6 +1045,27 @@ flowchart LR
     F -- "yes" --> C["CompiledNetwork<br/>one synapse per declared edge"]
 ```
 
+### One neuron per UUID (Issue #1038)
+
+`compile_creature` maps every UUID to one node index, and it used to take each
+listed neuron's `uuid` without looking. Two listed neurons sharing a UUID
+therefore compiled: the later one silently took the mapping, every synapse
+naming the UUID was wired to it, and both stayed listed. Every edit that walks
+`neurons` by UUID then saw those synapses twice — `drop_saturated_inputs`
+reported one removed synapse once per listed neuron.
+
+A listed UUID that is already taken is now
+`CreatureError::DuplicateNeuronUuid { uuid }`, naming the first repeat in
+declaration order. Taken means an earlier listed neuron carries it, or it is
+one of the creature's own input wire UUIDs (`input-N` with `N` below `input`,
+in the spelling core writes). An input-shaped UUID past the declared width
+names no observation and is not a repeat. The check runs right after the width
+rule and before the duplicate-synapse rule, because a shared neuron UUID is what
+makes two edges look like one. `cleanup_creature_with` already refused the same
+shape (`CleanupError::DuplicateUuid`), so the compile path was the outlier. A
+creature whose listed UUIDs are distinct — every creature this crate and
+NEAT-AI emit — compiles exactly as before.
+
 ### Creature weights parse to the exact `f64`
 
 `serde_json`'s **default** number parser is a fast approximation that can land
