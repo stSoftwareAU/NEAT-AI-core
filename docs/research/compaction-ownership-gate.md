@@ -82,6 +82,8 @@ the path inventory **and** its exported names to `RETIRED_SYMBOLS`, each with
 a test demonstrating rejection of its reintroduction.
 Update the checkout inventory when another active family/packaging repository
 is identified; absence from the list is not exemption from the policy.
+The Rust ownership checks read the same inventory, minus `NEAT-AI-core`, so a
+change to it also changes their scope ([backprop ownership check](backprop-ownership-gate.md)).
 
 ## Tests and acceptance use
 
