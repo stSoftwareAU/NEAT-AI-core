@@ -4,6 +4,7 @@
 //! Issue #1141 - WASM Migration Phase 9.
 
 use crate::derivative::apply_derivative;
+use crate::falling_branch::NonMonotone;
 use crate::squash::SquashType;
 use crate::unsquash::apply_unsquash;
 
@@ -36,9 +37,15 @@ pub fn clamp_error(error: f32) -> f32 {
 /// The basic algorithm:
 /// 1. Compute raw error: rawError = targetActivation - currentActivation
 /// 2. If raw error is tiny (< ERROR_EPSILON), return 0
-/// 3. If derivative (slope) is strong: error = rawError / slope
-/// 4. Otherwise fall back to: error = unSquash(targetActivation) - currentValue
-/// 5. Clamp error to prevent weight explosion
+/// 3. Swish, Mish and GELU with `currentValue` past the squash's minimum
+///    (on its falling piece): error = x* - currentValue, with x* the exact
+///    preimage of `targetActivation` — on the falling piece for a target in
+///    `[f(x_min), 0)`, on the rising piece for a target `>= 0`, and `x_min`
+///    itself for a target below `f(x_min)` (stSoftwareAU/NEAT-AI#4296; see
+///    `falling_branch`)
+/// 4. If derivative (slope) is strong: error = rawError / slope
+/// 5. Otherwise fall back to: error = unSquash(targetActivation) - currentValue
+/// 6. Clamp error to prevent weight explosion
 ///
 /// # Arguments
 /// * `squash_type` - The type of activation function
@@ -175,8 +182,14 @@ pub fn apply_calculate_error(
             clamp_error(error)
         }
 
-        // Swish: Use derivative with fallback
+        // Swish: exact preimage on the falling piece; derivative with
+        // fallback on the rising piece
         SquashType::Swish => {
+            if NonMonotone::Swish.on_falling_branch(current_value, target_activation) {
+                let error =
+                    NonMonotone::Swish.falling_branch_error(target_activation, current_value);
+                return clamp_error(error as f32);
+            }
             let slope = apply_derivative(SquashType::Swish, current_value);
             let error = if slope.abs() > 1e-8 {
                 raw_error / slope
@@ -186,16 +199,29 @@ pub fn apply_calculate_error(
             clamp_error(error)
         }
 
-        // Mish: Always use derivative (no fallback per JS implementation)
+        // Mish: exact preimage on the falling piece, where the derivative is
+        // clamped to 0; derivative (no fallback per JS implementation) on the
+        // rising piece
         SquashType::Mish => {
+            if NonMonotone::Mish.on_falling_branch(current_value, target_activation) {
+                let error =
+                    NonMonotone::Mish.falling_branch_error(target_activation, current_value);
+                return clamp_error(error as f32);
+            }
             let slope = apply_derivative(SquashType::Mish, current_value);
             // JS code uses rawError / slope directly without abs() check
             let error = raw_error / slope;
             clamp_error(error)
         }
 
-        // GELU: Use derivative with fallback
+        // GELU: exact preimage on the falling piece; derivative with
+        // fallback on the rising piece
         SquashType::Gelu => {
+            if NonMonotone::Gelu.on_falling_branch(current_value, target_activation) {
+                let error =
+                    NonMonotone::Gelu.falling_branch_error(target_activation, current_value);
+                return clamp_error(error as f32);
+            }
             let slope = apply_derivative(SquashType::Gelu, current_value);
             let error = if slope.abs() > 1e-8 {
                 raw_error / slope
