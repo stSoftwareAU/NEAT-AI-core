@@ -512,6 +512,26 @@ fetches from NEAT-AI-core `Develop`), so adding these names to that list,
 re-copying, deleting the local variants, and Backpropagation and Lamarck
 moving to the changed-paths mode of `auto-version.sh` all happen there.
 
+Whether those cut-overs have landed is one local, read-only command run from
+this repository against a workspace holding the sibling checkouts (Issue #1027):
+
+```sh
+scripts/check-family-script-copies.sh --workspace ..
+```
+
+It fails (exit 1) for every listed sibling whose copy of `auto-version.sh`,
+`spell-check.sh` or `test-build-cleanup.sh` is missing or differs in any byte
+from this repository's, in the working tree or in the committed `HEAD`; while
+Lamarck or Backpropagation still carries `bump-lamarck-version.sh` or
+`bump-backpropagation-version.sh`; and for a checkout that is missing, is not a
+checkout root or has no commit. Every finding is listed, not just the first.
+Exit 0 means all copies match; exit 2 is a usage or dependency error. The
+policy lists live once, in the script (`--list-copies`, `--list-retired`,
+`--list-checkouts`), and `tests/scripts/family_script_copies.bats` builds its
+synthetic workspaces from them. CI has no family workspace, so it runs only
+that suite, not the check against real siblings, and the check does not read
+any sibling's `family-sync` list.
+
 `.cargo/config.toml` (`target-cpu=native`) is deliberately not a canonical file
 here, because this repository never pins `target-cpu=native`; see
 [Build profiles](#build-profiles-issue-546).
