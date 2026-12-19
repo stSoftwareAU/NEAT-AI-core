@@ -51,7 +51,11 @@ run cannot push to (see Acceptance Criteria). Part of #995
   (Lamarck issue #107) are only in Lamarck and are additive, so core has them.
   The `MIXED_AGGREGATES` golden fixture is Lamarck's version (weights 0.6 /
   −0.8); Backpropagation's has 0.3 / −0.4 and a matching golden, and was not
-  ported. `neuron_inputs` keeps both copies' `#[inline(always)]`.
+  ported in this PR. Issue #1013 later added it, copied verbatim from
+  Backpropagation `Develop` @ `39ff513`, as `MIXED_AGGREGATES_IDENTITY_ME` with
+  `MIXED_AGGREGATES_IDENTITY_ME_SIGNAL` and the test
+  `aggregates_train_exactly_as_backpropagation_recorded`, so core now pins both
+  trainers' goldens. `neuron_inputs` keeps both copies' `#[inline(always)]`.
 - `from_creature` now calls `validate_creature_width` before it walks the
   declared `input` width, as AGENTS.md's single width rule (Issue #550 / #622)
   requires of any new width walk. Both trainers read their creature through
@@ -106,7 +110,9 @@ This is a library change with no UI files.
    `trim_g_scientific`, and add `use neat_core::format_g;`.
 5. Delete the tests and helpers now pinned in core (`learn_one`,
    `split_numbers`, `assert_debug_close`, the aggregate blame tests and the
-   golden test).
+   golden test). Backpropagation's own `MIXED_AGGREGATES` golden (0.3 / −0.4)
+   and its `MIXED_AGGREGATES_SIGNAL` go too: core pins them as
+   `MIXED_AGGREGATES_IDENTITY_ME` (Issue #1013).
 
 Results against this head:
 
