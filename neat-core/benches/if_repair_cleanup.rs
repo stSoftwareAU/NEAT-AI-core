@@ -11,6 +11,8 @@
 //!   `finaliseExactZero`.
 //! - `cleanup/{downgrade,rewrite}/broken` — the same shape with every tenth
 //!   `IF` built without its negative arm (900 repairs).
+//! - `cleanup/rewrite/decided` — the same shape with every third `IF`'s
+//!   condition read from a constant (3,000 flattens in one pass).
 //! - `finalise_exact_zero/fixed_point` — the whole `exactZero` compact mode on
 //!   the fixed point, answering `noOp`.
 //!
@@ -30,7 +32,7 @@ use std::time::Duration;
 #[allow(dead_code)] // shared generator; the bench needs only `build`
 #[path = "../tests/common/if_heavy_scale.rs"]
 mod if_heavy_scale;
-use if_heavy_scale::{FLEET_SCALE, FLEET_SCALE_BROKEN, build};
+use if_heavy_scale::{FLEET_SCALE, FLEET_SCALE_BROKEN, FLEET_SCALE_DECIDED, build};
 
 use neat_core::compact_tags::CompactionTags;
 use neat_core::{CleanupOptions, IfRepair, cleanup_creature_with, finalise_exact_zero};
@@ -78,6 +80,18 @@ fn bench_if_repair_cleanup(c: &mut Criterion) {
             );
         }
     }
+
+    let decided = build(&FLEET_SCALE_DECIDED);
+    group.throughput(Throughput::Elements(
+        (decided.neurons.len() + decided.synapses.len()) as u64,
+    ));
+    group.bench_function(BenchmarkId::new("cleanup/rewrite", "decided"), |b| {
+        b.iter(|| {
+            black_box(
+                cleanup_creature_with(black_box(&decided), options(IfRepair::Rewrite)).unwrap(),
+            )
+        });
+    });
 
     let fixed_point = cleanup_creature_with(&build(&FLEET_SCALE), CleanupOptions::default())
         .expect("the generated creature cleans")

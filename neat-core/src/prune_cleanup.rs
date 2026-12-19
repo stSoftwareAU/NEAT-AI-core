@@ -1010,9 +1010,9 @@ struct SplicePlan {
 /// rows of `synapses` that reach each neuron, in storage order, and every
 /// neuron's listing index ([`listing_positions`]).
 ///
-/// It describes the creature it was built from, so the repair rebuilds it after
+/// It describes the creature it was built from, so the repair updates it after
 /// any rewrite that could change what a later `IF` reads through it (see
-/// [`Engine::rewrite_if_neurons`]).
+/// [`Engine::rewrite_if_neurons`] and [`InwardIndex::forget`]).
 struct InwardIndex {
     /// Row indices into `synapses`, by `to_uuid`, ascending.
     inward: HashMap<String, Vec<usize>>,
@@ -1035,6 +1035,39 @@ impl InwardIndex {
         Self {
             inward,
             position: listing_positions(creature),
+        }
+    }
+
+    /// Forget `dropped` — rows of `synapses` reaching `uuid`, ascending — after
+    /// a flatten dropped them ([`Engine::flatten_static_if`]).
+    ///
+    /// The rows stay in `synapses` until the pass removes them in one sweep,
+    /// so no other row moves and only `uuid`'s list changes. `uuid` stops
+    /// being a key once nothing reaches it, so a later condition reading it
+    /// sees a neuron with no inward edge, as a scan of the creature the
+    /// flatten left would.
+    ///
+    /// # Panics
+    ///
+    /// When a dropped row is not one of `uuid`'s: the index would no longer
+    /// describe the creature, and answering from it would be wrong.
+    fn forget(&mut self, uuid: &str, dropped: &[usize]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let rows = self
+            .inward
+            .get_mut(uuid)
+            .expect("a flatten dropped rows from an IF the inward index does not list");
+        let before = rows.len();
+        rows.retain(|row| dropped.binary_search(row).is_err());
+        assert_eq!(
+            before - rows.len(),
+            dropped.len(),
+            "a flatten of {uuid} dropped rows the inward index does not give it"
+        );
+        if rows.is_empty() {
+            self.inward.remove(uuid);
         }
     }
 
@@ -1228,9 +1261,14 @@ impl Engine {
     fn rewrite_if_neurons(&mut self) -> Result<bool, CleanupError> {
         let if_uuids = self.if_uuids()?;
         // Read once per `IF` instead of a scan of every synapse per `IF`
-        // (NEAT-AI#4281). A flatten removes rows and so moves every later
-        // one: the index is rebuilt after it. A restored arm needs no rebuild,
-        // because nothing it changes is read again in this pass:
+        // (NEAT-AI#4281). Every read below goes through the index, never
+        // through `synapses` directly. A flatten's dropped edges stay in
+        // `synapses` until the loop ends and are removed in one sweep, so no
+        // row moves while the index is in use and a pass with many decided
+        // `IF`s walks the synapses once rather than once per flatten; the
+        // index forgets the dropped rows at once ([`InwardIndex::forget`]), so
+        // later `IF`s read the creature the flatten left. A restored arm needs
+        // no update, because nothing it changes is read again in this pass:
         // - its new edge reaches the `IF` being repaired, and each `IF` is
         //   visited once;
         // - that `IF` is already a key of the index, since a restore only
@@ -1239,15 +1277,15 @@ impl Engine {
         //   has no inward edge, and a minted one feeds only this `IF`, so no
         //   later condition reads it.
         let mut index = InwardIndex::of(&self.creature);
+        let mut dropped: Vec<usize> = Vec::new();
 
         let mut changed = false;
         for uuid in if_uuids {
             if let Some(branch) = index.static_condition_branch(&self.creature, &uuid)? {
-                self.flatten_static_if(&uuid, branch);
+                dropped.extend(self.flatten_static_if(&mut index, &uuid, branch));
                 self.static_if_neurons
                     .push(StaticIfRewrite { uuid, branch });
                 changed = true;
-                index = InwardIndex::of(&self.creature);
                 continue;
             }
 
@@ -1272,15 +1310,39 @@ impl Engine {
                 changed = true;
             }
         }
+        // Every dropped row predates the restored arms, which were appended.
+        dropped.sort_unstable();
+        remove_rows(&mut self.creature.synapses, &dropped);
         Ok(changed)
     }
 
     /// Turn a statically-decided `IF` into the `IDENTITY` sum of the branch it
     /// always takes, dropping the condition edges and the branch it never does.
-    fn flatten_static_if(&mut self, uuid: &str, branch: SynapseType) {
-        let removed =
-            flatten_static_if_with_tags(&mut self.creature, uuid, branch, self.tags.as_mut());
-        self.removed_synapses.extend(removed);
+    ///
+    /// The edges that go are recorded and left in place, and `index` forgets
+    /// them: [`Engine::rewrite_if_neurons`] removes every flatten's rows in one
+    /// sweep once the pass is over, so no flatten moves a row another `IF`
+    /// is read through. Answers the rows that went.
+    fn flatten_static_if(
+        &mut self,
+        index: &mut InwardIndex,
+        uuid: &str,
+        branch: SynapseType,
+    ) -> Vec<usize> {
+        let listed = index.listed(uuid);
+        self.creature.neurons[listed].squash =
+            Some(squash_name_from(SquashType::Identity).to_string());
+        let removed = flatten_branch_edges(
+            &mut self.creature.synapses,
+            index.rows(uuid),
+            branch,
+            self.tags.as_mut(),
+        );
+        let rows: Vec<usize> = removed.iter().map(|(row, _)| *row).collect();
+        index.forget(uuid, &rows);
+        self.removed_synapses
+            .extend(removed.into_iter().map(|(_, key)| key));
+        rows
     }
 
     /// Give an `IF` back a branch role, as a unit-weight edge from a
@@ -2659,22 +2721,44 @@ pub(crate) fn flatten_static_if_with_tags(
     creature: &mut CreatureExport,
     uuid: &str,
     branch: SynapseType,
-    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+    tags: Option<&mut crate::compact_tags::CompactionTags>,
 ) -> Vec<SynapseKey> {
     for neuron in &mut creature.neurons {
         if neuron.uuid == uuid {
             neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
         }
     }
+    let inward: Vec<usize> = creature
+        .synapses
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.to_uuid == uuid)
+        .map(|(row, _)| row)
+        .collect();
+    let removed = flatten_branch_edges(&mut creature.synapses, &inward, branch, tags);
+    let rows: Vec<usize> = removed.iter().map(|(row, _)| *row).collect();
+    remove_rows(&mut creature.synapses, &rows);
+    removed.into_iter().map(|(_, key)| key).collect()
+}
 
+/// Which of one `IF`'s inward edges a flatten to `branch` keeps — the rule
+/// [`flatten_static_if_with_tags`] states, and the one place it is stated.
+///
+/// `inward` is the rows of `synapses` reaching the `IF`, ascending. The taken
+/// branch's edges lose their role in place (their tags follow, in storage
+/// order); the rest are answered as `(row, key)`, in storage order, and left
+/// where they are, so the caller removes them ([`remove_rows`]) — at once, or,
+/// in the cleanup's `IF` pass, once for every flatten the pass makes.
+fn flatten_branch_edges(
+    synapses: &mut [SynapseExport],
+    inward: &[usize],
+    branch: SynapseType,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> Vec<(usize, SynapseKey)> {
     let mut removed = Vec::new();
-    let mut kept = Vec::with_capacity(creature.synapses.len());
-    for mut synapse in std::mem::take(&mut creature.synapses) {
-        if synapse.to_uuid != uuid {
-            kept.push(synapse);
-            continue;
-        }
-        let role = role_of(&synapse);
+    for &row in inward {
+        let synapse = &mut synapses[row];
+        let role = role_of(synapse);
         let survives = match branch {
             SynapseType::Negative => role == SynapseType::Negative,
             _ => matches!(role, SynapseType::Positive | SynapseType::Standard),
@@ -2683,19 +2767,39 @@ pub(crate) fn flatten_static_if_with_tags(
             let original = tags.as_ref().map(|_| synapse.clone());
             synapse.synapse_type = None;
             if let (Some(tags), Some(original)) = (tags.as_deref_mut(), original.as_ref()) {
-                tags.normalise_synapse_role(original, &synapse);
+                tags.normalise_synapse_role(original, synapse);
             }
-            kept.push(synapse);
         } else {
-            removed.push(SynapseKey {
-                from_uuid: synapse.from_uuid,
-                to_uuid: synapse.to_uuid,
-                role,
-            });
+            removed.push((
+                row,
+                SynapseKey {
+                    from_uuid: synapse.from_uuid.clone(),
+                    to_uuid: synapse.to_uuid.clone(),
+                    role,
+                },
+            ));
         }
     }
-    creature.synapses = kept;
     removed
+}
+
+/// Remove `rows` (ascending, distinct) from `synapses`, keeping the order of
+/// the rest.
+fn remove_rows(synapses: &mut Vec<SynapseExport>, rows: &[usize]) {
+    if rows.is_empty() {
+        return;
+    }
+    let mut gone = rows.iter().copied().peekable();
+    let mut row = 0usize;
+    synapses.retain(|_| {
+        let remove = gone.next_if_eq(&row).is_some();
+        row += 1;
+        !remove
+    });
+    assert!(
+        gone.next().is_none(),
+        "remove_rows was handed a row past the end, or rows out of order"
+    );
 }
 
 /// The `f32` condition selector of the `IF` `uuid`: the sum of

@@ -10,9 +10,12 @@
 
 #[path = "common/if_heavy_scale.rs"]
 mod if_heavy_scale;
-use if_heavy_scale::{FLEET_SCALE, FLEET_SCALE_BROKEN, build, if_count};
+use if_heavy_scale::{
+    DECIDING_CONSTANT, FLEET_SCALE, FLEET_SCALE_BROKEN, FLEET_SCALE_DECIDED, build, if_count,
+    is_decided,
+};
 
-use neat_core::{CleanupOptions, IfRepair, SynapseType, cleanup_creature_with};
+use neat_core::{CleanupOptions, IfRepair, StaticIfRewrite, SynapseType, cleanup_creature_with};
 
 fn options(if_repair: IfRepair) -> CleanupOptions {
     CleanupOptions {
@@ -93,4 +96,52 @@ fn rewrite_restores_exactly_the_missing_negative_arms_in_listing_order() {
     assert_eq!(restored, expected);
     assert!(outcome.static_if_neurons.is_empty());
     assert_eq!(if_count(&outcome.creature), FLEET_SCALE_BROKEN.ifs);
+}
+
+#[test]
+fn rewrite_flattens_exactly_the_ifs_the_constant_decides_each_to_its_weights_branch() {
+    let creature = build(&FLEET_SCALE_DECIDED);
+    // The condition sum of a decided `IF` is `1 · w` for its one condition
+    // edge from the constant (bias `1`), and `IF` takes its positive branch
+    // exactly when that sum is `> 0`. Every weight has magnitude >= 0.05, so
+    // its sign is the branch.
+    let expected: Vec<StaticIfRewrite> = (0..FLEET_SCALE_DECIDED.ifs)
+        .filter(|&k| is_decided(&FLEET_SCALE_DECIDED, k))
+        .map(|k| {
+            let uuid = format!("if-{k}");
+            let weight = creature
+                .synapses
+                .iter()
+                .find(|s| s.from_uuid == DECIDING_CONSTANT && s.to_uuid == uuid)
+                .expect("a decided IF reads the constant")
+                .weight;
+            let branch = if weight > 0.0 {
+                SynapseType::Positive
+            } else {
+                SynapseType::Negative
+            };
+            StaticIfRewrite { uuid, branch }
+        })
+        .collect();
+    assert_eq!(expected.len(), FLEET_SCALE_DECIDED.ifs.div_ceil(3));
+    // Both branches occur, so neither half of the rule is checked vacuously.
+    assert!(expected.iter().any(|r| r.branch == SynapseType::Positive));
+    assert!(expected.iter().any(|r| r.branch == SynapseType::Negative));
+
+    let outcome = cleanup_creature_with(&creature, options(IfRepair::Rewrite))
+        .expect("the decided creature cleans");
+    assert_eq!(outcome.static_if_neurons, expected);
+    assert!(outcome.restored_if_roles.is_empty());
+    assert_eq!(
+        if_count(&outcome.creature),
+        FLEET_SCALE_DECIDED.ifs - expected.len()
+    );
+    // The constant fed only the decided conditions, so it went with them.
+    assert!(
+        outcome
+            .creature
+            .neurons
+            .iter()
+            .all(|n| n.uuid != DECIDING_CONSTANT)
+    );
 }

@@ -24,6 +24,11 @@
 //!   `(from, to, role)` key.
 //! - `broken` `IF`s (every `broken_stride`-th one) are built without their
 //!   negative arm, so cleanup has a repair to make on each of them.
+//! - `decided` `IF`s (every `decided_stride`-th one) read their condition from
+//!   the one constant, `constant-one` (bias `1`, listed first), so the
+//!   condition sum is that edge's weight on every record and the `Rewrite`
+//!   policy flattens each of them: to its positive branch when the weight is
+//!   positive, else to its negative one.
 //!
 //! Every weight has magnitude in `[0.05, 0.5]`, so no edge is a zero-weight
 //! candidate and no neuron is constant.
@@ -43,12 +48,15 @@ pub struct IfHeavySpec {
     /// `0` builds every `IF` whole; `n` drops the negative arm of every
     /// `n`-th `IF`.
     pub broken_stride: usize,
+    /// `0` builds every condition to vary; `n` makes every `n`-th `IF` read
+    /// its condition from `constant-one`, so its branch is decided.
+    pub decided_stride: usize,
     pub seed: u64,
 }
 
 /// The fleet size class: 13,010 listed neurons (9,000 `IF`) and 64,000
-/// synapses, against GRQ-24-1's 13,284 neurons (9,110 `IF`) and 64,300
-/// synapses.
+/// synapses, against a fleet production creature's 13,284 neurons (9,110
+/// `IF`) and 64,300 synapses.
 pub const FLEET_SCALE: IfHeavySpec = IfHeavySpec {
     inputs: 200,
     hidden: 4_000,
@@ -56,6 +64,7 @@ pub const FLEET_SCALE: IfHeavySpec = IfHeavySpec {
     outputs: 10,
     extra_arms: 12_000,
     broken_stride: 0,
+    decided_stride: 0,
     seed: 0x4281,
 };
 
@@ -64,6 +73,21 @@ pub const FLEET_SCALE_BROKEN: IfHeavySpec = IfHeavySpec {
     broken_stride: 10,
     ..FLEET_SCALE
 };
+
+/// [`FLEET_SCALE`] with every third `IF` decided by `constant-one`: 3,000
+/// flattens under the `Rewrite` policy, plus the listed constant.
+pub const FLEET_SCALE_DECIDED: IfHeavySpec = IfHeavySpec {
+    decided_stride: 3,
+    ..FLEET_SCALE
+};
+
+/// The constant a decided `IF`'s condition reads.
+pub const DECIDING_CONSTANT: &str = "constant-one";
+
+/// Whether `spec` builds the `k`-th `IF` with a decided condition.
+pub fn is_decided(spec: &IfHeavySpec, k: usize) -> bool {
+    spec.decided_stride != 0 && k % spec.decided_stride == 0
+}
 
 /// A splitmix64 stream: deterministic and dependency-free.
 struct Rng(u64);
@@ -113,7 +137,12 @@ pub fn build(spec: &IfHeavySpec) -> CreatureExport {
     let if_uuid = |k: usize| format!("if-{k}");
     let output = |o: usize| format!("output-{o}");
 
-    let mut neurons = Vec::with_capacity(spec.hidden + spec.ifs + spec.outputs);
+    let mut neurons = Vec::with_capacity(1 + spec.hidden + spec.ifs + spec.outputs);
+    if spec.decided_stride != 0 {
+        let mut constant = neuron("constant", DECIDING_CONSTANT.to_string(), "IDENTITY", 1.0);
+        constant.squash = None;
+        neurons.push(constant);
+    }
     for i in 0..spec.hidden {
         neurons.push(neuron("hidden", hidden(i), "TANH", 0.01 * (i % 7) as f64));
     }
@@ -161,7 +190,9 @@ pub fn build(spec: &IfHeavySpec) -> CreatureExport {
     };
 
     for k in 0..spec.ifs {
-        let condition = if rng.below(2) == 0 {
+        let condition = if is_decided(spec, k) {
+            DECIDING_CONSTANT.to_string()
+        } else if rng.below(2) == 0 {
             input(rng.below(spec.inputs))
         } else {
             hidden(rng.below(spec.hidden))

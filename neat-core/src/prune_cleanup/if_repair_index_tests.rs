@@ -3,8 +3,10 @@
 //!
 //! `Engine::repair_if_neurons` used to scan every synapse once per `IF`
 //! (`inward_roles`, and `static_condition_branch` per `IF` in the rewrite
-//! policy), which made a cleanup pass O(`IF` neurons x synapses). It now reads
-//! an [`InwardIndex`] built once per pass. The oracle here is the **pre-change
+//! policy), and each flatten rebuilt the synapse list, which made a cleanup
+//! pass O(`IF` neurons x synapses). It now reads an [`InwardIndex`] built once
+//! per pass, and removes every flatten's dropped edges in one sweep at the end
+//! of the pass. The oracle here is the **pre-change
 //! implementation, kept verbatim** below as a differential reference, so it
 //! shares none of the index code it checks (AGENTS.md, oracle rule 1). Each
 //! generated creature is cleaned to its fixed point twice — once with the
@@ -24,6 +26,7 @@ trait ReferenceRepair {
     fn reference_inward_roles(&self, uuid: &str) -> (usize, IfRoles);
     fn reference_downgrade_if_neurons(&mut self) -> Result<bool, CleanupError>;
     fn reference_rewrite_if_neurons(&mut self) -> Result<bool, CleanupError>;
+    fn reference_flatten_static_if(&mut self, uuid: &str, branch: SynapseType);
 }
 
 impl ReferenceRepair for Engine {
@@ -75,7 +78,7 @@ impl ReferenceRepair for Engine {
         let mut changed = false;
         for uuid in if_uuids {
             if let Some(branch) = reference_static_condition_branch(&self.creature, &uuid)? {
-                self.flatten_static_if(&uuid, branch);
+                self.reference_flatten_static_if(&uuid, branch);
                 self.static_if_neurons
                     .push(StaticIfRewrite { uuid, branch });
                 changed = true;
@@ -105,6 +108,58 @@ impl ReferenceRepair for Engine {
         }
         Ok(changed)
     }
+    fn reference_flatten_static_if(&mut self, uuid: &str, branch: SynapseType) {
+        let removed = reference_flatten_static_if_with_tags(
+            &mut self.creature,
+            uuid,
+            branch,
+            self.tags.as_mut(),
+        );
+        self.removed_synapses.extend(removed);
+    }
+}
+
+fn reference_flatten_static_if_with_tags(
+    creature: &mut CreatureExport,
+    uuid: &str,
+    branch: SynapseType,
+    mut tags: Option<&mut crate::compact_tags::CompactionTags>,
+) -> Vec<SynapseKey> {
+    for neuron in &mut creature.neurons {
+        if neuron.uuid == uuid {
+            neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
+        }
+    }
+
+    let mut removed = Vec::new();
+    let mut kept = Vec::with_capacity(creature.synapses.len());
+    for mut synapse in std::mem::take(&mut creature.synapses) {
+        if synapse.to_uuid != uuid {
+            kept.push(synapse);
+            continue;
+        }
+        let role = role_of(&synapse);
+        let survives = match branch {
+            SynapseType::Negative => role == SynapseType::Negative,
+            _ => matches!(role, SynapseType::Positive | SynapseType::Standard),
+        };
+        if survives {
+            let original = tags.as_ref().map(|_| synapse.clone());
+            synapse.synapse_type = None;
+            if let (Some(tags), Some(original)) = (tags.as_deref_mut(), original.as_ref()) {
+                tags.normalise_synapse_role(original, &synapse);
+            }
+            kept.push(synapse);
+        } else {
+            removed.push(SynapseKey {
+                from_uuid: synapse.from_uuid,
+                to_uuid: synapse.to_uuid,
+                role,
+            });
+        }
+    }
+    creature.synapses = kept;
+    removed
 }
 
 fn reference_repair_if_neurons(engine: &mut Engine) -> Result<bool, CleanupError> {
@@ -526,9 +581,11 @@ fn indexed_repair_cleans_every_generated_creature_exactly_as_the_scan_did() {
             // The harness is `cleanup_creature_impl`'s loop: wherever the real
             // cleanup returns a creature, it is the one the harness reached.
             let production = match case.tags.clone() {
-                Some(mut tags) => {
-                    cleanup_creature_with_tags_unchecked(&case.creature, options(if_repair), &mut tags)
-                }
+                Some(mut tags) => cleanup_creature_with_tags_unchecked(
+                    &case.creature,
+                    options(if_repair),
+                    &mut tags,
+                ),
                 None => cleanup_creature_with_unchecked(&case.creature, options(if_repair)),
             };
             if let (Ok(outcome), Ok(run)) = (&production, &actual) {
@@ -588,6 +645,7 @@ fn indexed_repair_cleans_every_generated_creature_exactly_as_the_scan_did() {
 /// only see a divergence that survives to the fixed point.
 #[test]
 fn indexed_repair_rewrites_each_pass_exactly_as_the_scan_did() {
+    let mut multi_flatten_calls = 0usize;
     for seed in 0..CASES {
         let case = generate(seed);
         if check_references(&case.creature).is_err() {
@@ -604,6 +662,11 @@ fn indexed_repair_rewrites_each_pass_exactly_as_the_scan_did() {
                 };
                 let (expected_changed, expected) = fresh(reference_repair_if_neurons);
                 let (actual_changed, actual) = fresh(production_repair);
+                if expected.static_if_neurons.len() >= 2 {
+                    // A later flatten in the same call reads rows the
+                    // earlier one renumbered.
+                    multi_flatten_calls += 1;
+                }
                 assert_eq!(
                     (actual_changed, &actual),
                     (expected_changed.clone(), &expected),
@@ -628,6 +691,11 @@ fn indexed_repair_rewrites_each_pass_exactly_as_the_scan_did() {
             }
         }
     }
+    // Guards the generator: a call that flattens more than one `IF` is the
+    // only place the index renumbers rows mid-call (1,634 such calls at 4,000
+    // seeds; the floor fails only if the shape disappears).
+    eprintln!("MULTI-FLATTEN CALLS {multi_flatten_calls}");
+    assert!(multi_flatten_calls >= 100, "{multi_flatten_calls}");
 }
 
 /// The free readers the rewrite policy shares with `prune_neuron` and the
@@ -733,4 +801,113 @@ fn only_the_if_short_of_a_role_is_repaired() {
     assert_eq!(rewritten.restored_if_roles.len(), 1);
     assert_eq!(rewritten.restored_if_roles[0].to_uuid, "if-short");
     assert_eq!(rewritten.restored_if_roles[0].role, SynapseType::Negative);
+}
+
+/// A flatten that leaves an `IF` with no inward edge makes it a fixed source
+/// at once: a later `IF` whose condition reads it is decided in the same
+/// repair call, as the scan (which read the live creature) decided it.
+///
+/// `if-a` reads `c-one · -1 = -1`, so it always takes its negative branch,
+/// which has no edge: it flattens to an `IDENTITY` with nothing reaching it,
+/// emitting its bias `0.5`. `if-b` then reads `0.5 · 1 > 0` and always takes
+/// its positive branch.
+#[test]
+fn an_if_flattened_to_nothing_decides_a_later_if_in_the_same_call() {
+    let creature = crate::parse_creature_json(
+        r#"{
+  "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+  "neurons":[
+    {"type":"constant","uuid":"c-one","bias":1.0},
+    {"type":"hidden","uuid":"h","bias":0.1,"squash":"TANH"},
+    {"type":"hidden","uuid":"if-a","bias":0.5,"squash":"IF"},
+    {"type":"hidden","uuid":"if-b","bias":0.0,"squash":"IF"},
+    {"type":"output","uuid":"output-0","bias":0.0,"squash":"IDENTITY"}
+  ],
+  "synapses":[
+    {"weight":1.0,"fromUUID":"input-0","toUUID":"h"},
+    {"weight":-1.0,"fromUUID":"c-one","toUUID":"if-a","type":"condition"},
+    {"weight":2.0,"fromUUID":"input-0","toUUID":"if-a","type":"positive"},
+    {"weight":1.0,"fromUUID":"if-a","toUUID":"if-b","type":"condition"},
+    {"weight":3.0,"fromUUID":"input-0","toUUID":"if-b","type":"positive"},
+    {"weight":4.0,"fromUUID":"h","toUUID":"if-b","type":"negative"},
+    {"weight":1.0,"fromUUID":"if-b","toUUID":"output-0"}
+  ]
+}"#,
+    )
+    .expect("fixture parses");
+
+    let expected = vec![
+        StaticIfRewrite {
+            uuid: "if-a".to_string(),
+            branch: SynapseType::Negative,
+        },
+        StaticIfRewrite {
+            uuid: "if-b".to_string(),
+            branch: SynapseType::Positive,
+        },
+    ];
+    for repair in [production_repair as Repair, reference_repair_if_neurons] {
+        let mut engine = Engine::new(creature.clone(), options(IfRepair::Rewrite));
+        assert!(repair(&mut engine).expect("the repair succeeds"));
+        assert_eq!(engine.static_if_neurons, expected);
+        // `if-a` kept no edge; `if-b` kept its positive arm as a plain edge.
+        let into = |uuid: &str| {
+            engine
+                .creature
+                .synapses
+                .iter()
+                .filter(|s| s.to_uuid == uuid)
+                .map(|s| (s.from_uuid.as_str(), s.weight, s.synapse_type.as_deref()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(into("if-a"), vec![]);
+        assert_eq!(into("if-b"), vec![("input-0", 3.0, None)]);
+    }
+}
+
+/// The free flatten that compaction's constant-`IF` collapse and the corpus
+/// flatten call (`flatten_static_if_with_tags`) now shares its edge rule with
+/// the cleanup's deferred sweep; it still rewrites every neuron, to either
+/// branch, with or without tags, exactly as the pre-change flatten did.
+#[test]
+fn the_free_flatten_rewrites_every_neuron_as_the_pre_change_flatten_did() {
+    let mut dropped = 0usize;
+    let mut tagged = 0usize;
+    for seed in 0..CASES {
+        let case = generate(seed);
+        let uuids: Vec<String> = case
+            .creature
+            .neurons
+            .iter()
+            .map(|n| n.uuid.clone())
+            .collect();
+        for uuid in &uuids {
+            for branch in [SynapseType::Positive, SynapseType::Negative] {
+                let mut expected = case.creature.clone();
+                let mut expected_tags = case.tags.clone();
+                let expected_keys = reference_flatten_static_if_with_tags(
+                    &mut expected,
+                    uuid,
+                    branch,
+                    expected_tags.as_mut(),
+                );
+                let mut actual = case.creature.clone();
+                let mut actual_tags = case.tags.clone();
+                let actual_keys =
+                    flatten_static_if_with_tags(&mut actual, uuid, branch, actual_tags.as_mut());
+                assert_eq!(actual_keys, expected_keys, "seed {seed}: {uuid} {branch:?}");
+                assert_eq!(actual, expected, "seed {seed}: {uuid} {branch:?}");
+                assert_eq!(actual_tags, expected_tags, "seed {seed}: {uuid} {branch:?}");
+                dropped += expected_keys.len();
+                if expected_tags != case.tags {
+                    tagged += 1;
+                }
+            }
+        }
+    }
+    // 4,000 seeds drop tens of thousands of edges and move tags thousands of
+    // times; the floors fail only if those shapes disappear.
+    eprintln!("FREE FLATTEN dropped {dropped} tagged {tagged}");
+    assert!(dropped >= 10_000, "{dropped}");
+    assert!(tagged >= 1_000, "{tagged}");
 }
