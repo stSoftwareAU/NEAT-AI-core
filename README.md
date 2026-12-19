@@ -2623,3 +2623,12 @@ its own (Forests' `validate_scores`).
 `neat-cli` gains `serde` and `serde_json` for this — the same crates `neat-core`
 already uses, with the same `float_roundtrip` parser — and still does not depend
 on `neat-core`.
+
+`scripts/check-incumbent-scorer-ownership.sh --workspace ..` (Issue #1022) is
+the read-only check that the consumers have switched over. It exits 1, listing
+each one, while a family checkout other than core still defines
+`creatures_equivalent`, `load_incumbent` or `parse_scorer_output`. A trainer's
+own `incumbent.rs`, `scorer.rs` or `fixtures.rs` is not a hit, because it keeps
+that trainer's policy. It is run by hand, not in CI, until the Forests, Ockham
+and Rebase cut-overs land. Contract:
+[`docs/research/incumbent-scorer-ownership-gate.md`](docs/research/incumbent-scorer-ownership-gate.md).
