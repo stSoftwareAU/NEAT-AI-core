@@ -116,13 +116,18 @@ driver live once, in `scripts/lib/rust-ownership.sh`:
 - `rust_definition_ere NAME...` prints the one definition pattern;
 - `strip_rust_comments` blanks comments from stdin;
 - `scan_rust_definitions ROOT LABEL NAME...` scans one checkout;
+- `scan_retired_paths WORKSPACE REPO PATH...` reports the retired paths one
+  checkout still has;
 - `rust_ownership_checkouts` prints the in-scope family checkouts;
-- `rust_ownership_main NAME... -- ARG...` is the whole CLI.
+- `rust_ownership_main NAME... [--retired PATH...] -- ARG...` is the whole CLI.
 
 `check-backprop-ownership.sh` only names its policy, `OWNED_SYMBOLS`, and calls
-`rust_ownership_main`. A check for another symbol set (#1017, #1022) does the
-same with its own list, and adds anything it needs beyond names, such as
-retired paths, to the shared helper rather than copying the pattern.
+`rust_ownership_main`. A check for another symbol set does the same with its
+own list. A check that also retires whole files, such as the
+[cancel and log check](cancel-log-ownership-gate.md) (#1017), passes them after
+`--retired` as `<checkout>/<relative path>`. It then prints `path: retired` for
+each one still present and offers `--list-retired`. A check without retired
+paths, like this one, refuses `--list-retired` as a usage error.
 
 ## Tests
 
