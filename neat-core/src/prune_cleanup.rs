@@ -1005,6 +1005,83 @@ struct SplicePlan {
     bias_deltas: Vec<(String, f64)>,
 }
 
+/// What the `IF` repair reads about each `IF`, built in one pass over the
+/// creature instead of a scan of every synapse per `IF` (NEAT-AI#4281): the
+/// rows of `synapses` that reach each neuron, in storage order, and every
+/// neuron's listing index ([`listing_positions`]).
+///
+/// It describes the creature it was built from, so the repair rebuilds it after
+/// any rewrite that could change what a later `IF` reads through it (see
+/// [`Engine::rewrite_if_neurons`]).
+struct InwardIndex {
+    /// Row indices into `synapses`, by `to_uuid`, ascending.
+    inward: HashMap<String, Vec<usize>>,
+    /// [`listing_positions`]: each neuron's index in `neurons`.
+    position: HashMap<String, usize>,
+}
+
+impl InwardIndex {
+    fn of(creature: &CreatureExport) -> Self {
+        let mut inward: HashMap<String, Vec<usize>> =
+            HashMap::with_capacity(creature.neurons.len());
+        for (row, synapse) in creature.synapses.iter().enumerate() {
+            match inward.get_mut(&synapse.to_uuid) {
+                Some(rows) => rows.push(row),
+                None => {
+                    inward.insert(synapse.to_uuid.clone(), vec![row]);
+                }
+            }
+        }
+        Self {
+            inward,
+            position: listing_positions(creature),
+        }
+    }
+
+    /// The rows of `synapses` reaching `uuid`, in storage order.
+    fn rows(&self, uuid: &str) -> &[usize] {
+        self.inward.get(uuid).map_or(&[], Vec::as_slice)
+    }
+
+    /// The listing index of the neuron `uuid`. Cleanup refuses a duplicate
+    /// UUID before any pass ([`check_references`]) and no pass mints one, so
+    /// this is the neuron a scan of `neurons` finds first.
+    fn listed(&self, uuid: &str) -> usize {
+        self.position[uuid]
+    }
+
+    /// The roles still reaching one `IF`, and how many edges carry them.
+    fn inward_roles(&self, creature: &CreatureExport, uuid: &str) -> (usize, IfRoles) {
+        let rows = self.rows(uuid);
+        let roles = rows.iter().map(|&row| role_of(&creature.synapses[row]));
+        (rows.len(), IfRoles::tally(roles))
+    }
+
+    /// [`static_condition_branch`], read through the index.
+    fn static_condition_branch(
+        &self,
+        creature: &CreatureExport,
+        uuid: &str,
+    ) -> Result<Option<SynapseType>, CleanupError> {
+        decide_static_branch(
+            &self.position,
+            || self.rows(uuid).iter().map(|&row| &creature.synapses[row]),
+            |source| {
+                fixed_activation_from(
+                    creature,
+                    source,
+                    || self.inward.contains_key(source),
+                    || {
+                        self.position
+                            .get(source)
+                            .map(|&listed| &creature.neurons[listed])
+                    },
+                )
+            },
+        )
+    }
+}
+
 impl Engine {
     fn new(creature: CreatureExport, options: CleanupOptions) -> Self {
         Self {
@@ -1089,18 +1166,6 @@ impl Engine {
         Ok(uuids)
     }
 
-    /// The roles still reaching one `IF`, and how many edges carry them.
-    fn inward_roles(&self, uuid: &str) -> (usize, IfRoles) {
-        let inward: Vec<SynapseType> = self
-            .creature
-            .synapses
-            .iter()
-            .filter(|s| s.to_uuid == uuid)
-            .map(role_of)
-            .collect();
-        (inward.len(), IfRoles::tally(inward.iter().copied()))
-    }
-
     /// Downgrade every `IF` neuron a removal left short of a role.
     ///
     /// An `IF` needs a `condition`, a positive and a negative branch to mean
@@ -1110,29 +1175,31 @@ impl Engine {
     /// by role are summed into one by [`Engine::canonicalise`].
     fn downgrade_if_neurons(&mut self) -> Result<bool, CleanupError> {
         let if_uuids = self.if_uuids()?;
+        // Built once: the loop only retypes an `IF` and strips the roles of
+        // the edges into it, so no neuron or synapse moves and every row the
+        // index holds stays where it is (NEAT-AI#4281).
+        let index = InwardIndex::of(&self.creature);
 
         let mut changed = false;
         for uuid in if_uuids {
             // `IfRoles` / `if_neuron_fault` are the single home of "does this
             // IF carry all three roles" (Issue #560) — asked here rather than
             // restated, so a repair and a validation can never disagree.
-            let (inward, roles) = self.inward_roles(&uuid);
+            let (inward, roles) = index.inward_roles(&self.creature, &uuid);
             if if_neuron_fault(inward, roles).is_none() {
                 continue;
             }
 
-            for neuron in &mut self.creature.neurons {
-                if neuron.uuid == uuid {
-                    neuron.squash = Some(squash_name_from(SquashType::Identity).to_string());
-                }
-            }
-            for synapse in &mut self.creature.synapses {
-                if synapse.to_uuid == uuid {
-                    let original = self.tags.as_ref().map(|_| synapse.clone());
-                    synapse.synapse_type = None;
-                    if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
-                        tags.normalise_synapse_role(original, synapse);
-                    }
+            let listed = index.listed(&uuid);
+            self.creature.neurons[listed].squash =
+                Some(squash_name_from(SquashType::Identity).to_string());
+            // Storage order, as a scan of every synapse would visit them.
+            for &row in index.rows(&uuid) {
+                let synapse = &mut self.creature.synapses[row];
+                let original = self.tags.as_ref().map(|_| synapse.clone());
+                synapse.synapse_type = None;
+                if let (Some(tags), Some(original)) = (self.tags.as_mut(), original.as_ref()) {
+                    tags.normalise_synapse_role(original, synapse);
                 }
             }
             self.downgraded_if_neurons.push(uuid);
@@ -1160,14 +1227,27 @@ impl Engine {
     ///   single output.
     fn rewrite_if_neurons(&mut self) -> Result<bool, CleanupError> {
         let if_uuids = self.if_uuids()?;
+        // Read once per `IF` instead of a scan of every synapse per `IF`
+        // (NEAT-AI#4281). A flatten removes rows and so moves every later
+        // one: the index is rebuilt after it. A restored arm needs no rebuild,
+        // because nothing it changes is read again in this pass:
+        // - its new edge reaches the `IF` being repaired, and each `IF` is
+        //   visited once;
+        // - that `IF` is already a key of the index, since a restore only
+        //   follows a condition that varies, so it has a condition edge;
+        // - its source is a constant: an existing one is already listed and
+        //   has no inward edge, and a minted one feeds only this `IF`, so no
+        //   later condition reads it.
+        let mut index = InwardIndex::of(&self.creature);
 
         let mut changed = false;
         for uuid in if_uuids {
-            if let Some(branch) = static_condition_branch(&self.creature, &uuid)? {
+            if let Some(branch) = index.static_condition_branch(&self.creature, &uuid)? {
                 self.flatten_static_if(&uuid, branch);
                 self.static_if_neurons
                     .push(StaticIfRewrite { uuid, branch });
                 changed = true;
+                index = InwardIndex::of(&self.creature);
                 continue;
             }
 
@@ -1179,7 +1259,7 @@ impl Engine {
             // *first* fault, so it cannot say which arms to restore when both
             // are empty. The tally it is built from answers that, and restoring
             // every empty arm satisfies the fault helper by construction.
-            let (_, roles) = self.inward_roles(&uuid);
+            let (_, roles) = index.inward_roles(&self.creature, &uuid);
             for role in [SynapseType::Positive, SynapseType::Negative] {
                 let present = match role {
                     SynapseType::Negative => roles.negative,
@@ -2436,13 +2516,31 @@ pub(crate) fn fixed_activation(
     creature: &CreatureExport,
     uuid: &str,
 ) -> Result<Option<f32>, CleanupError> {
+    fixed_activation_from(
+        creature,
+        uuid,
+        || creature.synapses.iter().any(|s| s.to_uuid == uuid),
+        || creature.neurons.iter().find(|n| n.uuid == uuid),
+    )
+}
+
+/// [`fixed_activation`]'s rule, with the two lookups it needs — "does anything
+/// feed `uuid`" and "which neuron is `uuid`" — handed in, so a scan of the
+/// creature and an [`InwardIndex`] answer the one rule rather than two copies
+/// of it. Each lookup runs only when the rule reaches it.
+fn fixed_activation_from<'c>(
+    creature: &CreatureExport,
+    uuid: &str,
+    has_inward: impl FnOnce() -> bool,
+    neuron: impl FnOnce() -> Option<&'c NeuronExport>,
+) -> Result<Option<f32>, CleanupError> {
     // An observation neuron is not listed in `neurons`, and it varies with the
     // record; a name that is neither listed nor an observation is a dangling
     // endpoint `check_references` fails on before any pass runs.
-    if is_observation_uuid(creature, uuid) || creature.synapses.iter().any(|s| s.to_uuid == uuid) {
+    if is_observation_uuid(creature, uuid) || has_inward() {
         return Ok(None);
     }
-    let Some(neuron) = creature.neurons.iter().find(|n| n.uuid == uuid) else {
+    let Some(neuron) = neuron() else {
         return Ok(None);
     };
     Ok(Some(zero_inward_activation(
@@ -2612,14 +2710,22 @@ pub(crate) fn flatten_static_if_with_tags(
 pub(crate) fn condition_selector<E>(
     creature: &CreatureExport,
     uuid: &str,
+    activation: impl FnMut(&SynapseExport) -> Result<Option<f32>, E>,
+) -> Result<Option<f32>, E> {
+    condition_selector_over(
+        creature.synapses.iter().filter(|s| s.to_uuid == uuid),
+        activation,
+    )
+}
+
+/// [`condition_selector`] over `inward`, the edges into one `IF` in storage
+/// order — every synapse filtered by target, or an [`InwardIndex`]'s rows.
+fn condition_selector_over<'s, E>(
+    inward: impl Iterator<Item = &'s SynapseExport>,
     mut activation: impl FnMut(&SynapseExport) -> Result<Option<f32>, E>,
 ) -> Result<Option<f32>, E> {
     let mut sum = 0.0f32;
-    for synapse in creature
-        .synapses
-        .iter()
-        .filter(|s| s.to_uuid == uuid && role_of(s) == SynapseType::Condition)
-    {
+    for synapse in inward.filter(|s| role_of(s) == SynapseType::Condition) {
         let Some(value) = activation(synapse)? else {
             return Ok(None);
         };
@@ -2686,17 +2792,35 @@ pub(crate) fn static_condition_branch(
     creature: &CreatureExport,
     uuid: &str,
 ) -> Result<Option<SynapseType>, CleanupError> {
-    let position = listing_positions(creature);
+    decide_static_branch(
+        &listing_positions(creature),
+        || creature.synapses.iter().filter(|s| s.to_uuid == uuid),
+        |source| fixed_activation(creature, source),
+    )
+}
+
+/// [`static_condition_branch`]'s decision, with its lookups handed in:
+/// `position` is [`listing_positions`] of the creature, `inward` walks the
+/// edges into the `IF` in storage order, and `fixed` is [`fixed_activation`]
+/// of a source. A scan of the creature and an [`InwardIndex`] both answer
+/// through here, so the cleanup's indexed pass cannot drift from the rule
+/// `prune_neuron` and the corpus flatten ask.
+fn decide_static_branch<'s, I>(
+    position: &HashMap<String, usize>,
+    inward: impl Fn() -> I,
+    fixed: impl Fn(&str) -> Result<Option<f32>, CleanupError>,
+) -> Result<Option<SynapseType>, CleanupError>
+where
+    I: Iterator<Item = &'s SynapseExport>,
+{
     // Later ticks: every fixed source is read at its fixed value, early or
     // late, because a neuron with no inward edge emits it on every tick.
-    let settled = condition_selector(creature, uuid, |synapse| {
-        fixed_activation(creature, &synapse.from_uuid)
-    })?;
+    let settled = condition_selector_over(inward(), |synapse| fixed(&synapse.from_uuid))?;
     // A fresh or reset tick: a back edge still reads the `0` the network
     // started from, so only forward-edge sources are at their fixed value.
-    let first_tick = condition_selector(creature, uuid, |synapse| {
-        if is_forward_edge(&position, synapse) {
-            fixed_activation(creature, &synapse.from_uuid)
+    let first_tick = condition_selector_over(inward(), |synapse| {
+        if is_forward_edge(position, synapse) {
+            fixed(&synapse.from_uuid)
         } else {
             Ok(Some(0.0))
         }
@@ -2818,3 +2942,6 @@ fn merge_weights(
     }
     Ok(merged)
 }
+
+#[cfg(test)]
+mod if_repair_index_tests;
