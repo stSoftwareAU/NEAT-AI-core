@@ -224,8 +224,10 @@ pub fn drop_saturated_inputs(
 
     let mut candidate = creature.clone();
     // One monotonic pass: synapse indices ascend and `drops` is sorted, so each
-    // drop is met in order; repeats (two listed neurons sharing a uuid) are all
-    // consumed at their index (Issue #1031).
+    // drop is met in order (Issue #1031). Indices are distinct, because
+    // `compile_creature` refuses two listed neurons sharing a uuid (Issue
+    // #1038); every copy at an index is still consumed, so a repeat could
+    // never stall the cursor.
     let mut pending = drops.iter().map(|&(d, _)| d).peekable();
     candidate.synapses = creature
         .synapses
