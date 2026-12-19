@@ -78,6 +78,8 @@ pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
 pub mod elastic_distribution;
 pub mod error;
+// stSoftwareAU/NEAT-AI#4296 — exact value-space error past the minimum of Swish, Mish and GELU.
+mod falling_branch;
 pub mod float_format;
 // Issue #999 — shared creature-JSON test builders, behind `test-fixtures`.
 #[cfg(any(test, feature = "test-fixtures"))]
