@@ -107,7 +107,8 @@ pub enum SquashType {
     Tanh = 7,
     /// Hard tanh — tanh clamped linearly to `[-1, 1]`.
     HardTanh = 8,
-    /// Softsign — `x / (1 + |x|)`.
+    /// Softsign — `x / (1 + |x|)`, held inside `±0.99`; `±inf` saturates at
+    /// the bound of its sign and NaN stays NaN.
     Softsign = 9,
     /// Softplus — smooth approximation of ReLU, `ln(1 + e^x)`.
     Softplus = 10,
@@ -139,7 +140,8 @@ pub enum SquashType {
     Complement = 23,
     /// Absolute value — `|x|`.
     Absolute = 24,
-    /// Square — `x^2` (clamped for stability).
+    /// Square — `x^2` (clamped for stability); `±inf` saturates at the clamp
+    /// and NaN stays NaN.
     Square = 25,
     /// Cube — `x^3` (clamped for stability).
     Cube = 26,
@@ -290,6 +292,30 @@ impl From<u8> for SquashType {
     }
 }
 
+/// `Softsign` (`x / (1 + |x|)`), clamped just inside the JS `±0.99` range.
+/// Single owner shared by the scalar and batched paths
+/// (stSoftwareAU/NEAT-AI-Discovery#2618).
+///
+/// `±inf` saturates at the bound of its sign (the quotient's limit is `±1`) and
+/// NaN stays NaN, so a caller that drops non-finite samples still sees one.
+#[inline]
+#[doc(hidden)]
+pub fn softsign(x: f32) -> f32 {
+    // `0.99` in f32 is slightly *greater* than `0.99` in JS (f64), so clamping
+    // to `SOFTSIGN_LIMIT` could still yield values > 0.99 in JS. Use the next
+    // smaller f32 value to stay within the JS bounds (see
+    // test/propagate/ToValue.ts).
+    let limit = f32::from_bits(SOFTSIGN_LIMIT.to_bits() - 1);
+    // `inf / inf` is NaN, so an infinite input takes the quotient's limit.
+    let y = if x.is_infinite() {
+        x.signum()
+    } else {
+        x / (1.0 + x.abs())
+    };
+    // `clamp` keeps NaN as NaN, where `f32::max` would return the bound.
+    y.clamp(-limit, limit)
+}
+
 /// `Isru` (`x / sqrt(1 + x^2)`). Single owner shared by the scalar and batched
 /// paths (Issue #836).
 #[inline]
@@ -367,16 +393,9 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         SquashType::Logistic => 1.0 / (1.0 + (-x).exp()),
         SquashType::Tanh => x.tanh(),
         SquashType::HardTanh => x.clamp(-1.0, 1.0),
-        SquashType::Softsign => {
-            // Match JS ActivationRange bounds (+/-0.99) and avoid tiny f32 overshoots
-            // that can fail validation (see test/propagate/ToValue.ts).
-            let y = x / (1.0 + x.abs());
-            // IMPORTANT: `0.99` in f32 is slightly *greater* than `0.99` in JS (f64),
-            // so clamping to `SOFTSIGN_LIMIT` can still yield values > 0.99 in JS.
-            // Use the next smaller f32 value to stay within the JS bounds.
-            let limit = f32::from_bits(SOFTSIGN_LIMIT.to_bits() - 1);
-            y.max(-limit).min(limit)
-        }
+        // Match JS ActivationRange bounds (+/-0.99) and avoid tiny f32 overshoots
+        // that can fail validation.
+        SquashType::Softsign => softsign(x),
         // Match TypeScript behaviour (Softplus clamps at x>=709 to 100, non-finite -> 1e-15).
         SquashType::Softplus => {
             if !x.is_finite() {
@@ -424,7 +443,10 @@ pub fn apply_squash(squash_type: SquashType, x: f32) -> f32 {
         SquashType::Absolute => x.abs(),
         SquashType::Square => {
             let xf = x as f64;
-            (xf * xf).min(SQUARE_OUTPUT_CLAMP) as f32
+            // `clamp`, not `min`: `f64::min` returns the non-NaN operand, which
+            // would turn a NaN input into the ceiling. `x^2` is never negative,
+            // so the lower bound only states the range.
+            (xf * xf).clamp(0.0, SQUARE_OUTPUT_CLAMP) as f32
         }
         SquashType::Cube => {
             let xf = x as f64;
