@@ -17,6 +17,7 @@ use crate::compact_observed_range::{ObservedRange, listed_positions, validate_ob
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
 use crate::compact_saturated_input::{
     DroppedSaturatedInput, SaturatedInputDrop, SaturatedInputError, drop_saturated_inputs,
+    retain_undropped,
 };
 use crate::compact_tags::CompactionTags;
 use crate::creature::{
@@ -530,6 +531,34 @@ fn neurons_sharing_a_uuid_are_refused_identically() {
             "Duplicate neuron UUID: h".to_string()
         ))
     );
+}
+
+#[test]
+fn repeated_drop_indices_are_consumed_whole_and_do_not_stall_the_cursor() {
+    // Issue #1038 made repeated indices unreachable through the public entry
+    // point (it refuses two listed neurons sharing a uuid), so the cursor is
+    // driven directly with the drop list the old shared-uuid fixture produced:
+    // indices 0, 0, 1, 1 and 4. Six synapses tagged by weight; the survivors
+    // are indices 2, 3 and 5. A cursor that stalls on a repeat would stop at
+    // the first 0 and retain index 4 (and the second copy of each).
+    let synapses: Vec<SynapseExport> = (0..6)
+        .map(|i| synapse(&format!("input-{i}"), "h", f64::from(i)))
+        .collect();
+    let drops = [0_usize, 0, 1, 1, 4];
+
+    let kept = retain_undropped(&synapses, drops);
+
+    // Reference: the pre-change binary-search filter, an independent route.
+    let sorted: Vec<(usize, bool)> = drops.iter().map(|&d| (d, false)).collect();
+    let expected: Vec<SynapseExport> = synapses
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| sorted.binary_search_by_key(i, |&(d, _)| d).is_err())
+        .map(|(_, s)| s.clone())
+        .collect();
+    let weights: Vec<f64> = kept.iter().map(|s| s.weight).collect();
+    assert_eq!(weights, vec![2.0, 3.0, 5.0], "hand-derived survivors");
+    assert_eq!(kept, expected);
 }
 
 #[test]
