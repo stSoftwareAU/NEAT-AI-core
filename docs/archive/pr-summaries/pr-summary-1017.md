@@ -97,6 +97,7 @@ Mutation evidence, each reverted before commit:
 | the `-L` test dropped | the dangling link |
 | the `<checkout>/` prefix filter dropped (each path reported once per checkout) | `forests/src/log.rs`, every-retired-path, the retired `cancel.rs` case and the dangling link |
 | the retired-path policy check dropped | the malformed-policy case |
+| comment stripper replaced by `cat` | the imports, calls and comments case (its multi-line block comment) |
 
 ## Acceptance Criteria
 

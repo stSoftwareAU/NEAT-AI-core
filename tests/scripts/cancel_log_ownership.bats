@@ -172,6 +172,9 @@ retired_count() {
     '// fn install_cancel_signals(token: &CancelToken) -> Result<(), String> {' \
     '/// pub struct CancelToken {' \
     '/* pub const FORCE_QUIT_EXIT_CODE: i32 = 130; */' \
+    '/* The old copy, kept for the record:' \
+    'pub fn install_cancel_signals(token: &CancelToken) -> Result<(), String> {' \
+    '*/' \
     'pub fn start() -> Result<(), String> {' \
     '    let t = CancelToken::default();' \
     '    cancel::install_cancel_signals(&t)?;' \

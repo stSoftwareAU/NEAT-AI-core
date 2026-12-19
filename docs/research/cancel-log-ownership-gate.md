@@ -98,8 +98,8 @@ The suite runs the real check over temporary workspaces. It covers:
 - a retired `cancel.rs` reports the file and each definition, in that order;
 - a `cancel.rs` or `log.rs` at an unlisted path passes;
 - `pub use neat_cli::{cancel, log};`, the call
-  `cancel::install_cancel_signals(&t)`, a `// fn install_cancel_signals` comment
-  and longer names pass;
+  `cancel::install_cancel_signals(&t)`, a `// fn install_cancel_signals` comment,
+  a definition inside a multi-line block comment and longer names pass;
 - a missing checkout fails and is named;
 - no arguments, or `--workspace` pointing at a non-directory, exit 2;
 - each `--list-*` output equals the policy;
