@@ -124,3 +124,10 @@ harness = false
 [[bench]]
 name = "saturated_input_drop"
 harness = false
+
+# NEAT-AI#4281 / #4283 - cleanup's `IF` repair on a fleet-sized `IF`-heavy
+# creature (9,000 `IF` neurons, 64,000 synapses), runnable unchanged on the
+# base commit for a before/after comparison.
+[[bench]]
+name = "if_repair_cleanup"
+harness = false
