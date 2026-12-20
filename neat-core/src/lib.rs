@@ -91,6 +91,7 @@ pub mod if_graft;
 #[cfg(not(target_family = "wasm"))]
 pub mod incumbent;
 pub mod loss;
+pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
 pub mod network;
 pub mod parallel_scoring;
@@ -224,6 +225,7 @@ pub use compact_unused_tags::{
 pub use compact_simplify_large_weights::{
     McmcAcceptance, SimplifiedLargeWeights, simplify_large_weights, weight_bias_penalty,
 };
+pub use magnitude_outlier_repair::{OutlierRepairError, pick_outlier, shrink_outlier};
 pub use magnitude_penalty::{
     MAGNITUDE_DECADE_CAP, MAX_SAFE_MAGNITUDE, MagnitudePenaltyError, magnitude_penalty,
     mean_magnitude_penalty,
