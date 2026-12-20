@@ -54,6 +54,7 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "derivative",
   "fold_traced_constants_indexed",
   "has_duplicate_synapses_indexed",
+  "validate_output_weights",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -65,6 +66,7 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "derivative",
   "fold_traced_constants_indexed",
   "has_duplicate_synapses_indexed",
+  "validate_output_weights",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

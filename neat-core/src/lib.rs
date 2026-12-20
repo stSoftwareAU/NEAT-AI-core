@@ -405,5 +405,6 @@ pub use training_state::{
 };
 pub use unsquash::apply_unsquash;
 pub use weighted_mse::{
-    OutputWeightsError, validate_output_weights, weighted_mse_record, weighted_mse_sum_batch_packed,
+    OutputWeightsError, validate_output_weights, validate_output_weights_json, weighted_mse_record,
+    weighted_mse_sum_batch_packed,
 };
