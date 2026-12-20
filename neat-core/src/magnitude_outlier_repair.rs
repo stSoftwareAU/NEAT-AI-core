@@ -2,7 +2,7 @@
 //! (NEAT-AI#4306, moved here by NEAT-AI#4340).
 //!
 //! A lone weight near 9e15 in a large creature is almost free under the mean
-//! [`crate::magnitude_penalty`], and snapping it to the limit in one jump
+//! [`mod@crate::magnitude_penalty`], and snapping it to the limit in one jump
 //! usually changes the output and is rejected by selection. So a repair step
 //! walks the value down one decade at a time ([`shrink_outlier`]), and
 //! [`pick_outlier`] chooses which out-of-range value a step takes, weighted by
