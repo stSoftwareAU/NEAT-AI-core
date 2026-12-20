@@ -54,6 +54,8 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "derivative",
   "fold_traced_constants_indexed",
   "has_duplicate_synapses_indexed",
+  "shrink_outlier",
+  "pick_outlier",
   "validate_output_weights",
 ];
 
@@ -66,6 +68,8 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "derivative",
   "fold_traced_constants_indexed",
   "has_duplicate_synapses_indexed",
+  "shrink_outlier",
+  "pick_outlier",
   "validate_output_weights",
 ];
 
