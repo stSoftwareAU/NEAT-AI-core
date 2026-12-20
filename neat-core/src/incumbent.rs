@@ -24,7 +24,8 @@ use crate::{
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
-    format!("{:x}", h.finalize())
+    // sha2 0.11 no longer implements `LowerHex` on the digest output.
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Errors establishing an incumbent.
