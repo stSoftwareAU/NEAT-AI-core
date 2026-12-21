@@ -347,6 +347,26 @@ fn a_row_naming_two_real_neurons_with_no_synapse_between_them_is_rejected() {
     );
 }
 
+#[test]
+fn live_memetic_rows_may_repeat_and_use_a_different_order_from_synapses() {
+    let json = wire_form(
+        r#"[
+            {"fromUUID":"h","toUUID":"output-0","weight":0.5},
+            {"fromUUID":"input-1","toUUID":"h","weight":0.25},
+            {"fromUUID":"input-0","toUUID":"h","weight":0.125},
+            {"fromUUID":"h","toUUID":"output-0","weight":0.75}
+        ]"#,
+    );
+    let creature = parse(&json);
+    let stats = creature_validate(&creature, &ValidateOptions::default()).unwrap();
+    let mut plain = creature;
+    plain.memetic = None;
+    assert_eq!(
+        stats,
+        creature_validate(&plain, &ValidateOptions::default()).unwrap()
+    );
+}
+
 /// The map form keeps validating by runtime id — the derived hidden id, not
 /// the UUID — so the two forms coexist without either weakening the other.
 #[test]

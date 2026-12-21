@@ -1,5 +1,6 @@
 //! Memetic data is observable at the complete JSON boundary.
-use neat_core::{CreatureExport, cleanup_creature, compact_creature_json};
+use neat_core::compact_tags::CompactionTags;
+use neat_core::{CreatureExport, cleanup_creature, compact_creature_json, finalise_exact_zero};
 use serde_json::{Value, json};
 
 fn fixture() -> Value {
@@ -96,6 +97,47 @@ fn stale_memetic_references_alone_are_a_cleanup_change() {
         assert_eq!(report["outcome"], "changed", "{report}");
         assert!(report["creature"].get("memetic").is_none());
     }
+}
+
+#[test]
+fn exact_zero_reports_the_pruning_of_an_empty_id_keyed_weight_group() {
+    let mut original = fixture();
+    original["synapses"][1]["weight"] = json!(1.0);
+    original["memetic"]["weights"] = json!({"7":[],"99":[]});
+    let creature: CreatureExport = serde_json::from_value(original.clone()).unwrap();
+    let result = finalise_exact_zero(&creature, &[], &mut CompactionTags::default()).unwrap();
+    assert!(result.changed);
+    assert_eq!(result.steps.len(), 1);
+    assert_eq!(result.steps[0].rule, neat_core::CompactRule::Cleanup);
+    assert_eq!(result.creature.neurons, creature.neurons);
+    assert_eq!(result.creature.synapses, creature.synapses);
+    original["memetic"]["weights"] = json!({"7":[]});
+    assert_eq!(serde_json::to_value(result.creature).unwrap(), original);
+}
+
+#[test]
+fn exact_zero_keeps_native_nan_weight_rows_and_their_cleanup_change() {
+    let mut original = fixture();
+    original["synapses"][1]["weight"] = json!(1.0);
+    let mut creature: CreatureExport = serde_json::from_value(original.clone()).unwrap();
+    let neat_core::MemeticWeights::Rows(rows) = &mut creature.memetic.as_mut().unwrap().weights
+    else {
+        panic!("fixture uses UUID-keyed rows");
+    };
+    rows[0].weight = Some(f64::NAN);
+    let result = finalise_exact_zero(&creature, &[], &mut CompactionTags::default()).unwrap();
+    assert!(result.changed);
+    assert_eq!(result.steps.len(), 1);
+    assert_eq!(result.steps[0].rule, neat_core::CompactRule::Cleanup);
+    let mut result = result.creature;
+    let row = &mut result.memetic.as_mut().unwrap().weights;
+    let neat_core::MemeticWeights::Rows(rows) = row else {
+        panic!("UUID-keyed form must survive");
+    };
+    assert!(rows[0].weight.unwrap().is_nan());
+    // Restore the NaN solely to compare every other observable field exactly.
+    rows[0].weight = Some(0.5);
+    assert_eq!(serde_json::to_value(result).unwrap(), original);
 }
 
 #[test]

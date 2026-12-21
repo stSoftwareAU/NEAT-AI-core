@@ -102,3 +102,96 @@ fn omitted_json_responses_allocate_no_value_tree_for_growing_ancestry() {
         );
     }
 }
+
+#[test]
+fn exact_zero_copies_current_weight_rows_only_into_its_returned_record() {
+    let fixture = |rows| {
+        let mut creature = fixture(0);
+        let weights = creature.memetic.as_mut().unwrap().weights.rows().unwrap();
+        let row = weights[0].clone();
+        creature.memetic.as_mut().unwrap().weights =
+            neat_core::MemeticWeights::Rows(vec![row; rows]);
+        creature
+    };
+    let small = fixture(64);
+    let large = fixture(256);
+    let clone_bytes =
+        |creature: &CreatureExport| allocation_counter::measure(|| creature.clone()).1.1;
+    let returned_record_growth = clone_bytes(&large) - clone_bytes(&small);
+    assert!(returned_record_growth > 0, "current rows must grow");
+    let finalise_bytes = |creature: &CreatureExport| {
+        let (result, counts) = allocation_counter::measure(|| {
+            finalise_exact_zero(creature, &[], &mut CompactionTags::default()).unwrap()
+        });
+        assert!(!result.changed);
+        assert_eq!(result.creature, *creature);
+        counts.1
+    };
+    let actual_growth = finalise_bytes(&large) - finalise_bytes(&small);
+    assert!(
+        actual_growth <= returned_record_growth,
+        "current rows grew by {actual_growth} bytes for a {returned_record_growth}-byte returned-record budget"
+    );
+}
+
+#[test]
+fn pruning_full_live_weight_rows_uses_memory_bounded_by_listed_neurons() {
+    let measure = |edges| {
+        let synapses: Vec<_> = (0..edges)
+            .map(|index| json!({"fromUUID":format!("input-{index}"),"toUUID":"output-0","weight":0.25}))
+            .collect();
+        let mut creature: CreatureExport = serde_json::from_value(json!({
+            "input":edges,"output":1,"forwardOnly":true,
+            "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+            "synapses":synapses,
+            "memetic":{"biases":{},"weights":synapses}
+        }))
+        .unwrap();
+        let expected = creature.memetic.clone();
+        let (_, counts) = allocation_counter::measure(|| creature.prune_memetic());
+        assert_eq!(creature.memetic, expected);
+        counts
+    };
+    assert_eq!(
+        measure(256),
+        measure(64),
+        "complete live rows need no memory growing with their synapse count"
+    );
+}
+
+#[test]
+fn validation_of_full_live_rows_adds_no_memory_growing_with_synapse_count() {
+    let overhead = |edges| {
+        let synapses: Vec<_> = (0..edges)
+            .map(|index| json!({"fromUUID":format!("input-{index}"),"toUUID":"output-0","weight":0.25}))
+            .collect();
+        let creature: CreatureExport = serde_json::from_value(json!({
+            "input":256,"output":1,"forwardOnly":true,
+            "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+            "synapses":synapses,
+            "memetic":{"biases":{},"weights":synapses}
+        }))
+        .unwrap();
+        let mut plain = creature.clone();
+        plain.memetic = None;
+        let validate = |creature| {
+            allocation_counter::measure(|| {
+                neat_core::creature_validate(creature, &neat_core::ValidateOptions::default())
+                    .unwrap()
+            })
+        };
+        let (plain_stats, plain_counts) = validate(&plain);
+        let (memetic_stats, memetic_counts) = validate(&creature);
+        assert_eq!(memetic_stats, plain_stats);
+        assert_eq!(
+            memetic_counts, plain_counts,
+            "full live wire rows require no extra validation allocation"
+        );
+        memetic_counts.1 - plain_counts.1
+    };
+    assert_eq!(
+        overhead(256),
+        overhead(64),
+        "matching live rows must not add a second edge-sized allocation"
+    );
+}

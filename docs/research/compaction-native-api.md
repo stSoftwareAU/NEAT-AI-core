@@ -180,6 +180,14 @@ borrowed metadata's numbers, strings and nesting against the original JSON
 value limits before any mode runs. `same_content` sorts borrowed neuron and
 synapse references using its original stable keys; it does not clone creatures.
 
+Unfrozen exact-zero cleanup also moves current memetic rows through canonical
+cleanup rather than copying them. Record-only pruning, empty ID-keyed groups
+and native NaN equality behaviour still determine whether cleanup changed the
+creature. Full live row lists can prove that pruning retains every reference
+without constructing an edge index; numeric labels and unresolved endpoints
+use the general pruning rules. Row-form validation builds pair and ID indexes
+lazily, preserving error order and runtime-ID precedence.
+
 ```mermaid
 flowchart LR
     J[JSON request] --> R[Typed structure and memetic references]
