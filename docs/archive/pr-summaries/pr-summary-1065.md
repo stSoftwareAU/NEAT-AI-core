@@ -75,7 +75,7 @@ Security self-check: typed input uses the canonical serde types; opaque metadata
 - Focused native tests, targeted Clippy, formatting and `git diff --check` passed. `./quality.sh < /dev/null` passed, including 932 bats cases, all-feature workspace tests, doctests, Clippy, type checks, dependency audits, documentation and release compilation. The first gate attempt caught a test closure missing its type annotation; the corrected focused checks and full rerun passed.
 - `scripts/check-downstream-consumers.sh`: all seven registered consumers compiled against the candidate.
 - WASM: stable 1.99.1 wasm32 check/release build and nightly-2026-12-19 wasm64 build-std release build passed with wasm-bindgen CLI 0.2.130. `scripts/check_wasm64_bundle.ts` passed both bundles; `scripts/check_wasm_compact_parity.ts` passed 137 cases on each; `scripts/check_wasm_arch_parity.ts` matched 485 values bit for bit. Both local archives passed `scripts/verify-wasm-bundle.sh` with the committed source revision. Builds emitted existing deprecation warnings.
-- `cargo bench -p neat-core --bench compact_memetic` completed with the results above. Final documentation spelling checks passed.
+- `cargo bench -p neat-core --bench compact_memetic` completed with the results above. Final documentation spelling and Mermaid checks passed. Temporary worktrees, toolchains, bundles and logs were removed.
 
 ## Merge verification
 
