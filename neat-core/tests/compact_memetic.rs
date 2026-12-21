@@ -259,3 +259,57 @@ fn a_live_malformed_memetic_row_is_still_refused_at_cleanup() {
         );
     }
 }
+
+#[test]
+fn opaque_history_still_refuses_numbers_outside_the_json_value_range() {
+    for mode in ["exactZero", "variants"] {
+        let request = json!({"mode":mode, "creature":fixture()}).to_string();
+        for (bad_value, good_value) in [("1e400", "1e308"), ("-1e400", "-1e308")] {
+            let replace =
+                |value| request.replace("\"generation\":3", &format!("\"generation\":{value}"));
+            let answer: Value =
+                serde_json::from_str(&compact_creature_json(&replace(bad_value))).unwrap();
+            assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST", "{answer}");
+            assert!(
+                answer["failure"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("number out of range")
+            );
+            let control: Value =
+                serde_json::from_str(&compact_creature_json(&replace(good_value))).unwrap();
+            assert_eq!(control["ok"], true, "{control}");
+        }
+    }
+}
+
+#[test]
+fn opaque_history_keeps_string_validation_and_the_request_depth_limit() {
+    let request = json!({"mode":"exactZero", "creature":fixture()}).to_string();
+    for (value, cause, allowed) in [
+        (
+            r#""\ud800""#.to_string(),
+            "unexpected end of hex escape",
+            r#""\ud800\udc00""#.to_string(),
+        ),
+        (
+            format!("{}0{}", "[".repeat(125), "]".repeat(125)),
+            "recursion limit exceeded",
+            format!("{}0{}", "[".repeat(124), "]".repeat(124)),
+        ),
+    ] {
+        let bad = request.replace("\"generation\":3", &format!("\"generation\":{value}"));
+        let answer: Value = serde_json::from_str(&compact_creature_json(&bad)).unwrap();
+        assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST", "{answer}");
+        assert!(
+            answer["failure"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(cause),
+            "{answer}"
+        );
+        let good = request.replace("\"generation\":3", &format!("\"generation\":{allowed}"));
+        let answer: Value = serde_json::from_str(&compact_creature_json(&good)).unwrap();
+        assert_eq!(answer["outcome"], "changed", "{answer}");
+    }
+}

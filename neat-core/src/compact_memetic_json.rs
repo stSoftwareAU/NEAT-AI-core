@@ -4,7 +4,7 @@ use std::fmt;
 use std::ops::Deref;
 
 use serde::de::{
-    DeserializeSeed, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer,
+    DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
 };
 use serde::ser::SerializeMap; // codespell:ignore ser
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -125,7 +125,12 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for RecordMap<'_, 'de, A> {
             if matches!(key.as_str(), "biases" | "weights") {
                 return seed.deserialize(key.into_deserializer()).map(Some);
             }
-            self.extra.insert(key, self.access.next_value()?);
+            let value: &RawValue = self.access.next_value()?;
+            // Reserve the request, creature and memetic containers from serde_json's 128.
+            CheckedValue(125)
+                .deserialize(&mut serde_json::Deserializer::from_str(value.get()))
+                .map_err(serde::de::Error::custom)?;
+            self.extra.insert(key, value);
         }
         Ok(None)
     }
@@ -134,6 +139,63 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for RecordMap<'_, 'de, A> {
         seed: V,
     ) -> Result<V::Value, Self::Error> {
         self.access.next_value_seed(seed)
+    }
+}
+
+/// Validate raw metadata through serde's number/string parser without building a tree.
+#[derive(Clone, Copy)]
+struct CheckedValue(u8);
+
+impl<'de> DeserializeSeed<'de> for CheckedValue {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for CheckedValue {
+    type Value = ();
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<(), A::Error> {
+        let nested = self.nested()?;
+        while access.next_element_seed(nested)?.is_some() {}
+        Ok(())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<(), A::Error> {
+        let nested = self.nested()?;
+        while access.next_key_seed(nested)?.is_some() {
+            access.next_value_seed(nested)?;
+        }
+        Ok(())
+    }
+}
+
+impl CheckedValue {
+    fn nested<E: serde::de::Error>(self) -> Result<Self, E> {
+        if self.0 <= 1 {
+            return Err(E::custom("recursion limit exceeded"));
+        }
+        Ok(Self(self.0 - 1))
     }
 }
 

@@ -175,7 +175,9 @@ Native compaction holds opaque memetic metadata outside these structural copies
 and copies it into surviving result records. The JSON boundary instead borrows
 that metadata as validated raw JSON, including ancestry, while delegating typed
 bias and weight parsing to `MemeticExport`. An omitted no-op response therefore
-allocates no value tree for ancestry. `same_content` sorts borrowed neuron and
+allocates no value tree for ancestry. A streaming serde visitor validates the
+borrowed metadata's numbers, strings and nesting against the original JSON
+value limits before any mode runs. `same_content` sorts borrowed neuron and
 synapse references using its original stable keys; it does not clone creatures.
 
 ```mermaid
