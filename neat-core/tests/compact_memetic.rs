@@ -18,7 +18,10 @@ fn fixture() -> Value {
     )
 }
 fn call(creature: &Value, mode: &str) -> Value {
-    serde_json::from_str(&compact_creature_json(&json!({"mode":mode,"creature":creature}).to_string())).unwrap()
+    serde_json::from_str(&compact_creature_json(
+        &json!({"mode":mode,"creature":creature}).to_string(),
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -27,10 +30,16 @@ fn exact_zero_prunes_current_rows_but_preserves_history_and_surviving_values() {
     let answer = call(&original, "exactZero");
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["outcome"], "changed");
-    assert_eq!(answer["creature"]["synapses"], json!([original["synapses"][0],original["synapses"][2]]));
-    assert_eq!(answer["creature"]["memetic"], json!({
+    assert_eq!(
+        answer["creature"]["synapses"],
+        json!([original["synapses"][0], original["synapses"][2]])
+    );
+    assert_eq!(
+        answer["creature"]["memetic"],
+        json!({
         "biases":{"hidden":0.25},"weights":[original["memetic"]["weights"][0]],
-        "generation":3,"ancestry":original["memetic"]["ancestry"]}));
+        "generation":3,"ancestry":original["memetic"]["ancestry"]})
+    );
     assert_eq!(answer["steps"][0]["rule"], "zeroWeightPrune");
     assert_eq!(answer["steps"].as_array().unwrap().len(), 1);
 }
@@ -39,10 +48,14 @@ fn exact_zero_prunes_current_rows_but_preserves_history_and_surviving_values() {
 fn no_op_keeps_the_original_memetic_record_in_both_variants_and_exact_zero() {
     let mut original = fixture();
     original["synapses"][1]["weight"] = json!(1.0);
-    for mode in ["exactZero","variants"] {
+    for mode in ["exactZero", "variants"] {
         let answer = call(&original, mode);
         assert_eq!(answer["ok"], true, "{answer}");
-        let reports = if mode == "variants" { vec![&answer["safe"],&answer["aggressive"]] } else { vec![&answer] };
+        let reports = if mode == "variants" {
+            vec![&answer["safe"], &answer["aggressive"]]
+        } else {
+            vec![&answer]
+        };
         for report in reports {
             assert_eq!(report["outcome"], "noOp", "{report}");
             assert_eq!(report["creature"]["memetic"], original["memetic"]);
@@ -57,14 +70,26 @@ fn stale_memetic_references_alone_are_a_cleanup_change() {
     let mut original = fixture();
     original["synapses"][1]["weight"] = json!(1.0);
     original["memetic"]["biases"]["gone"] = json!(9.0);
-    original["memetic"]["weights"].as_array_mut().unwrap().push(json!({"fromUUID":"input-0","toUUID":"gone","weight":8.0}));
-    for mode in ["exactZero","postPrune"] {
+    original["memetic"]["weights"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"fromUUID":"input-0","toUUID":"gone","weight":8.0}));
+    for mode in ["exactZero", "postPrune"] {
         let answer = call(&original, mode);
         assert_eq!(answer["outcome"], "changed", "{answer}");
         assert_eq!(answer["steps"][0]["rule"], "cleanup");
-        assert_eq!(answer["creature"]["memetic"]["biases"], json!({"hidden":0.25}));
-        assert_eq!(answer["creature"]["memetic"]["weights"], json!(fixture()["memetic"]["weights"]));
-        assert_eq!(answer["creature"]["memetic"]["ancestry"], original["memetic"]["ancestry"]);
+        assert_eq!(
+            answer["creature"]["memetic"]["biases"],
+            json!({"hidden":0.25})
+        );
+        assert_eq!(
+            answer["creature"]["memetic"]["weights"],
+            json!(fixture()["memetic"]["weights"])
+        );
+        assert_eq!(
+            answer["creature"]["memetic"]["ancestry"],
+            original["memetic"]["ancestry"]
+        );
     }
     let answer = call(&original, "variants");
     for report in [&answer["safe"], &answer["aggressive"]] {
@@ -80,22 +105,32 @@ fn narrowing_a_zero_prune_preserves_its_original_memetic_pruning() {
     original["synapses"][0]["frozen"] = json!(true);
     let answer = call(&original, "exactZero");
     assert_eq!(answer["outcome"], "changed", "{answer}");
-    assert_eq!(answer["creature"]["synapses"], json!([original["synapses"][0],original["synapses"][2]]));
+    assert_eq!(
+        answer["creature"]["synapses"],
+        json!([original["synapses"][0], original["synapses"][2]])
+    );
     // Pruning precedes frozen restoration: restoring the edge does not restore its row.
     assert_eq!(answer["creature"]["memetic"]["weights"], json!([]));
-    assert_eq!(answer["creature"]["memetic"]["ancestry"], original["memetic"]["ancestry"]);
+    assert_eq!(
+        answer["creature"]["memetic"]["ancestry"],
+        original["memetic"]["ancestry"]
+    );
 }
 
 #[test]
 fn cleanup_prunes_id_keyed_rows_and_keeps_opaque_ancestry() {
     let mut original = fixture();
     original["memetic"]["biases"] = json!({"7":0.25,"99":1.5});
-    original["memetic"]["weights"] = json!({"7":[{"toId":-1,"weight":0.125},{"toId":99,"weight":0.75}]});
+    original["memetic"]["weights"] =
+        json!({"7":[{"toId":-1,"weight":0.125},{"toId":99,"weight":0.75}]});
     let creature: CreatureExport = serde_json::from_value(original.clone()).unwrap();
     let cleaned = cleanup_creature(&creature).unwrap();
     assert!(cleaned.changed);
     let memetic = serde_json::to_value(cleaned.creature.memetic.unwrap()).unwrap();
-    assert_eq!(memetic, json!({"biases":{"7":0.25},"weights":{"7":[{"toId":-1,"weight":0.125}]},"generation":3,"ancestry":original["memetic"]["ancestry"]}));
+    assert_eq!(
+        memetic,
+        json!({"biases":{"7":0.25},"weights":{"7":[{"toId":-1,"weight":0.125}]},"generation":3,"ancestry":original["memetic"]["ancestry"]})
+    );
 }
 
 #[test]
@@ -105,17 +140,87 @@ fn omitted_no_op_creatures_are_opt_in_and_changed_reports_still_carry_candidates
             let mut creature = fixture();
             creature["synapses"][1]["weight"] = json!(weight);
             let ordinary = call(&creature, mode);
-            let compact: Value = serde_json::from_str(&compact_creature_json(&json!({
-                "mode":mode,"creature":creature,"omitNoOpCreature":true
-            }).to_string())).unwrap();
+            let compact: Value = serde_json::from_str(&compact_creature_json(
+                &json!({
+                    "mode":mode,"creature":creature,"omitNoOpCreature":true
+                })
+                .to_string(),
+            ))
+            .unwrap();
             assert_eq!(compact["ok"], true, "{compact}");
             let mut expected = ordinary;
             if mode == "variants" {
-                for name in ["safe","aggressive"] {
-                    if expected[name]["outcome"] == "noOp" { expected[name].as_object_mut().unwrap().remove("creature"); }
+                for name in ["safe", "aggressive"] {
+                    if expected[name]["outcome"] == "noOp" {
+                        expected[name].as_object_mut().unwrap().remove("creature");
+                    }
                 }
-            } else if expected["outcome"] == "noOp" { expected.as_object_mut().unwrap().remove("creature"); }
+            } else if expected["outcome"] == "noOp" {
+                expected.as_object_mut().unwrap().remove("creature");
+            }
             assert_eq!(compact, expected, "{mode}, weight {weight}");
         }
     }
+}
+
+#[test]
+fn variants_keep_safe_history_when_only_the_aggressive_candidate_changes() {
+    let mut original = fixture();
+    original["synapses"][1]["weight"] = json!(1e-6);
+    let answer = call(&original, "variants");
+    assert_eq!(answer["safe"]["outcome"], "noOp", "{answer}");
+    assert_eq!(answer["safe"]["creature"]["memetic"], original["memetic"]);
+    assert_eq!(answer["aggressive"]["outcome"], "changed");
+    assert!(answer["aggressive"]["creature"].get("memetic").is_none());
+    assert_eq!(
+        answer["aggressive"]["creature"]["synapses"],
+        json!([original["synapses"][0], original["synapses"][2]])
+    );
+}
+
+#[test]
+fn opaque_metadata_is_preserved_with_escaped_keys_and_arbitrary_json_values() {
+    let request = r#"{"mode":"exactZero","creature":{"input":1,"output":1,"forwardOnly":true,
+        "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+        "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}],
+        "m\u0065metic":{"weights":{},"biases":{},"unknown":[null,true,{"text":"a\"b","value":1.2345678901234567}],
+            "generation":1,"generation":2}}}"#;
+    let expected: Value = serde_json::from_str(request).unwrap();
+    let answer: Value = serde_json::from_str(&compact_creature_json(request)).unwrap();
+    assert_eq!(answer["outcome"], "noOp", "{answer}");
+    assert_eq!(
+        answer["creature"]["memetic"],
+        expected["creature"]["memetic"]
+    );
+}
+
+#[test]
+fn malformed_records_and_non_boolean_omission_are_refused() {
+    let mut good = fixture();
+    good["synapses"][1]["weight"] = json!(1.0);
+    assert_eq!(call(&good, "exactZero")["outcome"], "noOp");
+    let mut bad = good.clone();
+    bad["memetic"]["weights"] = json!("not weights");
+    let answer = call(&bad, "exactZero");
+    assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST");
+    assert!(
+        answer["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("memetic weights as an array")
+    );
+    let answer: Value = serde_json::from_str(&compact_creature_json(
+        &json!({
+            "mode":"exactZero","creature":good,"omitNoOpCreature":"yes"
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST");
+    assert!(
+        answer["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expected a boolean")
+    );
 }

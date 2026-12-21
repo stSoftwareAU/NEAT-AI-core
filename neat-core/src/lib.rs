@@ -41,6 +41,7 @@ mod compact_fold_index;
 pub mod compact_identity_chain;
 pub mod compact_identity_target;
 pub mod compact_if_collapse;
+mod compact_memetic_json;
 pub mod compact_observed_constants;
 pub mod compact_observed_range;
 mod compact_orphan_activation;

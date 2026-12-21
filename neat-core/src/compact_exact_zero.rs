@@ -23,9 +23,11 @@
 //! `1e-46`) is functionally an exact zero here.
 
 use crate::compact_creature::{
-    CompactRule, CompactStep, advance, frozen_gated_with_error, same_content,
+    CompactRule, CompactStep, advance, frozen_gated_detached, frozen_gated_with_error, same_content,
 };
-use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
+use crate::compact_dead_subgraphs::{
+    prune_dead_subgraphs_validated, prune_dead_subgraphs_validated_owned,
+};
 use crate::compact_tags::CompactionTags;
 use crate::compact_zero_weight::{
     NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
@@ -61,16 +63,24 @@ pub fn finalise_exact_zero(
     probes: &[SynapseKey],
     tags: &mut CompactionTags,
 ) -> Result<ExactZeroFinalise, CleanupError> {
-    let original = creature;
-    let working = original.without_memetic_history();
-    let creature = working.as_ref();
-    let mut current = creature.clone();
-    let mut steps = Vec::new();
-    tags.absorb_frozen_marks(creature);
+    let working = creature.without_memetic_history().into_owned();
+    let mut result = finalise_exact_zero_owned(working, probes, tags)?;
+    result.creature.restore_memetic_history(creature);
+    Ok(result)
+}
 
-    let prune = frozen_gated_with_error::<CleanupError>(tags, &current, |_| {
+/// The JSON request already owns its record; keep it through no-op finalisation.
+pub(crate) fn finalise_exact_zero_owned(
+    mut current: CreatureExport,
+    probes: &[SynapseKey],
+    tags: &mut CompactionTags,
+) -> Result<ExactZeroFinalise, CleanupError> {
+    let mut steps = Vec::new();
+    tags.absorb_frozen_marks(&current);
+
+    let prune = frozen_gated_detached::<CleanupError>(tags, &mut current, |current, _| {
         let prune = prune_zero_weight_synapses_with_unchecked(
-            &current,
+            current,
             &NarrowZeroWeightOptions {
                 f32_underflow_is_zero: true,
                 probe_edges: probes.to_vec(),
@@ -95,7 +105,7 @@ pub fn finalise_exact_zero(
     let whole = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
         let outcome =
             cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)?;
-        Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
+        Ok(Some(prune_dead_subgraphs_validated_owned(outcome.creature)))
     })?;
     let reachable = match whole {
         Some(reachable) => reachable,
@@ -120,10 +130,8 @@ pub fn finalise_exact_zero(
         tags.retain_for(&current);
     }
 
-    let mut result = if changed { current } else { creature.clone() };
-    result.restore_memetic_history(original);
     Ok(ExactZeroFinalise {
-        creature: result,
+        creature: current,
         steps,
         changed,
     })

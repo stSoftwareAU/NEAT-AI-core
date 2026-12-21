@@ -37,6 +37,11 @@ pub fn prune_dead_subgraphs(creature: &CreatureExport) -> Result<CreatureExport,
 /// The cleanup pipeline already establishes those invariants; avoid repeating
 /// its full validation and duplicate-edge sort at each compaction boundary.
 pub(crate) fn prune_dead_subgraphs_validated(creature: &CreatureExport) -> CreatureExport {
+    prune_dead_subgraphs_validated_owned(creature.clone())
+}
+
+/// The cleanup engine already owns its result; consume it without copying its record.
+pub(crate) fn prune_dead_subgraphs_validated_owned(mut creature: CreatureExport) -> CreatureExport {
     let positions: HashMap<&str, u32> = creature
         .neurons
         .iter()
@@ -81,13 +86,13 @@ pub(crate) fn prune_dead_subgraphs_validated(creature: &CreatureExport) -> Creat
         })
         .map(|(_, neuron)| neuron.uuid.as_str())
         .collect();
-    let mut result = creature.clone();
     if !dead.is_empty() {
-        result.neurons.retain(|n| !dead.contains(n.uuid.as_str()));
-        result
+        let dead: HashSet<String> = dead.into_iter().map(str::to_owned).collect();
+        creature.neurons.retain(|n| !dead.contains(n.uuid.as_str()));
+        creature
             .synapses
             .retain(|s| !dead.contains(s.from_uuid.as_str()) && !dead.contains(s.to_uuid.as_str()));
-        result.prune_memetic();
+        creature.prune_memetic();
     }
-    result
+    creature
 }

@@ -114,7 +114,9 @@ use crate::compact_behaviour_guard::{
 use crate::compact_complement_bypass::bypass_complement_with_tags_unchecked;
 use crate::compact_constant_fold::fold_constants_with_tags_unchecked;
 use crate::compact_constant_merge::merge_redundant_constants_with_tags_unchecked;
-use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
+use crate::compact_dead_subgraphs::{
+    prune_dead_subgraphs_validated, prune_dead_subgraphs_validated_owned,
+};
 use crate::compact_identity_chain::fold_identity_chain_with_tags_unchecked;
 use crate::compact_if_collapse::collapse_constant_if_with_tags_unchecked;
 use crate::compact_parallel_bridge::{
@@ -130,7 +132,7 @@ use crate::compact_zero_weight::{
     NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
 };
 use crate::creature::{
-    CreatureError, CreatureExport, NeuronExport, SynapseExport, parse_synapse_type,
+    CreatureError, CreatureExport, MemeticExport, NeuronExport, SynapseExport, parse_synapse_type,
     validate_creature_width,
 };
 use crate::frozen_topology::{FrozenTopologyError, check_frozen_topology, has_frozen};
@@ -1136,8 +1138,8 @@ fn safe_pass(
     // break the frozen contract is skipped, and the next rule still runs.
     loop {
         clock.check(steps)?;
-        let bypass = frozen_gated(tags, &current, |tags| {
-            let bypass = bypass_complement_with_tags_unchecked(&current, feedback_loop, tags);
+        let bypass = frozen_gated_detached(tags, &mut current, |current, tags| {
+            let bypass = bypass_complement_with_tags_unchecked(current, feedback_loop, tags);
             Ok(bypass.changed().then_some(bypass.creature))
         })?;
         let Some(next) = bypass else {
@@ -1148,8 +1150,8 @@ fn safe_pass(
 
     loop {
         clock.check(steps)?;
-        let chain = frozen_gated(tags, &current, |tags| {
-            let chain = fold_identity_chain_with_tags_unchecked(&current, tags);
+        let chain = frozen_gated_detached(tags, &mut current, |current, tags| {
+            let chain = fold_identity_chain_with_tags_unchecked(current, tags);
             Ok(chain.changed().then_some(chain.creature))
         })?;
         let Some(next) = chain else {
@@ -1159,8 +1161,8 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let collapsed = collapse_constant_if_with_tags_unchecked(&current, tags);
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, tags| {
+        let collapsed = collapse_constant_if_with_tags_unchecked(current, tags);
         Ok(collapsed.changed().then_some(collapsed.creature))
     })? {
         advance(
@@ -1173,24 +1175,24 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let folded = fold_constants_with_tags_unchecked(&current, tags);
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, tags| {
+        let folded = fold_constants_with_tags_unchecked(current, tags);
         Ok(folded.changed().then_some(folded.creature))
     })? {
         advance(steps, CompactRule::ConstantFold, &mut current, next, 0);
     }
 
     clock.check(steps)?;
-    if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let merged = merge_redundant_constants_with_tags_unchecked(&current, tags);
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, tags| {
+        let merged = merge_redundant_constants_with_tags_unchecked(current, tags);
         Ok(merged.changed().then_some(merged.creature))
     })? {
         advance(steps, CompactRule::ConstantMerge, &mut current, next, 0);
     }
 
     clock.check(steps)?;
-    if let Some(next) = frozen_gated(tags, &current, |tags| {
-        let merged = merge_parallel_bridges_with_tags_unchecked(&current, tags)
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, tags| {
+        let merged = merge_parallel_bridges_with_tags_unchecked(current, tags)
             .map_err(CompactError::ParallelBridge)?;
         Ok((merged.removed_neurons > 0).then_some(merged.creature))
     })? {
@@ -1205,8 +1207,8 @@ fn safe_pass(
 
     if !feedback_loop {
         clock.check(steps)?;
-        if let Some(next) = frozen_gated(tags, &current, |_| {
-            let backward = remove_backward_synapses_unchecked(&current);
+        if let Some(next) = frozen_gated_detached(tags, &mut current, |current, _| {
+            let backward = remove_backward_synapses_unchecked(current);
             Ok(backward.changed().then_some(backward.creature))
         })? {
             advance(
@@ -1221,8 +1223,8 @@ fn safe_pass(
 
     clock.check(steps)?;
     let mut rescaled_neurons = 0;
-    if let Some(next) = frozen_gated(tags, &current, |_| {
-        let rescaled = simplify_large_weights_unchecked(&current, mcmc);
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, _| {
+        let rescaled = simplify_large_weights_unchecked(current, mcmc);
         rescaled_neurons = rescaled.rescaled_neurons;
         Ok(rescaled.changed().then_some(rescaled.creature))
     })? {
@@ -1236,7 +1238,7 @@ fn safe_pass(
     }
 
     clock.check(steps)?;
-    if let Some(next) = frozen_gated(tags, &current, |_| {
+    if let Some(next) = frozen_gated_detached(tags, &mut current, |current, _| {
         let zero = prune_zero_weight_synapses_with_unchecked(
             &current,
             &NarrowZeroWeightOptions::default(),
@@ -1274,17 +1276,53 @@ pub(crate) fn frozen_gated_with_error<E>(
     current: &CreatureExport,
     rule: impl FnOnce(&mut CompactionTags) -> Result<Option<CreatureExport>, E>,
 ) -> Result<Option<CreatureExport>, E> {
-    let Some(reference) = marked_reference(current, tags) else {
-        return rule(tags);
+    let reference = marked_reference(current, tags);
+    let saved_tags = reference.as_ref().map(|_| tags.clone());
+    let next = rule(tags)?;
+    Ok(narrow_rewrite(tags, current, reference, saved_tags, next))
+}
+
+/// Run structural rules without copying their input record on a no-op.
+/// Changed candidates receive the primitive's record policy before frozen narrowing,
+/// so restoring an edge still does not resurrect a row the primitive pruned.
+pub(crate) fn frozen_gated_detached<E>(
+    tags: &mut CompactionTags,
+    current: &mut CreatureExport,
+    rule: impl FnOnce(&CreatureExport, &mut CompactionTags) -> Result<Option<CreatureExport>, E>,
+) -> Result<Option<CreatureExport>, E> {
+    let reference = marked_reference(current, tags);
+    let saved_tags = reference.as_ref().map(|_| tags.clone());
+    let record = current.memetic.take();
+    // An empty record lets the primitive itself decide retain versus drop.
+    current.memetic = record.as_ref().map(|_| MemeticExport::default());
+    let next = rule(current, tags);
+    current.memetic = record;
+    let next = next?.map(|mut next| {
+        if next.memetic.is_some() {
+            next.memetic = current.memetic.clone();
+            next.prune_memetic();
+        }
+        next
+    });
+    Ok(narrow_rewrite(tags, current, reference, saved_tags, next))
+}
+
+fn narrow_rewrite(
+    tags: &mut CompactionTags,
+    current: &CreatureExport,
+    reference: Option<CreatureExport>,
+    saved_tags: Option<CompactionTags>,
+    next: Option<CreatureExport>,
+) -> Option<CreatureExport> {
+    let reference = match reference {
+        Some(reference) => reference,
+        None => return next,
     };
-    let saved_tags = tags.clone();
-    let Some(next) = rule(tags)? else {
-        return Ok(None);
-    };
+    let next = next?;
     if !breaks_frozen(tags, &reference, &next) {
-        return Ok(Some(next));
+        return Some(next);
     }
-    let rule_tags = std::mem::replace(tags, saved_tags);
+    let rule_tags = std::mem::replace(tags, saved_tags.expect("a frozen reference saves tags"));
     let restored = restore_frozen_synapses(tags, current, &next)
         .or_else(|| restore_frozen_neurons(tags, current, &next))
         .filter(|restored| !breaks_frozen(tags, &reference, restored))
@@ -1292,7 +1330,7 @@ pub(crate) fn frozen_gated_with_error<E>(
     if let Some(restored) = &restored {
         *tags = narrowed_tags(rule_tags, tags, &next, restored);
     }
-    Ok(restored)
+    restored
 }
 
 /// The tags for a narrowed rewrite: the rule's own tag moves for what it kept,
@@ -1548,7 +1586,7 @@ fn cleanup_step_into(
     let whole = frozen_gated(tags, source, |tags| {
         let outcome = cleanup_creature_with_tags_unchecked(source, CleanupOptions::default(), tags)
             .map_err(CompactError::Cleanup)?;
-        Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
+        Ok(Some(prune_dead_subgraphs_validated_owned(outcome.creature)))
     })?;
     // Issue #964: when the whole step would break the frozen contract, each
     // half is admitted on its own, so the half that leaves frozen structure
@@ -1579,10 +1617,13 @@ fn cleanup_step_into(
 /// Whether two creatures hold the same neurons, synapses and memetic record,
 /// ignoring the order the lists are written in.
 pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
-    if a.input != b.input || a.output != b.output
-        || a.semantic_version != b.semantic_version || a.forward_only != b.forward_only
+    if a.input != b.input
+        || a.output != b.output
+        || a.semantic_version != b.semantic_version
+        || a.forward_only != b.forward_only
         || a.memetic != b.memetic
-        || a.neurons.len() != b.neurons.len() || a.synapses.len() != b.synapses.len()
+        || a.neurons.len() != b.neurons.len()
+        || a.synapses.len() != b.synapses.len()
     {
         return false;
     }
@@ -1596,8 +1637,16 @@ pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
     let mut a_synapses: Vec<_> = a.synapses.iter().collect();
     let mut b_synapses: Vec<_> = b.synapses.iter().collect();
     let compare = |x: &&SynapseExport, y: &&SynapseExport| {
-        (x.from_uuid.as_str(), x.to_uuid.as_str(), x.synapse_type.as_deref())
-            .cmp(&(y.from_uuid.as_str(), y.to_uuid.as_str(), y.synapse_type.as_deref()))
+        (
+            x.from_uuid.as_str(),
+            x.to_uuid.as_str(),
+            x.synapse_type.as_deref(),
+        )
+            .cmp(&(
+                y.from_uuid.as_str(),
+                y.to_uuid.as_str(),
+                y.synapse_type.as_deref(),
+            ))
             .then(x.weight.total_cmp(&y.weight))
     };
     a_synapses.sort_by(compare);
@@ -1807,10 +1856,10 @@ mod content_comparison_tests {
     fn original_comparison(a: &CreatureExport, b: &CreatureExport) -> bool {
         let canonical = |c: &CreatureExport| {
             let mut c = c.clone();
-            c.neurons.sort_by(|x,y| x.uuid.cmp(&y.uuid));
-            c.synapses.sort_by(|x,y| {
-                (&x.from_uuid,&x.to_uuid,&x.synapse_type)
-                    .cmp(&(&y.from_uuid,&y.to_uuid,&y.synapse_type))
+            c.neurons.sort_by(|x, y| x.uuid.cmp(&y.uuid));
+            c.synapses.sort_by(|x, y| {
+                (&x.from_uuid, &x.to_uuid, &x.synapse_type)
+                    .cmp(&(&y.from_uuid, &y.to_uuid, &y.synapse_type))
                     .then(x.weight.total_cmp(&y.weight))
             });
             c
@@ -1820,35 +1869,80 @@ mod content_comparison_tests {
 
     #[test]
     fn content_equality_preserves_wire_fields_float_rules_and_stable_duplicate_order() {
-        let a = parse_creature_json(r#"{"input":2,"output":1,"forwardOnly":true,
+        let a = parse_creature_json(
+            r#"{"input":2,"output":1,"forwardOnly":true,
             "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
             "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":-0.0},
                 {"fromUUID":"input-1","toUUID":"output-0","weight":1.0}],
-            "memetic":{"generation":3,"biases":{},"weights":{}}}"#).unwrap();
+            "memetic":{"generation":3,"biases":{},"weights":{}}}"#,
+        )
+        .unwrap();
         let mut cases = vec![a.clone()];
-        let mut b = a.clone(); b.synapses.reverse(); cases.push(b);
-        let mut b = a.clone(); b.input = 3; cases.push(b);
-        let mut b = a.clone(); b.output = 2; cases.push(b);
-        let mut b = a.clone(); b.forward_only = false; cases.push(b);
-        let mut b = a.clone(); b.semantic_version = Some("4.0.0".into()); cases.push(b);
-        let mut b = a.clone(); b.memetic.as_mut().unwrap().extra.insert("generation".into(), 4.into()); cases.push(b);
-        let mut b = a.clone(); b.neurons[0].bias = f64::NAN; cases.push(b);
-        let mut b = a.clone(); b.neurons[0].frozen = Some(false); cases.push(b);
-        let mut b = a.clone(); b.synapses[0].weight = 0.0; cases.push(b);
-        let mut b = a.clone(); b.synapses[0].weight = f64::NAN; cases.push(b);
-        let mut b = a.clone(); b.synapses[0].synapse_type = Some("standard".into()); cases.push(b);
-        let mut b = a.clone(); b.synapses.push(b.synapses[0].clone());
-        b.synapses.last_mut().unwrap().frozen = Some(true); cases.push(b.clone());
-        b.synapses.swap(0,2); cases.push(b);
-        let mut b = a.clone(); b.neurons.push(b.neurons[0].clone());
-        b.neurons[1].bias = 1.0; cases.push(b.clone());
-        b.neurons.swap(0,1); cases.push(b);
+        let mut b = a.clone();
+        b.synapses.reverse();
+        cases.push(b);
+        let mut b = a.clone();
+        b.input = 3;
+        cases.push(b);
+        let mut b = a.clone();
+        b.output = 2;
+        cases.push(b);
+        let mut b = a.clone();
+        b.forward_only = false;
+        cases.push(b);
+        let mut b = a.clone();
+        b.semantic_version = Some("4.0.0".into());
+        cases.push(b);
+        let mut b = a.clone();
+        b.memetic
+            .as_mut()
+            .unwrap()
+            .extra
+            .insert("generation".into(), 4.into());
+        cases.push(b);
+        let mut b = a.clone();
+        b.neurons[0].bias = f64::NAN;
+        cases.push(b);
+        let mut b = a.clone();
+        b.neurons[0].frozen = Some(false);
+        cases.push(b);
+        let mut b = a.clone();
+        b.synapses[0].weight = 0.0;
+        cases.push(b);
+        let mut b = a.clone();
+        b.synapses[0].weight = f64::NAN;
+        cases.push(b);
+        let mut b = a.clone();
+        b.synapses[0].synapse_type = Some("standard".into());
+        cases.push(b);
+        let mut b = a.clone();
+        b.synapses.push(b.synapses[0].clone());
+        b.synapses.last_mut().unwrap().frozen = Some(true);
+        cases.push(b.clone());
+        b.synapses.swap(0, 2);
+        cases.push(b);
+        let mut b = a.clone();
+        b.neurons.push(b.neurons[0].clone());
+        b.neurons[1].bias = 1.0;
+        cases.push(b.clone());
+        b.neurons.swap(0, 1);
+        cases.push(b);
         for a in &cases {
             for b in &cases {
-                assert_eq!(same_content(a,b), original_comparison(a,b), "{a:?} vs {b:?}");
+                assert_eq!(
+                    same_content(a, b),
+                    original_comparison(a, b),
+                    "{a:?} vs {b:?}"
+                );
             }
         }
-        assert!(same_content(&cases[0], &cases[1]), "list order alone is ignored");
-        assert!(!same_content(&cases[cases.len()-1], &cases[cases.len()-2]), "equal-key ordering remains stable");
+        assert!(
+            same_content(&cases[0], &cases[1]),
+            "list order alone is ignored"
+        );
+        assert!(
+            !same_content(&cases[cases.len() - 1], &cases[cases.len() - 2]),
+            "equal-key ordering remains stable"
+        );
     }
 }

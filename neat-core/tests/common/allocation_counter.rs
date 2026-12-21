@@ -2,6 +2,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+/// System allocator with per-thread totals.
 pub struct Counter;
 thread_local! {
     static TOTAL: Cell<(usize, usize)> = const { Cell::new((0,0)) };
@@ -9,7 +10,7 @@ thread_local! {
 fn bill(bytes: usize) {
     let _ = TOTAL.try_with(|total| {
         let (calls, allocated) = total.get();
-        total.set((calls.saturating_add(1),allocated.saturating_add(bytes)));
+        total.set((calls.saturating_add(1), allocated.saturating_add(bytes)));
     });
 }
 // SAFETY: all memory operations forward their original arguments to System.
@@ -31,5 +32,5 @@ pub fn measure<T>(call: impl FnOnce() -> T) -> (T, (usize, usize)) {
     let before = TOTAL.with(Cell::get);
     let result = call();
     let after = TOTAL.with(Cell::get);
-    (result,(after.0-before.0,after.1-before.1))
+    (result, (after.0 - before.0, after.1 - before.1))
 }
