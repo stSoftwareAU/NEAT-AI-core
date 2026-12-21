@@ -59,6 +59,12 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "validate_output_weights",
   "check_frozen_structure",
   "refit_frozen",
+  "value_penalty",
+  "magnitude_penalty",
+  "mean_magnitude_penalty",
+  "sum_magnitude_penalties",
+  "calculate_score",
+  "magnitude_cost",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -75,6 +81,12 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "validate_output_weights",
   "check_frozen_structure",
   "refit_frozen",
+  "value_penalty",
+  "magnitude_penalty",
+  "mean_magnitude_penalty",
+  "sum_magnitude_penalties",
+  "calculate_score",
+  "magnitude_cost",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

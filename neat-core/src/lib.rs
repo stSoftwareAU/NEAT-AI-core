@@ -109,6 +109,7 @@ pub mod reachability;
 pub mod safe_zone;
 pub mod score;
 pub mod score_scan;
+pub mod score_wire;
 pub mod simd;
 pub mod squash;
 // Issue #673 — crate-internal: the one declarative per-variant data list behind
