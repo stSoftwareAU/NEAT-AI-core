@@ -52,11 +52,11 @@ the original number, Unicode and nesting refusals. Part of #1065.
   creature and cleanup paths found no commits since the issue opened;
   `INTENT.md` returns 404. Develop remained
   `8801efd41f292b321fde7250b9ba8def17ef388a` at final verification.
-- Final timings below were independently measured by the Spec reviewer on
-  shared aarch64 host `vibe-coder-98458`, 21 December 2026, approximately
-  11:10–11:11 UTC, using Rust 1.99.1. Unrelated verification work was running
-  on the host. These are synthetic, single-host measurements, not fleet-wide
-  measurements. Graft tools were unavailable.
+- Final timings below were independently measured by the Spec reviewer on shared
+  aarch64 host `vibe-coder-98458`, 21 December 2026, approximately 11:10–11:11
+  UTC, using Rust 1.99.1. Unrelated verification work was running on the host.
+  These are synthetic, single-host measurements, not fleet-wide measurements.
+  Graft tools were unavailable.
 
 ## Evidence
 
@@ -73,11 +73,11 @@ the original number, Unicode and nesting refusals. Part of #1065.
 - Its `pruning_full_live_weight_rows_uses_memory_bounded_by_listed_neurons`
   failed before the pruning proof (9,428 versus 2,500 bytes as edges grew).
   `validation_of_full_live_rows_adds_no_memory_growing_with_synapse_count`
-  failed before lazy pair indexes; its stricter no-extra-allocation check
-  failed with 8,712 extra bytes before lazy ID indexes. Both pass now.
-- Mutations removing the pruning proof's numeric-label, endpoint-resolution
-  and empty-bias guards each failed the corresponding public behaviour test;
-  all mutations were confined to a disposable checkout and reverted.
+  failed before lazy pair indexes; its stricter no-extra-allocation check failed
+  with 8,712 extra bytes before lazy ID indexes. Both pass now.
+- Mutations removing the pruning proof's numeric-label, endpoint-resolution and
+  empty-bias guards each failed the corresponding public behaviour test; all
+  mutations were confined to a disposable checkout and reverted.
 - Full-fixture omitted responses allocate 193,352,309 bytes for exact-zero and
   519,334,440 bytes for variants, including parsing and serialisation.
 
@@ -124,9 +124,9 @@ time cloning the memetic record (about 4x on fleet creatures; NEAT-AI#4316).
   80k synapses with full memetic rows and 3 ancestry snapshots shows `exactZero`
   within 1.5x of the same creature with no memetic. — evidence:
   `neat-core/benches/compact_memetic.rs`, independently run with stdin from
-  `/dev/null`: 1.816x default and 1.504x with `omitNoOpCreature: true`.
-  — reviewer: partial — reason: neither measurement establishes the strict
-  1.5x target; further performance work and quiet-machine confirmation remain.
+  `/dev/null`: 1.816x default and 1.504x with `omitNoOpCreature: true`. —
+  reviewer: partial — reason: neither measurement establishes the strict 1.5x
+  target; further performance work and quiet-machine confirmation remain.
 - **met** — `variants` mode on that creature is within 1.5x of its no-memetic
   time. — evidence: `neat-core/benches/compact_memetic.rs`, independently
   measured at 1.450x default and 1.273x with `omitNoOpCreature: true` on this
@@ -143,13 +143,13 @@ time cloning the memetic record (about 4x on fleet creatures; NEAT-AI#4316).
   `neat-core/tests/golden/compact_wasm_parity.json` adds `omitNoOpCreature` to
   the accepted-field diagnostic. The justified update means the literal
   unchanged-expected-values criterion is only partially satisfied.
-- **missing** — WASM bundle published so NEAT-AI can pin it for #4316.
-  — reviewer: missing — reason: after merge,
-  `.github/workflows/wasm-bundle.yml` must publish and verify both merged-SHA
-  archives and their `.sha256` sidecars. The workflow triggers only on pushes
-  to `Develop`; the latest observed successful publication run is for unchanged
-  base `8801efd41f292b321fde7250b9ba8def17ef388a`. The branch-head release was
-  not found, and no assets or checksums for this change have been observed.
+- **missing** — WASM bundle published so NEAT-AI can pin it for #4316. —
+  reviewer: missing — reason: after merge, `.github/workflows/wasm-bundle.yml`
+  must publish and verify both merged-SHA archives and their `.sha256` sidecars.
+  The workflow triggers only on pushes to `Develop`; the latest observed
+  successful publication run is for unchanged base
+  `8801efd41f292b321fde7250b9ba8def17ef388a`. The branch-head release was not
+  found, and no assets or checksums for this change have been observed.
   `docs/research/compaction-native-api.md` provides the download, checksum and
   archive-verification commands and names NEAT-AI’s required pin/bridge
   adoption.
@@ -158,22 +158,22 @@ time cloning the memetic record (about 4x on fleet creatures; NEAT-AI#4316).
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-The independent Standards reviewer inspected the diff. `CODING-STANDARDS.md`
-is absent from the repository and base, so repository-specific compliance
-remains unassessed; no substitute policy was used. The following are scoped
-source-review findings, not a claim that the missing standards were checked.
-The reviewer did not execute tests or verify timing claims.
+The independent Standards reviewer inspected the diff. `CODING-STANDARDS.md` is
+absent from the repository and base, so repository-specific compliance remains
+unassessed; no substitute policy was used. The following are scoped
+source-review findings, not a claim that the missing standards were checked. The
+reviewer did not execute tests or verify timing claims.
 
 - **clean** — Ownership and cleanup: structural copies, moved records,
-  intermediate pruning and frozen narrowing; owned cleanup accounts for
-  removed references, empty ID groups and native NaN equality behaviour.
+  intermediate pruning and frozen narrowing; owned cleanup accounts for removed
+  references, empty ID groups and native NaN equality behaviour.
 - **clean** — Pruning and validation: the full-live proof checks endpoint
-  resolution and excludes numeric labels; lazy indexes preserve endpoint
-  checks and row-error ordering, with general validation for reordered rows.
-- **clean** — JSON compatibility and security: omission is opt-in and limited
-  to successful no-ops; changed candidates remain present; borrowed metadata
-  receives number, Unicode and depth validation. No product filesystem,
-  network or authentication operations were added.
+  resolution and excludes numeric labels; lazy indexes preserve endpoint checks
+  and row-error ordering, with general validation for reordered rows.
+- **clean** — JSON compatibility and security: omission is opt-in and limited to
+  successful no-ops; changed candidates remain present; borrowed metadata
+  receives number, Unicode and depth validation. No product filesystem, network
+  or authentication operations were added.
 - **clean** — Test design: concrete content, pruning, errors and allocation
   growth; an independent pre-change comparison oracle; controls for unresolved
   endpoints, numeric IDs, dangling biases, empty groups and NaN records.
@@ -195,11 +195,11 @@ The reviewer did not execute tests or verify timing claims.
   legal controls.
 - `neat-core/tests/compact_memetic_allocations.rs`: all five allocation tests
   passed. The history-copy regression was observed failing on Develop in the
-  earlier execution; the retry's three allocation regressions were observed
-  red before their corresponding optimisations. Empty ID groups, native NaNs,
-  unresolved endpoints, numeric-ID precedence, dangling biases and reordered
-  or repeated rows were characterised green on pre-retry `cb8d851` and remain
-  green here.
+  earlier execution; the retry's three allocation regressions were observed red
+  before their corresponding optimisations. Empty ID groups, native NaNs,
+  unresolved endpoints, numeric-ID precedence, dangling biases and reordered or
+  repeated rows were characterised green on pre-retry `cb8d851` and remain green
+  here.
 - The retry's 190 focused native tests passed, covering JSON compaction,
   exact-zero, memetic pruning/validation, frozen narrowing and cleanup. The Spec
   reviewer independently ran the workspace tests and benchmark with stdin from
@@ -218,16 +218,14 @@ The reviewer did not execute tests or verify timing claims.
 - In the earlier execution, focused native tests, targeted Clippy, formatting
   and `git diff --check` passed. `./quality.sh < /dev/null` passed, including
   932 bats cases, all-feature workspace tests, doctests, Clippy, type checks,
-  dependency audits,
-  documentation and release compilation. The first gate attempt caught a test
-  closure missing its type annotation; the corrected focused checks and full
-  rerun passed.
-- Earlier downstream gate: `scripts/check-downstream-consumers.sh` compiled
-  all seven registered consumers against the pre-retry candidate.
+  dependency audits, documentation and release compilation. The first gate
+  attempt caught a test closure missing its type annotation; the corrected
+  focused checks and full rerun passed.
+- Earlier downstream gate: `scripts/check-downstream-consumers.sh` compiled all
+  seven registered consumers against the pre-retry candidate.
 - Earlier WASM qualification: stable 1.99.1 wasm32 check/release build and
   nightly-2026-12-19 wasm64 build-std release build passed with wasm-bindgen CLI
-  0.2.130.
-  `scripts/check_wasm64_bundle.ts` passed both bundles;
+  0.2.130. `scripts/check_wasm64_bundle.ts` passed both bundles;
   `scripts/check_wasm_compact_parity.ts` passed 137 cases on each;
   `scripts/check_wasm_arch_parity.ts` matched 485 values bit for bit. Both local
   archives passed `scripts/verify-wasm-bundle.sh` with the committed source
@@ -241,7 +239,8 @@ The reviewer did not execute tests or verify timing claims.
 
 PR CI and maintainer review remain pending. After merge, observe both assets and
 verify their checksum sidecars under `wasm-bundle-<merged-sha>` before the
-authorised NEAT-AI pin and bridge adoption. Local builds do not satisfy publication.
+authorised NEAT-AI pin and bridge adoption. Local builds do not satisfy
+publication.
 
 Not performed: quiet-machine timing confirmation, post-merge publication and
 consumer adoption, final-source WASM qualification, and the existing opt-in
