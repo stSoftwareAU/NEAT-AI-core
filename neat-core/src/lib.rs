@@ -84,6 +84,7 @@ pub mod float_format;
 // Issue #999 — shared creature-JSON test builders, behind `test-fixtures`.
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
+pub mod frozen_json;
 pub mod frozen_topology;
 pub mod fused_error;
 pub mod if_graft;
@@ -310,8 +311,11 @@ pub use prune_neuron::{
 };
 // Issue #964 — frozen topology.
 pub use frozen_topology::{
-    FrozenRefitError, FrozenTopologyError, check_frozen_topology, has_frozen, refit_frozen_synapse,
+    FrozenCheck, FrozenRefitError, FrozenRefitTarget, FrozenTopologyError, check_frozen_structure,
+    check_frozen_topology, has_frozen, refit_frozen, refit_frozen_synapse,
 };
+// NEAT-AI#4338 — the frozen structure rule's JSON ABI.
+pub use frozen_json::{check_frozen_structure_json, refit_frozen_json};
 // Issue #918 — Intelligent Design squash trial and paired-error verdict.
 pub use squash_trial::{
     NotComparable, ScoreContext, ScoredError, SquashTrial, SquashTrialError, TrialEvidence,

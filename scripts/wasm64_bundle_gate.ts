@@ -56,6 +56,8 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "has_duplicate_synapses_indexed",
   "shrink_outlier",
   "pick_outlier",
+  "check_frozen_structure",
+  "refit_frozen",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -69,6 +71,8 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "has_duplicate_synapses_indexed",
   "shrink_outlier",
   "pick_outlier",
+  "check_frozen_structure",
+  "refit_frozen",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

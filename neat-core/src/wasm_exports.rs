@@ -21,6 +21,7 @@ use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
+use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
 use crate::magnitude_outlier_repair::{pick_outlier, shrink_outlier};
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
@@ -258,6 +259,27 @@ pub fn wasm_prune_neuron(request: &str) -> String {
 #[wasm_bindgen(js_name = prune_synapse)]
 pub fn wasm_prune_synapse(request: &str) -> String {
     prune_synapse_json(request)
+}
+
+// ---------------------------------------------------------------------------
+// check_frozen_structure / refit_frozen — JSON in, JSON out (NEAT-AI#4338).
+//
+// NEAT-AI's frozen-structure check and its refit lever live in
+// `crate::frozen_topology`; `crate::frozen_json` is the wire form and these
+// shims only rename it for JS. The request and answer shapes are documented
+// on that module.
+// ---------------------------------------------------------------------------
+
+/// JS `check_frozen_structure(request: string) -> string`.
+#[wasm_bindgen(js_name = check_frozen_structure)]
+pub fn wasm_check_frozen_structure(request: &str) -> String {
+    check_frozen_structure_json(request)
+}
+
+/// JS `refit_frozen(request: string) -> string`.
+#[wasm_bindgen(js_name = refit_frozen)]
+pub fn wasm_refit_frozen(request: &str) -> String {
+    refit_frozen_json(request)
 }
 
 // Issue #779 — the canonical compaction pass, JSON in and JSON out. A translation
