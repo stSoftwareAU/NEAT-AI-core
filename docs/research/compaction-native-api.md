@@ -228,8 +228,29 @@ gh release view "wasm-bundle-$MERGED_SHA" --repo stSoftwareAU/NEAT-AI-core \
 ```
 
 Required assets are `wasm_activation-pkg.tar.gz` and
-`wasm_activation-wasm64-pkg.tar.gz`, with their checksums. Publication and the
-consumer pin/adoption remain post-merge work until observed.
+`wasm_activation-wasm64-pkg.tar.gz`, each with its `.sha256` sidecar. Verify
+the downloaded bytes and embedded merged revision before recording publication:
+
+```sh
+set -euo pipefail
+: "${MERGED_SHA:?Set the merged Develop revision}"
+release_dir="$(mktemp -d)"
+trap 'rm -rf "$release_dir"' EXIT
+gh release download "wasm-bundle-$MERGED_SHA" --repo stSoftwareAU/NEAT-AI-core \
+  --pattern 'wasm_activation-pkg.tar.gz*' \
+  --pattern 'wasm_activation-wasm64-pkg.tar.gz*' --dir "$release_dir"
+(
+  cd "$release_dir"
+  shasum -a 256 -c wasm_activation-pkg.tar.gz.sha256
+  shasum -a 256 -c wasm_activation-wasm64-pkg.tar.gz.sha256
+)
+./scripts/verify-wasm-bundle.sh \
+  --archive "$release_dir/wasm_activation-pkg.tar.gz" --rev "$MERGED_SHA"
+./scripts/verify-wasm-bundle.sh \
+  --archive "$release_dir/wasm_activation-wasm64-pkg.tar.gz" --rev "$MERGED_SHA"
+```
+
+Publication and the consumer pin/adoption remain post-merge work until observed.
 
 ## Standalone legacy operations and metadata
 

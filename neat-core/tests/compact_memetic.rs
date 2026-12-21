@@ -265,20 +265,33 @@ fn opaque_history_still_refuses_numbers_outside_the_json_value_range() {
     for mode in ["exactZero", "variants"] {
         let request = json!({"mode":mode, "creature":fixture()}).to_string();
         for (bad_value, good_value) in [("1e400", "1e308"), ("-1e400", "-1e308")] {
-            let replace =
-                |value| request.replace("\"generation\":3", &format!("\"generation\":{value}"));
-            let answer: Value =
-                serde_json::from_str(&compact_creature_json(&replace(bad_value))).unwrap();
-            assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST", "{answer}");
-            assert!(
-                answer["failure"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("number out of range")
-            );
-            let control: Value =
-                serde_json::from_str(&compact_creature_json(&replace(good_value))).unwrap();
-            assert_eq!(control["ok"], true, "{control}");
+            for nested in [false, true] {
+                let replace = |value: &str| {
+                    let value = if nested {
+                        format!(r#"[{{"weight":{value}}}]"#)
+                    } else {
+                        value.to_string()
+                    };
+                    request.replace("\"generation\":3", &format!("\"generation\":{value}"))
+                };
+                let answer: Value =
+                    serde_json::from_str(&compact_creature_json(&replace(bad_value))).unwrap();
+                assert_eq!(answer["failure"]["reason"], "MALFORMED_REQUEST", "{answer}");
+                assert!(
+                    answer["failure"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("number out of range")
+                );
+                let control: Value =
+                    serde_json::from_str(&compact_creature_json(&replace(good_value))).unwrap();
+                let report = if mode == "variants" {
+                    &control["safe"]
+                } else {
+                    &control
+                };
+                assert_eq!(report["outcome"], "changed", "{control}");
+            }
         }
     }
 }
