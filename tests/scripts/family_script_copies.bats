@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Issue #1027: scripts/check-family-script-copies.sh fails while a family
-# checkout's copy of a #1001 canonical script differs from core, is missing, or
-# while a retired bump script is still present. Every fixture reads the policy
+# checkout's canonical copy differs from core, is missing, or while a retired
+# helper is still present. Includes the Deno files from Issue #1059.
+# Every fixture reads the policy
 # through the script's --list-* options; no list is restated here.
 
 setup() {
@@ -32,9 +33,12 @@ make_family() {
     git init -q "$FAMILY/$repo"
   done < <(bash "$GUARD" --list-checkouts)
   while read -r repo path; do
-    mkdir -p "$FAMILY/$repo/${path%/*}"
+    mkdir -p "$FAMILY/$repo/$(dirname "$path")"
     cp "$CORE/$path" "$FAMILY/$repo/$path"
   done < <(bash "$GUARD" --list-copies)
+  while read -r repo path; do
+    mkdir -p "$FAMILY/$repo/$(dirname "$path")"
+  done < <(bash "$GUARD" --list-retired)
   while IFS= read -r repo; do
     commit_all "$repo" fixture
   done < <(bash "$GUARD" --list-checkouts)
@@ -57,8 +61,7 @@ make_family() {
     [ -f "$CORE/$path" ]
     [ ! -L "$CORE/$path" ]
   done
-  # Every retired file is "<repository> <path>", and core holds no such file:
-  # the shared script replaced it.
+  # Every retired file is "<repository> <path>", and core holds no such file.
   for entry in "${retired[@]}"; do
     read -r repo path extra <<<"$entry"
     [ -n "$repo" ]
@@ -80,6 +83,85 @@ make_family() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
   [[ "$output" != *"BLOCKED"* ]]
+}
+
+@test "a stale Deno pin is refused until it matches core" {
+  make_family
+  local pin="$FAMILY/NEAT-AI-Lamarck/.deno-version"
+  printf '2.9.8\n' > "$pin"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/.deno-version (working tree)"* ]]
+  cp "$CORE/.deno-version" "$pin"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
+}
+
+@test "a stale Deno checker is refused until it matches core" {
+  make_family
+  local checker="$FAMILY/NEAT-AI-Lamarck/scripts/check-deno-pin.sh"
+  cp "$CORE/scripts/check-deno-pin.sh" "$checker"
+  drift_one_byte "$checker"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/scripts/check-deno-pin.sh (working tree)"* ]]
+  cp "$CORE/scripts/check-deno-pin.sh" "$checker"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
+}
+
+@test "the superseded Deno checker is refused until removed" {
+  make_family
+  local legacy="$FAMILY/NEAT-AI-Lamarck/scripts/check-workflow-deno-pin.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$legacy"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"BLOCKED retired script NEAT-AI-Lamarck/scripts/check-workflow-deno-pin.sh"* ]]
+  rm "$legacy"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
+}
+
+@test "a committed stale Deno pin is refused even after an uncommitted refresh" {
+  make_family
+  local pin="$FAMILY/NEAT-AI-Lamarck/.deno-version"
+  printf '2.9.8\n' > "$pin"
+  commit_all NEAT-AI-Lamarck stale-pin
+  cp "$CORE/.deno-version" "$pin"
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/.deno-version (HEAD)"* ]]
+  [[ "$output" != *"differing copy NEAT-AI-Lamarck/.deno-version (working tree)"* ]]
+  commit_all NEAT-AI-Lamarck refresh-pin
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
+}
+
+@test "multipurpose workflow tests and the Examples composite action remain allowed and untouched" {
+  make_family
+  local entry repo path
+  local files=(
+    'NEAT-AI-Examples .github/setup_deno_env_action_test.ts'
+    'NEAT-AI-Examples .github/actions/setup-deno-env/action.yml'
+    'NEAT-AI-Explore tests/workflow_setup_deno_consistency_test.ts'
+    'NEAT-AI-Explore tests/workflow_helpers_test.ts'
+  )
+  for entry in "${files[@]}"; do
+    read -r repo path <<<"$entry"
+    mkdir -p "$FAMILY/$repo/$(dirname "$path")"
+    printf 'unrelated contract\n' > "$FAMILY/$repo/$path"
+  done
+  run bash "$GUARD" --workspace "$FAMILY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]
+  for entry in "${files[@]}"; do
+    read -r repo path <<<"$entry"
+    [ "$(cat "$FAMILY/$repo/$path")" = 'unrelated contract' ]
+  done
 }
 
 @test "a one-byte drift in any expected copy fails and names the repository and the script" {

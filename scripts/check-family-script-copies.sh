@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bounded canonical-copy and retired-bump-script check for #1001 (Issue #1027).
+# Bounded canonical-copy and retired-helper check (#1001, #1027, #1059).
 # No network or mutations.
 # Usage: check-family-script-copies.sh --workspace DIR
 # Exit 0: every expected copy matches core byte for byte and no retired file is
@@ -28,10 +28,21 @@ EXPECTED_COPIES=(
   'NEAT-AI-Forests scripts/test-build-cleanup.sh'
   'NEAT-AI-Lamarck scripts/test-build-cleanup.sh'
 )
-# Bump scripts the shared auto-version.sh replaces: "<repository> <path>".
+# Deno consumers found by the default-branch inventory in
+# docs/research/deno-pin-adoption.md. Each receives the pin and its checker.
+DENO_CONSUMERS=(NEAT-AI NEAT-AI-Examples NEAT-AI-Explore NEAT-AI-Lamarck NEAT-AI-Refinery)
+for repo in "${DENO_CONSUMERS[@]}"; do
+  EXPECTED_COPIES+=("$repo .deno-version" "$repo scripts/check-deno-pin.sh")
+done
+
+# Superseded standalone helpers: "<repository> <path>". Multipurpose workflow
+# tests stay in their siblings with their unrelated assertions intact.
 RETIRED_FILES=(
   'NEAT-AI-Lamarck scripts/bump-lamarck-version.sh'
   'NEAT-AI-Backpropagation scripts/bump-backpropagation-version.sh'
+  'NEAT-AI test/ci/DenoVersionPin.ts'
+  'NEAT-AI-Lamarck scripts/check-workflow-deno-pin.sh'
+  'NEAT-AI-Lamarck scripts/test-check-workflow-deno-pin.sh'
 )
 
 usage() {
@@ -74,8 +85,7 @@ for entry in "${EXPECTED_COPIES[@]}"; do
 done
 
 blocked=0
-mapfile -t checkouts < <(list_checkouts)
-for repo in "${checkouts[@]}"; do
+while IFS= read -r repo; do
   checkout="$workspace/$repo"
   if [[ ! -d "$checkout" ]]; then
     echo "BLOCKED $repo: missing checkout"
@@ -163,11 +173,11 @@ for repo in "${checkouts[@]}"; do
       blocked=1
     fi
   done
-done
+done < <(list_checkouts)
 
 if [[ "$blocked" -ne 0 ]]; then
-  echo 'BLOCKED: a family checkout lacks a canonical copy, carries a differing one, or still carries a retired bump script.'
+  echo 'BLOCKED: a family checkout lacks a canonical copy, carries a differing one, or still carries a retired helper.'
   exit 1
 fi
-echo 'PASS: every expected copy matches NEAT-AI-core byte for byte and no retired bump script remains.'
+echo 'PASS: every expected copy matches NEAT-AI-core byte for byte and no retired helper remains.'
 echo "This does not check each sibling's family-sync configuration."
