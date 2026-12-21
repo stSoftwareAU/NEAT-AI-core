@@ -199,7 +199,8 @@ cargo bench -p neat-core --bench compact_memetic
 ```
 
 It prints allocation totals and median elapsed times, with and without memetic,
-for default and omitted no-op responses. Timings are indicative on shared hosts;
+for default and omitted no-op responses. Seven sample pairs alternate their
+order; the reported ratio is the median paired ratio. Timings are indicative on shared hosts;
 unit tests check deterministic allocation growth instead. `-- --legacy-only`
 restricts the harness to default responses when running it on the base revision.
 

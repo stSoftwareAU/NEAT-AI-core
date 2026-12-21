@@ -47,19 +47,24 @@ fn main() {
         .filter(|omit| !legacy_only || !omit)
     {
         for mode in ["exactZero", "variants"] {
-            let mut times = Vec::new();
-            for (label, value) in [
-                ("plain", serde_json::to_value(&creature).unwrap()),
-                ("memetic", with_memetic.clone()),
-            ] {
+            let requests = [
+                serde_json::to_value(&creature).unwrap(),
+                with_memetic.clone(),
+            ]
+            .map(|value| {
                 let mut request = json!({"mode":mode,"creature":value});
                 if omit {
                     request["omitNoOpCreature"] = json!(true);
                 }
-                let request = request.to_string();
+                request.to_string()
+            });
+            for (index, request) in requests.iter().enumerate() {
                 let (answer, (allocations, bytes)) =
-                    allocation_counter::measure(|| compact_creature_json(&request));
-                eprintln!("allocations: {allocations}; allocated bytes: {bytes}");
+                    allocation_counter::measure(|| compact_creature_json(request));
+                eprintln!(
+                    "{mode} omit={omit} {} allocations: {allocations}; allocated bytes: {bytes}",
+                    ["plain", "memetic"][index]
+                );
                 let answer: Value = serde_json::from_str(&answer).unwrap();
                 assert_eq!(answer["ok"], true, "{answer}");
                 if mode == "variants" {
@@ -68,25 +73,33 @@ fn main() {
                 } else {
                     assert_eq!(answer["outcome"], "noOp");
                 }
-                let mut samples = Vec::new();
-                for _ in 0..7 {
+            }
+            let mut samples = [Vec::new(), Vec::new()];
+            let mut ratios = Vec::new();
+            // Pair adjacent samples and alternate their order to reduce host-load drift.
+            for round in 0..7 {
+                for index in if round % 2 == 0 { [0, 1] } else { [1, 0] } {
                     let start = Instant::now();
-                    let answer = compact_creature_json(black_box(&request));
+                    let answer = compact_creature_json(black_box(&requests[index]));
                     black_box(&answer);
                     drop(answer);
-                    samples.push(start.elapsed().as_secs_f64());
+                    samples[index].push(start.elapsed().as_secs_f64());
                 }
+                ratios.push(samples[1][round] / samples[0][round]);
+            }
+            for (index, samples) in samples.iter_mut().enumerate() {
                 samples.sort_by(f64::total_cmp);
-                times.push(samples[samples.len() / 2]);
                 eprintln!(
-                    "{mode} omit={omit} {label}: {:.6}s ({} request bytes)",
+                    "{mode} omit={omit} {}: {:.6}s ({} request bytes)",
+                    ["plain", "memetic"][index],
                     samples[samples.len() / 2],
-                    request.len()
+                    requests[index].len()
                 );
             }
+            ratios.sort_by(f64::total_cmp);
             eprintln!(
-                "{mode} omit={omit} memetic/plain: {:.3}x",
-                times[1] / times[0]
+                "{mode} omit={omit} median paired memetic/plain: {:.3}x",
+                ratios[ratios.len() / 2]
             );
         }
     }
