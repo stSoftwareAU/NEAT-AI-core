@@ -154,6 +154,8 @@ const REASON_DEADLINE_EXCEEDED: &str = "DEADLINE_EXCEEDED";
 struct CompactRequest {
     creature: CreatureExport,
     #[serde(default)]
+    omit_no_op_creature: bool,
+    #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
     feedback_loop: bool,
@@ -480,10 +482,13 @@ impl CompactResponse {
 }
 
 impl CompactResponse {
-    fn from_report(report: &CompactReport, tags: &CompactionTags) -> Self {
-        let creature = match creature_value(&report.creature, tags) {
-            Ok(value) => value,
+    fn from_report(report: &CompactReport, tags: &CompactionTags, omit_no_op_creature: bool) -> Self {
+        let creature = match (report.outcome, omit_no_op_creature) {
+            (CompactOutcome::NoOp, true) => None,
+            _ => match creature_value(&report.creature, tags) {
+            Ok(value) => Some(value),
             Err(error) => return Self::malformed(error),
+            },
         };
         Self {
             ok: true,
@@ -491,7 +496,7 @@ impl CompactResponse {
                 CompactOutcome::Changed => "changed",
                 CompactOutcome::NoOp => "noOp",
             }),
-            creature: Some(creature),
+            creature,
             steps: Some(report.steps.iter().map(StepJson::from).collect()),
             old_neurons: Some(report.old_neurons),
             passes: Some(report.passes),
@@ -565,7 +570,7 @@ fn standalone_response(
     // Issue #964: the reference for the frozen check is the request's creature
     // with the request's frozen marks applied, taken before the mode runs
     // (`mergeDuplicates` re-keys the tags).
-    let mut frozen_reference = request.creature.clone();
+    let mut frozen_reference = request.creature.clone_structure();
     tags.apply_frozen_marks(&mut frozen_reference);
     let (mut merged, mut removed, mut converted) = (None, None, None);
     let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
@@ -746,7 +751,7 @@ fn standalone_response(
             }
         }
     };
-    let mut frozen_result = creature.clone();
+    let mut frozen_result = creature.clone_structure();
     tags.apply_frozen_marks(&mut frozen_result);
     if let Err(error) = check_frozen_topology(&frozen_reference, &frozen_result) {
         return Some(CompactResponse::failed(
@@ -756,14 +761,16 @@ fn standalone_response(
         ));
     }
     tags.retain_for(&creature);
-    let creature = match creature_value(&creature, tags) {
-        Ok(value) => exact_creature.unwrap_or(value),
+    let creature = if !changed && request.omit_no_op_creature {
+        None
+    } else { match creature_value(&creature, tags) {
+        Ok(value) => Some(exact_creature.unwrap_or(value)),
         Err(error) => return Some(CompactResponse::malformed(error)),
-    };
+    }};
     Some(CompactResponse {
         ok: true,
         outcome: Some(if changed { "changed" } else { "noOp" }),
-        creature: Some(creature),
+        creature,
         steps: Some(step_records.unwrap_or_default()),
         old_neurons: Some(
             request
@@ -856,9 +863,9 @@ fn respond(request_text: &str) -> CompactResponse {
             || false,
         ) {
             Ok(result) => {
-                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags);
+                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags, request.omit_no_op_creature);
                 let aggressive = match result.aggressive {
-                    Ok(report) => CompactResponse::from_report(&report, &result.aggressive_tags),
+                    Ok(report) => CompactResponse::from_report(&report, &result.aggressive_tags, request.omit_no_op_creature),
                     Err(error) => CompactResponse::from_error(&error),
                 };
                 CompactResponse {
@@ -874,7 +881,7 @@ fn respond(request_text: &str) -> CompactResponse {
         match compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || {
             false
         }) {
-            Ok(report) => CompactResponse::from_report(&report, &tags),
+            Ok(report) => CompactResponse::from_report(&report, &tags, request.omit_no_op_creature),
             Err(error) => CompactResponse::from_error(&error),
         }
     };

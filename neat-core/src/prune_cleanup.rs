@@ -657,8 +657,8 @@ pub(crate) fn admit_frozen(
     if tagged.is_none() && !crate::frozen_topology::has_frozen(input) {
         return Ok(());
     }
-    let mut reference = input.clone();
-    let mut after = result.clone();
+    let mut reference = input.clone_structure();
+    let mut after = result.clone_structure();
     if let Some(tags) = tagged {
         tags.apply_frozen_marks(&mut reference);
         tags.apply_frozen_marks(&mut after);
@@ -675,7 +675,7 @@ fn cleanup_creature_impl(
     validate_creature_width(creature)?;
 
     check_references(creature)?;
-    let mut engine = Engine::new(creature.clone(), options);
+    let mut engine = Engine::new(creature.clone_structure(), options);
     engine.tags = tags.as_deref().cloned();
 
     let cap = 8 + 4 * (creature.neurons.len() + creature.synapses.len());
@@ -708,6 +708,7 @@ fn cleanup_creature_impl(
     // Rule 31's inverse: a memetic entry naming structure the edits removed
     // would make the creature invalid, so the record is pruned of exactly
     // those references (NEAT-AI-Lamarck#197) — never dropped wholesale.
+    result.memetic = creature.memetic.clone();
     result.prune_memetic();
     let changed = result != *creature;
 

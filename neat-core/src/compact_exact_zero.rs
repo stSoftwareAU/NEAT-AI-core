@@ -61,6 +61,9 @@ pub fn finalise_exact_zero(
     probes: &[SynapseKey],
     tags: &mut CompactionTags,
 ) -> Result<ExactZeroFinalise, CleanupError> {
+    let original = creature;
+    let working = original.without_memetic_history();
+    let creature = working.as_ref();
     let mut current = creature.clone();
     let mut steps = Vec::new();
     tags.absorb_frozen_marks(creature);
@@ -117,8 +120,10 @@ pub fn finalise_exact_zero(
         tags.retain_for(&current);
     }
 
+    let mut result = if changed { current } else { creature.clone() };
+    result.restore_memetic_history(original);
     Ok(ExactZeroFinalise {
-        creature: if changed { current } else { creature.clone() },
+        creature: result,
         steps,
         changed,
     })

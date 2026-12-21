@@ -131,3 +131,8 @@ harness = false
 [[bench]]
 name = "if_repair_cleanup"
 harness = false
+
+# End-to-end JSON boundary, including memetic ancestry (Issue #1065).
+[[bench]]
+name = "compact_memetic"
+harness = false

@@ -531,6 +531,9 @@ pub fn compact_creature_with_tags_until(
     tags: &mut CompactionTags,
     expired: impl FnMut() -> bool,
 ) -> Result<CompactReport, CompactError> {
+    let original = creature;
+    let working = original.without_memetic_history();
+    let creature = working.as_ref();
     let mut candidate_tags = tags.clone();
     candidate_tags.absorb_frozen_marks(creature);
     let marked = marked_reference(creature, &candidate_tags);
@@ -544,6 +547,7 @@ pub fn compact_creature_with_tags_until(
         candidate_tags.retain_for(&report.creature);
         *tags = candidate_tags;
     }
+    report.creature.restore_memetic_history(original);
     Ok(report)
 }
 
@@ -578,6 +582,9 @@ pub fn compact_creature_variants_until(
     tags: &CompactionTags,
     mut expired: impl FnMut() -> bool,
 ) -> Result<CompactVariants, CompactError> {
+    let original = creature;
+    let working = original.without_memetic_history();
+    let creature = working.as_ref();
     validate_creature_width(creature).map_err(CompactError::Creature)?;
     if weight_threshold.is_nan() {
         return Err(CompactError::Aggressive(AggressivePruneError::NanThreshold));
@@ -611,7 +618,7 @@ pub fn compact_creature_variants_until(
         }
         safe_tags.retain_for(&safe);
     }
-    let safe_report = finish_report(
+    let mut safe_report = finish_report(
         creature,
         &CompactMode::Safe,
         safe.clone(),
@@ -630,7 +637,7 @@ pub fn compact_creature_variants_until(
     // a refused prune or a deadline expiring after the safe stage — lands in
     // the `aggressive` field so callers keep the safe result.
     let safe_recorded = !steps.is_empty();
-    let aggressive = (|| -> Result<CompactReport, CompactError> {
+    let mut aggressive = (|| -> Result<CompactReport, CompactError> {
         // Issue #895: the prune runs even when the safe stage recorded no step.
         let candidate = aggressive_pass(
             safe.clone(),
@@ -694,6 +701,10 @@ pub fn compact_creature_variants_until(
     } else {
         aggressive_tags = safe_tags.clone();
     }
+    safe_report.creature.restore_memetic_history(original);
+    if let Ok(report) = &mut aggressive {
+        report.creature.restore_memetic_history(original);
+    }
     Ok(CompactVariants {
         safe: safe_report,
         safe_tags,
@@ -743,7 +754,7 @@ fn iterate_to_stability(
     loop {
         *passes += 1;
         let step_start = steps.len();
-        let before = canonical_order(&current);
+        let before = current.clone();
         let next = pass(current, run, steps)?;
         run += 1;
         if same_content(&before, &next) {
@@ -907,7 +918,7 @@ fn marked_reference(creature: &CreatureExport, tags: &CompactionTags) -> Option<
     if tags.frozen_neurons.is_empty() && tags.frozen_synapses.is_empty() {
         return None;
     }
-    let mut marked = creature.clone();
+    let mut marked = creature.clone_structure();
     tags.apply_frozen_marks(&mut marked);
     Some(marked)
 }
@@ -915,7 +926,7 @@ fn marked_reference(creature: &CreatureExport, tags: &CompactionTags) -> Option<
 /// Whether `next`, with `tags`' marks applied, breaks the frozen-topology
 /// contract relative to `reference` (Issue #964).
 fn breaks_frozen(tags: &CompactionTags, reference: &CreatureExport, next: &CreatureExport) -> bool {
-    let mut marked = next.clone();
+    let mut marked = next.clone_structure();
     tags.apply_frozen_marks(&mut marked);
     check_frozen_topology(reference, &marked).is_err()
 }
@@ -1568,29 +1579,30 @@ fn cleanup_step_into(
 /// Whether two creatures hold the same neurons, synapses and memetic record,
 /// ignoring the order the lists are written in.
 pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
-    canonical_order(a) == canonical_order(b)
-}
-
-/// `creature` with its neurons and synapses sorted into one fixed order.
-fn canonical_order(creature: &CreatureExport) -> CreatureExport {
-    let mut sorted = creature.clone();
-    sorted
-        .neurons
-        .sort_by(|x, y| x.uuid.as_str().cmp(y.uuid.as_str()));
-    sorted.synapses.sort_by(|x, y| {
-        (
-            x.from_uuid.as_str(),
-            x.to_uuid.as_str(),
-            x.synapse_type.as_deref(),
-        )
-            .cmp(&(
-                y.from_uuid.as_str(),
-                y.to_uuid.as_str(),
-                y.synapse_type.as_deref(),
-            ))
+    if a.input != b.input || a.output != b.output
+        || a.semantic_version != b.semantic_version || a.forward_only != b.forward_only
+        || a.memetic != b.memetic
+        || a.neurons.len() != b.neurons.len() || a.synapses.len() != b.synapses.len()
+    {
+        return false;
+    }
+    let mut a_neurons: Vec<_> = a.neurons.iter().collect();
+    let mut b_neurons: Vec<_> = b.neurons.iter().collect();
+    a_neurons.sort_by(|x, y| x.uuid.cmp(&y.uuid));
+    b_neurons.sort_by(|x, y| x.uuid.cmp(&y.uuid));
+    if a_neurons != b_neurons {
+        return false;
+    }
+    let mut a_synapses: Vec<_> = a.synapses.iter().collect();
+    let mut b_synapses: Vec<_> = b.synapses.iter().collect();
+    let compare = |x: &&SynapseExport, y: &&SynapseExport| {
+        (x.from_uuid.as_str(), x.to_uuid.as_str(), x.synapse_type.as_deref())
+            .cmp(&(y.from_uuid.as_str(), y.to_uuid.as_str(), y.synapse_type.as_deref()))
             .then(x.weight.total_cmp(&y.weight))
-    });
-    sorted
+    };
+    a_synapses.sort_by(compare);
+    b_synapses.sort_by(compare);
+    a_synapses == b_synapses
 }
 
 /// The caller's deadline check, consulted before every rule.
@@ -1784,5 +1796,59 @@ mod fixed_point_loop_tests {
         // Two flips return the bias to 0, then the confirming pass.
         assert_eq!(result.expect("the pass settles"), creature);
         assert_eq!(passes, 3 + 3);
+    }
+}
+
+#[cfg(test)]
+mod content_comparison_tests {
+    use super::same_content;
+    use crate::creature::{CreatureExport, parse_creature_json};
+
+    fn original_comparison(a: &CreatureExport, b: &CreatureExport) -> bool {
+        let canonical = |c: &CreatureExport| {
+            let mut c = c.clone();
+            c.neurons.sort_by(|x,y| x.uuid.cmp(&y.uuid));
+            c.synapses.sort_by(|x,y| {
+                (&x.from_uuid,&x.to_uuid,&x.synapse_type)
+                    .cmp(&(&y.from_uuid,&y.to_uuid,&y.synapse_type))
+                    .then(x.weight.total_cmp(&y.weight))
+            });
+            c
+        };
+        canonical(a) == canonical(b)
+    }
+
+    #[test]
+    fn content_equality_preserves_wire_fields_float_rules_and_stable_duplicate_order() {
+        let a = parse_creature_json(r#"{"input":2,"output":1,"forwardOnly":true,
+            "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+            "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":-0.0},
+                {"fromUUID":"input-1","toUUID":"output-0","weight":1.0}],
+            "memetic":{"generation":3,"biases":{},"weights":{}}}"#).unwrap();
+        let mut cases = vec![a.clone()];
+        let mut b = a.clone(); b.synapses.reverse(); cases.push(b);
+        let mut b = a.clone(); b.input = 3; cases.push(b);
+        let mut b = a.clone(); b.output = 2; cases.push(b);
+        let mut b = a.clone(); b.forward_only = false; cases.push(b);
+        let mut b = a.clone(); b.semantic_version = Some("4.0.0".into()); cases.push(b);
+        let mut b = a.clone(); b.memetic.as_mut().unwrap().extra.insert("generation".into(), 4.into()); cases.push(b);
+        let mut b = a.clone(); b.neurons[0].bias = f64::NAN; cases.push(b);
+        let mut b = a.clone(); b.neurons[0].frozen = Some(false); cases.push(b);
+        let mut b = a.clone(); b.synapses[0].weight = 0.0; cases.push(b);
+        let mut b = a.clone(); b.synapses[0].weight = f64::NAN; cases.push(b);
+        let mut b = a.clone(); b.synapses[0].synapse_type = Some("standard".into()); cases.push(b);
+        let mut b = a.clone(); b.synapses.push(b.synapses[0].clone());
+        b.synapses.last_mut().unwrap().frozen = Some(true); cases.push(b.clone());
+        b.synapses.swap(0,2); cases.push(b);
+        let mut b = a.clone(); b.neurons.push(b.neurons[0].clone());
+        b.neurons[1].bias = 1.0; cases.push(b.clone());
+        b.neurons.swap(0,1); cases.push(b);
+        for a in &cases {
+            for b in &cases {
+                assert_eq!(same_content(a,b), original_comparison(a,b), "{a:?} vs {b:?}");
+            }
+        }
+        assert!(same_content(&cases[0], &cases[1]), "list order alone is ignored");
+        assert!(!same_content(&cases[cases.len()-1], &cases[cases.len()-2]), "equal-key ordering remains stable");
     }
 }

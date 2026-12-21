@@ -140,6 +140,42 @@ pub struct CreatureExport {
     pub memetic: Option<MemeticExport>,
 }
 
+impl CreatureExport {
+    /// Copy topology and parameters for a check that does not read memetic data.
+    pub(crate) fn clone_structure(&self) -> Self {
+        Self {
+            input: self.input,
+            output: self.output,
+            neurons: self.neurons.clone(),
+            synapses: self.synapses.clone(),
+            semantic_version: self.semantic_version.clone(),
+            forward_only: self.forward_only,
+            memetic: None,
+        }
+    }
+
+    /// Keep pruning/validation references in the working graph, borrowing opaque history.
+    pub(crate) fn without_memetic_history(&self) -> std::borrow::Cow<'_, Self> {
+        let Some(memetic) = self.memetic.as_ref().filter(|m| !m.extra.is_empty()) else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut working = self.clone_structure();
+        working.memetic = Some(MemeticExport {
+            biases: memetic.biases.clone(),
+            weights: memetic.weights.clone(),
+            extra: serde_json::Map::new(),
+        });
+        std::borrow::Cow::Owned(working)
+    }
+
+    /// Restore history only when the operation retained the memetic record.
+    pub(crate) fn restore_memetic_history(&mut self, original: &Self) {
+        if let (Some(record), Some(source)) = (&mut self.memetic, &original.memetic) {
+            record.extra.clone_from(&source.extra);
+        }
+    }
+}
+
 /// Neuron export format matching the TypeScript `NeuronExport` interface.
 ///
 /// `Default` is the phase-1 half of the three-phase flow for the `frozen`
