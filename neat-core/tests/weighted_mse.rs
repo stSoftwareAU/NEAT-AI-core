@@ -9,8 +9,8 @@
 
 use neat_core::{
     OutputWeightsError, compile_creature, creature::CreatureExport, mse_record,
-    mse_sum_batch_packed, validate_output_weights, weighted_mse_record,
-    weighted_mse_sum_batch_packed,
+    mse_sum_batch_packed, validate_output_weights, validate_output_weights_json,
+    weighted_mse_record, weighted_mse_sum_batch_packed,
 };
 
 const OUTPUTS: usize = 3;
@@ -176,4 +176,43 @@ fn weights_must_be_positive_and_finite() {
         assert!(err.to_string().contains("output weight 1"), "{err}");
     }
     assert!(validate_output_weights(&[0.5, 1.0, 1e6], OUTPUTS).is_ok());
+}
+
+/// The JSON twin NEAT-AI reads through WASM (NEAT-AI#4339) answers with the
+/// same verdict as `validate_output_weights`, naming the kind, the index and
+/// the counts the host needs for its own error.
+#[test]
+fn json_answer_carries_the_verdict() {
+    let ok: serde_json::Value =
+        serde_json::from_str(&validate_output_weights_json(&[0.5, 1.0, 1e6], OUTPUTS)).unwrap();
+    assert_eq!(ok, serde_json::json!({ "ok": true }));
+
+    let count: serde_json::Value =
+        serde_json::from_str(&validate_output_weights_json(&[1.0, 2.0], OUTPUTS)).unwrap();
+    assert_eq!(count["ok"], false);
+    assert_eq!(count["kind"], "wrongCount");
+    assert_eq!(count["weights"], 2);
+    assert_eq!(count["outputs"], OUTPUTS);
+    assert!(
+        count["message"]
+            .as_str()
+            .unwrap()
+            .contains("2 output weights"),
+        "{count}"
+    );
+
+    for bad in [0.0f32, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let answer: serde_json::Value =
+            serde_json::from_str(&validate_output_weights_json(&[1.0, 1.0, bad], OUTPUTS)).unwrap();
+        assert_eq!(answer["ok"], false, "{bad}");
+        assert_eq!(answer["kind"], "notPositive", "{bad}");
+        assert_eq!(answer["index"], 2, "{bad}");
+        assert!(
+            answer["message"]
+                .as_str()
+                .unwrap()
+                .contains("output weight 2"),
+            "{answer}"
+        );
+    }
 }

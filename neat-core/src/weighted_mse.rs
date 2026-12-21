@@ -71,6 +71,37 @@ pub fn validate_output_weights(weights: &[f32], outputs: usize) -> Result<(), Ou
     }
 }
 
+/// [`validate_output_weights`] as the JSON answer the WASM bundle returns to
+/// NEAT-AI (NEAT-AI#4339), so the rule has one owner on both sides of the
+/// boundary.
+///
+/// - `{"ok":true}` when the weights pass.
+/// - `{"ok":false,"kind":"wrongCount","weights":W,"outputs":O,"message":…}`
+/// - `{"ok":false,"kind":"notPositive","index":I,"message":…}`
+///
+/// The refused weight is not echoed back: JSON cannot carry NaN or an
+/// infinity, and the caller still holds the array it passed. `message` is the
+/// [`OutputWeightsError`] text.
+pub fn validate_output_weights_json(weights: &[f32], outputs: usize) -> String {
+    let answer = match validate_output_weights(weights, outputs) {
+        Ok(()) => serde_json::json!({ "ok": true }),
+        Err(err @ OutputWeightsError::WrongCount { weights, outputs }) => serde_json::json!({
+            "ok": false,
+            "kind": "wrongCount",
+            "weights": weights,
+            "outputs": outputs,
+            "message": err.to_string(),
+        }),
+        Err(err @ OutputWeightsError::NotPositive { index, .. }) => serde_json::json!({
+            "ok": false,
+            "kind": "notPositive",
+            "index": index,
+            "message": err.to_string(),
+        }),
+    };
+    answer.to_string()
+}
+
 /// Weighted MSE for one record: the mean over outputs of
 /// `weight_i · (target_i − output_i)²`, accumulated in `f64`.
 ///

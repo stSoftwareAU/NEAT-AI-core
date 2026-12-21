@@ -30,6 +30,7 @@ use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_ba
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
 use crate::unsquash::apply_unsquash;
+use crate::weighted_mse::validate_output_weights_json;
 
 // ---------------------------------------------------------------------------
 // Activation-function scalar shims — apply_* in Rust, no `apply_` in JS.
@@ -459,6 +460,25 @@ pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, J
     let index =
         pick_outlier(values, limit, draw).map_err(|error| JsValue::from_str(&error.to_string()))?;
     u32::try_from(index).map_err(|_| JsValue::from_str("outlier index does not fit in u32"))
+}
+
+// ---------------------------------------------------------------------------
+// validate_output_weights — typed array in, JSON out (NEAT-AI#4339).
+//
+// The one output-weights rule (one weight per output, each finite and greater
+// than zero) is `crate::weighted_mse::validate_output_weights`; this shim only
+// renames its JSON twin for JS, so NEAT-AI keeps no numeric copy of the rule.
+//
+//   In:  the weights as a Float32Array, and the creature's output count
+//   Out: { "ok": true }
+//        { "ok": false, "kind": "wrongCount", "weights", "outputs", "message" }
+//        { "ok": false, "kind": "notPositive", "index", "message" }
+// ---------------------------------------------------------------------------
+
+/// JS `validate_output_weights(weights: Float32Array, outputs: number) -> string`.
+#[wasm_bindgen(js_name = validate_output_weights)]
+pub fn wasm_validate_output_weights(weights: &[f32], outputs: u32) -> String {
+    validate_output_weights_json(weights, outputs as usize)
 }
 
 // ---------------------------------------------------------------------------

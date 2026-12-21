@@ -56,6 +56,7 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "has_duplicate_synapses_indexed",
   "shrink_outlier",
   "pick_outlier",
+  "validate_output_weights",
   "check_frozen_structure",
   "refit_frozen",
 ];
@@ -71,6 +72,7 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "has_duplicate_synapses_indexed",
   "shrink_outlier",
   "pick_outlier",
+  "validate_output_weights",
   "check_frozen_structure",
   "refit_frozen",
 ];
