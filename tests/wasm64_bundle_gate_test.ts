@@ -267,3 +267,27 @@ Deno.test("required surface includes the frozen structure rule NEAT-AI calls", (
     );
   }
 });
+
+Deno.test("required surface includes the score formula NEAT-AI calls", () => {
+  // NEAT-AI#4303: Score.ts reaches the per-value penalty, its sum and mean,
+  // the score formula and its magnitude coefficient only through these.
+  for (
+    const name of [
+      "value_penalty",
+      "magnitude_penalty",
+      "mean_magnitude_penalty",
+      "sum_magnitude_penalties",
+      "calculate_score",
+      "magnitude_cost",
+    ]
+  ) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+    assert(
+      REQUIRED_GLUE_EXPORTS.includes(name),
+      `${name} must be gated in glue`,
+    );
+  }
+});
