@@ -176,13 +176,19 @@ fn variants_keep_safe_history_when_only_the_aggressive_candidate_changes() {
         answer["aggressive"]["creature"]["synapses"],
         json!([original["synapses"][0], original["synapses"][2]])
     );
-    let compact: Value = serde_json::from_str(&compact_creature_json(&json!({
-        "mode":"variants", "creature":original, "omitNoOpCreature":true
-    }).to_string())).unwrap();
+    let compact: Value = serde_json::from_str(&compact_creature_json(
+        &json!({
+            "mode":"variants", "creature":original, "omitNoOpCreature":true
+        })
+        .to_string(),
+    ))
+    .unwrap();
     let mut expected = answer;
     expected["safe"].as_object_mut().unwrap().remove("creature");
-    assert_eq!(compact, expected, "each nested report applies omission independently");
-
+    assert_eq!(
+        compact, expected,
+        "each nested report applies omission independently"
+    );
 }
 
 #[test]
