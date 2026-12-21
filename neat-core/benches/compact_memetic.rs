@@ -57,29 +57,30 @@ fn main() {
                     request["omitNoOpCreature"] = json!(true);
                 }
                 let request = request.to_string();
-                let (_, (allocations, bytes)) =
+                let (answer, (allocations, bytes)) =
                     allocation_counter::measure(|| compact_creature_json(&request));
                 eprintln!("allocations: {allocations}; allocated bytes: {bytes}");
+                let answer: Value = serde_json::from_str(&answer).unwrap();
+                assert_eq!(answer["ok"], true, "{answer}");
+                if mode == "variants" {
+                    assert_eq!(answer["safe"]["outcome"], "noOp");
+                    assert_eq!(answer["aggressive"]["outcome"], "noOp");
+                } else {
+                    assert_eq!(answer["outcome"], "noOp");
+                }
                 let mut samples = Vec::new();
-                for _ in 0..3 {
+                for _ in 0..7 {
                     let start = Instant::now();
                     let answer = compact_creature_json(black_box(&request));
-                    let elapsed = start.elapsed().as_secs_f64();
-                    let answer: Value = serde_json::from_str(&answer).unwrap();
-                    assert_eq!(answer["ok"], true, "{answer}");
-                    if mode == "variants" {
-                        assert_eq!(answer["safe"]["outcome"], "noOp");
-                        assert_eq!(answer["aggressive"]["outcome"], "noOp");
-                    } else {
-                        assert_eq!(answer["outcome"], "noOp");
-                    }
-                    samples.push(elapsed);
+                    black_box(&answer);
+                    drop(answer);
+                    samples.push(start.elapsed().as_secs_f64());
                 }
                 samples.sort_by(f64::total_cmp);
-                times.push(samples[1]);
+                times.push(samples[samples.len()/2]);
                 eprintln!(
                     "{mode} omit={omit} {label}: {:.6}s ({} request bytes)",
-                    samples[1],
+                    samples[samples.len()/2],
                     request.len()
                 );
             }

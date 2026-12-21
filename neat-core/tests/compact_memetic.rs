@@ -224,3 +224,19 @@ fn malformed_records_and_non_boolean_omission_are_refused() {
             .contains("expected a boolean")
     );
 }
+
+#[test]
+fn a_live_malformed_memetic_row_is_still_refused_at_cleanup() {
+    let mut original = fixture();
+    original["synapses"][1]["weight"] = json!(1.0);
+    for mode in ["exactZero","postPrune","variants"] {
+        assert_eq!(call(&original,mode)["ok"], true);
+        let mut malformed = original.clone();
+        malformed["memetic"]["weights"][0].as_object_mut().unwrap().remove("weight");
+        let answer = call(&malformed,mode);
+        assert_eq!(answer["failure"]["reason"], "CLEANUP_REFUSED", "{answer}");
+        assert!(answer["failure"]["message"].as_str().unwrap().contains(
+            "Memetic from id input-0 to id hidden has invalid weight at index 0."
+        ));
+    }
+}

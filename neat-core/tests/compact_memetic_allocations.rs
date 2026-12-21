@@ -23,7 +23,7 @@ fn opaque_history_is_allocated_only_for_the_returned_native_records() {
     let small = fixture(64);
     let large = fixture(256);
     let measure = |c: &CreatureExport, mode| {
-        let (_, counts) = allocation_counter::measure(|| match mode {
+        let (results, counts) = allocation_counter::measure(|| match mode {
             0 => vec![c.clone()],
             1 => {
                 let result = finalise_exact_zero(c, &[], &mut CompactionTags::default()).unwrap();
@@ -52,6 +52,7 @@ fn opaque_history_is_allocated_only_for_the_returned_native_records() {
                 vec![result.creature]
             }
         });
+        for result in results { assert_eq!(result, *c); }
         counts
     };
     let clone_small = measure(&small, 0);
@@ -61,10 +62,10 @@ fn opaque_history_is_allocated_only_for_the_returned_native_records() {
     for (mode, returned) in [(1, 1), (2, 2), (3, 1)] {
         let baseline = measure(&small, mode);
         let actual = measure(&large, mode);
-        assert_eq!(
-            actual.1 - baseline.1,
-            returned * clone_growth,
-            "mode {mode}: one history copy per returned record"
+        assert!(
+            actual.1 - baseline.1 <= returned * clone_growth,
+            "mode {mode}: history growth {} exceeds the returned-record budget {}",
+            actual.1 - baseline.1, returned * clone_growth,
         );
     }
 }

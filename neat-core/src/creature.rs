@@ -73,9 +73,8 @@
 //! silently took the mapping and the creature compiled.
 //!
 //! **Validator extension (Issue #559).** [`NeuronExport::id`] and
-//! [`CreatureExport::memetic`] carry the two pieces
-//! [`crate::creature_validate::creature_validate`] needs and nothing else in
-//! this crate reads. Both are optional and skipped when absent, so a creature
+//! [`CreatureExport::memetic`] carry metadata for validation and compaction.
+//! Both are optional and skipped when absent, so a creature
 //! written before they existed parses and round trips byte-identically.
 //!
 //! **Two memetic weight forms.** `memetic.weights` is written by NEAT-AI in
@@ -133,8 +132,9 @@ pub struct CreatureExport {
     /// Optional memetic (local fine-tuning) record — Issue #559.
     ///
     /// Read by the `MEMETIC` rule of
-    /// [`crate::creature_validate::creature_validate`]; ignored by every other
-    /// entry point in this crate. Absent by default, and skipped on output, so
+    /// [`crate::creature_validate::creature_validate`]; compaction preserves or
+    /// prunes its references according to the mode. Absent by default, and
+    /// skipped on output, so
     /// creatures written before the field existed round trip byte-identically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memetic: Option<MemeticExport>,
