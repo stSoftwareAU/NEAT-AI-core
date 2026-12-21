@@ -52,7 +52,9 @@ fn opaque_history_is_allocated_only_for_the_returned_native_records() {
                 vec![result.creature]
             }
         });
-        for result in results { assert_eq!(result, *c); }
+        for result in results {
+            assert_eq!(result, *c);
+        }
         counts
     };
     let clone_small = measure(&small, 0);
@@ -65,7 +67,8 @@ fn opaque_history_is_allocated_only_for_the_returned_native_records() {
         assert!(
             actual.1 - baseline.1 <= returned * clone_growth,
             "mode {mode}: history growth {} exceeds the returned-record budget {}",
-            actual.1 - baseline.1, returned * clone_growth,
+            actual.1 - baseline.1,
+            returned * clone_growth,
         );
     }
 }

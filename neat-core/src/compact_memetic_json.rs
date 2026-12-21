@@ -6,7 +6,7 @@ use std::ops::Deref;
 use serde::de::{
     DeserializeSeed, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer,
 };
-use serde::ser::SerializeMap;
+use serde::ser::SerializeMap; // codespell:ignore ser
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::{RawValue, to_raw_value};
 

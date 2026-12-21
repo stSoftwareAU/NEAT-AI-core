@@ -66,7 +66,7 @@ layer: `neat-core/src/compact_creature_json.rs`.
 
 ## JSON and WASM
 
-Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune" |
+Request: `{ "creature", "omitNoOpCreature": false, "mode": "safe" | "aggressive" | "postPrune" |
 "traceDependent", "feedbackLoop", "weightThreshold", "frozenSynapses",
 "traceDependent" }`. `weightThreshold` and `frozenSynapses` are read only in
 `aggressive` mode. Elsewhere they are malformed. `traceDependent` is required in

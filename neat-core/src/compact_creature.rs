@@ -1239,10 +1239,8 @@ fn safe_pass(
 
     clock.check(steps)?;
     if let Some(next) = frozen_gated_detached(tags, &mut current, |current, _| {
-        let zero = prune_zero_weight_synapses_with_unchecked(
-            &current,
-            &NarrowZeroWeightOptions::default(),
-        );
+        let zero =
+            prune_zero_weight_synapses_with_unchecked(current, &NarrowZeroWeightOptions::default());
         Ok(zero.changed().then_some(zero.creature))
     })? {
         advance(steps, CompactRule::ZeroWeightPrune, &mut current, next, 0);

@@ -10,6 +10,7 @@
 //! { "creature": <CreatureExport>,
 //!   "mode": "safe" | "aggressive" | "postPrune" | "traceDependent",
 //!   "feedbackLoop": false,
+//!   "omitNoOpCreature": false,
 //!   "weightThreshold": 0.001,
 //!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }],
 //!   "traceDependent": {

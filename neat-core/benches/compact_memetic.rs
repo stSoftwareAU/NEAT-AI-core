@@ -77,10 +77,10 @@ fn main() {
                     samples.push(start.elapsed().as_secs_f64());
                 }
                 samples.sort_by(f64::total_cmp);
-                times.push(samples[samples.len()/2]);
+                times.push(samples[samples.len() / 2]);
                 eprintln!(
                     "{mode} omit={omit} {label}: {:.6}s ({} request bytes)",
-                    samples[samples.len()/2],
+                    samples[samples.len() / 2],
                     request.len()
                 );
             }
