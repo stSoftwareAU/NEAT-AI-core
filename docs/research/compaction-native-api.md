@@ -251,6 +251,9 @@ gh release download "wasm-bundle-$MERGED_SHA" --repo stSoftwareAU/NEAT-AI-core \
 ```
 
 Publication and the consumer pin/adoption remain post-merge work until observed.
+The authorised NEAT-AI change must set `neatCore.rev` to that merged SHA and
+`neatCore.assetSha256` to the verified archive digest for its `memoryModel`,
+regenerate its vendored bundle, and update the bridge before enabling omission.
 
 ## Standalone legacy operations and metadata
 
