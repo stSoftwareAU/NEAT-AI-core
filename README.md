@@ -490,7 +490,7 @@ downstream, and is changed here, never in a sibling.
 | `scripts/auto-version.sh` | Keeps a crate version moving so unattended machines rebuild. `--print <manifest>` prints the `[package]` version; `<manifest> <base-version> [lockfile]` fails loud on a downgrade against the base branch, leaves a version already ahead alone, and bumps the patch (the manifest and, when given, that crate's own `Cargo.lock` entry) when equal. A third, changed-paths mode, `--base-ref <ref> [--check] [--lockfile <file>] <manifest> <path>...`, reads the base version from git `<ref>`, refuses a downgrade, skips when already ahead or when nothing under the `<path>...` pathspecs changed in `git diff <ref>...HEAD`, and otherwise bumps the patch (`--check` only reports); it exits 0 bumped (or would bump), 1 no bump needed, 2 usage, parse or git error or downgrade. Generic over crate: name and version come from the manifest given. | Forests, Ockham, Rebase, Refinery. The changed-paths mode exists so Backpropagation and Lamarck can drop their own `bump-*-version.sh`, but they still run those scripts until their cut-over. | `tests/scripts/auto_version.bats`, the one shared test replacing each sibling's `<crate>/tests/auto_version.rs` |
 | `scripts/spell-check.sh` | Local codespell preflight using the repository's own `.codespellrc`; `--root <dir>` sets the tree. Exits 1 on typos or a missing codespell. | Backpropagation, Forests, Lamarck, Ockham, scorer (Predict carries a variant). | `tests/scripts/spell_check.bats` |
 | `scripts/test-build-cleanup.sh` | Harness that exercises the sibling's own `quality.sh` and `scripts/report-experiments.sh` against `scripts/cargo-build-cleanup.sh` with stubbed tools. | Forests, Lamarck. | None here: it runs in the sibling (core has neither file), beyond CI's shellcheck and `bash -n` over `scripts/`. |
-| `scripts/check-deno-pin.sh` | Checks that every `denoland/setup-deno` step in `.github/workflows/` and in local composite actions (`.github/actions/*/action.yml`) reads `deno-version-file: .deno-version`, passes no inline `deno-version`, and (in a workflow job) checks the repository out first, and that `.deno-version` holds one `2.9.x` line. `--root <dir>` sweeps a checkout (default the current directory); `--pin <file> <yaml>...` checks named files. Exits 0 clean, 1 violations, 2 usage error or a sweep that found no setup-deno step. Needs python3 with PyYAML. Copied with this repository's `.deno-version`, so the family has one Deno pin and one checker (Issue #1059). | NEAT-AI, Examples, Explore, Lamarck, Refinery, each retiring its own pin check, as their family-sync picks it up. | `tests/scripts/workflow_deno_version_pin.bats` |
+| `scripts/check-deno-pin.sh` | Checks that every `denoland/setup-deno` step in `.github/workflows/` and in local composite actions (`.github/actions/*/action.yml`) reads `deno-version-file: .deno-version`, passes no inline `deno-version`, and (in a workflow job) checks the repository out first, and that `.deno-version` holds one `2.9.x` line. `--root <dir>` sweeps a checkout (default the current directory); `--pin <file> <yaml>...` checks named files. Exits 0 clean, 1 violations, 2 usage error or a sweep that found no setup-deno step. Needs python3 with PyYAML. Copied with this repository's `.deno-version`, so the family has one Deno pin and one checker (Issue #1059). | NEAT-AI, Examples, Explore, Lamarck, Refinery, with `.deno-version`, by this repository's reusable `.github/workflows/deno-pin-sync.yml`: each sibling calls it from its own few-line `deno-pin-sync.yml`, and on every PR it refreshes both files from `Develop`, commits any change onto the PR branch and runs the checker. NEAT-AI's `test/ci/DenoVersionPin.ts` and Lamarck's `check-workflow-deno-pin.sh` retire with it. | `tests/scripts/workflow_deno_version_pin.bats` |
 
 ```mermaid
 flowchart LR
@@ -522,10 +522,12 @@ scripts/check-family-script-copies.sh --workspace ..
 ```
 
 It fails (exit 1) for every listed sibling whose copy of `auto-version.sh`,
-`spell-check.sh` or `test-build-cleanup.sh` is missing or differs in any byte
-from this repository's, in the working tree or in the committed `HEAD`; while
-Lamarck or Backpropagation still carries `bump-lamarck-version.sh` or
-`bump-backpropagation-version.sh`; and for a checkout that is missing, is not a
+`spell-check.sh`, `test-build-cleanup.sh`, `check-deno-pin.sh` or
+`.deno-version` is missing or differs in any byte from this repository's, in
+the working tree or in the committed `HEAD`; while Lamarck or Backpropagation
+still carries `bump-lamarck-version.sh` or `bump-backpropagation-version.sh`,
+NEAT-AI still carries `test/ci/DenoVersionPin.ts` or Lamarck its own
+`check-workflow-deno-pin.sh` pair; and for a checkout that is missing, is not a
 checkout root or has no commit. Every finding is listed, not just the first.
 Exit 0 means all copies match; exit 2 is a usage or dependency error. The
 policy lists live once, in the script (`--list-copies`, `--list-retired`,

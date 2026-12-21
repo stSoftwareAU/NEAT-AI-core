@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Issue #1027: scripts/check-family-script-copies.sh fails while a family
 # checkout's copy of a #1001 canonical script differs from core, is missing, or
-# while a retired bump script is still present. Every fixture reads the policy
+# while a retired file is still present. Every fixture reads the policy
 # through the script's --list-* options; no list is restated here.
 
 setup() {
@@ -32,7 +32,9 @@ make_family() {
     git init -q "$FAMILY/$repo"
   done < <(bash "$GUARD" --list-checkouts)
   while read -r repo path; do
-    mkdir -p "$FAMILY/$repo/${path%/*}"
+    # dirname, not ${path%/*}: a root-level copy such as .deno-version (#1059)
+    # has no directory part.
+    mkdir -p "$(dirname "$FAMILY/$repo/$path")"
     cp "$CORE/$path" "$FAMILY/$repo/$path"
   done < <(bash "$GUARD" --list-copies)
   while IFS= read -r repo; do
@@ -147,6 +149,7 @@ make_family() {
   make_family
   local repo path
   while read -r repo path; do
+    mkdir -p "$(dirname "$FAMILY/$repo/$path")"
     printf '#!/usr/bin/env bash\n' > "$FAMILY/$repo/$path"
     run bash "$GUARD" --workspace "$FAMILY"
     [ "$status" -eq 1 ]
