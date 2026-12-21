@@ -254,3 +254,16 @@ Deno.test("required surface includes the output-weights rule NEAT-AI calls", () 
   assert(REQUIRED_WASM_EXPORTS.includes("validate_output_weights"));
   assert(REQUIRED_GLUE_EXPORTS.includes("validate_output_weights"));
 });
+
+Deno.test("required surface includes the frozen structure rule NEAT-AI calls", () => {
+  for (const name of ["check_frozen_structure", "refit_frozen"]) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+    assert(
+      REQUIRED_GLUE_EXPORTS.includes(name),
+      `${name} must be gated in glue`,
+    );
+  }
+});

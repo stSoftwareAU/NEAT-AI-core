@@ -335,6 +335,18 @@ keeps its endpoints, role and weight (bit for bit), and every frozen mark is
 kept. `refit_frozen_synapse` is the only lever that changes a frozen weight: it
 takes one finite value that is also finite as an `f32`.
 
+NEAT-AI's evolution uses a second rule, `check_frozen_structure` (same file,
+NEAT-AI#4338): a frozen neuron also keeps its bias, bit for bit, but only its
+**inward** synapses are fixed, so links out of it may come and go;
+`FrozenCheck { require_present: false }` lets a frozen part be absent (a
+crossover parent) while a present one must still be intact. `refit_frozen` is
+its lever for one frozen bias or weight (`refit_frozen_synapse` delegates to
+it), and `frozen_json.rs` is the JSON ABI NEAT-AI calls through the WASM
+exports `check_frozen_structure` and `refit_frozen`. Both rules run through one
+private comparison. This is phase 1 of the three-phase flow: the rewrites and
+registered consumers still use `check_frozen_topology` until they move over.
+Gate: `neat-core/tests/frozen_structure.rs`.
+
 Where it is enforced:
 
 - **Compaction** seeds `CompactionTags` from the struct marks
