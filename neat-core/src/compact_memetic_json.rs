@@ -6,9 +6,9 @@ use std::ops::Deref;
 use serde::de::{
     DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
 };
-use serde::ser::SerializeMap; // codespell:ignore ser
+use serde::ser::{Error as _, SerializeMap}; // codespell:ignore ser
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::value::RawValue;
 
 use crate::compact_tags::{CompactionTags, creature_value};
 use crate::creature::{CreatureExport, MemeticExport};
@@ -87,6 +87,77 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for CreatureMap<'_, 'de, A> {
     }
 }
 
+/// Reserve the request, creature and memetic containers from serde_json's 128.
+const HISTORY_DEPTH: u8 = 125;
+
+/// True only when `CheckedValue(limit)` is certain to accept `raw`, which serde has already
+/// syntax-checked. Escapes, deep nesting and huge numbers are left to `CheckedValue`.
+fn plainly_valid(raw: &str, limit: u8) -> bool {
+    let bytes = raw.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                // Control characters were refused by serde; only escapes need a second look.
+                match bytes[i + 1..].iter().position(|&b| b == b'"' || b == b'\\') {
+                    Some(at) if bytes[i + 1 + at] == b'"' => i += at + 2,
+                    _ => return false,
+                }
+            }
+            b'[' | b'{' => {
+                depth += 1;
+                if depth + 1 >= usize::from(limit) {
+                    return false;
+                }
+                i += 1;
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let digits = |from: usize| {
+                    bytes[from..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_digit())
+                        .count()
+                };
+                if bytes[i] == b'-' {
+                    i += 1;
+                }
+                let whole = digits(i);
+                i += whole;
+                if bytes.get(i) == Some(&b'.') {
+                    i += 1;
+                    i += digits(i);
+                }
+                let mut exponent = 0usize;
+                if matches!(bytes.get(i), Some(b'e' | b'E')) {
+                    i += 1;
+                    let negative = bytes.get(i) == Some(&b'-');
+                    if matches!(bytes.get(i), Some(b'+' | b'-')) {
+                        i += 1;
+                    }
+                    let start = i;
+                    i += digits(i);
+                    if !negative {
+                        for &b in &bytes[start..i] {
+                            exponent = (exponent * 10 + usize::from(b - b'0')).min(100_000);
+                        }
+                    }
+                }
+                // |value| < 10^(whole + exponent); f64 overflows only above ~1.8e308.
+                if whole + exponent > 300 {
+                    return false;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
 struct RecordInput<'a> {
     record: MemeticExport,
     extra: BTreeMap<String, &'a RawValue>,
@@ -126,10 +197,11 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for RecordMap<'_, 'de, A> {
                 return seed.deserialize(key.into_deserializer()).map(Some);
             }
             let value: &RawValue = self.access.next_value()?;
-            // Reserve the request, creature and memetic containers from serde_json's 128.
-            CheckedValue(125)
-                .deserialize(&mut serde_json::Deserializer::from_str(value.get()))
-                .map_err(serde::de::Error::custom)?;
+            if !plainly_valid(value.get(), HISTORY_DEPTH) {
+                CheckedValue(HISTORY_DEPTH)
+                    .deserialize(&mut serde_json::Deserializer::from_str(value.get()))
+                    .map_err(serde::de::Error::custom)?;
+            }
             self.extra.insert(key, value);
         }
         Ok(None)
@@ -201,50 +273,156 @@ impl CheckedValue {
 
 impl CreatureInput<'_> {
     /// Serialise tags and the surviving record, copying opaque JSON without a value tree.
+    ///
+    /// The record is lent out while the creature becomes a value, then restored; it is
+    /// written from its typed fields, byte-identically to a value built from it.
+    /// The output is not re-parsed: it is serde_json's own serialisation.
     pub(crate) fn response_value(
         &self,
-        creature: &CreatureExport,
+        creature: &mut CreatureExport,
         tags: &CompactionTags,
     ) -> Result<Box<RawValue>, serde_json::Error> {
-        let value = creature_value(creature, tags)?;
-        struct WithHistory<'a, 'de> {
-            value: &'a serde_json::Value,
+        let record = creature.memetic.take();
+        let value = creature_value(creature, tags);
+        creature.memetic = record;
+        let value = value?;
+        struct Record<'a, 'de> {
+            record: &'a MemeticExport,
             extra: &'a BTreeMap<String, &'de RawValue>,
-            creature: bool,
         }
-        impl Serialize for WithHistory<'_, '_> {
+        impl Serialize for Record<'_, '_> {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 let mut map = serializer.serialize_map(None)?;
-                for (key, value) in self
-                    .value
-                    .as_object()
-                    .expect("creature and record serialise as objects")
-                {
-                    if self.creature && key == "memetic" {
-                        map.serialize_entry(
-                            key,
-                            &WithHistory {
-                                value,
-                                extra: self.extra,
-                                creature: false,
-                            },
-                        )?;
-                    } else {
+                if self.record.extra.is_empty() {
+                    map.serialize_entry("biases", &self.record.biases)?;
+                    map.serialize_entry("weights", &self.record.weights)?;
+                } else {
+                    // Typed extras merge with the fields by key; keep the value-tree rule.
+                    let value = serde_json::to_value(self.record).map_err(S::Error::custom)?;
+                    for (key, value) in value
+                        .as_object()
+                        .expect("memetic record serialises as an object")
+                    {
                         map.serialize_entry(key, value)?;
                     }
                 }
-                if !self.creature {
-                    for (key, value) in self.extra {
-                        map.serialize_entry(key, value)?;
-                    }
+                for (key, value) in self.extra {
+                    map.serialize_entry(key, value)?;
                 }
                 map.end()
             }
         }
-        to_raw_value(&WithHistory {
+        struct WithHistory<'a, 'de> {
+            value: &'a serde_json::Value,
+            record: Option<Record<'a, 'de>>,
+        }
+        impl Serialize for WithHistory<'_, '_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(None)?;
+                let mut pending = self.record.as_ref();
+                for (key, value) in self
+                    .value
+                    .as_object()
+                    .expect("creature serialises as an object")
+                {
+                    if let Some(record) = pending
+                        && key.as_str() > "memetic"
+                    {
+                        map.serialize_entry("memetic", record)?;
+                        pending = None;
+                    }
+                    map.serialize_entry(key, value)?;
+                }
+                if let Some(record) = pending {
+                    map.serialize_entry("memetic", record)?;
+                }
+                map.end()
+            }
+        }
+        let json = serde_json::to_string(&WithHistory {
             value: &value,
-            extra: &self.extra,
-            creature: true,
-        })
+            record: creature.memetic.as_ref().map(|record| Record {
+                record,
+                extra: &self.extra,
+            }),
+        })?;
+        // SAFETY: `json` is serde_json's own serialiser output for one value, so it is a
+        // single well-formed JSON value with no leading or trailing whitespace.
+        Ok(unsafe { RawValue::from_string_unchecked(json) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(raw: &str) -> Result<(), serde_json::Error> {
+        CheckedValue(HISTORY_DEPTH).deserialize(&mut serde_json::Deserializer::from_str(raw))
+    }
+
+    fn nested(levels: usize) -> String {
+        format!("{}0{}", "[".repeat(levels), "]".repeat(levels))
+    }
+
+    #[test]
+    fn a_realistic_ancestry_snapshot_is_plainly_valid() {
+        let raw = r#"[{"generation":3,"weights":[
+            {"fromUUID":"2f6c0a52-8d8e-4a53-a1f1-6c1f6d0b7e11","toUUID":"hidden","weight":-3.3},
+            {"fromUUID":"a","toUUID":"b","weight":2.6645352591003757e-15},
+            {"fromUUID":"c","toUUID":"d","weight":1e-7}],"parent":{},"kids":[]}]"#;
+        assert!(plainly_valid(raw, HISTORY_DEPTH));
+        checked(raw).unwrap();
+    }
+
+    #[test]
+    fn doubtful_input_is_left_to_the_checker_which_keeps_its_refusals() {
+        let huge = format!("1{}", "0".repeat(301));
+        for (raw, refused) in [
+            (r#""\u00e9""#.to_string(), false),
+            (r#""\ud800""#.to_string(), true),
+            ("1e400".to_string(), true),
+            ("-1e400".to_string(), true),
+            // In range for f64, so the checker accepts them; the scan merely declines.
+            ("1e301".to_string(), false),
+            (huge, false),
+            (nested(124), false),
+            (nested(125), true),
+        ] {
+            assert!(!plainly_valid(&raw, HISTORY_DEPTH), "{raw}");
+            assert_eq!(checked(&raw).is_err(), refused, "{raw}");
+        }
+    }
+
+    #[test]
+    fn whatever_is_plainly_valid_is_accepted_by_the_checker() {
+        let samples = [
+            r#"[{"generation":3,"weight":-3.3,"w":2.6645352591003757e-15,"x":1e-7,"o":{}}]"#,
+            "1e299",
+            "123.456e297",
+            "0.5e-400",
+            "1e-9999",
+            "[[[]]]",
+            r#"{"a":[1,2,{"b":null}]}"#,
+            "true",
+            r#""plain""#,
+            r#""a\"b""#,
+            "1e400",
+            "-1e400",
+            "1e301",
+        ];
+        let mut proven = 0;
+        for raw in samples {
+            if plainly_valid(raw, HISTORY_DEPTH) {
+                proven += 1;
+                assert!(checked(raw).is_ok(), "{raw}");
+            }
+        }
+        assert!(proven >= 7, "the scan must prove the common cases");
+        for levels in [1, 50, 122, 123] {
+            let raw = nested(levels);
+            if plainly_valid(&raw, HISTORY_DEPTH) {
+                assert!(checked(&raw).is_ok(), "{levels}");
+            }
+        }
     }
 }
