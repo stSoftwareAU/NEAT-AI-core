@@ -143,8 +143,8 @@ rule) as the documented standard.
   - `float_roundtrip`, width and frozen fences untouched.
   - `AGENTS.md` labels no rule "by review only".
 - **clean** — The reviewer's optional notes were applied in this diff:
-  - `ser` now appears only on the codespell-pragma import (codespell would
-    otherwise fail).
+  - The serde serialiser-trait path now appears only on the codespell-pragma
+    import line (codespell would otherwise fail).
   - The oracle list's accepted boundary samples are now `1e299` and
     `123.456e297`.
   - The `match match` became a `let` binding.
