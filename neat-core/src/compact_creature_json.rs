@@ -491,13 +491,13 @@ impl CompactResponse {
 
 impl CompactResponse {
     fn from_report(
-        report: &CompactReport,
+        report: &mut CompactReport,
         tags: &CompactionTags,
         request: &CompactRequest<'_>,
     ) -> Self {
         let creature = match (report.outcome, request.omit_no_op_creature) {
             (CompactOutcome::NoOp, true) => None,
-            _ => match request.creature.response_value(&report.creature, tags) {
+            _ => match request.creature.response_value(&mut report.creature, tags) {
                 Ok(value) => Some(value),
                 Err(error) => return Self::malformed(error),
             },
@@ -588,7 +588,7 @@ fn standalone_response(
     let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
     let mut cleared_rows = None;
     let mut step_records: Option<Vec<StepJson>> = None;
-    let (creature, changed, records) = if mode == "simplify" {
+    let (mut creature, changed, records) = if mode == "simplify" {
         match simplify_creature(&request.creature, request.selection_draw.unwrap_or(0.0)) {
             Ok(candidate) => {
                 let changed = candidate.is_some();
@@ -778,10 +778,11 @@ fn standalone_response(
     let creature = if !changed && request.omit_no_op_creature {
         None
     } else {
-        match exact_creature.map_or_else(
-            || request.creature.response_value(&creature, tags),
-            |value| to_raw_value(&value),
-        ) {
+        let value = match exact_creature {
+            Some(value) => to_raw_value(&value),
+            None => request.creature.response_value(&mut creature, tags),
+        };
+        match value {
             Ok(value) => Some(value),
             Err(error) => return Some(CompactResponse::malformed(error)),
         }
@@ -881,11 +882,12 @@ fn respond(request_text: &str) -> CompactResponse {
             &tags,
             || false,
         ) {
-            Ok(result) => {
-                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags, &request);
+            Ok(mut result) => {
+                let safe =
+                    CompactResponse::from_report(&mut result.safe, &result.safe_tags, &request);
                 let aggressive = match result.aggressive {
-                    Ok(report) => {
-                        CompactResponse::from_report(&report, &result.aggressive_tags, &request)
+                    Ok(mut report) => {
+                        CompactResponse::from_report(&mut report, &result.aggressive_tags, &request)
                     }
                     Err(error) => CompactResponse::from_error(&error),
                 };
@@ -902,7 +904,7 @@ fn respond(request_text: &str) -> CompactResponse {
         match compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || {
             false
         }) {
-            Ok(report) => CompactResponse::from_report(&report, &tags, &request),
+            Ok(mut report) => CompactResponse::from_report(&mut report, &tags, &request),
             Err(error) => CompactResponse::from_error(&error),
         }
     };

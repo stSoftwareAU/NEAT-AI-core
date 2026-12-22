@@ -368,3 +368,138 @@ fn opaque_history_keeps_string_validation_and_the_request_depth_limit() {
         assert_eq!(answer["outcome"], "changed", "{answer}");
     }
 }
+
+/// The echoed `creature` of each report, as the exact response bytes.
+fn echoed_creatures(request: &Value) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Report {
+        creature: Option<Box<serde_json::value::RawValue>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        creature: Option<Box<serde_json::value::RawValue>>,
+        safe: Option<Report>,
+        aggressive: Option<Report>,
+    }
+    let text = compact_creature_json(&request.to_string());
+    let answer: Answer = serde_json::from_str(&text).unwrap();
+    let raw = [
+        answer.creature,
+        answer.safe.and_then(|r| r.creature),
+        answer.aggressive.and_then(|r| r.creature),
+    ];
+    raw.into_iter()
+        .flatten()
+        .map(|r| r.get().to_string())
+        .collect()
+}
+
+fn rich_rows_fixture() -> Value {
+    let mut creature = fixture();
+    creature["memetic"] = json!({
+        "biases":{"output-0":-0.0,"hidden":2.6645352591003757e-15},
+        "weights":[
+            {"fromUUID":"input-0","toUUID":"hidden","weight":-0.0},
+            {"fromUUID":"hidden","toUUID":"output-0","weight":1.0},
+            {"fromUUID":"input-1","toUUID":"hidden","weight":1e-7}],
+        "generation":3,
+        "ancestry":[{"id":"\u{e9}t\u{e9}","scale":1.5e-3,"parents":[[],{}],"note":null}],
+        "zz":{"b":[1,2,{"c":"\u{e9}"}],"a":true}});
+    creature
+}
+
+fn rich_by_id_fixture() -> Value {
+    let mut creature = rich_rows_fixture();
+    creature["memetic"]["weights"] =
+        json!({"7":[{"toId":-1,"weight":0.5},{"toId":-1,"weight":-0.0}]});
+    creature["memetic"]["biases"] = json!({"7":0.25,"-1":1e-7});
+    creature
+}
+
+/// Exact response bytes of the echoed creature (keys sorted, as the response writes them).
+fn expected_bytes(memetic: Option<&str>, synapses: &str) -> String {
+    let record = memetic.map_or(String::new(), |m| format!(r#""memetic":{m},"#));
+    format!(
+        r#"{{"forwardOnly":true,"input":2,{record}"neurons":[{{"bias":0.1,"id":7,"squash":"TANH","type":"hidden","uuid":"hidden"}},{{"bias":0.0,"id":-1,"squash":"IDENTITY","type":"output","uuid":"output-0"}}],"output":1,"synapses":[{synapses}]}}"#
+    )
+}
+
+#[test]
+fn echoed_memetic_records_keep_their_exact_bytes() {
+    const EXTRAS: &str = r#""ancestry":[{"id":"été","note":null,"parents":[[],{}],"scale":0.0015}],"generation":3,"zz":{"a":true,"b":[1,2,{"c":"é"}]}}"#;
+    const BIASES: &str =
+        r#"{"biases":{"hidden":2.6645352591003757e-15,"output-0":-0.0},"weights":["#;
+    const ROW_A: &str = r#"{"fromUUID":"input-0","toUUID":"hidden","weight":-0.0},{"fromUUID":"hidden","toUUID":"output-0","weight":1.0}"#;
+    const ROW_B: &str = r#",{"fromUUID":"input-1","toUUID":"hidden","weight":1e-7}"#;
+    let rows_full = format!("{BIASES}{ROW_A}{ROW_B}],{EXTRAS}");
+    let rows_pruned = format!("{BIASES}{ROW_A}],{EXTRAS}");
+    let by_id = format!(
+        r#"{{"biases":{{"-1":1e-7,"7":0.25}},"weights":{{"7":[{{"toId":-1,"weight":0.5}},{{"toId":-1,"weight":-0.0}}]}},{EXTRAS}"#
+    );
+    const A: &str = r#"{"fromUUID":"input-0","toUUID":"hidden","weight":1.0}"#;
+    const C: &str = r#"{"fromUUID":"hidden","toUUID":"output-0","weight":1.0}"#;
+    let ones = format!(r#"{A},{{"fromUUID":"input-1","toUUID":"hidden","weight":1.0}},{C}"#);
+    let tiny = format!(r#"{A},{{"fromUUID":"input-1","toUUID":"hidden","weight":1e-6}},{C}"#);
+    let pruned = format!("{A},{C}");
+    let both = |m: &str, s: &str| vec![expected_bytes(Some(m), s), expected_bytes(Some(m), s)];
+    let dropped = || vec![expected_bytes(None, &pruned), expected_bytes(None, &pruned)];
+    let mixed = |m: &str| {
+        vec![
+            expected_bytes(Some(m), &tiny),
+            expected_bytes(None, &pruned),
+        ]
+    };
+    let rows = rich_rows_fixture();
+    let ids = rich_by_id_fixture();
+    // (record, weight, mode, expected echoed creatures in response order)
+    let cases: Vec<(&Value, f64, &str, Vec<String>)> = vec![
+        (
+            &rows,
+            1.0,
+            "exactZero",
+            vec![expected_bytes(Some(&rows_full), &ones)],
+        ),
+        (&rows, 1.0, "variants", both(&rows_full, &ones)),
+        (
+            &rows,
+            0.0,
+            "exactZero",
+            vec![expected_bytes(Some(&rows_pruned), &pruned)],
+        ),
+        (&rows, 0.0, "variants", dropped()),
+        (
+            &rows,
+            1e-6,
+            "exactZero",
+            vec![expected_bytes(Some(&rows_full), &tiny)],
+        ),
+        (&rows, 1e-6, "variants", mixed(&rows_full)),
+        (
+            &ids,
+            1.0,
+            "exactZero",
+            vec![expected_bytes(Some(&by_id), &ones)],
+        ),
+        (&ids, 1.0, "variants", both(&by_id, &ones)),
+        (
+            &ids,
+            0.0,
+            "exactZero",
+            vec![expected_bytes(Some(&by_id), &pruned)],
+        ),
+        (&ids, 0.0, "variants", dropped()),
+        (
+            &ids,
+            1e-6,
+            "exactZero",
+            vec![expected_bytes(Some(&by_id), &tiny)],
+        ),
+        (&ids, 1e-6, "variants", mixed(&by_id)),
+    ];
+    for (base, weight, mode, expected) in cases {
+        let mut creature = base.clone();
+        creature["synapses"][1]["weight"] = json!(weight);
+        let got = echoed_creatures(&json!({"mode":mode,"creature":creature}));
+        assert_eq!(got, expected, "{mode}, weight {weight}");
+    }
+}
