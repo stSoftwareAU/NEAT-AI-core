@@ -645,6 +645,39 @@ pub(crate) fn cleanup_creature_with_tags_unchecked(
     cleanup_creature_impl(creature, options, Some(tags))
 }
 
+/// Move the working record through cleanup when no frozen rewrite can need it back.
+/// The second result reports changes to the record independently of topology order.
+pub(crate) fn cleanup_creature_moving_memetic(
+    creature: &mut CreatureExport,
+    tags: &mut crate::compact_tags::CompactionTags,
+) -> Result<(CleanupOutcome, bool), CleanupError> {
+    let record = creature.memetic.take();
+    let before = memetic_reference_count(&record);
+    // Preserve PartialEq's treatment of NaNs in a native caller's record.
+    let reflexive = PartialEq::eq(&record, &record);
+    let mut outcome =
+        cleanup_creature_impl_with_record(creature, CleanupOptions::default(), Some(tags), || {
+            record
+        })?;
+    let record = outcome.creature.memetic.take();
+    let record_changed = !reflexive || before != memetic_reference_count(&record);
+    outcome.changed = record_changed || outcome.creature != *creature;
+    outcome.creature.memetic = record;
+    Ok((outcome, record_changed))
+}
+
+fn memetic_reference_count(record: &Option<crate::creature::MemeticExport>) -> usize {
+    record.as_ref().map_or(0, |record| {
+        record.biases.len()
+            + match &record.weights {
+                crate::creature::MemeticWeights::Rows(rows) => rows.len(),
+                crate::creature::MemeticWeights::ById(by_id) => {
+                    by_id.len() + by_id.values().map(Vec::len).sum::<usize>()
+                }
+            }
+    })
+}
+
 /// Refuse `result` when it breaks the frozen-topology rule against `input`,
 /// both read with `tags`' frozen marks applied (Issue #964). Nothing frozen
 /// means nothing to clone.
@@ -657,8 +690,8 @@ pub(crate) fn admit_frozen(
     if tagged.is_none() && !crate::frozen_topology::has_frozen(input) {
         return Ok(());
     }
-    let mut reference = input.clone();
-    let mut after = result.clone();
+    let mut reference = input.clone_structure();
+    let mut after = result.clone_structure();
     if let Some(tags) = tagged {
         tags.apply_frozen_marks(&mut reference);
         tags.apply_frozen_marks(&mut after);
@@ -672,10 +705,19 @@ fn cleanup_creature_impl(
     options: CleanupOptions,
     tags: Option<&mut crate::compact_tags::CompactionTags>,
 ) -> Result<CleanupOutcome, CleanupError> {
+    cleanup_creature_impl_with_record(creature, options, tags, || creature.memetic.clone())
+}
+
+fn cleanup_creature_impl_with_record(
+    creature: &CreatureExport,
+    options: CleanupOptions,
+    tags: Option<&mut crate::compact_tags::CompactionTags>,
+    record: impl FnOnce() -> Option<crate::creature::MemeticExport>,
+) -> Result<CleanupOutcome, CleanupError> {
     validate_creature_width(creature)?;
 
     check_references(creature)?;
-    let mut engine = Engine::new(creature.clone(), options);
+    let mut engine = Engine::new(creature.clone_structure(), options);
     engine.tags = tags.as_deref().cloned();
 
     let cap = 8 + 4 * (creature.neurons.len() + creature.synapses.len());
@@ -708,6 +750,7 @@ fn cleanup_creature_impl(
     // Rule 31's inverse: a memetic entry naming structure the edits removed
     // would make the creature invalid, so the record is pruned of exactly
     // those references (NEAT-AI-Lamarck#197) — never dropped wholesale.
+    result.memetic = record();
     result.prune_memetic();
     let changed = result != *creature;
 

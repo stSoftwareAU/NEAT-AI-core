@@ -1845,6 +1845,14 @@ pipeline passes the fixed point took) and `provenance`. NEAT-AI reaches it over 
 `compact_creature(request: string) -> string`, implemented in
 `neat-core/src/compact_creature_json.rs`.
 
+Compaction requests can set `omitNoOpCreature: true` to omit the creature from
+successful no-op reports, including nested variants. The default still echoes
+it; changed reports carry their candidate. Opaque memetic history is borrowed
+at the JSON boundary rather than copied through structural rewrites. The
+[`memetic ownership contract`](docs/research/compaction-native-api.md#memetic-ownership-and-no-op-json-responses)
+and `cargo bench -p neat-core --bench compact_memetic` describe the response
+option, allocation evidence and consumer adoption sequence.
+
 The published bundle's `compact_creature` export is graded against the native
 answers by `scripts/check_wasm_compact_parity.ts`, run from `wasm-bundle.yml`
 against both arches over the golden records in

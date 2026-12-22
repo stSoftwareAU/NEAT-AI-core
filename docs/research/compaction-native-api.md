@@ -66,7 +66,7 @@ layer: `neat-core/src/compact_creature_json.rs`.
 
 ## JSON and WASM
 
-Request: `{ "creature", "mode": "safe" | "aggressive" | "postPrune" |
+Request: `{ "creature", "omitNoOpCreature": false, "mode": "safe" | "aggressive" | "postPrune" |
 "traceDependent", "feedbackLoop", "weightThreshold", "frozenSynapses",
 "traceDependent" }`. `weightThreshold` and `frozenSynapses` are read only in
 `aggressive` mode. Elsewhere they are malformed. `traceDependent` is required in
@@ -148,12 +148,120 @@ It runs the canonical safe pass once, consumes the caller's MCMC stream once,
 and continues aggressive pruning from that exact safe graph. Both nested
 reports retain their ordinary provenance, steps and metadata. Safe refusal or
 MCMC exhaustion returns an ordinary outer failure; an aggressive-only refusal
-keeps the successful safe response. A safe no-op produces two no-op reports.
+keeps the successful safe response. A safe no-op still runs the aggressive prune; its report can change when a tiny edge is removed.
 
 The additive native `compact_creature_variants_until` returns the same reports
 and separate metadata sidecars without mutating the caller's input. This avoids
 repeating the safe pass when a consumer scores both variants; it does not change
-standalone safe or aggressive behavior.
+standalone safe or aggressive behaviour.
+
+## Memetic ownership and no-op JSON responses
+
+`omitNoOpCreature: true` is an optional request field for all compact modes.
+It omits `creature` from successful `noOp` reports, including each nested
+`variants` report independently. The default is `false`, preserving existing
+callers. Changed reports still include their candidate; failures retain their
+existing shape. A caller opting in keeps its original creature on `noOp`.
+
+Structural rule calls detach the memetic record while they clone their working
+graph. The primitive's returned record determines whether a changed candidate
+keeps or drops it. Retained references go through `prune_memetic` before frozen
+narrowing, preserving intermediate decisions: restoring a frozen edge does not
+restore a memetic row already pruned. Cleanup likewise prunes and validates at
+its existing boundary. Safe/Aggressive changes discard the record; exact-zero
+and PostPrune preserve their existing pruning contracts.
+
+Native compaction holds opaque memetic metadata outside these structural copies
+and copies it into surviving result records. The JSON boundary instead borrows
+that metadata as validated raw JSON, including ancestry, while delegating typed
+bias and weight parsing to `MemeticExport`. An omitted no-op response therefore
+allocates no value tree for ancestry. A streaming serde visitor validates the
+borrowed metadata's numbers, strings and nesting against the original JSON
+value limits before any mode runs. `same_content` sorts borrowed neuron and
+synapse references using its original stable keys; it does not clone creatures.
+
+Unfrozen exact-zero cleanup also moves current memetic rows through canonical
+cleanup rather than copying them. Record-only pruning, empty ID-keyed groups
+and native NaN equality behaviour still determine whether cleanup changed the
+creature. Full live row lists can prove that pruning retains every reference
+without constructing an edge index; numeric labels and unresolved endpoints
+use the general pruning rules. Row-form validation builds pair and ID indexes
+lazily, preserving error order and runtime-ID precedence.
+
+```mermaid
+flowchart LR
+    J[JSON request] --> R[Typed structure and memetic references]
+    J --> H[Borrowed opaque history]
+    R --> P[Structural rules then existing pruning and frozen checks]
+    P --> N[noOp with omission requested]
+    P --> C[Changed or default response]
+    H --> C
+    N --> O[Outcome and report fields]
+    C --> V[Candidate with surviving metadata]
+```
+
+The opt-in performance harness includes JSON parsing, response serialisation and
+result destruction, on 13,284 neurons and 79,280 synapses with full memetic
+weight rows and three ancestry snapshots:
+
+```sh
+cargo bench -p neat-core --bench compact_memetic
+```
+
+It prints allocation totals and median elapsed times, with and without memetic,
+for default and omitted no-op responses. Seven sample pairs alternate their
+order; the reported ratio is the median paired ratio. Timings are indicative on shared hosts;
+unit tests check deterministic allocation growth instead. `-- --legacy-only`
+restricts the harness to default responses when running it on the base revision.
+
+### NEAT-AI adoption after publication
+
+The existing NEAT-AI bridge requires a creature on every success. Before setting
+`omitNoOpCreature`, its `src/wasm/WasmCompactCreature.ts` adapter must accept an
+absent creature only for an explicitly requested `noOp`, keep the request's
+original in that case, and continue refusing a missing changed candidate.
+Apply this to `readSuccess` and the nested variants reader together, retaining
+provenance, step and metadata checks. Cover default responses, omitted no-ops,
+a mixed safe no-op/aggressive change, and malformed changed responses through
+the real adapter. This consumer work belongs in NEAT-AI; core does not declare
+NEAT-AI as a dependency and this change does not edit it.
+
+After merge, `wasm-bundle.yml` builds and gates both address sizes and publishes
+`wasm-bundle-<merged-sha>`. Observe both assets before NEAT-AI changes its bundle
+pin and digest through its existing release process:
+
+```sh
+gh release view "wasm-bundle-$MERGED_SHA" --repo stSoftwareAU/NEAT-AI-core \
+  --json assets --jq '.assets[].name'
+```
+
+Required assets are `wasm_activation-pkg.tar.gz` and
+`wasm_activation-wasm64-pkg.tar.gz`, each with its `.sha256` sidecar. Verify
+the downloaded bytes and embedded merged revision before recording publication:
+
+```sh
+set -euo pipefail
+: "${MERGED_SHA:?Set the merged Develop revision}"
+release_dir="$(mktemp -d)"
+trap 'rm -rf "$release_dir"' EXIT
+gh release download "wasm-bundle-$MERGED_SHA" --repo stSoftwareAU/NEAT-AI-core \
+  --pattern 'wasm_activation-pkg.tar.gz*' \
+  --pattern 'wasm_activation-wasm64-pkg.tar.gz*' --dir "$release_dir"
+(
+  cd "$release_dir"
+  shasum -a 256 -c wasm_activation-pkg.tar.gz.sha256
+  shasum -a 256 -c wasm_activation-wasm64-pkg.tar.gz.sha256
+)
+./scripts/verify-wasm-bundle.sh \
+  --archive "$release_dir/wasm_activation-pkg.tar.gz" --rev "$MERGED_SHA"
+./scripts/verify-wasm-bundle.sh \
+  --archive "$release_dir/wasm_activation-wasm64-pkg.tar.gz" --rev "$MERGED_SHA"
+```
+
+Publication and the consumer pin/adoption remain post-merge work until observed.
+The authorised NEAT-AI change must set `neatCore.rev` to that merged SHA and
+`neatCore.assetSha256` to the verified archive digest for its `memoryModel`,
+regenerate its vendored bundle, and update the bridge before enabling omission.
 
 ## Standalone legacy operations and metadata
 

@@ -73,9 +73,8 @@
 //! silently took the mapping and the creature compiled.
 //!
 //! **Validator extension (Issue #559).** [`NeuronExport::id`] and
-//! [`CreatureExport::memetic`] carry the two pieces
-//! [`crate::creature_validate::creature_validate`] needs and nothing else in
-//! this crate reads. Both are optional and skipped when absent, so a creature
+//! [`CreatureExport::memetic`] carry metadata for validation and compaction.
+//! Both are optional and skipped when absent, so a creature
 //! written before they existed parses and round trips byte-identically.
 //!
 //! **Two memetic weight forms.** `memetic.weights` is written by NEAT-AI in
@@ -133,11 +132,48 @@ pub struct CreatureExport {
     /// Optional memetic (local fine-tuning) record — Issue #559.
     ///
     /// Read by the `MEMETIC` rule of
-    /// [`crate::creature_validate::creature_validate`]; ignored by every other
-    /// entry point in this crate. Absent by default, and skipped on output, so
+    /// [`crate::creature_validate::creature_validate`]; compaction preserves or
+    /// prunes its references according to the mode. Absent by default, and
+    /// skipped on output, so
     /// creatures written before the field existed round trip byte-identically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memetic: Option<MemeticExport>,
+}
+
+impl CreatureExport {
+    /// Copy topology and parameters for a check that does not read memetic data.
+    pub(crate) fn clone_structure(&self) -> Self {
+        Self {
+            input: self.input,
+            output: self.output,
+            neurons: self.neurons.clone(),
+            synapses: self.synapses.clone(),
+            semantic_version: self.semantic_version.clone(),
+            forward_only: self.forward_only,
+            memetic: None,
+        }
+    }
+
+    /// Keep pruning/validation references in the working graph, borrowing opaque history.
+    pub(crate) fn without_memetic_history(&self) -> std::borrow::Cow<'_, Self> {
+        let Some(memetic) = self.memetic.as_ref().filter(|m| !m.extra.is_empty()) else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut working = self.clone_structure();
+        working.memetic = Some(MemeticExport {
+            biases: memetic.biases.clone(),
+            weights: memetic.weights.clone(),
+            extra: serde_json::Map::new(),
+        });
+        std::borrow::Cow::Owned(working)
+    }
+
+    /// Restore history only when the operation retained the memetic record.
+    pub(crate) fn restore_memetic_history(&mut self, original: &Self) {
+        if let (Some(record), Some(source)) = (&mut self.memetic, &original.memetic) {
+            record.extra.clone_from(&source.extra);
+        }
+    }
 }
 
 /// Neuron export format matching the TypeScript `NeuronExport` interface.

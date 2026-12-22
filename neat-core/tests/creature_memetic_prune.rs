@@ -444,3 +444,72 @@ fn prune_resolves_implicit_input_ids_in_the_map_form() {
         "the live edge survives; the absent pair and the out-of-range key go"
     );
 }
+
+#[test]
+fn matching_weight_and_synapse_labels_still_drop_unresolvable_endpoints() {
+    for (from, to) in [("input-2", "o1"), ("gone", "o1"), ("input-0", "gone")] {
+        let mut host = creature();
+        host.synapses = vec![SynapseExport {
+            from_uuid: from.to_string(),
+            to_uuid: to.to_string(),
+            weight: 1.0,
+            ..Default::default()
+        }];
+        host.memetic = Some(MemeticExport {
+            weights: MemeticWeights::Rows(vec![row(from, to, 0.25)]),
+            ..Default::default()
+        });
+        host.prune_memetic();
+        assert_eq!(host.memetic.unwrap().weights.rows().unwrap(), &[]);
+    }
+}
+
+#[test]
+fn numeric_row_labels_keep_runtime_id_precedence_over_matching_wire_text() {
+    let mut host = creature();
+    host.neurons.insert(
+        1,
+        NeuronExport {
+            id: Some(42),
+            uuid: "7".to_string(),
+            neuron_type: "hidden".to_string(),
+            bias: 0.0,
+            squash: Some("IDENTITY".to_string()),
+            ..Default::default()
+        },
+    );
+    host.synapses = vec![SynapseExport {
+        from_uuid: "7".to_string(),
+        to_uuid: "o1".to_string(),
+        weight: 1.0,
+        ..Default::default()
+    }];
+    host.memetic = Some(MemeticExport {
+        weights: MemeticWeights::Rows(vec![row("7", "o1", 0.25)]),
+        ..Default::default()
+    });
+    // Row label "7" names h1's runtime id, which has no edge to o1. The
+    // matching synapse text instead names the other neuron's UUID.
+    host.prune_memetic();
+    assert_eq!(host.memetic.unwrap().weights.rows().unwrap(), &[]);
+}
+
+#[test]
+fn full_live_weight_rows_still_prune_dangling_biases() {
+    let mut host = creature();
+    host.memetic = Some(MemeticExport {
+        biases: BTreeMap::from([("h1".to_string(), 0.25), ("gone".to_string(), 0.5)]),
+        weights: MemeticWeights::Rows(
+            host.synapses
+                .iter()
+                .map(|synapse| row(&synapse.from_uuid, &synapse.to_uuid, 0.125))
+                .collect(),
+        ),
+        ..Default::default()
+    });
+    let expected_weights = host.memetic.as_ref().unwrap().weights.clone();
+    host.prune_memetic();
+    let record = host.memetic.unwrap();
+    assert_eq!(record.biases, BTreeMap::from([("h1".to_string(), 0.25)]));
+    assert_eq!(record.weights, expected_weights);
+}

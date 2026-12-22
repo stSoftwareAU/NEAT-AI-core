@@ -1781,15 +1781,18 @@ fn memetic_rules(
     to_indices: &[u32],
     memetic: &MemeticView<'_>,
 ) -> Result<(), ValidationFailure> {
-    let ids = NeuronIdIndex::from_views(views);
+    let ids = std::cell::OnceCell::new();
+    let id_index = || ids.get_or_init(|| NeuronIdIndex::from_views(views));
 
-    let pairs: HashSet<(u32, u32)> = from_indices
-        .iter()
-        .zip(to_indices)
-        .map(|(&from_index, &to_index)| (from_index, to_index))
-        .collect();
+    let pairs = || {
+        from_indices
+            .iter()
+            .zip(to_indices)
+            .map(|(&from_index, &to_index)| (from_index, to_index))
+            .collect::<HashSet<(u32, u32)>>()
+    };
 
-    let resolve = |key: &str| resolve_memetic_reference(key, &ids, wire);
+    let resolve = |key: &str| resolve_memetic_reference(key, |id| id_index().index_of_id(id), wire);
 
     for neuron_id in &memetic.biases {
         if resolve(neuron_id).is_none() {
@@ -1802,10 +1805,20 @@ fn memetic_rules(
 
     match &memetic.weights {
         MemeticWeightsView::ById(by_id) => {
-            memetic_map_rules(by_id, &ids, &pairs, &resolve)?;
+            memetic_map_rules(by_id, id_index(), &pairs(), &resolve)?;
         }
         MemeticWeightsView::Rows(rows) => {
-            memetic_row_rules(rows, &pairs, &resolve)?;
+            let mut all_pairs = None;
+            memetic_row_rules(
+                rows,
+                |index, from, to| {
+                    // Full wire exports preserve edge order. A resolved pair
+                    // at that position proves membership without another index.
+                    (from_indices.get(index) == Some(&from) && to_indices.get(index) == Some(&to))
+                        || all_pairs.get_or_insert_with(pairs).contains(&(from, to))
+                },
+                &resolve,
+            )?;
         }
     }
 
@@ -1822,11 +1835,11 @@ fn memetic_rules(
 /// its callers pass `None` and only the id half ever resolves.
 fn resolve_memetic_reference(
     key: &str,
-    ids: &NeuronIdIndex,
+    resolve_id: impl FnOnce(i64) -> Option<u32>,
     wire: Option<&WireIndex<'_>>,
 ) -> Option<u32> {
     if let Ok(id) = key.parse::<i64>()
-        && let Some(index) = ids.index_of_id(id)
+        && let Some(index) = resolve_id(id)
     {
         return Some(index);
     }
@@ -1905,7 +1918,7 @@ fn memetic_map_rules(
 /// message ends in the row's index: that is the only locator an array offers.
 fn memetic_row_rules(
     rows: &[MemeticWeightRowExport],
-    pairs: &HashSet<(u32, u32)>,
+    mut contains_pair: impl FnMut(usize, u32, u32) -> bool,
     resolve: &impl Fn(&str) -> Option<u32>,
 ) -> Result<(), ValidationFailure> {
     for (index, row) in rows.iter().enumerate() {
@@ -1941,7 +1954,7 @@ fn memetic_row_rules(
                 format!("Memetic from id {from_uuid} has no valid neuron."),
             ));
         };
-        if !pairs.contains(&(from_index, to_index)) {
+        if !contains_pair(index, from_index, to_index) {
             return Err(ValidationFailure::validation(
                 reason::MEMETIC,
                 format!("Memetic from id {from_uuid} to id {to_uuid} has no matching synapses."),
@@ -1997,6 +2010,24 @@ impl MemeticExport {
     /// NEAT-AI's own words rather than quietly deleted here.
     pub fn prune_to(&mut self, creature: &CreatureExport) {
         let wire = WireIndex::build(creature);
+        // A full wire export can prove every row live without a second edge index.
+        // Numeric labels need the general path's runtime-id precedence, and even
+        // matching text must resolve: this public method accepts incomplete graphs.
+        if self.biases.is_empty()
+            && let MemeticWeights::Rows(rows) = &self.weights
+            && rows.len() == creature.synapses.len()
+            && rows.iter().zip(&creature.synapses).all(|(row, synapse)| {
+                let same_wire_endpoint = |row: Option<&str>, uuid: &str| {
+                    row == Some(uuid)
+                        && uuid.parse::<i64>().is_err()
+                        && wire.resolve(uuid).is_some()
+                };
+                same_wire_endpoint(row.from_uuid.as_deref(), &synapse.from_uuid)
+                    && same_wire_endpoint(row.to_uuid.as_deref(), &synapse.to_uuid)
+            })
+        {
+            return;
+        }
         let ids = NeuronIdIndex::build(creature);
 
         let pairs: HashSet<(u32, u32)> = creature
@@ -2009,7 +2040,8 @@ impl MemeticExport {
                 ))
             })
             .collect();
-        let resolve = |key: &str| resolve_memetic_reference(key, &ids, Some(&wire));
+        let resolve =
+            |key: &str| resolve_memetic_reference(key, |id| ids.index_of_id(id), Some(&wire));
 
         self.biases.retain(|key, _| resolve(key).is_some());
 
