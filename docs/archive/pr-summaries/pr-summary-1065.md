@@ -25,6 +25,7 @@ There were three costs, found by timing each stage in a scratch copy:
   `RawValue::from_string_unchecked`, with a written `// SAFETY:` note.
 
 The new bundle is published only when this merges, so that criterion stays open.
+
 Part of #1065.
 
 ## Spec
