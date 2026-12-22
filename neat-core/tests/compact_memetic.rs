@@ -403,7 +403,7 @@ fn rich_rows_fixture() -> Value {
             {"fromUUID":"hidden","toUUID":"output-0","weight":1.0},
             {"fromUUID":"input-1","toUUID":"hidden","weight":1e-7}],
         "generation":3,
-        "ancestry":[{"id":"caf\u{e9}","scale":1.5e-3,"parents":[[],{}],"note":null}],
+        "ancestry":[{"id":"\u{e9}t\u{e9}","scale":1.5e-3,"parents":[[],{}],"note":null}],
         "zz":{"b":[1,2,{"c":"\u{e9}"}],"a":true}});
     creature
 }
@@ -426,7 +426,7 @@ fn expected_bytes(memetic: Option<&str>, synapses: &str) -> String {
 
 #[test]
 fn echoed_memetic_records_keep_their_exact_bytes() {
-    const EXTRAS: &str = r#""ancestry":[{"id":"café","note":null,"parents":[[],{}],"scale":0.0015}],"generation":3,"zz":{"a":true,"b":[1,2,{"c":"é"}]}}"#;
+    const EXTRAS: &str = r#""ancestry":[{"id":"été","note":null,"parents":[[],{}],"scale":0.0015}],"generation":3,"zz":{"a":true,"b":[1,2,{"c":"é"}]}}"#;
     const BIASES: &str =
         r#"{"biases":{"hidden":2.6645352591003757e-15,"output-0":-0.0},"weights":["#;
     const ROW_A: &str = r#"{"fromUUID":"input-0","toUUID":"hidden","weight":-0.0},{"fromUUID":"hidden","toUUID":"output-0","weight":1.0}"#;

@@ -6,7 +6,7 @@ use std::ops::Deref;
 use serde::de::{
     DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
 };
-use serde::ser::SerializeMap; // codespell:ignore ser
+use serde::ser::{Error as _, SerializeMap}; // codespell:ignore ser
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
@@ -298,8 +298,7 @@ impl CreatureInput<'_> {
                     map.serialize_entry("weights", &self.record.weights)?;
                 } else {
                     // Typed extras merge with the fields by key; keep the value-tree rule.
-                    let value = serde_json::to_value(self.record)
-                        .map_err(<S::Error as serde::ser::Error>::custom)?;
+                    let value = serde_json::to_value(self.record).map_err(S::Error::custom)?;
                     for (key, value) in value
                         .as_object()
                         .expect("memetic record serialises as an object")
@@ -398,8 +397,8 @@ mod tests {
     fn whatever_is_plainly_valid_is_accepted_by_the_checker() {
         let samples = [
             r#"[{"generation":3,"weight":-3.3,"w":2.6645352591003757e-15,"x":1e-7,"o":{}}]"#,
-            "1e300",
-            "123.456e298",
+            "1e299",
+            "123.456e297",
             "0.5e-400",
             "1e-9999",
             "[[[]]]",

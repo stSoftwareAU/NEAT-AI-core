@@ -778,10 +778,11 @@ fn standalone_response(
     let creature = if !changed && request.omit_no_op_creature {
         None
     } else {
-        match match exact_creature {
+        let value = match exact_creature {
             Some(value) => to_raw_value(&value),
             None => request.creature.response_value(&mut creature, tags),
-        } {
+        };
+        match value {
             Ok(value) => Some(value),
             Err(error) => return Some(CompactResponse::malformed(error)),
         }
