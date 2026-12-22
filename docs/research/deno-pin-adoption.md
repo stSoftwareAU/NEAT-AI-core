@@ -36,18 +36,22 @@ Deno CI consumer to add to the copy policy.
 ## Separate sibling migrations
 
 These changes require authorised runs in their owning repositories. This core
-change does not edit or push a sibling. Each migration copies both canonical
-paths from core `Develop` through the repository's own sync mechanism, runs
+change does not edit or push a sibling. Core's reusable
+`.github/workflows/deno-pin-sync.yml` is the one sync mechanism for the pair:
+each sibling calls it from a few-line `deno-pin-sync.yml`, and on every
+non-draft PR it refreshes both files from core `Develop`, commits any change onto
+the PR branch and runs the checker, so no sibling keeps its own copy of the sync
+logic. Each migration adds that caller, runs
 `bash scripts/check-deno-pin.sh --root .` from local quality and required CI,
 and provisions Python 3 with a pinned PyYAML dependency where needed.
 
 | Repository | Migration and existing protection to keep |
 |------------|-------------------------------------------|
-| NEAT-AI | Add family-sync; retire `test/ci/DenoVersionPin.ts`. Preserve `.github/actions/setup-neat/action.yml`. Run the checker through the required coverage/Test Results chain as well as `quality.sh`; the separate formatting workflow alone is not a required check. |
-| Examples | Add family-sync; retain `.github/actions/setup-deno-env/action.yml`. Replace only the pin-input assertions in `.github/setup_deno_env_action_test.ts`; keep its unconditional install, cache, frozen-install, consumer-wiring and checkout assertions. Add checker execution to `quality.sh` and the static checks feeding required `Run quality checks`. |
-| Explore | Add family-sync; replace the pin and checkout checks in `tests/workflow_setup_deno_consistency_test.ts`. Keep its action-SHA consistency assertion and the unrelated helper coverage in `tests/workflow_helpers_test.ts`. Run the checker in `quality.sh` and required `Quality Gate` (`.github/workflows/deno-quality.yml`). |
-| Lamarck | Extend `CANONICAL_PATHS` in family-sync; distinguish the pin data file from executable scripts during shell validation. Run the refreshed checker against the refreshed pin before committing. Replace `scripts/check-workflow-deno-pin.sh` and its dedicated `scripts/test-check-workflow-deno-pin.sh`; switch their local and required `Project Validation` CI callers. Extend `scripts/check-family-sync-workflow.sh` and its behavioural tests. |
-| Refinery | Extend `scripts/sync-core-scripts.sh` and the staging list in the existing CI family-sync job. Its current download validation requires a shebang for every file, so the pin needs data validation. Keep its fetch-all-before-write behaviour and fail-on-drift gate. Run the checker in `quality.sh` and required `Quality Checks`, covering Deno setup in `.github/workflows/_corpus-runner.yml`. Extend `scripts/test-sync-core-scripts.sh` and `refinery/tests/family_gates.rs` where the contract changes. |
+| NEAT-AI | Add the `deno-pin-sync.yml` caller; retire `test/ci/DenoVersionPin.ts`. Preserve `.github/actions/setup-neat/action.yml`. Run the checker through the required coverage/Test Results chain as well as `quality.sh`; the separate formatting workflow alone is not a required check. |
+| Examples | Add the `deno-pin-sync.yml` caller; retain `.github/actions/setup-deno-env/action.yml`. Replace only the pin-input assertions in `.github/setup_deno_env_action_test.ts`; keep its unconditional install, cache, frozen-install, consumer-wiring and checkout assertions. Add checker execution to `quality.sh` and the static checks feeding required `Run quality checks`. |
+| Explore | Add the `deno-pin-sync.yml` caller; replace the pin and checkout checks in `tests/workflow_setup_deno_consistency_test.ts`. Keep its action-SHA consistency assertion and the unrelated helper coverage in `tests/workflow_helpers_test.ts`. Run the checker in `quality.sh` and required `Quality Gate` (`.github/workflows/deno-quality.yml`). |
+| Lamarck | Add the `deno-pin-sync.yml` caller; its family-sync keeps its own script list. Run the refreshed checker against the refreshed pin before committing. Replace `scripts/check-workflow-deno-pin.sh` and its dedicated `scripts/test-check-workflow-deno-pin.sh`; switch their local and required `Project Validation` CI callers. |
+| Refinery | Add the `deno-pin-sync.yml` caller and let `refinery/tests/workflow_pins.rs` accept core's `@Develop` reusable workflow; `scripts/sync-core-scripts.sh` keeps its own script list. Run the checker in `quality.sh` and required `Quality Checks`, covering Deno setup in `.github/workflows/_corpus-runner.yml`. |
 
 For each migration, exercise the real sync/checker entry points with successful
 copying, absent canonical files, download failure, stale local copies, workflow
