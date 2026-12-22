@@ -171,6 +171,80 @@ pub fn wasm_scan_max_bias(
 }
 
 // ---------------------------------------------------------------------------
+// The score formula (NEAT-AI#4303).
+//
+// `crate::score` owns the per-value magnitude penalty, its sum and the score
+// formula; `crate::score_wire` takes the score's cached parts as a JS host
+// holds them. Each shim renames one of them for JS and turns a refusal into a
+// thrown `Error` carrying core's message, so NEAT-AI's `Score.ts` keeps no copy
+// of the maths and no fallback: there is no sentinel value to check for.
+// `neat-core/tests/score_wasm_abi.rs` drives the native functions behind these.
+// ---------------------------------------------------------------------------
+
+fn score_js_error(error: impl std::fmt::Display) -> JsError {
+    JsError::new(&error.to_string())
+}
+
+/// JS `value_penalty(value) -> number`; throws on a negative or non-finite value.
+#[wasm_bindgen(js_name = value_penalty)]
+pub fn wasm_value_penalty(value: f64) -> Result<f64, JsError> {
+    crate::score::value_penalty(value).map_err(score_js_error)
+}
+
+/// JS `magnitude_penalty(value) -> number`; the sign is ignored and infinities
+/// are clamped, so it throws only on NaN.
+#[wasm_bindgen(js_name = magnitude_penalty)]
+pub fn wasm_magnitude_penalty(value: f64) -> Result<f64, JsError> {
+    crate::score::magnitude_penalty(value).map_err(score_js_error)
+}
+
+/// JS `mean_magnitude_penalty(values: Float64Array) -> number`; non-finite
+/// values are skipped, and no finite value answers 0. Never throws.
+#[wasm_bindgen(js_name = mean_magnitude_penalty)]
+pub fn wasm_mean_magnitude_penalty(values: &[f64]) -> f64 {
+    crate::magnitude_penalty::mean_magnitude_penalty(values.iter().copied())
+}
+
+/// JS `sum_magnitude_penalties(weights: Float64Array, biases: Float64Array)
+/// -> number`; weights then biases, left to right. Throws on NaN.
+#[wasm_bindgen(js_name = sum_magnitude_penalties)]
+pub fn wasm_sum_magnitude_penalties(weights: &[f64], biases: &[f64]) -> Result<f64, JsError> {
+    crate::score::sum_magnitude_penalties(weights, biases).map_err(score_js_error)
+}
+
+/// JS `calculate_score(error, hidden_neuron_count, synapse_count,
+/// squash_complexity_penalty, mean_value_penalty, growth_cost,
+/// semantic_version?) -> number`; throws on an invalid error, count or cost term.
+#[wasm_bindgen(js_name = calculate_score)]
+pub fn wasm_calculate_score(
+    error: f64,
+    hidden_neuron_count: f64,
+    synapse_count: f64,
+    squash_complexity_penalty: f64,
+    mean_value_penalty: f64,
+    growth_cost: f64,
+    semantic_version: Option<String>,
+) -> Result<f64, JsError> {
+    crate::score_wire::calculate_score_from_parts(
+        error,
+        hidden_neuron_count,
+        synapse_count,
+        squash_complexity_penalty,
+        mean_value_penalty,
+        growth_cost,
+        semantic_version.as_deref(),
+    )
+    .map_err(score_js_error)
+}
+
+/// JS `magnitude_cost() -> number`: the multiplier of the mean magnitude
+/// penalty in the complexity penalty.
+#[wasm_bindgen(js_name = magnitude_cost)]
+pub fn wasm_magnitude_cost() -> f64 {
+    crate::score::MAGNITUDE_COST
+}
+
+// ---------------------------------------------------------------------------
 // creature_validate — JSON in, JSON out (Issue #562).
 //
 // The whole ABI, and why it is JSON rather than a packed buffer, is documented

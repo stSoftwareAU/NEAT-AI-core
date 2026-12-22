@@ -183,6 +183,29 @@ pub fn magnitude_penalty(value: f64) -> Result<f64, ScoreError> {
     value_penalty(value.abs().min(MAX_SAFE_MAGNITUDE))
 }
 
+/// Sum of [`magnitude_penalty`] over every weight, then every bias.
+///
+/// The aggregate NEAT-AI caches for incremental scoring: a sum, not a mean, so
+/// one weight or bias change moves it in O(1); the mean the score charges is
+/// this sum over the count. The sum starts at `0.0` and adds each weight's
+/// penalty and then each bias's, left to right — the order NEAT-AI's
+/// `sumOfValuePenalties` used, so a cached sum keeps its bits.
+///
+/// # Errors
+///
+/// [`ScoreError::NonFiniteValue`] for the first `NaN` in either slice;
+/// infinities are clamped by [`magnitude_penalty`].
+pub fn sum_magnitude_penalties(weights: &[f64], biases: &[f64]) -> Result<f64, ScoreError> {
+    let mut sum = 0.0;
+    for &weight in weights {
+        sum += magnitude_penalty(weight)?;
+    }
+    for &bias in biases {
+        sum += magnitude_penalty(bias)?;
+    }
+    Ok(sum)
+}
+
 /// The squash function complexity penalty for a squash type.
 ///
 /// Only the IF aggregate carries a non-zero penalty (3); every other

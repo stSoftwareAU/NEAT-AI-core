@@ -23,16 +23,19 @@
 //! `1e-46`) is functionally an exact zero here.
 
 use crate::compact_creature::{
-    CompactRule, CompactStep, advance, frozen_gated_with_error, same_content,
+    CompactRule, CompactStep, advance, frozen_gated_detached, frozen_gated_with_error, same_content,
 };
-use crate::compact_dead_subgraphs::prune_dead_subgraphs_validated;
+use crate::compact_dead_subgraphs::{
+    prune_dead_subgraphs_validated, prune_dead_subgraphs_validated_owned,
+};
 use crate::compact_tags::CompactionTags;
 use crate::compact_zero_weight::{
     NarrowZeroWeightOptions, prune_zero_weight_synapses_with_unchecked,
 };
 use crate::creature::CreatureExport;
 use crate::prune_cleanup::{
-    CleanupError, CleanupOptions, SynapseKey, cleanup_creature_with_tags_unchecked,
+    CleanupError, CleanupOptions, SynapseKey, cleanup_creature_moving_memetic,
+    cleanup_creature_with_tags_unchecked,
 };
 
 /// What [`finalise_exact_zero`] produced.
@@ -61,13 +64,24 @@ pub fn finalise_exact_zero(
     probes: &[SynapseKey],
     tags: &mut CompactionTags,
 ) -> Result<ExactZeroFinalise, CleanupError> {
-    let mut current = creature.clone();
-    let mut steps = Vec::new();
-    tags.absorb_frozen_marks(creature);
+    let working = creature.without_memetic_history().into_owned();
+    let mut result = finalise_exact_zero_owned(working, probes, tags)?;
+    result.creature.restore_memetic_history(creature);
+    Ok(result)
+}
 
-    let prune = frozen_gated_with_error::<CleanupError>(tags, &current, |_| {
+/// The JSON request already owns its record; keep it through no-op finalisation.
+pub(crate) fn finalise_exact_zero_owned(
+    mut current: CreatureExport,
+    probes: &[SynapseKey],
+    tags: &mut CompactionTags,
+) -> Result<ExactZeroFinalise, CleanupError> {
+    let mut steps = Vec::new();
+    tags.absorb_frozen_marks(&current);
+
+    let prune = frozen_gated_detached::<CleanupError>(tags, &mut current, |current, _| {
         let prune = prune_zero_weight_synapses_with_unchecked(
-            &current,
+            current,
             &NarrowZeroWeightOptions {
                 f32_underflow_is_zero: true,
                 probe_edges: probes.to_vec(),
@@ -87,30 +101,46 @@ pub fn finalise_exact_zero(
         changed = true;
     }
 
-    // Use the same frozen gate as canonical compaction. A frozen
-    // neighbourhood must not prevent unrelated orphan/dead-subgraph cleanup.
-    let whole = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
-        let outcome =
-            cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)?;
-        Ok(Some(prune_dead_subgraphs_validated(&outcome.creature)))
-    })?;
-    let reachable = match whole {
-        Some(reachable) => reachable,
-        None => {
-            let orphans = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
-                cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)
-                    .map(|outcome| Some(outcome.creature))
-            })?
-            .unwrap_or_else(|| current.clone());
-            frozen_gated_with_error::<CleanupError>(tags, &orphans, |_| {
-                Ok(Some(prune_dead_subgraphs_validated(&orphans)))
-            })?
-            .unwrap_or(orphans)
+    // With nothing frozen, cleanup can own the current rows as well as history.
+    // The structural comparison still ignores order; record-only pruning is a change.
+    if tags.frozen_neurons.is_empty() && tags.frozen_synapses.is_empty() {
+        let (cleaned, record_changed) = cleanup_creature_moving_memetic(&mut current, tags)?;
+        let mut reachable = prune_dead_subgraphs_validated_owned(cleaned.creature);
+        let record = reachable.memetic.take();
+        let cleanup_changed = record_changed || !same_content(&current, &reachable);
+        if cleanup_changed {
+            reachable.memetic = record;
+            advance(&mut steps, CompactRule::Cleanup, &mut current, reachable, 0);
+            changed = true;
+        } else {
+            current.memetic = record;
         }
-    };
-    if !same_content(&current, &reachable) {
-        advance(&mut steps, CompactRule::Cleanup, &mut current, reachable, 0);
-        changed = true;
+    } else {
+        // Use the same frozen gate as canonical compaction. A frozen
+        // neighbourhood must not prevent unrelated orphan/dead-subgraph cleanup.
+        let whole = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
+            let outcome =
+                cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)?;
+            Ok(Some(prune_dead_subgraphs_validated_owned(outcome.creature)))
+        })?;
+        let reachable = match whole {
+            Some(reachable) => reachable,
+            None => {
+                let orphans = frozen_gated_with_error::<CleanupError>(tags, &current, |tags| {
+                    cleanup_creature_with_tags_unchecked(&current, CleanupOptions::default(), tags)
+                        .map(|outcome| Some(outcome.creature))
+                })?
+                .unwrap_or_else(|| current.clone());
+                frozen_gated_with_error::<CleanupError>(tags, &orphans, |_| {
+                    Ok(Some(prune_dead_subgraphs_validated(&orphans)))
+                })?
+                .unwrap_or(orphans)
+            }
+        };
+        if !same_content(&current, &reachable) {
+            advance(&mut steps, CompactRule::Cleanup, &mut current, reachable, 0);
+            changed = true;
+        }
     }
     if changed {
         tags.apply_frozen_marks(&mut current);
@@ -118,7 +148,7 @@ pub fn finalise_exact_zero(
     }
 
     Ok(ExactZeroFinalise {
-        creature: if changed { current } else { creature.clone() },
+        creature: current,
         steps,
         changed,
     })

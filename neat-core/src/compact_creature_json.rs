@@ -10,6 +10,7 @@
 //! { "creature": <CreatureExport>,
 //!   "mode": "safe" | "aggressive" | "postPrune" | "traceDependent",
 //!   "feedbackLoop": false,
+//!   "omitNoOpCreature": false,
 //!   "weightThreshold": 0.001,
 //!   "frozenSynapses": [{ "fromUUID": "a", "toUUID": "b", "type": "standard" }],
 //!   "traceDependent": {
@@ -85,6 +86,10 @@
 //!   "provenance": { "crateVersion": "…", "sourceRevision": "…", "mode": "safe" } }
 //! ```
 //!
+//! `omitNoOpCreature: true` omits `creature` only from successful `noOp`
+//! reports, including nested variants. It defaults to `false`; changed reports
+//! always include a creature. A caller opting in keeps its original on `noOp`.
+//!
 //! `passes` is the number of pipeline passes the fixed point took (Issue #894).
 //!
 //! ```json
@@ -113,19 +118,21 @@ use crate::compact_creature::{
     CompactError, CompactMode, CompactOptions, CompactOutcome, CompactReport, CompactStep,
     TraceDependentPass, compact_creature_variants_until, compact_creature_with_tags_until,
 };
+use crate::compact_memetic_json::CreatureInput;
 use crate::compact_simplify::simplify_creature;
 use crate::compact_simplify_large_weights::McmcAcceptance;
-use crate::compact_tags::{CompactionTags, creature_value, parse_request_tags};
+use crate::compact_tags::{CompactionTags, parse_request_tags};
 use crate::compact_traced_constants::{
     TracedConstant, TracedConstantRecord, fold_traced_constants,
 };
 use crate::compact_unity_constant::UnitySlot;
 use crate::compact_unused_choice::{NeuronTraceStats, UnusedNeuronCandidate};
-use crate::creature::{CreatureExport, declared_node_count};
+use crate::creature::declared_node_count;
 use crate::creature_validate_json::{MALFORMED_REQUEST, oversized_detail};
 use crate::frozen_topology::check_frozen_topology;
 use crate::prune_cleanup::SynapseKey;
 use crate::prune_json::{SynapseKeyJson, parse_role};
+use serde_json::value::{RawValue, to_raw_value};
 
 /// Reason: the payload is not a compaction request.
 const REASON_MALFORMED: &str = "MALFORMED_REQUEST";
@@ -151,8 +158,11 @@ const REASON_DEADLINE_EXCEEDED: &str = "DEADLINE_EXCEEDED";
 /// A compaction request as it arrives on the wire.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CompactRequest {
-    creature: CreatureExport,
+struct CompactRequest<'a> {
+    #[serde(borrow)]
+    creature: CreatureInput<'a>,
+    #[serde(default)]
+    omit_no_op_creature: bool,
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
@@ -417,7 +427,7 @@ struct CompactResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    creature: Option<serde_json::Value>,
+    creature: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<StepJson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -480,10 +490,17 @@ impl CompactResponse {
 }
 
 impl CompactResponse {
-    fn from_report(report: &CompactReport, tags: &CompactionTags) -> Self {
-        let creature = match creature_value(&report.creature, tags) {
-            Ok(value) => value,
-            Err(error) => return Self::malformed(error),
+    fn from_report(
+        report: &CompactReport,
+        tags: &CompactionTags,
+        request: &CompactRequest<'_>,
+    ) -> Self {
+        let creature = match (report.outcome, request.omit_no_op_creature) {
+            (CompactOutcome::NoOp, true) => None,
+            _ => match request.creature.response_value(&report.creature, tags) {
+                Ok(value) => Some(value),
+                Err(error) => return Self::malformed(error),
+            },
         };
         Self {
             ok: true,
@@ -491,7 +508,7 @@ impl CompactResponse {
                 CompactOutcome::Changed => "changed",
                 CompactOutcome::NoOp => "noOp",
             }),
-            creature: Some(creature),
+            creature,
             steps: Some(report.steps.iter().map(StepJson::from).collect()),
             old_neurons: Some(report.old_neurons),
             passes: Some(report.passes),
@@ -533,7 +550,7 @@ pub(crate) fn write<T: Serialize>(response: &T) -> String {
 /// Translate legacy standalone operations without adding variants to
 /// the public, exhaustively matched `CompactMode` enum.
 fn standalone_response(
-    request: &CompactRequest,
+    request: &mut CompactRequest,
     tags: &mut CompactionTags,
     request_text: &str,
 ) -> Option<CompactResponse> {
@@ -565,7 +582,7 @@ fn standalone_response(
     // Issue #964: the reference for the frozen check is the request's creature
     // with the request's frozen marks applied, taken before the mode runs
     // (`mergeDuplicates` re-keys the tags).
-    let mut frozen_reference = request.creature.clone();
+    let mut frozen_reference = request.creature.clone_structure();
     tags.apply_frozen_marks(&mut frozen_reference);
     let (mut merged, mut removed, mut converted) = (None, None, None);
     let (mut cleared, mut source_rows, mut exact_creature) = (None, None, None);
@@ -688,7 +705,7 @@ fn standalone_response(
             Ok(result) => {
                 removed = Some(result.removed);
                 converted = Some(result.converted);
-                let changed = result.creature != request.creature;
+                let changed = result.creature != request.creature.creature;
                 (result.creature, changed, None)
             }
             Err(error) => {
@@ -707,7 +724,9 @@ fn standalone_response(
             Ok(keys) => keys,
             Err(detail) => return Some(CompactResponse::malformed(detail)),
         };
-        match crate::compact_exact_zero::finalise_exact_zero(&request.creature, &probes, tags) {
+        let mut working = request.creature.clone_structure();
+        working.memetic = request.creature.creature.memetic.take();
+        match crate::compact_exact_zero::finalise_exact_zero_owned(working, &probes, tags) {
             Ok(result) => {
                 step_records = Some(result.steps.iter().map(StepJson::from).collect());
                 (result.creature, result.changed, None)
@@ -728,7 +747,7 @@ fn standalone_response(
         };
         match crate::compact_remove_neuron::remove_hidden_neuron(&request.creature, uuid) {
             Ok(creature) => {
-                let changed = creature != request.creature;
+                let changed = creature != request.creature.creature;
                 (creature, changed, None)
             }
             Err(error) => {
@@ -746,7 +765,7 @@ fn standalone_response(
             }
         }
     };
-    let mut frozen_result = creature.clone();
+    let mut frozen_result = creature.clone_structure();
     tags.apply_frozen_marks(&mut frozen_result);
     if let Err(error) = check_frozen_topology(&frozen_reference, &frozen_result) {
         return Some(CompactResponse::failed(
@@ -756,14 +775,21 @@ fn standalone_response(
         ));
     }
     tags.retain_for(&creature);
-    let creature = match creature_value(&creature, tags) {
-        Ok(value) => exact_creature.unwrap_or(value),
-        Err(error) => return Some(CompactResponse::malformed(error)),
+    let creature = if !changed && request.omit_no_op_creature {
+        None
+    } else {
+        match exact_creature.map_or_else(
+            || request.creature.response_value(&creature, tags),
+            |value| to_raw_value(&value),
+        ) {
+            Ok(value) => Some(value),
+            Err(error) => return Some(CompactResponse::malformed(error)),
+        }
     };
     Some(CompactResponse {
         ok: true,
         outcome: Some(if changed { "changed" } else { "noOp" }),
-        creature: Some(creature),
+        creature,
         steps: Some(step_records.unwrap_or_default()),
         old_neurons: Some(
             request
@@ -795,7 +821,7 @@ fn standalone_response(
 
 /// The typed half of [`compact_creature_json`].
 fn respond(request_text: &str) -> CompactResponse {
-    let request: CompactRequest = match serde_json::from_str(request_text) {
+    let mut request: CompactRequest = match serde_json::from_str(request_text) {
         Ok(request) => request,
         Err(error) => return CompactResponse::malformed(error),
     };
@@ -816,7 +842,7 @@ fn respond(request_text: &str) -> CompactResponse {
             Err(error) => return CompactResponse::malformed(error),
         }
     };
-    if let Some(response) = standalone_response(&request, &mut tags, request_text) {
+    if let Some(response) = standalone_response(&mut request, &mut tags, request_text) {
         return response;
     }
     let options = match options_from(&request) {
@@ -856,9 +882,11 @@ fn respond(request_text: &str) -> CompactResponse {
             || false,
         ) {
             Ok(result) => {
-                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags);
+                let safe = CompactResponse::from_report(&result.safe, &result.safe_tags, &request);
                 let aggressive = match result.aggressive {
-                    Ok(report) => CompactResponse::from_report(&report, &result.aggressive_tags),
+                    Ok(report) => {
+                        CompactResponse::from_report(&report, &result.aggressive_tags, &request)
+                    }
                     Err(error) => CompactResponse::from_error(&error),
                 };
                 CompactResponse {
@@ -874,7 +902,7 @@ fn respond(request_text: &str) -> CompactResponse {
         match compact_creature_with_tags_until(&request.creature, &options, mcmc, &mut tags, || {
             false
         }) {
-            Ok(report) => CompactResponse::from_report(&report, &tags),
+            Ok(report) => CompactResponse::from_report(&report, &tags, &request),
             Err(error) => CompactResponse::from_error(&error),
         }
     };

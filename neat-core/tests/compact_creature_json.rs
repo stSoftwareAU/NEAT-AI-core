@@ -1049,6 +1049,22 @@ fn wasm_golden_cases() -> Vec<GoldenCase> {
                 "neurons":[{"uuid":"output-0","type":"output","squash":"IDENTITY","bias":0.0}],
                 "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0}]}}),
     });
+    for mode in ["exactZero", "variants"] {
+        for weight in [0.0, 1.0] {
+            cases.push(GoldenCase {
+                name: format!("{mode}/omit_noop_weight_{weight}"),
+                note: "opt-in omits only noOp creatures; changed candidates carry pruned metadata".into(),
+                request: json!({"mode":mode,"omitNoOpCreature":true,"creature":{
+                    "input":2,"output":1,"forwardOnly":true,
+                    "neurons":[{"uuid":"output-0","type":"output","bias":0.0,"squash":"IDENTITY"}],
+                    "synapses":[{"fromUUID":"input-0","toUUID":"output-0","weight":1.0},
+                        {"fromUUID":"input-1","toUUID":"output-0","weight":weight}],
+                    "memetic":{"biases":{},"weights":[{"fromUUID":"input-1","toUUID":"output-0","weight":0.25}],
+                        "generation":3,"ancestry":[{"weights":[{"fromUUID":"past","toUUID":"gone","weight":2.0}]}]}
+                }}),
+            });
+        }
+    }
     cases
 }
 
