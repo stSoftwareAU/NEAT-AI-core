@@ -18,7 +18,8 @@ name: Deno Pin Sync
 # place and report success.
 #
 # The push uses the App -> ACTIONS_PUSH -> GITHUB_TOKEN chain the siblings'
-# `bot-push` action uses (callers pass `secrets: inherit`). A push made with
+# `bot-push` action uses. Callers pass just the three secrets declared below,
+# by name, never `secrets: inherit` (Semgrep blocks it). A push made with
 # the GITHUB_TOKEN fallback starts no new workflow run, so the job warns that
 # the refreshed Deno is only exercised by the branch's next push.
 
