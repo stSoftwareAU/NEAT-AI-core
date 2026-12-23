@@ -44,7 +44,7 @@ jobs:
       # markdownlint-cli2, this repository's own config) lives in
       # .github/actions/markdown-lint. Core runs it from this checkout so a PR
       # that changes the action is linted by the changed action; the other
-      # family repositories call it at `@Develop`.
+      # family repositories call it pinned to a core commit SHA (Issue #1079).
       - name: Markdown lint
         uses: ./.github/actions/markdown-lint
         with:

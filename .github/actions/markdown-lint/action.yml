@@ -6,14 +6,16 @@
 #       runs-on: ubuntu-latest
 #       timeout-minutes: 10
 #       steps:
-#         - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop
+#         - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@<core commit SHA>  # NEAT-AI-core Develop <date>
 #
 # It is a composite action, not a reusable workflow, so each repository keeps
 # its own job and therefore its own required status check name: a reusable
 # workflow would rename every check to "<caller> / <called>" and need an admin
-# to edit fourteen rulesets. Callers follow `@Develop` so that a bump here (the
-# markdownlint-cli2 version, a pinned action, the Node pin) is one change in
-# core; Develop is protected by review like any release branch.
+# to edit fourteen rulesets. Callers pin this action to a core commit SHA
+# (Issue #1079): the organisation requires SHA-pinned actions, so GitHub will
+# not start a run that names it by branch, and Semgrep blocks a branch ref
+# too. A bump here (the markdownlint-cli2 version, a pinned action, the Node
+# pin) reaches a caller when that caller moves its SHA.
 #
 # The globs and rules come from the calling repository's own
 # `.markdownlint-cli2.jsonc`, so what each repository lints stays its own.

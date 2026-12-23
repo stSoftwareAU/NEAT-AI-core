@@ -371,7 +371,7 @@ PY
 # Issue #1060 — one Markdown lint for the family. The steps live in the
 # composite action, which core runs from its own checkout (so a PR that changes
 # the action is linted by the changed action) and the other family
-# repositories call at `@Develop`. Each caller keeps its own job, so required
+# repositories call pinned to a core commit SHA (#1079). Each caller keeps its own job, so required
 # status check names do not change.
 @test "markdown-lint workflow runs the family Markdown lint action from this checkout" {
   require_python3
