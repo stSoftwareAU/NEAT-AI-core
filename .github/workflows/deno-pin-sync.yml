@@ -1,0 +1,137 @@
+name: Deno Pin Sync
+
+# Issue #1059 — the family's Deno pin has one home: this repository's
+# `.deno-version`, checked by this repository's `scripts/check-deno-pin.sh`.
+# Every Deno sibling (NEAT-AI, -Examples, -Explore, -Lamarck, -Refinery) calls
+# this reusable workflow from a few-line `deno-pin-sync.yml` of its own, so a
+# Deno upgrade is one change here and this job carries it to each sibling's
+# next PR. It is the Deno counterpart of the Rust siblings' `family-sync`
+# job, which copies `runlib.sh` and `family-pins.sh` the same way.
+#
+# On a caller's PR it fetches both files from NEAT-AI-core `Develop`. When a
+# committed copy differs it is overwritten, the refreshed pin is checked with
+# the refreshed checker, and the change is committed onto the PR branch. The
+# checker then runs on every PR whether or not anything moved, so a sibling
+# that adds a setup-deno step without the pin fails here as well.
+#
+# A fetch error fails the job: a swallowed fetch would leave the stale copy in
+# place and report success.
+#
+# The push uses the App -> ACTIONS_PUSH -> GITHUB_TOKEN chain the siblings'
+# `bot-push` action uses (callers pass `secrets: inherit`). A push made with
+# the GITHUB_TOKEN fallback starts no new workflow run, so the job warns that
+# the refreshed Deno is only exercised by the branch's next push.
+
+on:
+  workflow_call:
+    secrets:
+      ACTIONS_PUSH_APP_CLIENT_ID:
+        required: false
+      ACTIONS_PUSH_APP_PRIVATE_KEY:
+        required: false
+      ACTIONS_PUSH:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  deno-pin-sync:
+    name: Sync the Deno pin from NEAT-AI-core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A fork's PR branch cannot be pushed to, and draft PRs skip CI until
+    # they are marked ready (owner, 2026-10-23).
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    env:
+      CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
+      CANONICAL_REF: Develop
+      CANONICAL_PATHS: ".deno-version scripts/check-deno-pin.sh"
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
+    steps:
+      # The credential stays off disk: the push below passes its token as a
+      # one-off header instead.
+      - name: Checkout PR branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - name: Refresh the Deno pin and its checker when they differ
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          changed=false
+          for path in $CANONICAL_PATHS; do
+            dest="${RUNNER_TEMP}/canonical-$(basename "$path")"
+            if ! gh api \
+              -H "Accept: application/vnd.github.raw" \
+              "repos/${CANONICAL_REPO}/contents/${path}?ref=${CANONICAL_REF}" \
+              >"$dest"; then
+              echo "::error::could not fetch ${path} from ${CANONICAL_REPO}@${CANONICAL_REF}"
+              exit 1
+            fi
+            # An empty file is a failed fetch wearing a success exit code.
+            if [ ! -s "$dest" ]; then
+              echo "::error::fetched ${path} from ${CANONICAL_REPO}@${CANONICAL_REF} but it is empty"
+              exit 1
+            fi
+            if [ -f "$path" ] && cmp -s "$dest" "$path"; then
+              echo "OK   ${path} is byte-identical to ${CANONICAL_REPO}@${CANONICAL_REF}"
+              continue
+            fi
+            echo "::notice::${path} differs from ${CANONICAL_REPO}@${CANONICAL_REF} — refreshing it"
+            mkdir -p "$(dirname "$path")"
+            cp "$dest" "$path"
+            case "$path" in
+              *.sh) chmod +x "$path" ;;
+            esac
+            changed=true
+          done
+          echo "changed=${changed}" >>"$GITHUB_OUTPUT"
+
+      # Runs on every PR, not only when something moved: the copies are the
+      # family's one pin check, so this is where a sibling's setup-deno steps
+      # are held to it.
+      - name: Require every setup-deno step to install the pinned Deno
+        run: ./scripts/check-deno-pin.sh
+
+      - name: Mint repo-scoped push token
+        id: push-token
+        if: steps.compare.outputs.changed == 'true' && env.PUSH_APP_CONFIGURED == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+        with:
+          client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Commit and push the refreshed pin
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_PAT: ${{ steps.push-token.outputs.token || secrets.ACTIONS_PUSH || github.token }}
+          USES_FALLBACK: ${{ steps.push-token.outputs.token == '' && secrets.ACTIONS_PUSH == '' }}
+        run: |
+          set -euo pipefail
+          if [ "$USES_FALLBACK" = "true" ]; then
+            echo "::warning::this push uses the GITHUB_TOKEN fallback, which starts no new workflow run — the refreshed Deno is exercised by the branch's next push"
+          fi
+          git -c core.hooksPath=/dev/null config user.name "github-actions[bot]"
+          git -c core.hooksPath=/dev/null config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # shellcheck disable=SC2086  # a space-separated path list, on purpose
+          git -c core.hooksPath=/dev/null add -- $CANONICAL_PATHS
+          git -c core.hooksPath=/dev/null commit -m "chore: sync the Deno pin from NEAT-AI-core Develop" \
+            -m "Refresh ${CANONICAL_PATHS// /, } from ${CANONICAL_REPO}@${CANONICAL_REF} (NEAT-AI-core#1059)."
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
+          git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" \
+            fetch --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+          if ! git -c core.hooksPath=/dev/null rebase "refs/remotes/origin/${BRANCH}"; then
+            git -c core.hooksPath=/dev/null rebase --abort || echo "::warning::could not abort the conflicted rebase"
+            echo "::error::could not rebase the sync commit onto origin/${BRANCH} — the same files changed on the branch; resolve them there and push again"
+            exit 1
+          fi
+          git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" \
+            push origin "HEAD:${BRANCH}"
