@@ -1,0 +1,65 @@
+# Issue #1060 — the one Markdown lint for the NEAT-AI family. Every family
+# repository runs these steps from its own `markdown-lint.yml` job:
+#
+#   jobs:
+#     markdownlint:            # keep the repository's existing job name
+#       runs-on: ubuntu-latest
+#       timeout-minutes: 10
+#       steps:
+#         - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop
+#
+# It is a composite action, not a reusable workflow, so each repository keeps
+# its own job and therefore its own required status check name: a reusable
+# workflow would rename every check to "<caller> / <called>" and need an admin
+# to edit fourteen rulesets. Callers follow `@Develop` so that a bump here (the
+# markdownlint-cli2 version, a pinned action, the Node pin) is one change in
+# core; Develop is protected by review like any release branch.
+#
+# The globs and rules come from the calling repository's own
+# `.markdownlint-cli2.jsonc`, so what each repository lints stays its own.
+# Repository-specific checks (core's Mermaid gate) run as further steps in the
+# caller's job, after this action. Core itself runs the action from its own
+# checkout (`./.github/actions/markdown-lint`, `checkout: "false"`), so a PR
+# that changes the action is linted by the changed action.
+name: NEAT-AI family Markdown lint
+description: >-
+  Check out the calling repository without persisted credentials, set up an
+  exact patched Node, and run one pinned markdownlint-cli2 against the
+  repository's own markdownlint config.
+
+inputs:
+  checkout:
+    description: >-
+      Check out the calling repository first. Core passes "false": it checks
+      itself out to run this action from the PR's own tree.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # actions/checkout@v6.0.2 — the job only lints, never pushes back, so the
+    # workflow token is not left in .git/config (Issue #322).
+    - if: inputs.checkout == 'true'
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    # actions/setup-node@v6.4.0 — an exact Node at or above its line's advisory
+    # patched floor (Issue #1072): `lts/*` once resolved to 26.15.0, which has
+    # the critical V8 `JSON.parse` flaw fixed in 26.15.1.
+    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        node-version: "26.15.1"
+    # Fail before anything is installed if the runner served another Node.
+    - name: Assert the Node runtime
+      shell: bash
+      run: test "$(node --version)" = "v26.15.1"
+    # One exact markdownlint-cli2 for the whole family (Issue #581): a floating
+    # install would run whatever the registry serves that instant. Install
+    # scripts are skipped; the CLI needs none.
+    - name: Install markdownlint-cli2
+      shell: bash
+      run: npm install -g --ignore-scripts markdownlint-cli2@0.23.3
+    - name: Run markdownlint-cli2
+      shell: bash
+      run: markdownlint-cli2
