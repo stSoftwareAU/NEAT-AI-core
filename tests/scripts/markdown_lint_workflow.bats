@@ -15,6 +15,31 @@ setup() {
   REPO_ROOT="${BATS_TEST_DIRNAME}/../.."
   WORKFLOW="${REPO_ROOT}/.github/workflows/markdown-lint.yml"
   CONFIG="${REPO_ROOT}/.markdownlint-cli2.jsonc"
+  ACTION="${REPO_ROOT}/.github/actions/markdown-lint/action.yml"
+  # Issue #1060 — the lint steps live in the family's composite action, which
+  # the workflow runs from this checkout. `lint_steps(path)` returns the
+  # markdownlint job's steps with each local action expanded in place, so the
+  # assertions below see what the job actually runs.
+  export PYTHONPATH="${BATS_TEST_TMPDIR}${PYTHONPATH:+:$PYTHONPATH}"
+  cat >"${BATS_TEST_TMPDIR}/lint_steps.py" <<PY
+import os
+import yaml
+
+ROOT = "${REPO_ROOT}"
+
+
+def lint_steps(path):
+    data = yaml.safe_load(open(path))
+    out = []
+    for step in data["jobs"]["markdownlint"]["steps"]:
+        uses = step.get("uses", "")
+        if isinstance(uses, str) and uses.startswith("./"):
+            action = yaml.safe_load(open(os.path.join(ROOT, uses, "action.yml")))
+            out.extend(action["runs"]["steps"])
+        else:
+            out.append(step)
+    return out
+PY
 }
 
 @test "markdown-lint workflow file exists" {
@@ -68,10 +93,11 @@ PY
   fi
   run python3 - <<PY
 import sys, yaml
+from lint_steps import lint_steps
 data = yaml.safe_load(open("$WORKFLOW"))
 job = data["jobs"]["markdownlint"]
 assert job["runs-on"] == "ubuntu-latest", job
-steps = job["steps"]
+steps = lint_steps("$WORKFLOW")
 runs = [s.get("run","") for s in steps]
 assert any("markdownlint-cli2" in r and "install" not in r for r in runs), runs
 PY
@@ -84,9 +110,9 @@ PY
   fi
   run python3 - <<PY
 import re, yaml
-data = yaml.safe_load(open("$WORKFLOW"))
+from lint_steps import lint_steps
 sha_re = re.compile(r"^[A-Za-z0-9_.\-/]+@[0-9a-f]{40}$")
-for step in data["jobs"]["markdownlint"]["steps"]:
+for step in lint_steps("$WORKFLOW"):
     uses = step.get("uses")
     if uses is None:
         continue
@@ -112,8 +138,9 @@ DEPRECATED_NODE20_SHAS = {
     # actions/setup-node@v3 — Node 16 runtime (also deprecated).
     "1a4442cacd436585916779262731d5b162bc6ec7",
 }
+from lint_steps import lint_steps
 setup_node_steps = [
-    s for s in data["jobs"]["markdownlint"]["steps"]
+    s for s in lint_steps("$WORKFLOW")
     if isinstance(s.get("uses"), str) and s["uses"].startswith("actions/setup-node@")
 ]
 assert setup_node_steps, "actions/setup-node step missing"
@@ -308,10 +335,11 @@ import yaml
 
 EXACT = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 
-data = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+from lint_steps import lint_steps
+
 unpinned = []
-for job in data["jobs"].values():
-    for step in job["steps"]:
+for steps in [lint_steps(sys.argv[1])]:
+    for step in steps:
         script = step.get("run")
         if not script:
             continue
@@ -335,6 +363,49 @@ for job in data["jobs"].values():
                     unpinned.append(line.strip())
 
 assert not unpinned, f"npm install without an exact version pin: {unpinned}"
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+# Issue #1060 — one Markdown lint for the family. The steps live in the
+# composite action, which core runs from its own checkout (so a PR that changes
+# the action is linted by the changed action) and the other family
+# repositories call at `@Develop`. Each caller keeps its own job, so required
+# status check names do not change.
+@test "markdown-lint workflow runs the family Markdown lint action from this checkout" {
+  require_python3
+  run python3 - "$WORKFLOW" <<'PY'
+import sys
+
+import yaml
+
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["markdownlint"]["steps"]
+uses = [s.get("uses", "") for s in steps]
+assert uses[0].startswith("actions/checkout@"), uses
+local = [s for s in steps if s.get("uses") == "./.github/actions/markdown-lint"]
+assert len(local) == 1, uses
+assert (local[0].get("with") or {}).get("checkout") == "false", local[0]
+assert uses.index("./.github/actions/markdown-lint") == 1, uses
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the family Markdown lint action is a composite action whose run steps name a shell" {
+  require_python3
+  run python3 - "$ACTION" <<'PY'
+import sys
+
+import yaml
+
+action = yaml.safe_load(open(sys.argv[1]))
+runs = action["runs"]
+assert runs["using"] == "composite", runs
+for step in runs["steps"]:
+    if "run" in step:
+        assert step.get("shell") == "bash", step
+assert action["inputs"]["checkout"]["default"] == "true", action["inputs"]
 PY
   echo "$output"
   [ "$status" -eq 0 ]
