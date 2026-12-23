@@ -34,6 +34,11 @@ jobs:
     name: Tag and release on version bump
     runs-on: ubuntu-latest
     timeout-minutes: 15 # tag + gh release create
+    # Issue #1069 — run in the `production` Environment, which admits only
+    # `Develop`. This job only runs on push to `Develop`, so the policy fits the
+    # trigger. tests/scripts/workflow_production_environment.bats holds every
+    # publishing job to this rule.
+    environment: production
     steps:
       - name: Checkout
         # actions/checkout@v6.0.2
