@@ -51,6 +51,11 @@ jobs:
     name: Build and publish wasm_activation bundle
     runs-on: ubuntu-latest
     timeout-minutes: 60 # two wasm-pack/cargo release builds + bundle publish
+    # Issue #1069 — run in the `production` Environment, which admits only
+    # `Develop`. This job only runs on push to `Develop`, so the policy fits the
+    # trigger. tests/scripts/workflow_production_environment.bats holds every
+    # publishing job to this rule.
+    environment: production
     steps:
       - name: Checkout
         # actions/checkout@v6.0.2
