@@ -26,6 +26,7 @@ use crate::fused_error::apply_fused_error_distribution;
 use crate::magnitude_outlier_repair::{pick_outlier, shrink_outlier};
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
+use crate::record_attribution::{RecordTopology, RecordTopologyInput};
 use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
@@ -553,6 +554,76 @@ pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, J
 #[wasm_bindgen(js_name = validate_output_weights)]
 pub fn wasm_validate_output_weights(weights: &[f32], outputs: u32) -> String {
     validate_output_weights_json(weights, outputs as usize)
+}
+
+// ---------------------------------------------------------------------------
+// ErrorRecorder — typed arrays in, one flat table out (NEAT-AI#4417).
+//
+// Discovery records thousands of samples of one creature, so the topology
+// crosses once, in the constructor, and each sample sends only its activations
+// and targets. The walk is `crate::record_attribution`.
+//
+//   Out: four numbers per recorded neuron, in the order the walk met them:
+//        index, value, 1 if it has an error (else 0), error
+// ---------------------------------------------------------------------------
+
+/// JS `new ErrorRecorder(...)`: one creature, ready to record samples.
+#[wasm_bindgen(js_name = ErrorRecorder)]
+pub struct WasmErrorRecorder {
+    topology: RecordTopology,
+}
+
+#[wasm_bindgen(js_class = ErrorRecorder)]
+impl WasmErrorRecorder {
+    /// Pack a creature. The arrays are [`RecordTopologyInput`]'s fields.
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        neuron_types: &[u8],
+        squash_types: &[u8],
+        biases: &[f64],
+        range_low: &[f64],
+        range_high: &[f64],
+        inward_counts: &[u32],
+        from: &[u32],
+        weights: &[f64],
+        roles: &[u8],
+        output_count: u32,
+    ) -> Result<WasmErrorRecorder, JsValue> {
+        let topology = RecordTopology::new(&RecordTopologyInput {
+            neuron_types,
+            squash_types,
+            biases,
+            range_low,
+            range_high,
+            inward_counts,
+            from,
+            weights,
+            roles,
+            output_count: output_count as usize,
+        })
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self { topology })
+    }
+
+    /// Record one sample.
+    pub fn record(&self, activations: &[f32], expected: &[f32]) -> Result<Vec<f64>, JsValue> {
+        let recorded = self
+            .topology
+            .record(activations, expected)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(recorded
+            .iter()
+            .flat_map(|entry| {
+                [
+                    entry.neuron as f64,
+                    entry.value,
+                    f64::from(u8::from(entry.error.is_some())),
+                    entry.error.unwrap_or(0.0),
+                ]
+            })
+            .collect())
+    }
 }
 
 // ---------------------------------------------------------------------------

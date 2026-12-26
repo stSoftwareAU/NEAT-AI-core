@@ -107,6 +107,7 @@ pub mod prune_rewrite;
 pub mod prune_synapse;
 pub mod range;
 pub mod reachability;
+pub mod record_attribution;
 pub mod safe_zone;
 pub mod score;
 pub mod score_scan;

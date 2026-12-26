@@ -381,6 +381,15 @@ pub fn apply_safe_zone_adjustment(
     }
 }
 
+/// True when the squash's factor depends on where the neuron sits. The rest
+/// carry one fixed factor, which says nothing about saturation.
+pub(crate) fn has_saturation_rule(squash_type: SquashType) -> bool {
+    !matches!(
+        squash_profile(squash_type).safe_zone,
+        SafeZoneRule::Constant(_)
+    )
+}
+
 /// Issue #1376 - Batch safe zone adjustment to eliminate WASM boundary crossings.
 ///
 /// Processes multiple safe zone adjustments in a single WASM call, avoiding the

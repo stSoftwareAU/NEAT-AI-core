@@ -248,6 +248,17 @@ Deno.test("required surface includes the outlier repair NEAT-AI calls", () => {
   }
 });
 
+Deno.test("required surface includes the error recorder NEAT-AI calls", () => {
+  // NEAT-AI#4417: Discovery records each sample's errors only through this.
+  for (const name of ["errorrecorder_new", "errorrecorder_record"]) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+  }
+  assert(REQUIRED_GLUE_EXPORTS.includes("ErrorRecorder"));
+});
+
 Deno.test("required surface includes the output-weights rule NEAT-AI calls", () => {
   // NEAT-AI#4339: NEAT-AI validates outputWeights only through this export,
   // so a bundle without it would leave NEAT-AI with no rule at all.
