@@ -380,6 +380,35 @@ aggregate neurons stay bit-identical to `activate`
 (`tests/interleaved_scoring_parity.rs`) and the fused MSE stays bit-identical to
 the scattered oracle at every tile width (`loss::interleaved_mse_parity`).
 
+## Every loss joins the record-interleaved kernel
+
+Issues #384 and #530 moved only MSE onto the interleaved kernel. MAE, cross-entropy,
+MAPE, MSLE and hinge stayed on the scattered 8-record path, and weighted MSE and
+categorical error had no batched path at all: they activated one record at a time.
+`loss::interleaved_error_sum::<R>` now serves every loss, and
+`packed_record_scan` picks it, so an entry point cannot be left behind again.
+
+**Measured 2026-12-26** on the same x86-64 cloud host as the section above, so
+read the ratios and not the times. Whole scorer (`rust_scorer --gpu off`,
+`target-cpu=native`, one creature with no aggregates, 10 runs per build in random
+order, wall-clock medians, ratios paired by round):
+
+| cost | before | after | paired ratio | same binary against itself |
+| --- | ---: | ---: | ---: | ---: |
+| `MSE` | 0.506 s | 0.529 s | ×1.03 | ×1.03 |
+| `MAE` | 0.970 s | 0.500 s | **×0.53** | ×1.02 |
+| `CROSS_ENTROPY` | 0.978 s | 0.509 s | **×0.53** | ×0.99 |
+| `MAPE` | 0.983 s | 0.539 s | **×0.54** | ×1.00 |
+| `MSLE` | 0.916 s | 0.521 s | **×0.56** | ×1.03 |
+| `HINGE` | 0.974 s | 0.543 s | **×0.55** | ×0.99 |
+| `CATEGORICAL_ERROR` | 1.908 s | 0.533 s | **×0.28** | ×1.00 |
+| weighted MSE (`--output-weights`) | 1.921 s | 0.530 s | **×0.28** | ×1.01 |
+
+**Numerics.** Every `--cost` printed the same score to every digit. Weighted MSE
+moved in the ninth digit (0.4093181788677919 to 0.40931818111329255), because it
+now runs the same activation kernel as MSE: with weights of one it equals the MSE
+score exactly, which it did not before (`tests/weighted_mse.rs`).
+
 ## Struct-of-arrays hot synapse fields for the interleaved gather (Issue #533)
 
 The interleaved gather reads only two of `SynapseData`'s three fields, so #533

@@ -1,9 +1,9 @@
 //! Behavioural coverage for the batched record-scan skeleton (Issue #445).
 //!
 //! One rule says how a packed record buffer is walked and reduced by the fused
-//! loss kernels: records are grouped 8 → 4 → 1, each group's inputs are loaded
-//! into per-lane activation buffers through the shared loader, and the
-//! per-record errors accumulate into one `f64` sum. Every loss kind — MSE
+//! loss kernels: records are grouped 32 → 8 → 4 → 1, each group's inputs are
+//! loaded into the activation buffers, and the per-record errors accumulate
+//! into one `f64` sum. Every loss kind — MSE
 //! included — obeys it.
 //!
 //! These are "what" tests: they drive the public `*_sum_batch_packed` entry

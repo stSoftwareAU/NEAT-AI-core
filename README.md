@@ -742,18 +742,18 @@ flowchart LR
     B --> O[outputs in input order]
 ```
 
-### Fused-MSE record tile (Issue #530)
+### Fused-loss record tile (Issue #530)
 
-`mse_sum_batch_packed` — the fused activate + MSE entry point production
-scoring calls — walks records in **record-interleaved tiles** of
-`loss::MSE_TILE_LANES` (`32`), not the 8 the scoring lane uses. The interleaved
-kernel re-streams the network's whole synapse array once per *tile*, so a wider
-tile divides per-record synapse traffic by `MSE_TILE_LANES / 8`; the cost is a
-proportionally larger `mse_inter` scratch buffer,
-`num_neurons * MSE_TILE_LANES * 4` bytes **per compiled network** (~528 KB on
-the production creature at 32 lanes, ~132 KB at 8). Directory scoring holds one
-compiled network per worker, so budget that against the worker-count RAM ceiling
-before raising it.
+The `*_sum_batch_packed` functions — the fused activate + loss entry points
+production scoring calls — walk forward-only records in **record-interleaved
+tiles** of `loss::MSE_TILE_LANES` (`32`), not the 8 the scoring lane uses. The
+interleaved kernel re-streams the network's whole synapse array once per *tile*,
+so a wider tile divides per-record synapse traffic by `MSE_TILE_LANES / 8`; the
+cost is a proportionally larger `mse_inter` scratch buffer, `num_neurons *
+MSE_TILE_LANES * 4` bytes **per compiled network** (~528 KB on the production
+creature at 32 lanes, ~132 KB at 8). Directory scoring holds one compiled
+network per worker, so budget that against the worker-count RAM ceiling before
+raising it.
 
 `MSE_TILE_LANES` is a single constant, must be a non-zero multiple of 8 and at
 most `simd::MAX_INTERLEAVED_LANES` (`64`) — both checked at compile time — and
