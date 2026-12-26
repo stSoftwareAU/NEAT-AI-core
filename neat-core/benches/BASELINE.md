@@ -227,7 +227,8 @@ point (removed in Issue #409; `score_records_flat` is its successor) never
 reached the loss lane production scoring actually calls. #384 dispatches standard-squash networks
 (the all-`Tanh` production topology) through the same record-interleaved gather
 (`interleaved_forward_8` → `weighted_sum_interleaved_8`) and keeps aggregate
-networks on the exact per-lane path. The full 8-record groups are **bit-identical**
+networks on the exact per-lane path (superseded: see
+"Aggregate squashes join the record-interleaved kernel" below). The full 8-record groups are **bit-identical**
 to the prior per-lane path (the interleaved gather is proven bit-identical to
 `weighted_sum_simd_8records`, asserted by
 `tests/simd_weighted_sums.rs::interleaved_8_is_bit_identical_to_scattered_8records`);
@@ -329,6 +330,55 @@ straddling every tier boundary
 > memory-traffic effect; this change is layout-only, so unlike a
 > squash-vectorisation lever it is neither a lower nor an upper bound on
 > varied-squash creatures.
+
+## Aggregate squashes join the record-interleaved kernel
+
+Until this change one `Minimum`, `Maximum` or `If` neuron moved the **whole**
+network off the interleaved kernel (#287, #384, #530) and onto the scattered
+per-lane path, so a creature with 1% aggregates paid the slow gather on the other
+99% too. `batch_scoring::aggregate_lanes::<R>` now reduces those three squashes
+in place from the interleaved buffer, and the per-lane path is gone.
+
+Issues #510 and #514 tried a hybrid that copied each aggregate's fan-in **out** of the
+interleaved buffer and measured no gain; #514's closing note named the in-place
+read as what would be needed. It ruled that out while `Hypotenuse`,
+`HypotenuseV2` and `Mean` were still loadable, and #831 / #977 have since retired
+all three.
+
+**Measured 2026-12-26**, Intel Xeon 2.30 GHz (x86-64, 4 vCPU cloud container),
+rustc 1.99.0. This is a shared host with a wide noise band and is **not** the
+Apple Silicon fleet, so read the ratios and not the times.
+
+`aggregate_frequency`, `production` topology (1,666 neurons, 21,513 synapses),
+before and after binaries alternated for 4 rounds, best round of each:
+
+| benchmark | aggregates | before | after | change |
+| --- | ---: | ---: | ---: | ---: |
+| `aggregate_mse` (fused MSE, 32-record tile) | 10% | 66.86 ms | 21.48 ms | **−67.9%** |
+| `aggregate_mse` | 50% | 76.74 ms | 24.32 ms | **−68.3%** |
+| `aggregate_mse` | 100% | 92.19 ms | 26.36 ms | **−71.4%** |
+| `aggregate_scoring` (`score_records_flat`, 8 lanes) | 10% | 67.44 ms | 48.50 ms | **−28.1%** |
+| `aggregate_scoring` | 50% | 78.26 ms | 43.37 ms | **−44.6%** |
+| `aggregate_scoring` | 100% | 94.12 ms | 36.93 ms | **−60.8%** |
+
+With no aggregates nothing should move. `aggregate_mse/agg0pct` over 12
+alternating pairs had a best run of 22.9 ms before and 21.0 ms after, with both
+arms ranging up to about 40 ms on this host.
+
+The whole scorer (`rust_scorer --gpu off`, `target-cpu=native`, 12 runs per
+build in random order, wall-clock medians) printed the same `error` to every
+digit on every run:
+
+| creature | before | after | paired ratio |
+| --- | ---: | ---: | ---: |
+| no aggregates | 0.532 s | 0.545 s | ×1.03 (same-binary control ×1.01) |
+| 20 of 1,602 neurons | 0.987 s | 0.514 s | **×0.54** |
+| 160 of 1,602 neurons | 0.946 s | 0.523 s | **×0.53** |
+
+**Numerics.** Each lane keeps the single-record order and arithmetic, so
+aggregate neurons stay bit-identical to `activate`
+(`tests/interleaved_scoring_parity.rs`) and the fused MSE stays bit-identical to
+the scattered oracle at every tile width (`loss::interleaved_mse_parity`).
 
 ## Struct-of-arrays hot synapse fields for the interleaved gather (Issue #533)
 

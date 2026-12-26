@@ -793,11 +793,11 @@ only their scalar fallback goes through `inline_squash`.
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
 rule that says *which squash types are aggregates* — Minimum, Maximum, If:
-the three that cannot be lane-vectorised and must
-take the exact single-record kernel. That one predicate drives both dispatch
-(`has_aggregate_squash`, the 8-record and 4-record group loops in
-`batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
-hint semantics (`activate_and_trace` reports the activation itself as the hint;
+the three that reduce their synapses instead of squashing a weighted sum. That
+one predicate drives both dispatch (`neuron_activation_scalar` and
+`run_interleaved_forward` in `batch_scoring.rs`, the 4-record remainder in
+`mse_sum_batch_interleaved`, and the two tiers inside `batch_8way_activation!`)
+and hint semantics (`activate_and_trace` reports the activation itself as the hint;
 `apply_unsquash` prefers the caller's hint). Adding a fourth aggregate type is
 an edit **there and nowhere else** — do not restate the membership list at a
 call site, because a missed site fails **silently**: the new type would be
@@ -812,6 +812,16 @@ is defined there (`#[macro_export]`, hidden from docs) and `neat-core` re-export
 that same macro `pub(crate)` — there is still exactly one list.
 `neat-core/tests/aggregate_squash_set.rs` pins the rule: membership, batched-vs-
 single-record parity for every squash type, and both hint semantics.
+
+The batched reductions have one home too: `aggregate_lanes::<R>`
+(`batch_scoring.rs`) reduces `R` records at once from the record-interleaved
+buffer, and `neuron_activation_scalar` is its `R = 1` case. `activate` keeps its
+own loops, which is what makes it the parity tests' oracle. `aggregate_lanes` works in
+synapse order with the same multiply-then-add at every width, so a record's
+value is bit-identical however it was grouped. Aggregates therefore stay on the
+interleaved path with the rest of the creature; do not bring back a per-creature
+fallback for them (it cost roughly half the scoring speed of any creature with
+even one).
 
 ## One per-variant data list for range and safe zone (Issue #673)
 
@@ -916,7 +926,7 @@ per-record reduction (`(records, target_base, act, output_start, num_outputs) ->
 f64`). Changing the grouping (a 16-lane tier, a different remainder strategy) is
 an edit **there and nowhere else**; do not re-inline the skeleton.
 
-The record-**interleaved** tiled path (`mse_sum_batch_8way_interleaved` →
+The record-**interleaved** tiled path (`mse_sum_batch_8way` →
 `mse_sum_batch_interleaved::<R>`, Issue #384) is a genuinely different memory
 layout and stays separate. Its tile width is the single constant
 `loss::MSE_TILE_LANES` (Issue #530, `32`); the `< R` remainder steps down whole

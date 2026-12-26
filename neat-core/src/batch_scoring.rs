@@ -4,10 +4,8 @@
 //! gather-bound (see `benches/README.md`). The single-record forward pass
 //! ([`CompiledNetwork::activate_into`]) re-reads each synapse's weight and
 //! metadata once **per record**. This module drives the forward pass through
-//! the existing across-records SIMD primitives
-//! ([`weighted_sum_simd_8records_unchecked`] /
-//! [`weighted_sum_simd_4records_unchecked`]), loading
-//! each synapse weight once and applying it across 8 (then 4) records. That
+//! the record-interleaved gather ([`weighted_sum_interleaved_unchecked`]), loading
+//! each synapse weight once and applying it across 8 records. That
 //! amortises the weight load and synapse-index read across the batch, cutting
 //! gather traffic on the dominant standard-squash neurons.
 //!
@@ -22,18 +20,19 @@
 //! reordering / `f32` accumulation differences). Every other numeric step is
 //! identical to [`CompiledNetwork::activate_into`]:
 //!
-//! - The **squash** for the covered types is evaluated across all 8 (then 4)
-//!   batch lanes at once through the vectorised `squash_x8` / `squash_x4`
+//! - The **squash** for the covered types is evaluated across all 8
+//!   batch lanes at once through the vectorised `squash_xn`
 //!   approximations (Issue #243, mirroring `mse_sum_batch_packed`). Those
 //!   approximations stay within `SQUASH_SIMD_MAX_ABS_ERR` of scalar
 //!   `apply_squash`, so results match the per-record reference within the same
 //!   SIMD tolerance the batched weighted sums already introduce (Issue #230).
 //!   Every other type keeps the scalar inline branch (Identity / ReLU /
 //!   Logistic / Tanh, else `apply_squash`), so its squash stays bit-identical.
-//! - **Aggregate** squashes ([`SquashType::is_aggregate`]) and the **scalar
-//!   tail** (`records.len() % 8` after the 4-way step)
-//!   run the exact single-record path via `neuron_activation_scalar`, so those
-//!   neurons and those records are bit-identical to the reference.
+//! - **Aggregate** squashes ([`SquashType::is_aggregate`]) reduce every lane in
+//!   synapse order through `aggregate_lanes`, and the **scalar tail**
+//!   (`records.len() % 8`) runs the exact single-record path via
+//!   `neuron_activation_scalar`, so those neurons and those records are
+//!   bit-identical to the reference.
 //!
 //! # Determinism
 //!
@@ -44,12 +43,9 @@
 
 use crate::network::{CompiledNetwork, NeuronData, SynapseData};
 use crate::range::{apply_get_range, apply_limit_range, apply_limit_range_bounds};
-use crate::simd::{
-    weighted_sum_interleaved_unchecked, weighted_sum_simd_4records_unchecked,
-    weighted_sum_simd_8records_unchecked, weighted_sum_simd_unchecked,
-};
+use crate::simd::{weighted_sum_interleaved_unchecked, weighted_sum_simd_unchecked};
 use crate::squash::{SquashType, apply_squash};
-use crate::squash_simd::{squash_x4, squash_x8, squash_xn};
+use crate::squash_simd::squash_xn;
 use crate::synapse_type::SynapseType;
 
 /// Number of records processed per SIMD batch (one lane each).
@@ -113,29 +109,22 @@ impl<'a> RecordBatch<'a> {
 /// batch and the parallel path allocate once per rayon worker (via
 /// `for_each_init`), instead of once per chunk.
 ///
-/// Two layouts are held so scoring can pick the cheaper gather per network
-/// (Issue #287):
-///
-/// - `inter` is the **record-interleaved** buffer used by the fast path when the
-///   network has no aggregate-squash neurons: lane `l` of neuron `n` lives at
-///   `inter[n * SCORING_LANES + l]`, so a synapse's eight records are contiguous
-///   and each gather reads one cache line instead of eight scattered buffers.
-/// - `acts` is the original eight-buffer (one-per-lane) layout, retained for the
-///   fallback path that scores networks containing aggregate squashes
-///   (Minimum/Maximum/If), whose exact
-///   single-record kernels index a contiguous per-lane activation slice.
+/// - `inter` is the **record-interleaved** buffer (Issue #287): lane `l` of
+///   neuron `n` lives at `inter[n * SCORING_LANES + l]`, so a synapse's eight
+///   records are contiguous and each gather reads one cache line.
+/// - `tail` is one record's activations, for the `records.len() % 8` records
+///   scored one at a time.
 pub struct BatchScratch {
-    acts: [Vec<f32>; 8],
     inter: Vec<f32>,
+    tail: Vec<f32>,
 }
 
 impl BatchScratch {
-    /// Allocate the zeroed activation buffers sized to the network: eight
-    /// per-lane buffers plus one interleaved buffer of `num_neurons * 8`.
+    /// Allocate the zeroed activation buffers sized to the network.
     pub fn new(num_neurons: usize) -> Self {
         Self {
-            acts: std::array::from_fn(|_| vec![0.0f32; num_neurons]),
             inter: vec![0.0f32; num_neurons * SCORING_LANES],
+            tail: vec![0.0f32; num_neurons],
         }
     }
 }
@@ -170,6 +159,7 @@ impl BatchScratch {
 /// [`crate::simd::weighted_sum_interleaved`].
 pub(crate) fn run_interleaved_forward<const R: usize>(
     neurons: &[NeuronData],
+    synapses: &[SynapseData],
     hot_weights: &[f32],
     hot_from: &[u16],
     num_inputs: usize,
@@ -189,6 +179,15 @@ pub(crate) fn run_interleaved_forward<const R: usize>(
         let squash = SquashType::from(neuron.squash_type);
         let start = neuron.start_synapse as usize;
         let end = start + neuron.num_synapses as usize;
+
+        if squash.is_aggregate() {
+            let values = aggregate_lanes::<R>(squash, &synapses[start..end], inter, neuron.bias);
+            for (slot, value) in inter[out_base..out_base + R].iter_mut().zip(values) {
+                *slot = apply_limit_range(squash, value);
+            }
+            continue;
+        }
+
         // SAFETY: the caller's precondition (documented on this function) is the
         // load-time `CompiledNetwork::new` invariant — every `hot_from` entry is
         // `< num_neurons` and `inter` is sized `num_neurons * R`.
@@ -238,6 +237,79 @@ pub(crate) fn inline_squash(squash_type: u8, squash: SquashType, sum: f32) -> f3
     }
 }
 
+/// The three aggregate reductions (Minimum/Maximum/If) for `R` records at once,
+/// before the range clamp: their single home for every batched kernel.
+///
+/// `act` is record-interleaved: lane `l` of neuron `n` is `act[n * R + l]`, so
+/// `R = 1` reads an ordinary single-record activation buffer. Each lane is
+/// reduced on its own in synapse order with the same multiply-then-add, so a
+/// record's value is **bit-identical** at every `R`; the lanes of one synapse
+/// are contiguous, which is what lets the compiler vectorise across records.
+#[inline]
+fn aggregate_lanes<const R: usize>(
+    squash: SquashType,
+    synapses: &[SynapseData],
+    act: &[f32],
+    bias: f32,
+) -> [f32; R] {
+    let lanes = |s: &SynapseData| {
+        let base = s.from_index as usize * R;
+        &act[base..base + R]
+    };
+    match squash {
+        SquashType::Minimum => {
+            let mut min_val = [f32::INFINITY; R];
+            for s in synapses {
+                for (min, a) in min_val.iter_mut().zip(lanes(s)) {
+                    let val = a * s.weight;
+                    *min = if val < *min { val } else { *min };
+                }
+            }
+            min_val.map(|v| if v == f32::INFINITY { bias } else { v + bias })
+        }
+        SquashType::Maximum => {
+            let mut max_val = [f32::NEG_INFINITY; R];
+            for s in synapses {
+                for (max, a) in max_val.iter_mut().zip(lanes(s)) {
+                    let val = a * s.weight;
+                    *max = if val > *max { val } else { *max };
+                }
+            }
+            max_val.map(|v| {
+                if v == f32::NEG_INFINITY {
+                    bias
+                } else {
+                    v + bias
+                }
+            })
+        }
+        SquashType::If => {
+            let mut condition = [0.0f32; R];
+            let mut positive = [0.0f32; R];
+            let mut negative = [0.0f32; R];
+            for s in synapses {
+                let sums = match SynapseType::from(s.synapse_type) {
+                    SynapseType::Condition => &mut condition,
+                    SynapseType::Negative => &mut negative,
+                    SynapseType::Positive | SynapseType::Standard => &mut positive,
+                };
+                for (sum, a) in sums.iter_mut().zip(lanes(s)) {
+                    *sum += a * s.weight;
+                }
+            }
+            std::array::from_fn(|l| {
+                let branch = if condition[l] > 0.0 {
+                    positive[l]
+                } else {
+                    negative[l]
+                };
+                branch + bias
+            })
+        }
+        other => unreachable!("{other:?} is not an aggregate squash"),
+    }
+}
+
 /// Single-record activation for one neuron — the shared home of the rule that
 /// turns a neuron's inbound synapse range into an activation (Issue #441).
 /// Covers constant neurons, the three aggregate squashes
@@ -275,51 +347,8 @@ pub(crate) fn neuron_activation_scalar(
     let end = start + neuron.num_synapses as usize;
 
     let activation = match squash {
-        SquashType::Minimum => {
-            let mut min_val = f32::INFINITY;
-            for s in &synapses[start..end] {
-                let val = act[s.from_index as usize] * s.weight;
-                if val < min_val {
-                    min_val = val;
-                }
-            }
-            if min_val == f32::INFINITY {
-                neuron.bias
-            } else {
-                min_val + neuron.bias
-            }
-        }
-        SquashType::Maximum => {
-            let mut max_val = f32::NEG_INFINITY;
-            for s in &synapses[start..end] {
-                let val = act[s.from_index as usize] * s.weight;
-                if val > max_val {
-                    max_val = val;
-                }
-            }
-            if max_val == f32::NEG_INFINITY {
-                neuron.bias
-            } else {
-                max_val + neuron.bias
-            }
-        }
-        SquashType::If => {
-            let mut condition_sum = 0.0f32;
-            let mut positive_sum = 0.0f32;
-            let mut negative_sum = 0.0f32;
-            for s in &synapses[start..end] {
-                let val = act[s.from_index as usize] * s.weight;
-                match SynapseType::from(s.synapse_type) {
-                    SynapseType::Condition => condition_sum += val,
-                    SynapseType::Negative => negative_sum += val,
-                    SynapseType::Positive | SynapseType::Standard => positive_sum += val,
-                }
-            }
-            if condition_sum > 0.0 {
-                positive_sum + neuron.bias
-            } else {
-                negative_sum + neuron.bias
-            }
+        s if s.is_aggregate() => {
+            aggregate_lanes::<1>(s, &synapses[start..end], act, neuron.bias)[0]
         }
         _ => {
             // SAFETY: this function's documented precondition is the load-time
@@ -363,61 +392,13 @@ impl CompiledNetwork {
     /// `out[i * num_outputs .. (i + 1) * num_outputs]`; `out` must be exactly
     /// `records.len() * num_outputs` long.
     ///
-    /// Dispatches between two numerically-equivalent layouts (Issue #287):
-    ///
-    /// - **Interleaved fast path** ([`Self::score_batch_interleaved`]) when the
-    ///   network has no aggregate-squash neurons — the common case, including the
-    ///   all-standard-squash production topology. Records are transposed so each
-    ///   synapse gather reads one cache line.
-    /// - **Per-lane fallback** ([`Self::score_batch_per_lane`]) otherwise, which
-    ///   keeps aggregate squashes ([`SquashType::is_aggregate`]) on the exact
-    ///   single-record kernels.
-    ///
-    /// Both group records into 8s then a 4-record group then a scalar tail, and
-    /// both are bit-identical on the covered standard-squash neurons.
-    pub(crate) fn score_batch_into(
-        &self,
-        scratch: &mut BatchScratch,
-        records: RecordBatch<'_>,
-        num_outputs: usize,
-        out: &mut [f32],
-    ) {
-        if self.has_aggregate_squash() {
-            self.score_batch_per_lane(scratch, records, num_outputs, out);
-        } else {
-            self.score_batch_interleaved(scratch, records, num_outputs, out);
-        }
-    }
-
-    /// True when any non-constant neuron uses an aggregate squash
-    /// ([`SquashType::is_aggregate`], the single home of that membership rule)
-    /// whose exact kernel needs a contiguous per-lane activation slice, so the
-    /// interleaved fast path does not apply. O(neurons); the scoring batch
-    /// dwarfs it.
-    ///
-    /// `pub(crate)` so the fused MSE loss lane can share the same dispatch
-    /// decision (Issue #384): standard-only networks route through the
-    /// interleaved gather, aggregate networks stay on their exact per-lane path.
-    pub(crate) fn has_aggregate_squash(&self) -> bool {
-        self.neurons.iter().any(|neuron| {
-            !neuron.is_constant && SquashType::from(neuron.squash_type).is_aggregate()
-        })
-    }
-
-    /// Record-interleaved scoring fast path (Issue #287).
-    ///
     /// Transposes each group of eight records into `scratch.inter`
-    /// (`inter[n * 8 + l]` = lane `l` of neuron `n`) so every synapse gather in
-    /// [`weighted_sum_interleaved_8`] reads one contiguous cache line rather than
-    /// eight scattered per-lane buffers, and each neuron's eight outputs are a
-    /// contiguous store. Full 8-record groups are bit-identical to the per-lane
-    /// 8-record path (same FMA order and vectorised squash); the trailing
-    /// `records.len() % 8` records run the exact single-record kernel
-    /// ([`neuron_activation_scalar`]) so they stay bit-for-bit identical to
-    /// `activate` — matching the per-lane fallback's scalar-tail guarantee. Only
-    /// called when [`Self::has_aggregate_squash`] is false, so the group path
-    /// needs no aggregate kernel.
-    fn score_batch_interleaved(
+    /// (`inter[n * 8 + l]` = lane `l` of neuron `n`, Issue #287) so every synapse
+    /// reads one contiguous cache line and each neuron's eight outputs are a
+    /// contiguous store. The trailing `records.len() % 8` records run the exact
+    /// single-record kernel ([`neuron_activation_scalar`]), so they stay
+    /// bit-for-bit identical to `activate`.
+    pub(crate) fn score_batch_into(
         &self,
         scratch: &mut BatchScratch,
         records: RecordBatch<'_>,
@@ -430,10 +411,10 @@ impl CompiledNetwork {
         let output_start = num_neurons - num_outputs;
         let n = records.len();
 
-        // `inter` (fast group path) and `acts[0]` (exact scalar tail) are disjoint
-        // fields, so borrow both at once.
-        let BatchScratch { acts, inter } = scratch;
-        let tail_act = &mut acts[0];
+        let BatchScratch {
+            inter,
+            tail: tail_act,
+        } = scratch;
 
         let mut base = 0usize;
 
@@ -491,238 +472,19 @@ impl CompiledNetwork {
     /// `inter[(num_inputs + neuron_idx) * 8 + l]`, gathering through
     /// [`weighted_sum_interleaved`] so each synapse reads one cache line.
     ///
-    /// Only valid when [`Self::has_aggregate_squash`] is false — every
-    /// non-constant neuron is treated as standard-squash (vectorised
-    /// `squash_xn` with the scalar inline fallback), so aggregate networks must
-    /// use the exact per-lane path instead. Bit-identical to the per-lane
-    /// 8-record path ([`weighted_sum_simd_8records`]) on the covered neurons.
+    /// Standard squashes are bit-identical to the per-lane 8-record kernel
+    /// ([`crate::simd::weighted_sum_simd_8records_unchecked`]) and aggregate squashes to
+    /// `activate`.
     pub(crate) fn interleaved_forward_8(&self, inter: &mut [f32]) {
         // Issue #533 - fail loud in debug if the SoA hot view has drifted.
         self.debug_assert_hot_soa();
         run_interleaved_forward::<SCORING_LANES>(
             &self.neurons,
+            &self.synapses,
             &self.hot_weights,
             &self.hot_from,
             self.num_inputs,
             inter,
         );
-    }
-
-    /// Per-lane fallback scoring path — the original eight-buffer layout, kept
-    /// verbatim for networks containing aggregate squashes (Issue #287). Record
-    /// `i` writes `out[i * num_outputs ..]`; records are grouped into 8s
-    /// ([`weighted_sum_simd_8records`]), then a 4-record group
-    /// ([`weighted_sum_simd_4records`]), then a scalar tail.
-    fn score_batch_per_lane(
-        &self,
-        scratch: &mut BatchScratch,
-        records: RecordBatch<'_>,
-        num_outputs: usize,
-        out: &mut [f32],
-    ) {
-        let num_neurons = self.num_neurons;
-        let num_inputs = self.num_inputs;
-        let output_start = num_neurons - num_outputs;
-        let n = records.len();
-
-        let [act0, act1, act2, act3, act4, act5, act6, act7] = &mut scratch.acts;
-
-        let mut base = 0usize;
-
-        // ---- 8-record batches ------------------------------------------------
-        while base + 8 <= n {
-            load_record(act0, records.record(base), num_inputs);
-            load_record(act1, records.record(base + 1), num_inputs);
-            load_record(act2, records.record(base + 2), num_inputs);
-            load_record(act3, records.record(base + 3), num_inputs);
-            load_record(act4, records.record(base + 4), num_inputs);
-            load_record(act5, records.record(base + 5), num_inputs);
-            load_record(act6, records.record(base + 6), num_inputs);
-            load_record(act7, records.record(base + 7), num_inputs);
-
-            for (neuron_idx, neuron) in self.neurons.iter().enumerate() {
-                let actual_idx = num_inputs + neuron_idx;
-
-                if neuron.is_constant {
-                    let v = apply_limit_range(SquashType::Identity, neuron.bias);
-                    act0[actual_idx] = v;
-                    act1[actual_idx] = v;
-                    act2[actual_idx] = v;
-                    act3[actual_idx] = v;
-                    act4[actual_idx] = v;
-                    act5[actual_idx] = v;
-                    act6[actual_idx] = v;
-                    act7[actual_idx] = v;
-                    continue;
-                }
-
-                let squash = SquashType::from(neuron.squash_type);
-                match squash {
-                    s if s.is_aggregate() => {
-                        // Aggregate squashes stay on the exact single-record path.
-                        act0[actual_idx] = neuron_activation_scalar(&self.synapses, act0, neuron);
-                        act1[actual_idx] = neuron_activation_scalar(&self.synapses, act1, neuron);
-                        act2[actual_idx] = neuron_activation_scalar(&self.synapses, act2, neuron);
-                        act3[actual_idx] = neuron_activation_scalar(&self.synapses, act3, neuron);
-                        act4[actual_idx] = neuron_activation_scalar(&self.synapses, act4, neuron);
-                        act5[actual_idx] = neuron_activation_scalar(&self.synapses, act5, neuron);
-                        act6[actual_idx] = neuron_activation_scalar(&self.synapses, act6, neuron);
-                        act7[actual_idx] = neuron_activation_scalar(&self.synapses, act7, neuron);
-                    }
-                    _ => {
-                        let start = neuron.start_synapse as usize;
-                        let end = start + neuron.num_synapses as usize;
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and every scratch buffer is sized to `num_neurons`.
-                        let (s0, s1, s2, s3, s4, s5, s6, s7) = unsafe {
-                            weighted_sum_simd_8records_unchecked(
-                                &self.synapses,
-                                act0,
-                                act1,
-                                act2,
-                                act3,
-                                act4,
-                                act5,
-                                act6,
-                                act7,
-                                start,
-                                end,
-                                neuron.bias,
-                            )
-                        };
-                        // Vectorised squash across all 8 lanes for the covered
-                        // types (Issue #243); scalar inline fallback otherwise.
-                        let sums = [s0, s1, s2, s3, s4, s5, s6, s7];
-                        let squashed = squash_x8(squash, sums).unwrap_or_else(|| {
-                            let st = neuron.squash_type;
-                            sums.map(|s| inline_squash(st, squash, s))
-                        });
-                        // Issue #245: resolve the output range once per neuron
-                        // and clamp all 8 lanes through the bounds, so the range
-                        // `match` runs once instead of once per record.
-                        let (low, high) = apply_get_range(squash);
-                        act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
-                        act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
-                        act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
-                        act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
-                        act4[actual_idx] = apply_limit_range_bounds(low, high, squashed[4]);
-                        act5[actual_idx] = apply_limit_range_bounds(low, high, squashed[5]);
-                        act6[actual_idx] = apply_limit_range_bounds(low, high, squashed[6]);
-                        act7[actual_idx] = apply_limit_range_bounds(low, high, squashed[7]);
-                    }
-                }
-            }
-
-            for r in 0..8 {
-                let src = match r {
-                    0 => &*act0,
-                    1 => &*act1,
-                    2 => &*act2,
-                    3 => &*act3,
-                    4 => &*act4,
-                    5 => &*act5,
-                    6 => &*act6,
-                    _ => &*act7,
-                };
-                let dst = (base + r) * num_outputs;
-                out[dst..dst + num_outputs]
-                    .copy_from_slice(&src[output_start..output_start + num_outputs]);
-            }
-
-            base += 8;
-        }
-
-        // ---- 4-record batch (0 or 1 of them) ---------------------------------
-        if base + 4 <= n {
-            load_record(act0, records.record(base), num_inputs);
-            load_record(act1, records.record(base + 1), num_inputs);
-            load_record(act2, records.record(base + 2), num_inputs);
-            load_record(act3, records.record(base + 3), num_inputs);
-
-            for (neuron_idx, neuron) in self.neurons.iter().enumerate() {
-                let actual_idx = num_inputs + neuron_idx;
-
-                if neuron.is_constant {
-                    let v = apply_limit_range(SquashType::Identity, neuron.bias);
-                    act0[actual_idx] = v;
-                    act1[actual_idx] = v;
-                    act2[actual_idx] = v;
-                    act3[actual_idx] = v;
-                    continue;
-                }
-
-                let squash = SquashType::from(neuron.squash_type);
-                match squash {
-                    s if s.is_aggregate() => {
-                        // Aggregate squashes stay on the exact single-record path.
-                        act0[actual_idx] = neuron_activation_scalar(&self.synapses, act0, neuron);
-                        act1[actual_idx] = neuron_activation_scalar(&self.synapses, act1, neuron);
-                        act2[actual_idx] = neuron_activation_scalar(&self.synapses, act2, neuron);
-                        act3[actual_idx] = neuron_activation_scalar(&self.synapses, act3, neuron);
-                    }
-                    _ => {
-                        let start = neuron.start_synapse as usize;
-                        let end = start + neuron.num_synapses as usize;
-                        // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                        // `from_index`, and every scratch buffer is sized to `num_neurons`.
-                        let (s0, s1, s2, s3) = unsafe {
-                            weighted_sum_simd_4records_unchecked(
-                                &self.synapses,
-                                act0,
-                                act1,
-                                act2,
-                                act3,
-                                start,
-                                end,
-                                neuron.bias,
-                            )
-                        };
-                        // Vectorised squash across all 4 lanes for the covered
-                        // types (Issue #243); scalar inline fallback otherwise.
-                        let sums = [s0, s1, s2, s3];
-                        let squashed = squash_x4(squash, sums).unwrap_or_else(|| {
-                            let st = neuron.squash_type;
-                            sums.map(|s| inline_squash(st, squash, s))
-                        });
-                        // Issue #245: resolve the output range once per neuron
-                        // and clamp all 4 lanes through the bounds.
-                        let (low, high) = apply_get_range(squash);
-                        act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
-                        act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
-                        act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
-                        act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
-                    }
-                }
-            }
-
-            for r in 0..4 {
-                let src = match r {
-                    0 => &*act0,
-                    1 => &*act1,
-                    2 => &*act2,
-                    _ => &*act3,
-                };
-                let dst = (base + r) * num_outputs;
-                out[dst..dst + num_outputs]
-                    .copy_from_slice(&src[output_start..output_start + num_outputs]);
-            }
-
-            base += 4;
-        }
-
-        // ---- scalar tail (records.len() % 4) ---------------------------------
-        // Exact single-record path so tail records are bit-identical to the
-        // reference.
-        while base < n {
-            load_record(act0, records.record(base), num_inputs);
-            for (neuron_idx, neuron) in self.neurons.iter().enumerate() {
-                let actual_idx = num_inputs + neuron_idx;
-                act0[actual_idx] = neuron_activation_scalar(&self.synapses, act0, neuron);
-            }
-            let dst = base * num_outputs;
-            out[dst..dst + num_outputs]
-                .copy_from_slice(&act0[output_start..output_start + num_outputs]);
-            base += 1;
-        }
     }
 }

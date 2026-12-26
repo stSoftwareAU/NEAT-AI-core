@@ -516,19 +516,10 @@ pub fn mse_sum_batch_packed(
 
 /// Issue #1209 - Batched MSE with 8-record SIMD parallelism.
 ///
-/// Processes 8 records simultaneously using two SIMD vectors across records.
-/// This is an internal helper that only works for forward-only networks
-/// with standard squash functions. Falls back to 4-way for remainder < 8,
-/// then single-record for remainder < 4.
-///
-/// Issue #384 - dispatches on [`CompiledNetwork::has_aggregate_squash`]:
-/// standard-only networks (the production case) route the full 8-record groups
-/// through the record-interleaved gather proven by #287
-/// ([`mse_sum_batch_8way_interleaved`]), so each synapse reads one cache line
-/// instead of eight scattered per-lane buffers; networks containing an
-/// aggregate squash keep the exact per-lane scattered path
-/// ([`mse_sum_batch_scattered`]) unchanged. Both are bit-identical to the
-/// pre-#384 result.
+/// Only for forward-only networks. Every network runs the record-interleaved
+/// pass (Issue #384), so each synapse reads contiguous memory instead of eight
+/// scattered per-lane buffers; aggregate squashes reduce in the same layout
+/// ([`run_interleaved_forward`]).
 fn mse_sum_batch_8way(
     network: &mut CompiledNetwork,
     records: &[f32],
@@ -537,17 +528,7 @@ fn mse_sum_batch_8way(
     num_outputs: usize,
     num_records: usize,
 ) -> f64 {
-    if network.has_aggregate_squash() {
-        return mse_sum_batch_scattered(
-            network,
-            records,
-            values_per_record,
-            input_size,
-            num_outputs,
-            num_records,
-        );
-    }
-    mse_sum_batch_8way_interleaved(
+    mse_sum_batch_interleaved::<MSE_TILE_LANES>(
         network,
         records,
         values_per_record,
@@ -576,43 +557,6 @@ fn mse_sum_batch_8way(
 /// `interleaved_mse_parity`), so this constant is a pure
 /// memory-traffic/footprint trade-off.
 pub const MSE_TILE_LANES: usize = 32;
-
-/// Record-interleaved fused activate + MSE for standard-squash networks
-/// (Issue #384; tunable tile width in Issue #530). Full `R`-record tiles run the
-/// shared interleaved forward pass ([`run_interleaved_forward`]) — the #287
-/// gather that reads each synapse's lanes from contiguous memory — then the MSE
-/// reduction reads each lane's contiguous output slot. The `< R` remainder
-/// steps down the existing ladder: whole 8-record interleaved tiles, then one
-/// 4-record group, then the scalar tail, all on the exact same per-lane kernels
-/// as the scattered path.
-///
-/// Records are reduced into `sum_error` in strict record order at every tier, and
-/// each lane's weighted sum is an independent `bias + Σ w·a` in synapse order, so
-/// the result is bit-identical to the pre-#384 8-way path **and** to any other
-/// tile width.
-///
-/// Only called when the network has no aggregate-squash neuron; the caller
-/// (`mse_sum_batch_8way`) routes aggregate networks to the scattered path.
-///
-/// Scratch reuse (NEAT-AI-scorer#531): writes into `network.mse_inter` and
-/// `network.batch_activations` instead of allocating per call.
-fn mse_sum_batch_8way_interleaved(
-    network: &mut CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    mse_sum_batch_interleaved::<MSE_TILE_LANES>(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-    )
-}
 
 /// Transpose `R` records' inputs into the interleaved buffer and reduce their
 /// squared error after the forward pass — the body shared by every tile tier.
@@ -658,6 +602,7 @@ fn interleaved_tile_mse<const R: usize>(
 
     run_interleaved_forward::<R>(
         &network.neurons,
+        &network.synapses,
         &network.hot_weights,
         &network.hot_from,
         num_inputs,
@@ -677,6 +622,21 @@ fn interleaved_tile_mse<const R: usize>(
     sum_error
 }
 
+/// Record-interleaved fused activate + MSE (Issue #384; tunable tile width in
+/// Issue #530). Full `R`-record tiles run the shared interleaved forward pass
+/// ([`run_interleaved_forward`]) — the #287 gather that reads each synapse's
+/// lanes from contiguous memory — then the MSE reduction reads each lane's
+/// contiguous output slot. The `< R` remainder steps down the existing ladder:
+/// whole 8-record interleaved tiles, then one 4-record group, then the scalar
+/// tail, all on the exact same per-lane kernels as the scattered path.
+///
+/// Records are reduced into `sum_error` in strict record order at every tier, and
+/// each lane's weighted sum is an independent `bias + Σ w·a` in synapse order, so
+/// the result is bit-identical to the pre-#384 8-way path **and** to any other
+/// tile width.
+///
+/// Scratch reuse (NEAT-AI-scorer#531): writes into `network.mse_inter` and
+/// `network.batch_activations` instead of allocating per call.
 fn mse_sum_batch_interleaved<const R: usize>(
     network: &mut CompiledNetwork,
     records: &[f32],
@@ -743,7 +703,7 @@ fn mse_sum_batch_interleaved<const R: usize>(
 
     // ---- `< 8` remainder: 4-record group then scalar tail -------------------
     // Kept on the exact per-lane kernels of the scattered path so the numerics
-    // match bit-for-bit. This branch never sees an aggregate neuron.
+    // match bit-for-bit.
     // Reuses `batch_activations` (Issue #155 / NEAT-AI-scorer#531).
     let remaining = num_records - remainder_start;
 
@@ -770,6 +730,12 @@ fn mse_sum_batch_interleaved<const R: usize>(
             let squash = SquashType::from(neuron.squash_type);
             let start_synapse = neuron.start_synapse as usize;
             let end_synapse = start_synapse + neuron.num_synapses as usize;
+            if squash.is_aggregate() {
+                for act in &mut network.batch_activations {
+                    act[actual_idx] = neuron_activation_scalar(&network.synapses, act, neuron);
+                }
+                continue;
+            }
             // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
             // `from_index`, and every activation buffer is sized to `num_neurons`.
             let (sum0, sum1, sum2, sum3) = unsafe {
@@ -846,9 +812,8 @@ fn mse_sum_batch_interleaved<const R: usize>(
     sum_error
 }
 
-/// Scattered per-lane fused activate + MSE (Issue #1209), used for networks
-/// containing an aggregate squash (Issue #384) and for the 4..7-record
-/// remainder of any forward-only batch.
+/// Scattered per-lane fused activate + MSE (Issue #1209), used for
+/// forward-only batches of 4..7 records.
 ///
 /// Issue #445 — MSE runs the shared [`batch_8way_activation`] skeleton like
 /// every other loss kind: 8-record groups, then a 4-record group, then a scalar
@@ -1925,9 +1890,8 @@ mod interleaved_mse_parity {
     //! Issue #384 - bit-identity guard for rerouting the fused MSE batch loss
     //! lane through the #287 record-interleaved gather.
     //!
-    //! `mse_sum_batch_8way` now dispatches standard-squash networks to
-    //! [`mse_sum_batch_8way_interleaved`] and aggregate networks to the
-    //! unchanged [`mse_sum_batch_scattered`]. These "what" tests assert the
+    //! `mse_sum_batch_8way` runs every network through
+    //! [`mse_sum_batch_interleaved`]. These "what" tests assert the
     //! interleaved result is **bit-identical** (`f64::to_bits`) to the scattered
     //! path it replaces across the record counts that straddle the 8-record
     //! group boundary, so a lane-transpose bug, a changed `f64` accumulation
@@ -1935,6 +1899,7 @@ mod interleaved_mse_parity {
 
     use super::*;
     use crate::network::{NeuronData, SynapseData};
+    use crate::synapse_type::SynapseType;
 
     /// Build a forward-only network: `num_inputs` inputs fully connected into
     /// two hidden neurons and one output neuron, every non-input neuron using
@@ -1950,7 +1915,8 @@ mod interleaved_mse_parity {
                 synapses.push(SynapseData {
                     weight: 0.31 - 0.13 * (i as f32) + 0.09 * (h as f32),
                     from_index: i as u16,
-                    synapse_type: 0,
+                    // Every role, so an `If` neuron takes both branches.
+                    synapse_type: (i % 4) as u8,
                 });
             }
             neurons.push(NeuronData {
@@ -1965,20 +1931,24 @@ mod interleaved_mse_parity {
         let start = synapses.len() as u32;
         let hidden0 = num_inputs as u16;
         let hidden1 = num_inputs as u16 + 1;
-        synapses.push(SynapseData {
-            weight: 0.55,
-            from_index: hidden0,
-            synapse_type: 0,
-        });
-        synapses.push(SynapseData {
-            weight: -0.42,
-            from_index: hidden1,
-            synapse_type: 0,
-        });
+        // (weight, source, role): an `If` output needs a condition and both
+        // branches, or it returns its bias whatever the hidden neurons hold.
+        let output_synapses = [
+            (0.55, hidden0, SynapseType::Positive),
+            (-0.42, hidden1, SynapseType::Negative),
+            (0.9, hidden0, SynapseType::Condition),
+        ];
+        for (weight, from_index, role) in output_synapses {
+            synapses.push(SynapseData {
+                weight,
+                from_index,
+                synapse_type: role as u8,
+            });
+        }
         neurons.push(NeuronData {
             bias: 0.02,
             start_synapse: start,
-            num_synapses: 2,
+            num_synapses: 3,
             squash_type: squash as u8,
             is_constant: false,
         });
@@ -2010,10 +1980,6 @@ mod interleaved_mse_parity {
     fn assert_bit_identical<const R: usize>(squash: SquashType, num_records: usize) {
         let input_size = 6;
         let mut net = build_network(input_size, squash);
-        assert!(
-            !net.has_aggregate_squash(),
-            "{squash:?} must route through the interleaved path"
-        );
         let records = build_records(num_records, input_size);
         let values_per_record = input_size + 1;
 
@@ -2049,7 +2015,9 @@ mod interleaved_mse_parity {
     const BOUNDARY_COUNTS: [usize; 15] =
         [8, 9, 12, 13, 15, 16, 17, 24, 31, 32, 33, 40, 64, 71, 4096];
 
-    const PARITY_SQUASHES: [SquashType; 7] = [
+    /// The last three are the aggregates: they reduce in the interleaved layout
+    /// too, and must match the scattered path's one-record-at-a-time kernel.
+    const PARITY_SQUASHES: [SquashType; 10] = [
         SquashType::Tanh,
         SquashType::Logistic,
         SquashType::Gelu,
@@ -2057,6 +2025,9 @@ mod interleaved_mse_parity {
         SquashType::Relu,
         SquashType::Identity,
         SquashType::Sine,
+        SquashType::Minimum,
+        SquashType::Maximum,
+        SquashType::If,
     ];
 
     #[test]
@@ -2098,44 +2069,6 @@ mod interleaved_mse_parity {
         for squash in PARITY_SQUASHES {
             for &n in &BOUNDARY_COUNTS {
                 assert_bit_identical::<MSE_TILE_LANES>(squash, n);
-            }
-        }
-    }
-
-    /// A network with an aggregate squash must dispatch to the unchanged
-    /// scattered kernel — never the interleaved gather (whose standard-only
-    /// `squash_x8` fallback would mis-evaluate an aggregate neuron). Asserting
-    /// the public `mse_sum_batch_8way` dispatcher is bit-identical to
-    /// `mse_sum_batch_scattered` proves the routing, and keeps aggregate
-    /// networks bit-identical to their pre-#384 result.
-    #[test]
-    fn aggregate_dispatch_stays_on_scattered_path() {
-        let input_size = 6;
-        let values_per_record = input_size + 1;
-        // Codes 35 and 36 (Issue #831) and 37 (`MEAN`, Issue #977) are
-        // retired: such a network cannot be loaded, so the dispatch sweep
-        // covers the three loadable aggregates.
-        for squash in [SquashType::Minimum, SquashType::Maximum, SquashType::If] {
-            let mut net = build_network(input_size, squash);
-            assert!(
-                net.has_aggregate_squash(),
-                "{squash:?} must be detected as an aggregate squash"
-            );
-            // Multiples of 8 only: the dispatch guarantee (aggregate → scattered)
-            // is proven by the full-group path, which handles every aggregate
-            // type. The scattered path's `< 8` aggregate remainder handling is a
-            // pre-existing concern untouched by #384, so it is out of scope here.
-            for &n in &[8usize, 16, 24, 4096] {
-                let records = build_records(n, input_size);
-                let dispatched =
-                    mse_sum_batch_8way(&mut net, &records, values_per_record, input_size, 1, n);
-                let scattered =
-                    mse_sum_batch_scattered(&net, &records, values_per_record, input_size, 1, n);
-                assert_eq!(
-                    dispatched.to_bits(),
-                    scattered.to_bits(),
-                    "{squash:?} n={n}: aggregate dispatch diverged from scattered path"
-                );
             }
         }
     }

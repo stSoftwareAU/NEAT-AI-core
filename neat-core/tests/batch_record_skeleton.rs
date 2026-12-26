@@ -96,9 +96,8 @@ fn standard_network(hidden_squash: u8) -> CompiledNetwork {
     network(num_inputs, neurons, synapses)
 }
 
-/// Same topology with an aggregate (`MAXIMUM`) hidden neuron, which routes the
-/// batch through the scattered per-lane kernels instead. (It was `MEAN` until
-/// Issue #977 retired code 37; any aggregate takes the same route.)
+/// Same topology with an aggregate (`MAXIMUM`) hidden neuron. (It was `MEAN`
+/// until Issue #977 retired code 37.)
 fn aggregate_network() -> CompiledNetwork {
     standard_network(MAXIMUM)
 }
@@ -245,8 +244,7 @@ fn grouping_does_not_change_the_batched_sum() {
     }
 }
 
-/// A network whose aggregate squash keeps it on the per-lane kernels obeys the
-/// same grouping rule.
+/// A network with an aggregate squash obeys the same grouping rule.
 #[test]
 fn aggregate_network_grouping_does_not_change_the_batched_sum() {
     for &num_records in &[4usize, 5, 8, 9, 12, 13, 17] {
@@ -288,7 +286,7 @@ fn input_columns_beyond_the_network_inputs_are_ignored() {
     }
 }
 
-/// The aggregate (scattered) route clamps the same way.
+/// A network with an aggregate squash clamps the same way.
 #[test]
 fn aggregate_network_ignores_input_columns_beyond_the_network_inputs() {
     let input_size = 8;
