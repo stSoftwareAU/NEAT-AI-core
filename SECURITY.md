@@ -359,10 +359,9 @@ window. For the routine (non-urgent) refresh channels, see
 
 The workflows in [`.github/workflows/`](.github/workflows/) are privileged:
 `wasm-bundle.yml` runs with `id-token: write` (OIDC keyless Sigstore signing),
-`ci.yml` and `upgrade-dependencies.yml` use the `ACTIONS_PUSH` PAT, and
-`semgrep.yml` uses `SEMGREP_APP_TOKEN`. An unreviewed edit to any of them is a
-secret-exfiltration / artefact-signing attack path, so changes there require a
-designated owner's review.
+and `ci.yml` and `upgrade-dependencies.yml` use the `ACTIONS_PUSH` PAT. An
+unreviewed edit to any of them is a secret-exfiltration / artefact-signing
+attack path, so changes there require a designated owner's review.
 
 `ACTIONS_PUSH` resolves from the **organisation** (this repository defines no
 Actions secrets of its own), so a leak of it is an org-wide, not repo-wide,

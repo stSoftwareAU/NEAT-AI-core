@@ -23,8 +23,8 @@ permissions:
 env:
   # Issue #335 — a bare image name resolves to the mutable `:latest` tag, which
   # the registry owner (or anyone who compromises that account) can re-point at
-  # any time; the new image would then run with this job's GITHUB_TOKEN,
-  # SEMGREP_APP_TOKEN and checked-out source. Pin by digest so the image is
+  # any time; the new image would then run with this job's GITHUB_TOKEN
+  # and checked-out source. Pin by digest so the image is
   # immutable, same as `uses:` SHA pins (Issue #77).
   # semgrep/semgrep:1.170.1 — `:latest` as of 2026-07. Refresh with
   # `docker buildx imagetools inspect semgrep/semgrep:latest`.
@@ -87,9 +87,10 @@ jobs:
           fi
           echo "mode=pypi" >> "$GITHUB_OUTPUT"
 
+      # No SEMGREP_APP_TOKEN: `semgrep ci` refuses `--config` when that token is
+      # set, so configuring the secret would stop the scan (NEAT-AI#4403).
       - name: Semgrep scan
         env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
           SEMGREP_MODE: ${{ steps.obtain.outputs.mode }}
         run: |
           set -euo pipefail
@@ -97,7 +98,6 @@ jobs:
             docker run --rm \
               -v "$GITHUB_WORKSPACE:/src" \
               -w /src \
-              -e SEMGREP_APP_TOKEN \
               "$SEMGREP_IMAGE" \
               sh -c 'git config --global --add safe.directory /src && semgrep ci --config p/default'
           else

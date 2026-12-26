@@ -445,9 +445,14 @@ needed), rewrites the pin when the remote carries a newer release, and runs
 `cargo update --package <dep>` so `Cargo.lock` follows. One stderr line is
 printed per pin moved and nothing is written to stdout.
 
+A workflow that bumps crates another way passes its old lockfile to
+`./scripts/family-pins.sh --hold-fresh <old Cargo.lock>`, which applies the same
+24-hour hold to whatever that bump newly locked and fails when it cannot.
+
 | Property | Behaviour |
 |----------|-----------|
 | Idempotent | A pin already on the newest release is left byte-for-byte alone; the run exits 0 having run no `cargo` command at all. |
+| Holds fresh crates, never the family | A crates.io version the move newly locks is held at the newest one that has been public for 24 hours (`VIBE_BUMP_QUARANTINE_HOURS`). Family pins have no wait. When the new family release itself needs a younger crate, the pin still moves and a warning names it. |
 | Releases only | A pre-release tag such as `v1.0.0-rc1` is never what a pin is moved onto. On an equal version triple a release supersedes a pre-release pin. |
 | Fails loud | A remote that cannot be listed, a remote with no released tag, a manifest that does not come back rewritten, or a failing `cargo update` exits non-zero. A pin the reader cannot rewrite — one spread over several lines — is refused by name rather than passed over as "already current". |
 | Leaves the rest alone | A dependency outside the family, a commented-out declaration, and a family dependency pinned by `rev` or `branch` are untouched. |
