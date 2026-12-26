@@ -230,7 +230,21 @@ assert scan, [s.get("name") for s in steps]
 run = scan[0]["run"]
 assert "semgrep ci --config p/default" in run, run
 assert "\$SEMGREP_IMAGE" in run, "scan must use the pinned ref, not a tag"
-assert scan[0]["env"]["SEMGREP_APP_TOKEN"], scan[0].get("env")
+PY
+  [ "$status" -eq 0 ]
+}
+
+# `semgrep ci` refuses `--config` when SEMGREP_APP_TOKEN is set, then exits
+# without scanning (NEAT-AI#4403).
+@test "semgrep.yml never puts SEMGREP_APP_TOKEN in scope" {
+  if ! command -v python3 &>/dev/null; then
+    skip "python3 required for YAML parsing"
+  fi
+  run python3 - <<PY
+import json, yaml
+# Parsed, so the comment naming the token does not count.
+data = yaml.safe_load(open("$WF"))
+assert "SEMGREP_APP_TOKEN" not in json.dumps(data, default=str)
 PY
   [ "$status" -eq 0 ]
 }

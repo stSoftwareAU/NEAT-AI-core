@@ -435,6 +435,129 @@ TOML
   [ ! -f "$FAMILY_PINS_SHIM_LOG" ]
 }
 
+# --- crates.io versions under 24 hours old ----------------------------------
+
+# lock_package <name> <version> [source] — one Cargo.lock entry.
+lock_package() {
+  printf '[[package]]\nname = "%s"\nversion = "%s"\n' "$1" "$2"
+  [ $# -lt 3 ] || printf 'source = "%s"\n' "$3"
+  printf '\n'
+}
+
+CRATES_IO="registry+https://github.com/rust-lang/crates.io-index"
+
+# hours_ago <n> — an index publish time that many hours in the past.
+hours_ago() {
+  local epoch=$(($(date +%s) - $1 * 3600))
+  date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$epoch" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# publish <crate> <version> <hours ago> [yanked] — one record in the local
+# sparse index at fr/es/<crate>.
+publish() {
+  mkdir -p "${WORK}/index/fr/es"
+  printf '{"name":"%s","vers":"%s","deps":[{"name":"x","req":"^1"}],"cksum":"0","features":{},"yanked":%s,"pubtime":"%s"}\n' \
+    "$1" "$2" "${4:-false}" "$(hours_ago "$3")" >>"${WORK}/index/fr/es/$1"
+}
+
+# A consumer one neat-core release behind, whose `cargo update` locks fresher
+# 1.3.0. The shim takes a --precise version only when it is in
+# FAMILY_PINS_SHIM_ACCEPTS, as cargo takes only what the requirements allow.
+fresh_crate_consumer() {
+  write_consumer <<'TOML'
+[package]
+name = "fixture-consumer"
+version = "0.1.0"
+
+[dependencies]
+neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.9" }
+TOML
+  lock_package neat-core 0.15.9 "git+https://github.com/stSoftwareAU/NEAT-AI-core" >"${CONSUMER}/Cargo.lock"
+  lock_package settled 1.0.0 "$CRATES_IO" >>"${CONSUMER}/Cargo.lock"
+  cp "${CONSUMER}/Cargo.lock" "${WORK}/baseline.lock"
+  { cat "${CONSUMER}/Cargo.lock"; lock_package fresher 1.3.0 "$CRATES_IO"; } >"${WORK}/updated.lock"
+  cat >"${SHIM_DIR}/cargo" <<'SHIM'
+#!/usr/bin/env bash
+echo "$*" >>"$FAMILY_PINS_SHIM_LOG"
+case "$*" in
+  *--precise*)
+    [[ " $FAMILY_PINS_SHIM_ACCEPTS " == *" ${*: -1} "* ]] || exit 101
+    sed "s/^version = \"1.3.0\"/version = \"${*: -1}\"/" "$FAMILY_PINS_SHIM_UPDATED" >Cargo.lock
+    ;;
+  *) cp "$FAMILY_PINS_SHIM_UPDATED" Cargo.lock ;;
+esac
+SHIM
+  export FAMILY_PINS_SHIM_UPDATED="${WORK}/updated.lock"
+  export FAMILY_PINS_INDEX_URL="file://${WORK}/index"
+}
+
+@test "a crate the update locks under 24 hours old is held at the newest older version" {
+  fresh_crate_consumer
+  publish fresher 1.1.0 900
+  publish fresher 1.2.0 800
+  publish fresher 1.2.1 700 true
+  publish fresher 1.3.0 2
+  export FAMILY_PINS_SHIM_ACCEPTS="1.1.0 1.2.0 1.2.1"
+  run_pins
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"held fresher at 1.2.0 (1.3.0 is under 24h old)"* ]]
+  grep -A1 '^name = "fresher"$' "${CONSUMER}/Cargo.lock" | grep -qx 'version = "1.2.0"'
+  # The family's own pin is never held.
+  grep -q 'tag = "v0.16.0"' "${CONSUMER}/Cargo.toml"
+}
+
+@test "a crate the update locks that is over 24 hours old stays where cargo put it" {
+  fresh_crate_consumer
+  publish fresher 1.2.0 800
+  publish fresher 1.3.0 25
+  run_pins
+  [ "$status" -eq 0 ]
+  cmp "${WORK}/updated.lock" "${CONSUMER}/Cargo.lock"
+  ! grep -q -- --precise "$FAMILY_PINS_SHIM_LOG"
+}
+
+@test "a fresh crate the new family release requires is reported and does not hold the pin" {
+  fresh_crate_consumer
+  publish fresher 1.2.0 800
+  publish fresher 1.3.0 2
+  export FAMILY_PINS_SHIM_ACCEPTS=""
+  run_pins
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: fresher 1.3.0 was published under 24h ago"* ]]
+  grep -q 'tag = "v0.16.0"' "${CONSUMER}/Cargo.toml"
+}
+
+@test "a publish time that cannot be read fails the run" {
+  fresh_crate_consumer
+  run_pins
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot read when fresher 1.3.0 was published"* ]]
+}
+
+@test "--hold-fresh moves no pin and holds only what the bump newly locked" {
+  fresh_crate_consumer
+  cp "${WORK}/updated.lock" "${CONSUMER}/Cargo.lock"
+  publish fresher 1.2.0 800
+  publish fresher 1.3.0 2
+  export FAMILY_PINS_SHIM_ACCEPTS="1.2.0"
+  EXTRA_ARGS="--hold-fresh '${WORK}/baseline.lock'"
+  run_pins
+  [ "$status" -eq 0 ]
+  grep -A1 '^name = "fresher"$' "${CONSUMER}/Cargo.lock" | grep -qx 'version = "1.2.0"'
+  grep -q 'tag = "v0.15.9"' "${CONSUMER}/Cargo.toml"
+}
+
+@test "--hold-fresh fails when a fresh crate cannot be held" {
+  fresh_crate_consumer
+  cp "${WORK}/updated.lock" "${CONSUMER}/Cargo.lock"
+  publish fresher 1.3.0 2
+  export FAMILY_PINS_SHIM_ACCEPTS=""
+  EXTRA_ARGS="--hold-fresh '${WORK}/baseline.lock'"
+  run_pins
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no older version fits: fresher 1.3.0"* ]]
+}
+
 @test "--help prints the usage block and exits 0" {
   write_consumer <<'TOML'
 [package]

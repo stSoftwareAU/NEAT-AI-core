@@ -14,6 +14,11 @@ name: Deno Pin Sync
 # checker then runs on every PR whether or not anything moved, so a sibling
 # that adds a setup-deno step without the pin fails here as well.
 #
+# The refreshed checker is code nobody in the caller has reviewed, so it runs in
+# a job that can only read the repository and is given no secret. A second job
+# holds the push credentials and runs nothing it was handed: it copies the two
+# files into place and commits them (NEAT-AI#4429).
+#
 # A fetch error fails the job: a swallowed fetch would leave the stale copy in
 # place and report success.
 #
@@ -34,7 +39,12 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
+  CANONICAL_REF: Develop
+  CANONICAL_PATHS: ".deno-version scripts/check-deno-pin.sh"
 
 jobs:
   deno-pin-sync:
@@ -44,15 +54,11 @@ jobs:
     # A fork's PR branch cannot be pushed to, and draft PRs skip CI until
     # they are marked ready (owner, 2026-10-23).
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
-    env:
-      CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
-      CANONICAL_REF: Develop
-      CANONICAL_PATHS: ".deno-version scripts/check-deno-pin.sh"
-      BRANCH: ${{ github.event.pull_request.head.ref }}
-      PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
     steps:
-      # The credential stays off disk: the push below passes its token as a
-      # one-off header instead.
       - name: Checkout PR branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -94,15 +100,68 @@ jobs:
           done
           echo "changed=${changed}" >>"$GITHUB_OUTPUT"
 
+      # Before the checker runs, so what the push job commits is what was
+      # fetched.
+      - name: Hand the refreshed files to the push job
+        if: steps.compare.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: deno-pin
+          path: |
+            .deno-version
+            scripts/check-deno-pin.sh
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
       # Runs on every PR, not only when something moved: the copies are the
       # family's one pin check, so this is where a sibling's setup-deno steps
       # are held to it.
       - name: Require every setup-deno step to install the pinned Deno
         run: ./scripts/check-deno-pin.sh
 
+  push:
+    name: Commit the refreshed Deno pin
+    needs: deno-pin-sync
+    if: needs.deno-pin-sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
+    steps:
+      # The credential stays off disk: the push below passes its token as a
+      # one-off header instead.
+      - name: Checkout PR branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - name: Fetch the refreshed files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          name: deno-pin
+          path: ${{ runner.temp }}/deno-pin
+
+      # Only the named paths are taken, and none of them is run here.
+      - name: Copy the refreshed files into place
+        run: |
+          set -euo pipefail
+          for path in $CANONICAL_PATHS; do
+            mkdir -p "$(dirname "$path")"
+            cp "${RUNNER_TEMP}/deno-pin/${path}" "$path"
+            case "$path" in
+              *.sh) chmod +x "$path" ;;
+            esac
+          done
+
       - name: Mint repo-scoped push token
         id: push-token
-        if: steps.compare.outputs.changed == 'true' && env.PUSH_APP_CONFIGURED == 'true'
+        if: env.PUSH_APP_CONFIGURED == 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
         with:
           client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
@@ -111,7 +170,6 @@ jobs:
           permission-contents: write
 
       - name: Commit and push the refreshed pin
-        if: steps.compare.outputs.changed == 'true'
         env:
           GH_PAT: ${{ steps.push-token.outputs.token || secrets.ACTIONS_PUSH || github.token }}
           USES_FALLBACK: ${{ steps.push-token.outputs.token == '' && secrets.ACTIONS_PUSH == '' }}
@@ -124,9 +182,16 @@ jobs:
           git -c core.hooksPath=/dev/null config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # shellcheck disable=SC2086  # a space-separated path list, on purpose
           git -c core.hooksPath=/dev/null add -- $CANONICAL_PATHS
+          if git diff --cached --quiet; then
+            echo "::notice::${BRANCH} already carries the refreshed pin"
+            exit 0
+          fi
           git -c core.hooksPath=/dev/null commit -m "chore: sync the Deno pin from NEAT-AI-core Develop" \
             -m "Refresh ${CANONICAL_PATHS// /, } from ${CANONICAL_REPO}@${CANONICAL_REF} (NEAT-AI-core#1059)."
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
+          # GitHub masks the token itself, not its base64 form.
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
+          echo "::add-mask::${AUTH_B64}"
+          AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
           git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" \
             fetch --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
           if ! git -c core.hooksPath=/dev/null rebase "refs/remotes/origin/${BRANCH}"; then
