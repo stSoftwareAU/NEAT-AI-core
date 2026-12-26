@@ -132,8 +132,8 @@ fn mse_8way_matches_scalar_for_vectorised_squashes() {
     }
 }
 
-/// 12 records exercise the 8-way block plus the 4-record remainder block inside
-/// `mse_sum_batch_8way`.
+/// 12 records exercise the 8-way block plus the 4-record remainder block of
+/// `mse_sum_batch_packed`.
 #[test]
 fn mse_8way_with_remainder_matches_scalar() {
     for squash in [

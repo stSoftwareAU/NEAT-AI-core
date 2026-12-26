@@ -121,24 +121,53 @@ fn the_batch_sum_is_the_sum_of_the_per_record_costs() {
     }
 }
 
+/// Every output reads every input through weights `f32` cannot hold exactly, so
+/// two activation routes that round differently score it differently.
+fn mixing_creature() -> CreatureExport {
+    let neurons: Vec<String> = (0..OUTPUTS)
+        .map(|i| format!(r#"{{"type":"output","uuid":"o{i}","bias":0.1,"squash":"TANH"}}"#))
+        .collect();
+    let synapses: Vec<String> = (0..OUTPUTS * OUTPUTS)
+        .map(|s| {
+            let (from, to) = (s % OUTPUTS, s / OUTPUTS);
+            let weight = 0.37 - 0.113 * s as f32;
+            format!(r#"{{"fromUUID":"input-{from}","toUUID":"o{to}","weight":{weight}}}"#)
+        })
+        .collect();
+    let json = format!(
+        r#"{{"input":{n},"output":{n},"forwardOnly":true,"neurons":[{}],"synapses":[{}]}}"#,
+        neurons.join(","),
+        synapses.join(","),
+        n = OUTPUTS
+    );
+    serde_json::from_str(&json).unwrap()
+}
+
+/// Weights of one leave plain MSE, down to the last bit, on a creature whose
+/// activations round.
 #[test]
 fn unit_weights_match_the_mse_batch_sum() {
-    let packed = packed(13);
-    let mut network = compile_creature(&pass_through_creature()).unwrap();
-    let plain = mse_sum_batch_packed(&mut network, &packed, OUTPUTS, OUTPUTS, true);
-    let weighted = weighted_mse_sum_batch_packed(
-        &mut network,
-        &packed,
-        OUTPUTS,
-        OUTPUTS,
-        true,
-        &[1.0; OUTPUTS],
-    )
-    .unwrap();
-    assert!(
-        (plain - weighted).abs() <= 1e-9 * plain.abs(),
-        "{plain} vs {weighted}"
-    );
+    for records in [1, 7, 8, 13, 32, 71] {
+        let packed = packed(records);
+        for forward_only in [true, false] {
+            let mut network = compile_creature(&mixing_creature()).unwrap();
+            let plain = mse_sum_batch_packed(&mut network, &packed, OUTPUTS, OUTPUTS, forward_only);
+            let weighted = weighted_mse_sum_batch_packed(
+                &mut network,
+                &packed,
+                OUTPUTS,
+                OUTPUTS,
+                forward_only,
+                &[1.0; OUTPUTS],
+            )
+            .unwrap();
+            assert_eq!(
+                plain.to_bits(),
+                weighted.to_bits(),
+                "{records} records, forward_only {forward_only}: {plain} vs {weighted}"
+            );
+        }
+    }
 }
 
 #[test]

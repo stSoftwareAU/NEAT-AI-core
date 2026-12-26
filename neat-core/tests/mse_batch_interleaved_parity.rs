@@ -2,8 +2,7 @@
 //! record-interleaved gather (Issue #384).
 //!
 //! `mse_sum_batch_packed` — the `#[wasm_bindgen]` entry production scoring
-//! calls — now dispatches standard-squash networks through the interleaved
-//! gather and keeps aggregate-squash networks on the exact per-lane path. These
+//! calls — scores every network through the interleaved gather. These
 //! are "what" tests: they build real forward-only networks, score packed
 //! batches through the public `mse_sum_batch_packed` entry point, and assert the
 //! forward-only batched result matches the scalar single-record reference
@@ -139,11 +138,3 @@ fn interleaved_path_matches_scalar_reference() {
         }
     }
 }
-
-// Aggregate-squash networks (Minimum/Maximum/If/Mean)
-// keep the exact per-lane scattered path — the dispatch routes them away from
-// the interleaved gather, leaving their result bit-identical to the pre-#384
-// code. That bit-identity is proven directly against the scattered kernel in
-// `loss::interleaved_mse_parity::aggregate_dispatch_stays_on_scattered_path`
-// (a unit test, since it compares the two private kernels), which is a tighter
-// guard than an approximate scalar-reference comparison here.

@@ -11,7 +11,7 @@ There are four bench targets:
 - `parallel_scoring` — data-parallel record scoring throughput (Issue #179),
   **requires `--features parallel`**. Without the feature its `main` is a no-op
   shim, so the target still builds on every configuration.
-- `aggregate_frequency` — forward, traced and batched-scoring throughput on the
+- `aggregate_frequency` — forward, traced, batched-scoring and fused-MSE throughput on the
   `production_exact` creature across a sweep of aggregate-squash frequency
   (0 / 10 / 50 / 100% of neurons on `Minimum`/`Maximum`/`If`, Issue #510). The
   `production*` fixtures are homogeneous `Tanh`, so this is the only committed

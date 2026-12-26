@@ -374,7 +374,7 @@ pub struct CompiledNetwork {
     /// Issue #155 - Reused across calls (cleared per call), mirroring
     /// `trace_data_buffer`.
     pub(crate) batch_traces: [Vec<f32>; 4],
-    /// Record-interleaved scratch for the fused MSE path
+    /// Record-interleaved scratch for the fused loss path
     /// (`inter[n * MSE_TILE_LANES + l]`). Sized
     /// `num_neurons * `[`crate::loss::MSE_TILE_LANES`] and reused across
     /// `mse_sum_batch_packed` calls instead of allocating per chunk

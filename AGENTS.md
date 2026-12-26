@@ -142,12 +142,11 @@ flowchart LR
 Prove the new test reaches each copy *before* merging them: mutate one site at a
 time (e.g. `1 => sum.max(0.0)` → `sum.max(0.1)`) and record that the suite goes
 red for it. #443's sweep over all eleven copies of the inline-squash rule found
-two the suite never reached — the 4-record remainder inside the 8-way macro and
-the scattered MSE kernel — and the tests were tightened (alternating input signs,
-a mixed aggregate/standard network) until all eleven died. List the per-site
-results in the PR summary, and revert every mutation before commit. Two
-independent nets are better than one: #446 gets a **compile error** from the
-pattern macro *and* test failures from the predicate.
+two the suite never reached — both in batched loss kernels — and the tests were
+tightened (alternating input signs, a mixed aggregate/standard network) until
+all eleven died. List the per-site results in the PR summary, and revert every
+mutation before commit. Two independent nets are better than one: #446 gets a
+**compile error** from the pattern macro *and* test failures from the predicate.
 
 ### 3. No **vacuous** oracles — derive the expected value
 
@@ -792,17 +791,16 @@ only their scalar fallback goes through `inline_squash`.
 ## One aggregate-squash set for dispatch and hints (Issue #446)
 
 `SquashType::is_aggregate` (`neat-core/src/squash.rs`) is the single home of the
-rule that says *which squash types are aggregates* — Minimum, Maximum, If:
-the three that cannot be lane-vectorised and must
-take the exact single-record kernel. That one predicate drives both dispatch
-(`has_aggregate_squash`, the 8-record and 4-record group loops in
-`batch_scoring.rs`, and the same two tiers inside `batch_8way_activation!`) and
-hint semantics (`activate_and_trace` reports the activation itself as the hint;
-`apply_unsquash` prefers the caller's hint). Adding a fourth aggregate type is
-an edit **there and nowhere else** — do not restate the membership list at a
-call site, because a missed site fails **silently**: the new type would be
-routed down the lane-vectorised weighted-sum path and produce numbers that
-differ from `activate()` with no panic to flag it.
+rule that says *which squash types are aggregates* — Minimum, Maximum, If: the
+three that reduce their synapses instead of squashing a weighted sum. That one
+predicate drives both dispatch (`neuron_activation_scalar` and
+`run_interleaved_forward` in `batch_scoring.rs`, the 4-record remainder in
+`interleaved_error_sum`) and hint semantics (`activate_and_trace` reports the
+activation itself as the hint; `apply_unsquash` prefers the caller's hint).
+Adding a fourth aggregate type is an edit **there and nowhere else** — do not
+restate the membership list at a call site, because a missed site fails
+**silently**: the new type would be routed down the lane-vectorised weighted-sum
+path and produce numbers that differ from `activate()` with no panic to flag it.
 
 `apply_unsquash` is the one site that needs the set as a *pattern* rather than a
 predicate — a guard arm would forfeit the compiler's exhaustiveness check over
@@ -812,6 +810,16 @@ is defined there (`#[macro_export]`, hidden from docs) and `neat-core` re-export
 that same macro `pub(crate)` — there is still exactly one list.
 `neat-core/tests/aggregate_squash_set.rs` pins the rule: membership, batched-vs-
 single-record parity for every squash type, and both hint semantics.
+
+The batched reductions have one home too: `aggregate_lanes::<R>`
+(`batch_scoring.rs`) reduces `R` records at once from the record-interleaved
+buffer, and `neuron_activation_scalar` is its `R = 1` case. `activate` keeps its
+own loops, which is what makes it the parity tests' oracle. `aggregate_lanes` works in
+synapse order with the same multiply-then-add at every width, so a record's
+value is bit-identical however it was grouped. Aggregates therefore stay on the
+interleaved path with the rest of the creature; do not bring back a per-creature
+fallback for them (it cost roughly half the scoring speed of any creature with
+even one).
 
 ## One per-variant data list for range and safe zone (Issue #673)
 
@@ -879,12 +887,13 @@ struct rather than in nine parameter lists. The public
 `#[cfg_attr(wasm_bindgen)]` signatures stay flat: that is the JS/WASM calling
 convention, not a smell.
 
-The driver takes a closure and **no mode flags**: SIMD dispatch stays at the
-callers, where it genuinely differs (MSE falls back through the 8-way *and*
-4-way paths; `categorical_error_sum_batch_packed` uses neither and keeps its own
-`num_outputs == 0` guard). If unifying a future entry point needs a boolean to
-switch the driver's behaviour, leave that entry point out rather than growing a
-flag. `neat-core/tests/packed_record_scan.rs` pins the rule across all eight.
+The driver takes a closure and **no mode flags**, and it owns the SIMD dispatch:
+four or more forward-only records run `interleaved_error_sum`, anything else
+activates one record at a time. An entry point therefore cannot be left on a
+slower path, which is what happened to weighted MSE and categorical error while
+dispatch lived at the callers. If unifying a future entry point needs a boolean
+to switch the driver's behaviour, leave that entry point out rather than growing
+a flag. `neat-core/tests/packed_record_scan.rs` pins the rule across all eight.
 
 ## One scalar per-record MSE reduction (Issue #538)
 
@@ -893,9 +902,8 @@ reduction: mean over outputs of `(target - output)^2`, accumulated in `f64`,
 `0.0` for an empty record. The scalar `mse_sum_batch_packed` fallback,
 `mse_mean_record`, and the streaming directory helper all call it, and it is
 **public** so consumers holding their own activations (the
-NEAT-AI-Backpropagation trace pass) stop re-deriving the maths. The SIMD tiles
-(`interleaved_tile_mse`, `mse_sum_batch_scattered`) read strided/interleaved
-buffers and are bit-parity-critical — they keep their inlined reduction.
+NEAT-AI-Backpropagation trace pass) stop re-deriving the maths. The
+interleaved tiles call it too, on a contiguous copy of each record's outputs.
 
 `mse_mean_streaming` is the directory entry point built on it: chunked reads via
 `training_bin_stream`, whole chunks scored through `mse_sum_batch_packed` so the
@@ -907,28 +915,26 @@ single-record `activate` oracle.
 
 ## One batched record-scan skeleton for every loss kind (Issue #445)
 
-`batch_8way_activation!` (`neat-core/src/loss.rs`) is the single home of the
-rule that walks a packed record buffer: records are grouped **8 → 4 → 1**, each
-group's inputs are loaded into per-lane activation buffers, and the per-record
-errors accumulate into one `f64` sum. All six loss kinds — MSE included, via
-`mse_sum_batch_scattered` — invoke it with a closure carrying **only** their
-per-record reduction (`(records, target_base, act, output_start, num_outputs) ->
-f64`). Changing the grouping (a 16-lane tier, a different remainder strategy) is
-an edit **there and nowhere else**; do not re-inline the skeleton.
+`interleaved_error_sum::<R>` (`neat-core/src/loss.rs`, Issue #384) is the single
+home of the rule that walks a forward-only record buffer: records are grouped
+**R → 8 → 4 → 1**, each group's inputs are loaded into the activation buffers,
+and the per-record errors accumulate into one `f64` sum. Every loss kind —
+weighted MSE and categorical error included — reaches it through
+`packed_record_scan` with a closure carrying **only** its per-record reduction
+(`(targets, outputs) -> f64`). Changing the grouping is an edit **there and
+nowhere else**; do not re-inline the skeleton or give a loss its own. The older
+scattered per-lane scan survives only as `interleaved_mse_parity`'s test oracle.
 
-The record-**interleaved** tiled path (`mse_sum_batch_8way_interleaved` →
-`mse_sum_batch_interleaved::<R>`, Issue #384) is a genuinely different memory
-layout and stays separate. Its tile width is the single constant
-`loss::MSE_TILE_LANES` (Issue #530, `32`); the `< R` remainder steps down whole
-8-record interleaved tiles, then the same 4-way and scalar per-lane kernels, so
-every tier is bit-identical. Two rules make the width a free knob and both are
-load-bearing: `interleaved_tile_mse` is **seed-taking** — it takes the running
-`f64 sum_error` and returns it, because a per-tile partial sum re-associates the
-reduction and breaks bit-parity — and the tile transpose walks **input-major**,
-writing a neuron's `R` lanes to consecutive `mse_inter` slots, because
-lane-major revisits the whole `num_inputs * R` region once per lane and stops
-fitting in L1 as `R` grows. `loss::interleaved_mse_parity` pins both across
-widths 8/16/32/64.
+Its tile width is the single constant `loss::MSE_TILE_LANES` (Issue #530, `32`);
+the `< R` remainder steps down whole 8-record interleaved tiles, then the same
+4-way and scalar per-lane kernels, so every tier is bit-identical. Two rules
+make the width a free knob and both are load-bearing: `interleaved_tile_error`
+is **seed-taking** — it takes the running `f64 sum_error` and returns it,
+because a per-tile partial sum re-associates the reduction and breaks bit-parity
+— and the tile transpose walks **input-major**, writing a neuron's `R` lanes to
+consecutive `mse_inter` slots, because lane-major revisits the whole
+`num_inputs * R` region once per lane and stops fitting in L1 as `R` grows.
+`loss::interleaved_mse_parity` pins both across widths 8/16/32/64.
 
 ## One struct-of-arrays hot view for the interleaved gather (Issue #533)
 

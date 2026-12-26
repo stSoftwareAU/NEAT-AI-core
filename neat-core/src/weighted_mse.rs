@@ -113,6 +113,7 @@ pub fn weighted_mse_record(targets: &[f32], outputs: &[f32], weights: &[f32]) ->
     if outputs.is_empty() {
         return 0.0;
     }
+    let inv_outputs = 1.0 / outputs.len() as f64;
     let sum: f64 = targets
         .iter()
         .zip(outputs)
@@ -122,7 +123,7 @@ pub fn weighted_mse_record(targets: &[f32], outputs: &[f32], weights: &[f32]) ->
             f64::from(*w) * diff * diff
         })
         .sum();
-    sum / outputs.len() as f64
+    sum * inv_outputs
 }
 
 /// Fused activate + weighted MSE over packed `[inputs…, targets…]` records,

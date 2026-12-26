@@ -11,279 +11,15 @@ use crate::batch_scoring::{
 };
 use crate::network::CompiledNetwork;
 use crate::range::{apply_get_range, apply_limit_range, apply_limit_range_bounds};
-use crate::simd::{weighted_sum_simd_4records_unchecked, weighted_sum_simd_8records_unchecked};
+use crate::simd::weighted_sum_simd_4records_unchecked;
 use crate::squash::SquashType;
-use crate::squash_simd::{squash_x4, squash_x8};
+use crate::squash_simd::squash_x4;
 use crate::training_bin_stream::{for_each_read_chunk_with_mode, training_read_tuning_from_env};
 use crate::training_data::find_bin_files;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_family = "wasm")]
 use wasm_bindgen::prelude::*;
-
-/// Issue #1209 - Shared 8-way activation helper macro to reduce code duplication.
-///
-/// This macro generates the neuron activation loop for 8 records in parallel,
-/// then calls a provided error calculation closure for each record.
-///
-/// The single home of the batched record-scan skeleton (Issue #445): records are
-/// grouped 8 → 4 → 1, each group's inputs are loaded through the shared
-/// [`load_record`] loader, and the per-record errors accumulate into one `f64`
-/// sum. `$error_fn` carries **only** the per-record reduction
-/// (`(records, target_base, act, output_start, num_outputs) -> f64`), so every
-/// loss kind — MSE included — shares one iteration rule.
-macro_rules! batch_8way_activation {
-    ($network:expr_2021, $records:expr_2021, $values_per_record:expr_2021, $input_size:expr_2021, $num_outputs:expr_2021, $num_records:expr_2021, $error_fn:expr_2021) => {{
-        let num_neurons = $network.num_neurons;
-        let num_inputs = $network.num_inputs;
-        let mut act0: Vec<f32> = vec![0.0; num_neurons];
-        let mut act1: Vec<f32> = vec![0.0; num_neurons];
-        let mut act2: Vec<f32> = vec![0.0; num_neurons];
-        let mut act3: Vec<f32> = vec![0.0; num_neurons];
-        let mut act4: Vec<f32> = vec![0.0; num_neurons];
-        let mut act5: Vec<f32> = vec![0.0; num_neurons];
-        let mut act6: Vec<f32> = vec![0.0; num_neurons];
-        let mut act7: Vec<f32> = vec![0.0; num_neurons];
-
-        let mut sum_error: f64 = 0.0;
-        let output_start = num_neurons - $num_outputs;
-
-        // Process in batches of 8
-        let full_batches = $num_records / 8;
-        for batch in 0..full_batches {
-            let base_idx = batch * 8;
-
-            // Load inputs for all 8 records
-            for r in 0..8 {
-                let record_idx = base_idx + r;
-                let base = record_idx * $values_per_record;
-                let inputs = &$records[base..base + $input_size];
-                let act = match r {
-                    0 => &mut act0,
-                    1 => &mut act1,
-                    2 => &mut act2,
-                    3 => &mut act3,
-                    4 => &mut act4,
-                    5 => &mut act5,
-                    6 => &mut act6,
-                    _ => &mut act7,
-                };
-                load_record(act, inputs, num_inputs);
-            }
-
-            // Process each neuron for all 8 records
-            for (neuron_idx, neuron) in $network.neurons.iter().enumerate() {
-                let actual_idx = num_inputs + neuron_idx;
-
-                if neuron.is_constant {
-                    let val = apply_limit_range(SquashType::Identity, neuron.bias);
-                    act0[actual_idx] = val;
-                    act1[actual_idx] = val;
-                    act2[actual_idx] = val;
-                    act3[actual_idx] = val;
-                    act4[actual_idx] = val;
-                    act5[actual_idx] = val;
-                    act6[actual_idx] = val;
-                    act7[actual_idx] = val;
-                } else {
-                    let squash = SquashType::from(neuron.squash_type);
-                    let start_synapse = neuron.start_synapse as usize;
-                    let end_synapse = start_synapse + neuron.num_synapses as usize;
-
-                    match squash {
-                        // Aggregate squashes stay on the exact single-record path.
-                        s if s.is_aggregate() => {
-                            for act in [
-                                &mut act0, &mut act1, &mut act2, &mut act3, &mut act4, &mut act5,
-                                &mut act6, &mut act7,
-                            ] {
-                                let value =
-                                    neuron_activation_scalar(&$network.synapses, act, neuron);
-                                act[actual_idx] = value;
-                            }
-                        }
-                        _ => {
-                            let (sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7) =
-                                // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                                // `from_index`, and every activation buffer is sized to `num_neurons`.
-                                unsafe { weighted_sum_simd_8records_unchecked(
-                                    &$network.synapses,
-                                    &act0,
-                                    &act1,
-                                    &act2,
-                                    &act3,
-                                    &act4,
-                                    &act5,
-                                    &act6,
-                                    &act7,
-                                    start_synapse,
-                                    end_synapse,
-                                    neuron.bias,
-                                ) };
-
-                            // Hot transcendental squashes evaluate all 8 batch
-                            // lanes at once via the vectorised approximation
-                            // (Issue #180); other types keep the scalar inline
-                            // squash so their numerics are unchanged.
-                            let sums = [sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7];
-                            let squashed = match squash_x8(squash, sums) {
-                                Some(vec) => vec,
-                                None => {
-                                    sums.map(|sum| inline_squash(neuron.squash_type, squash, sum))
-                                }
-                            };
-
-                            // Issue #245: resolve the output range once per
-                            // neuron and clamp all 8 lanes through the bounds.
-                            let (low, high) = apply_get_range(squash);
-                            act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
-                            act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
-                            act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
-                            act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
-                            act4[actual_idx] = apply_limit_range_bounds(low, high, squashed[4]);
-                            act5[actual_idx] = apply_limit_range_bounds(low, high, squashed[5]);
-                            act6[actual_idx] = apply_limit_range_bounds(low, high, squashed[6]);
-                            act7[actual_idx] = apply_limit_range_bounds(low, high, squashed[7]);
-                        }
-                    }
-                }
-            }
-
-            // Calculate error for all 8 records
-            for r in 0..8 {
-                let record_idx = base_idx + r;
-                let target_base = record_idx * $values_per_record + $input_size;
-                let act = match r {
-                    0 => &act0,
-                    1 => &act1,
-                    2 => &act2,
-                    3 => &act3,
-                    4 => &act4,
-                    5 => &act5,
-                    6 => &act6,
-                    _ => &act7,
-                };
-                sum_error += $error_fn($records, target_base, act, output_start, $num_outputs);
-            }
-        }
-
-        // Handle remainder: use 4-way for 4-7 remaining records
-        let remainder_start = full_batches * 8;
-        let remaining = $num_records - remainder_start;
-
-        if remaining >= 4 {
-            let four_way_batches = remaining / 4;
-            for batch in 0..four_way_batches {
-                let base_idx = remainder_start + batch * 4;
-
-                for r in 0..4 {
-                    let record_idx = base_idx + r;
-                    let base = record_idx * $values_per_record;
-                    let inputs = &$records[base..base + $input_size];
-                    let act = match r {
-                        0 => &mut act0,
-                        1 => &mut act1,
-                        2 => &mut act2,
-                        _ => &mut act3,
-                    };
-                    load_record(act, inputs, num_inputs);
-                }
-
-                for (neuron_idx, neuron) in $network.neurons.iter().enumerate() {
-                    let actual_idx = num_inputs + neuron_idx;
-
-                    if neuron.is_constant {
-                        let val = apply_limit_range(SquashType::Identity, neuron.bias);
-                        act0[actual_idx] = val;
-                        act1[actual_idx] = val;
-                        act2[actual_idx] = val;
-                        act3[actual_idx] = val;
-                    } else {
-                        let squash = SquashType::from(neuron.squash_type);
-                        let start_synapse = neuron.start_synapse as usize;
-                        let end_synapse = start_synapse + neuron.num_synapses as usize;
-
-                        match squash {
-                            // Aggregate squashes stay on the exact single-record path.
-                            s if s.is_aggregate() => {
-                                for act in [&mut act0, &mut act1, &mut act2, &mut act3] {
-                                    let value =
-                                        neuron_activation_scalar(&$network.synapses, act, neuron);
-                                    act[actual_idx] = value;
-                                }
-                            }
-                            _ => {
-                                // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
-                                // `from_index`, and every activation buffer is sized to `num_neurons`.
-                                let (sum0, sum1, sum2, sum3) = unsafe { weighted_sum_simd_4records_unchecked(
-                                    &$network.synapses,
-                                    &act0,
-                                    &act1,
-                                    &act2,
-                                    &act3,
-                                    start_synapse,
-                                    end_synapse,
-                                    neuron.bias,
-                                ) };
-
-                                // Vectorised squash for the hot transcendental
-                                // types (Issue #180); scalar fallback otherwise.
-                                let sums = [sum0, sum1, sum2, sum3];
-                                let squashed = match squash_x4(squash, sums) {
-                                    Some(vec) => vec,
-                                    None => sums
-                                        .map(|sum| inline_squash(neuron.squash_type, squash, sum)),
-                                };
-
-                                // Issue #245: resolve the range once per neuron.
-                                let (low, high) = apply_get_range(squash);
-                                act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
-                                act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
-                                act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
-                                act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
-                            }
-                        }
-                    }
-                }
-
-                for r in 0..4 {
-                    let record_idx = base_idx + r;
-                    let target_base = record_idx * $values_per_record + $input_size;
-                    let act = match r {
-                        0 => &act0,
-                        1 => &act1,
-                        2 => &act2,
-                        _ => &act3,
-                    };
-                    sum_error += $error_fn($records, target_base, act, output_start, $num_outputs);
-                }
-            }
-        }
-
-        // Handle final remainder with single-record processing
-        let final_remainder_start = remainder_start + (remaining / 4) * 4;
-        for record_idx in final_remainder_start..$num_records {
-            let base = record_idx * $values_per_record;
-            let inputs = &$records[base..base + $input_size];
-            let target_base = base + $input_size;
-
-            load_record(&mut act0, inputs, num_inputs);
-
-            for i in num_inputs..num_neurons {
-                act0[i] = 0.0;
-            }
-
-            for (neuron_idx, neuron) in $network.neurons.iter().enumerate() {
-                let value = neuron_activation_scalar(&$network.synapses, &act0, neuron);
-                act0[num_inputs + neuron_idx] = value;
-            }
-
-            sum_error += $error_fn($records, target_base, &act0, output_start, $num_outputs);
-        }
-
-        sum_error
-    }};
-}
 
 /// How a packed `[inputs…, targets…]` buffer is carved into records.
 ///
@@ -369,8 +105,12 @@ impl<'a> RecordScanConfig<'a> {
 /// each record, preserving stateless (`feedbackLoop = false`) semantics; when
 /// it is true the reset is skipped, which v4+ forward-only creatures allow.
 ///
-/// Issue #444 — the single home of the per-record scan; SIMD dispatch stays at
-/// the callers, where it genuinely differs.
+/// Four or more forward-only records run the record-interleaved SIMD kernel
+/// ([`interleaved_error_sum`]); fewer, or a network that may read stale state,
+/// activate one record at a time.
+///
+/// Issue #444 — the single home of the per-record scan, and of that dispatch, so
+/// every loss scores at the same speed.
 fn packed_record_scan(
     network: &mut CompiledNetwork,
     config: RecordScanConfig<'_>,
@@ -385,6 +125,10 @@ fn packed_record_scan(
         num_outputs,
         forward_only,
     } = config;
+
+    if forward_only && layout.num_records >= 4 {
+        return interleaved_error_sum::<MSE_TILE_LANES>(network, config, &layout, reduce);
+    }
 
     // Reuse a small output buffer to avoid per-record allocation.
     let mut outputs: Vec<f32> = vec![0.0; num_outputs];
@@ -479,85 +223,11 @@ pub fn mse_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    // Falls back to 4-way for remainder handling, then single-record
-    if forward_only && layout.num_records >= 8 {
-        return mse_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
-    // Issue #1202 - Use batched 4-record SIMD path for forward-only networks.
-    // The shared skeleton's remainder handling is the 4-way path (Issue #445):
-    // with 4..7 records it runs one 4-record group then the scalar tail.
-    if forward_only && layout.num_records >= 4 {
-        return mse_sum_batch_scattered(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     // Issue #538 — the per-record reduction lives in `mse_record`.
     packed_record_scan(network, config, mse_record)
 }
 
-/// Issue #1209 - Batched MSE with 8-record SIMD parallelism.
-///
-/// Processes 8 records simultaneously using two SIMD vectors across records.
-/// This is an internal helper that only works for forward-only networks
-/// with standard squash functions. Falls back to 4-way for remainder < 8,
-/// then single-record for remainder < 4.
-///
-/// Issue #384 - dispatches on [`CompiledNetwork::has_aggregate_squash`]:
-/// standard-only networks (the production case) route the full 8-record groups
-/// through the record-interleaved gather proven by #287
-/// ([`mse_sum_batch_8way_interleaved`]), so each synapse reads one cache line
-/// instead of eight scattered per-lane buffers; networks containing an
-/// aggregate squash keep the exact per-lane scattered path
-/// ([`mse_sum_batch_scattered`]) unchanged. Both are bit-identical to the
-/// pre-#384 result.
-fn mse_sum_batch_8way(
-    network: &mut CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    if network.has_aggregate_squash() {
-        return mse_sum_batch_scattered(
-            network,
-            records,
-            values_per_record,
-            input_size,
-            num_outputs,
-            num_records,
-        );
-    }
-    mse_sum_batch_8way_interleaved(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-    )
-}
-
-/// Record tile width for the fused-MSE record-interleaved forward pass
+/// Record tile width for the fused-loss record-interleaved forward pass
 /// (Issue #530).
 ///
 /// The interleaved kernel re-streams the network's entire synapse array once per
@@ -577,45 +247,8 @@ fn mse_sum_batch_8way(
 /// memory-traffic/footprint trade-off.
 pub const MSE_TILE_LANES: usize = 32;
 
-/// Record-interleaved fused activate + MSE for standard-squash networks
-/// (Issue #384; tunable tile width in Issue #530). Full `R`-record tiles run the
-/// shared interleaved forward pass ([`run_interleaved_forward`]) — the #287
-/// gather that reads each synapse's lanes from contiguous memory — then the MSE
-/// reduction reads each lane's contiguous output slot. The `< R` remainder
-/// steps down the existing ladder: whole 8-record interleaved tiles, then one
-/// 4-record group, then the scalar tail, all on the exact same per-lane kernels
-/// as the scattered path.
-///
-/// Records are reduced into `sum_error` in strict record order at every tier, and
-/// each lane's weighted sum is an independent `bias + Σ w·a` in synapse order, so
-/// the result is bit-identical to the pre-#384 8-way path **and** to any other
-/// tile width.
-///
-/// Only called when the network has no aggregate-squash neuron; the caller
-/// (`mse_sum_batch_8way`) routes aggregate networks to the scattered path.
-///
-/// Scratch reuse (NEAT-AI-scorer#531): writes into `network.mse_inter` and
-/// `network.batch_activations` instead of allocating per call.
-fn mse_sum_batch_8way_interleaved(
-    network: &mut CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    mse_sum_batch_interleaved::<MSE_TILE_LANES>(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-    )
-}
-
 /// Transpose `R` records' inputs into the interleaved buffer and reduce their
-/// squared error after the forward pass — the body shared by every tile tier.
+/// errors after the forward pass — the body shared by every tile tier.
 ///
 /// Walks **input-major**: for each input neuron the `R` lanes are written to
 /// consecutive `inter` slots, so the scratch buffer is filled by a single linear
@@ -623,22 +256,26 @@ fn mse_sum_batch_8way_interleaved(
 /// region once per lane, which stops fitting in L1 as the tile widens.)
 ///
 /// Takes the caller's **running** `sum_error` and returns it with this tile's
-/// per-record MSE added in record order — a seed-taking helper, like the SIMD
+/// per-record errors added in record order — a seed-taking helper, like the SIMD
 /// tail helpers in [`crate::simd::scalar`]. Returning a per-tile partial sum
 /// instead would re-associate the `f64` reduction and break bit-parity with the
 /// scattered path.
 #[inline]
-#[allow(clippy::too_many_arguments)]
-fn interleaved_tile_mse<const R: usize>(
+fn interleaved_tile_error<const R: usize>(
     network: &mut CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
+    config: RecordScanConfig<'_>,
+    layout: &PackedLayout,
     base_idx: usize,
-    inv_outputs: f64,
+    error: &impl Fn(&[f32], &[f32]) -> f64,
     mut sum_error: f64,
 ) -> f64 {
+    let RecordScanConfig {
+        records,
+        input_size,
+        num_outputs,
+        ..
+    } = config;
+    let values_per_record = layout.values_per_record;
     let num_neurons = network.num_neurons;
     let num_inputs = network.num_inputs;
     let output_start = num_neurons - num_outputs;
@@ -658,41 +295,57 @@ fn interleaved_tile_mse<const R: usize>(
 
     run_interleaved_forward::<R>(
         &network.neurons,
+        &network.synapses,
         &network.hot_weights,
         &network.hot_from,
         num_inputs,
         inter,
     );
 
+    // `error` takes a contiguous output slice, so gather each lane's outputs
+    // into the output slots of a buffer the remainder tiers overwrite anyway.
+    let outputs = &mut network.batch_activations[0][output_start..];
     for l in 0..R {
-        let target_base = (base_idx + l) * values_per_record + input_size;
-        let mut sq_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let out_val = inter[(output_start + j) * R + l];
-            let diff = (records[target_base + j] - out_val) as f64;
-            sq_sum += diff * diff;
+        for (j, slot) in outputs.iter_mut().enumerate() {
+            *slot = inter[(output_start + j) * R + l];
         }
-        sum_error += sq_sum * inv_outputs;
+        let target_base = (base_idx + l) * values_per_record + input_size;
+        sum_error += error(&records[target_base..target_base + num_outputs], outputs);
     }
     sum_error
 }
 
-fn mse_sum_batch_interleaved<const R: usize>(
+/// Record-interleaved fused activate + loss (Issue #384; tunable tile width in
+/// Issue #530), for every loss: `error` maps one record's targets and outputs to
+/// its error. Full `R`-record tiles run the shared interleaved forward pass
+/// ([`run_interleaved_forward`]) — the #287 gather that reads each synapse's
+/// lanes from contiguous memory. The `< R` remainder steps down a ladder: whole
+/// 8-record interleaved tiles, then one 4-record group, then the scalar tail.
+///
+/// Records are reduced into `sum_error` in strict record order at every tier, and
+/// each lane's weighted sum is an independent `bias + Σ w·a` in synapse order, so
+/// the result is bit-identical at any tile width.
+///
+/// Scratch reuse (NEAT-AI-scorer#531): writes into `network.mse_inter` and
+/// `network.batch_activations` instead of allocating per call.
+fn interleaved_error_sum<const R: usize>(
     network: &mut CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
+    config: RecordScanConfig<'_>,
+    layout: &PackedLayout,
+    error: impl Fn(&[f32], &[f32]) -> f64,
 ) -> f64 {
     // Issue #533 - fail loud in debug if the SoA hot view has drifted.
     network.debug_assert_hot_soa();
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        return 0.0;
-    };
-
+    let RecordScanConfig {
+        records,
+        input_size,
+        num_outputs,
+        ..
+    } = config;
+    let PackedLayout {
+        values_per_record,
+        num_records,
+    } = *layout;
     let num_neurons = network.num_neurons;
     let num_inputs = network.num_inputs;
     let output_start = num_neurons - num_outputs;
@@ -713,29 +366,19 @@ fn mse_sum_batch_interleaved<const R: usize>(
     // ---- full `R`-record tiles through the interleaved gather ---------------
     let full_tiles = num_records / R;
     for tile in 0..full_tiles {
-        sum_error = interleaved_tile_mse::<R>(
-            network,
-            records,
-            values_per_record,
-            input_size,
-            num_outputs,
-            tile * R,
-            inv_outputs,
-            sum_error,
-        );
+        sum_error =
+            interleaved_tile_error::<R>(network, config, layout, tile * R, &error, sum_error);
     }
 
     // ---- `< R` remainder: whole 8-record interleaved tiles ------------------
     let mut remainder_start = full_tiles * R;
     while num_records - remainder_start >= SCORING_LANES {
-        sum_error = interleaved_tile_mse::<SCORING_LANES>(
+        sum_error = interleaved_tile_error::<SCORING_LANES>(
             network,
-            records,
-            values_per_record,
-            input_size,
-            num_outputs,
+            config,
+            layout,
             remainder_start,
-            inv_outputs,
+            &error,
             sum_error,
         );
         remainder_start += SCORING_LANES;
@@ -743,7 +386,7 @@ fn mse_sum_batch_interleaved<const R: usize>(
 
     // ---- `< 8` remainder: 4-record group then scalar tail -------------------
     // Kept on the exact per-lane kernels of the scattered path so the numerics
-    // match bit-for-bit. This branch never sees an aggregate neuron.
+    // match bit-for-bit.
     // Reuses `batch_activations` (Issue #155 / NEAT-AI-scorer#531).
     let remaining = num_records - remainder_start;
 
@@ -770,6 +413,12 @@ fn mse_sum_batch_interleaved<const R: usize>(
             let squash = SquashType::from(neuron.squash_type);
             let start_synapse = neuron.start_synapse as usize;
             let end_synapse = start_synapse + neuron.num_synapses as usize;
+            if squash.is_aggregate() {
+                for act in &mut network.batch_activations {
+                    act[actual_idx] = neuron_activation_scalar(&network.synapses, act, neuron);
+                }
+                continue;
+            }
             // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
             // `from_index`, and every activation buffer is sized to `num_neurons`.
             let (sum0, sum1, sum2, sum3) = unsafe {
@@ -802,13 +451,10 @@ fn mse_sum_batch_interleaved<const R: usize>(
 
         for r in 0..4 {
             let target_base = (base_idx + r) * values_per_record + input_size;
-            let act = &network.batch_activations[r];
-            let mut sq_sum: f64 = 0.0;
-            for j in 0..num_outputs {
-                let diff = (records[target_base + j] - act[output_start + j]) as f64;
-                sq_sum += diff * diff;
-            }
-            sum_error += sq_sum * inv_outputs;
+            sum_error += error(
+                &records[target_base..target_base + num_outputs],
+                &network.batch_activations[r][output_start..],
+            );
         }
     }
 
@@ -834,279 +480,13 @@ fn mse_sum_batch_interleaved<const R: usize>(
                 neuron_activation_scalar(&network.synapses, &network.batch_activations[0], neuron);
             network.batch_activations[0][num_inputs + neuron_idx] = value;
         }
-        let mut sq_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let diff =
-                (records[target_base + j] - network.batch_activations[0][output_start + j]) as f64;
-            sq_sum += diff * diff;
-        }
-        sum_error += sq_sum * inv_outputs;
+        sum_error += error(
+            &records[target_base..target_base + num_outputs],
+            &network.batch_activations[0][output_start..],
+        );
     }
 
     sum_error
-}
-
-/// Scattered per-lane fused activate + MSE (Issue #1209), used for networks
-/// containing an aggregate squash (Issue #384) and for the 4..7-record
-/// remainder of any forward-only batch.
-///
-/// Issue #445 — MSE runs the shared [`batch_8way_activation`] skeleton like
-/// every other loss kind: 8-record groups, then a 4-record group, then a scalar
-/// tail, with only the per-record squared-error reduction supplied here. The
-/// numerics are unchanged — the same kernels in the same order as the
-/// hand-inlined 8-way and 4-way copies this replaces.
-fn mse_sum_batch_scattered(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        return 0.0;
-    };
-
-    // MSE error calculation: mean((target - output)^2)
-    let mse_error = |records: &[f32],
-                     target_base: usize,
-                     act: &[f32],
-                     output_start: usize,
-                     num_outputs: usize|
-     -> f64 {
-        let mut sq_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let diff = (records[target_base + j] - act[output_start + j]) as f64;
-            sq_sum += diff * diff;
-        }
-        sq_sum * inv_outputs
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        mse_error
-    )
-}
-
-/// Issue #1209 - Batched MAE with 8-record SIMD parallelism.
-fn mae_sum_batch_8way(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        return 0.0;
-    };
-
-    // MAE error calculation: mean(|target - output|)
-    let mae_error = |records: &[f32],
-                     target_base: usize,
-                     act: &[f32],
-                     output_start: usize,
-                     num_outputs: usize|
-     -> f64 {
-        let mut abs_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let diff = (records[target_base + j] - act[output_start + j]) as f64;
-            abs_sum += diff.abs();
-        }
-        abs_sum * inv_outputs
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        mae_error
-    )
-}
-
-/// Issue #1209 - Batched Cross-Entropy with 8-record SIMD parallelism.
-fn cross_entropy_sum_batch_8way(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        return 0.0;
-    };
-
-    const EPSILON: f64 = 1e-15;
-
-    // Cross-Entropy error calculation: -(1/n) * Σ(t * log(o) + (1-t) * log(1-o))
-    let ce_error = |records: &[f32],
-                    target_base: usize,
-                    act: &[f32],
-                    output_start: usize,
-                    num_outputs: usize|
-     -> f64 {
-        let mut ce_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let t = records[target_base + j] as f64;
-            let o_raw = act[output_start + j] as f64;
-            let o = o_raw.clamp(EPSILON, 1.0 - EPSILON);
-            ce_sum -= t * o.ln() + (1.0 - t) * (1.0 - o).ln();
-        }
-        ce_sum * inv_outputs
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        ce_error
-    )
-}
-
-/// Issue #1209 - Batched MAPE with 8-record SIMD parallelism.
-fn mape_sum_batch_8way(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        return 0.0;
-    };
-
-    const EPSILON: f64 = 1e-15;
-
-    // MAPE error calculation: (1/n) * Σ|(output - target) / max(target, ε)|
-    let mape_error = |records: &[f32],
-                      target_base: usize,
-                      act: &[f32],
-                      output_start: usize,
-                      num_outputs: usize|
-     -> f64 {
-        let mut mape_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let t = (records[target_base + j] as f64).max(EPSILON);
-            let o = act[output_start + j] as f64;
-            mape_sum += ((o - t) / t).abs();
-        }
-        mape_sum * inv_outputs
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        mape_error
-    )
-}
-
-/// Issue #1209 - Batched MSLE with 8-record SIMD parallelism.
-fn msle_sum_batch_8way(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    if num_outputs == 0 {
-        return 0.0;
-    }
-
-    const EPSILON: f64 = 1e-15;
-
-    // MSLE error calculation: Σ(log(max(target, ε)) - log(max(output, ε)))
-    // Note: No averaging per record to match JS implementation
-    let msle_error = |records: &[f32],
-                      target_base: usize,
-                      act: &[f32],
-                      output_start: usize,
-                      num_outputs: usize|
-     -> f64 {
-        let mut msle_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let t = (records[target_base + j] as f64).max(EPSILON);
-            let o = (act[output_start + j] as f64).max(EPSILON);
-            msle_sum += t.ln() - o.ln();
-        }
-        msle_sum
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        msle_error
-    )
-}
-
-/// Issue #1209 - Batched Hinge with 8-record SIMD parallelism.
-fn hinge_sum_batch_8way(
-    network: &CompiledNetwork,
-    records: &[f32],
-    values_per_record: usize,
-    input_size: usize,
-    num_outputs: usize,
-    num_records: usize,
-) -> f64 {
-    if num_outputs == 0 {
-        return 0.0;
-    }
-
-    // Hinge error calculation: Σmax(0, 1 - target * output)
-    // Note: No averaging per record to match JS implementation
-    let hinge_error = |records: &[f32],
-                       target_base: usize,
-                       act: &[f32],
-                       output_start: usize,
-                       num_outputs: usize|
-     -> f64 {
-        let mut hinge_sum: f64 = 0.0;
-        for j in 0..num_outputs {
-            let t = records[target_base + j] as f64;
-            let o = act[output_start + j] as f64;
-            hinge_sum += (1.0 - t * o).max(0.0);
-        }
-        hinge_sum
-    };
-
-    batch_8way_activation!(
-        network,
-        records,
-        values_per_record,
-        input_size,
-        num_outputs,
-        num_records,
-        hinge_error
-    )
 }
 
 /// Fused activate + MAE (Mean Absolute Error) calculation for batch scoring.
@@ -1134,22 +514,6 @@ pub fn mae_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    if forward_only && layout.num_records >= 8 {
-        return mae_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     let inv_outputs: f64 = if num_outputs > 0 {
         1.0 / (num_outputs as f64)
     } else {
@@ -1189,22 +553,6 @@ pub fn cross_entropy_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    if forward_only && layout.num_records >= 8 {
-        return cross_entropy_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     let inv_outputs: f64 = if num_outputs > 0 {
         1.0 / (num_outputs as f64)
     } else {
@@ -1248,22 +596,6 @@ pub fn mape_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    if forward_only && layout.num_records >= 8 {
-        return mape_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     let inv_outputs: f64 = if num_outputs > 0 {
         1.0 / (num_outputs as f64)
     } else {
@@ -1306,22 +638,6 @@ pub fn msle_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    if forward_only && layout.num_records >= 8 {
-        return msle_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     const EPSILON: f64 = 1e-15;
 
     packed_record_scan(network, config, |targets, outputs| {
@@ -1360,22 +676,6 @@ pub fn hinge_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let Some(layout) = config.layout() else {
-        return 0.0;
-    };
-
-    // Issue #1209 - Use batched 8-record SIMD path for forward-only networks
-    if forward_only && layout.num_records >= 8 {
-        return hinge_sum_batch_8way(
-            network,
-            records,
-            layout.values_per_record,
-            input_size,
-            num_outputs,
-            layout.num_records,
-        );
-    }
-
     packed_record_scan(network, config, |targets, outputs| {
         // Per-record Hinge = Σmax(0, 1 - target * output)
         // Note: No averaging per record to match JS implementation
@@ -1922,19 +1222,21 @@ mod tests {
 
 #[cfg(test)]
 mod interleaved_mse_parity {
-    //! Issue #384 - bit-identity guard for rerouting the fused MSE batch loss
-    //! lane through the #287 record-interleaved gather.
+    //! Issue #384 - bit-identity guard for running the fused batch losses on the
+    //! #287 record-interleaved gather.
     //!
-    //! `mse_sum_batch_8way` now dispatches standard-squash networks to
-    //! [`mse_sum_batch_8way_interleaved`] and aggregate networks to the
-    //! unchanged [`mse_sum_batch_scattered`]. These "what" tests assert the
-    //! interleaved result is **bit-identical** (`f64::to_bits`) to the scattered
-    //! path it replaces across the record counts that straddle the 8-record
-    //! group boundary, so a lane-transpose bug, a changed `f64` accumulation
-    //! order, or a wrong remainder split would break the assertion.
+    //! Every loss scores forward-only records through [`interleaved_error_sum`].
+    //! These "what" tests assert its result is **bit-identical**
+    //! (`f64::to_bits`) to a scattered per-lane scan across the record counts
+    //! that straddle the 8-record group boundary, so a lane-transpose bug, a
+    //! changed `f64` accumulation order, or a wrong remainder split would break
+    //! the assertion.
 
     use super::*;
     use crate::network::{NeuronData, SynapseData};
+    use crate::simd::weighted_sum_simd_8records_unchecked;
+    use crate::squash_simd::squash_x8;
+    use crate::synapse_type::SynapseType;
 
     /// Build a forward-only network: `num_inputs` inputs fully connected into
     /// two hidden neurons and one output neuron, every non-input neuron using
@@ -1950,7 +1252,8 @@ mod interleaved_mse_parity {
                 synapses.push(SynapseData {
                     weight: 0.31 - 0.13 * (i as f32) + 0.09 * (h as f32),
                     from_index: i as u16,
-                    synapse_type: 0,
+                    // Every role, so an `If` neuron takes both branches.
+                    synapse_type: (i % 4) as u8,
                 });
             }
             neurons.push(NeuronData {
@@ -1965,20 +1268,24 @@ mod interleaved_mse_parity {
         let start = synapses.len() as u32;
         let hidden0 = num_inputs as u16;
         let hidden1 = num_inputs as u16 + 1;
-        synapses.push(SynapseData {
-            weight: 0.55,
-            from_index: hidden0,
-            synapse_type: 0,
-        });
-        synapses.push(SynapseData {
-            weight: -0.42,
-            from_index: hidden1,
-            synapse_type: 0,
-        });
+        // (weight, source, role): an `If` output needs a condition and both
+        // branches, or it returns its bias whatever the hidden neurons hold.
+        let output_synapses = [
+            (0.55, hidden0, SynapseType::Positive),
+            (-0.42, hidden1, SynapseType::Negative),
+            (0.9, hidden0, SynapseType::Condition),
+        ];
+        for (weight, from_index, role) in output_synapses {
+            synapses.push(SynapseData {
+                weight,
+                from_index,
+                synapse_type: role as u8,
+            });
+        }
         neurons.push(NeuronData {
             bias: 0.02,
             start_synapse: start,
-            num_synapses: 2,
+            num_synapses: 3,
             squash_type: squash as u8,
             is_constant: false,
         });
@@ -1987,69 +1294,384 @@ mod interleaved_mse_parity {
             .expect("fixture must satisfy the load-time index invariant")
     }
 
-    /// Packed `[inputs..., target]` records with distinct per-record values so a
-    /// lane mix-up in the transpose or MSE reduction cannot hide.
-    fn build_records(num_records: usize, input_size: usize) -> Vec<f32> {
-        let values_per_record = input_size + 1;
+    /// Packed `[inputs..., targets...]` records with distinct per-record values so
+    /// a lane mix-up in the transpose or the loss reduction cannot hide.
+    fn build_records(num_records: usize, input_size: usize, num_outputs: usize) -> Vec<f32> {
+        let values_per_record = input_size + num_outputs;
         let mut records = vec![0.0f32; num_records * values_per_record];
         for r in 0..num_records {
             let base = r * values_per_record;
             for i in 0..input_size {
                 records[base + i] = -1.3 + 0.29 * (r as f32) - 0.17 * (i as f32);
             }
-            records[base + input_size] = 0.2 + 0.031 * (r as f32);
+            for j in 0..num_outputs {
+                records[base + input_size + j] = 0.2 + 0.031 * (r as f32) + 0.23 * (j as f32);
+            }
         }
         records
     }
 
+    /// Scattered per-lane scan: eight separate activation buffers, records
+    /// grouped 8 → 4 → 1. This was the shipped kernel for every loss before the
+    /// interleaved one, and stays as the oracle because it shares neither the
+    /// memory layout nor the gather.
+    fn scattered_error_sum(
+        network: &CompiledNetwork,
+        records: &[f32],
+        input_size: usize,
+        num_outputs: usize,
+        error: impl Fn(&[f32], &[f32]) -> f64,
+    ) -> f64 {
+        let values_per_record = input_size + num_outputs;
+        let num_records = records.len() / values_per_record;
+
+        let num_neurons = network.num_neurons;
+        let num_inputs = network.num_inputs;
+        let mut act0: Vec<f32> = vec![0.0; num_neurons];
+        let mut act1: Vec<f32> = vec![0.0; num_neurons];
+        let mut act2: Vec<f32> = vec![0.0; num_neurons];
+        let mut act3: Vec<f32> = vec![0.0; num_neurons];
+        let mut act4: Vec<f32> = vec![0.0; num_neurons];
+        let mut act5: Vec<f32> = vec![0.0; num_neurons];
+        let mut act6: Vec<f32> = vec![0.0; num_neurons];
+        let mut act7: Vec<f32> = vec![0.0; num_neurons];
+
+        let mut sum_error: f64 = 0.0;
+        let output_start = num_neurons - num_outputs;
+
+        // Process in batches of 8
+        let full_batches = num_records / 8;
+        for batch in 0..full_batches {
+            let base_idx = batch * 8;
+
+            // Load inputs for all 8 records
+            for r in 0..8 {
+                let record_idx = base_idx + r;
+                let base = record_idx * values_per_record;
+                let inputs = &records[base..base + input_size];
+                let act = match r {
+                    0 => &mut act0,
+                    1 => &mut act1,
+                    2 => &mut act2,
+                    3 => &mut act3,
+                    4 => &mut act4,
+                    5 => &mut act5,
+                    6 => &mut act6,
+                    _ => &mut act7,
+                };
+                load_record(act, inputs, num_inputs);
+            }
+
+            // Process each neuron for all 8 records
+            for (neuron_idx, neuron) in network.neurons.iter().enumerate() {
+                let actual_idx = num_inputs + neuron_idx;
+
+                if neuron.is_constant {
+                    let val = apply_limit_range(SquashType::Identity, neuron.bias);
+                    act0[actual_idx] = val;
+                    act1[actual_idx] = val;
+                    act2[actual_idx] = val;
+                    act3[actual_idx] = val;
+                    act4[actual_idx] = val;
+                    act5[actual_idx] = val;
+                    act6[actual_idx] = val;
+                    act7[actual_idx] = val;
+                } else {
+                    let squash = SquashType::from(neuron.squash_type);
+                    let start_synapse = neuron.start_synapse as usize;
+                    let end_synapse = start_synapse + neuron.num_synapses as usize;
+
+                    match squash {
+                        // Aggregate squashes stay on the exact single-record path.
+                        s if s.is_aggregate() => {
+                            for act in [
+                                &mut act0, &mut act1, &mut act2, &mut act3, &mut act4, &mut act5,
+                                &mut act6, &mut act7,
+                            ] {
+                                let value =
+                                    neuron_activation_scalar(&network.synapses, act, neuron);
+                                act[actual_idx] = value;
+                            }
+                        }
+                        _ => {
+                            let (sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7) =
+                                // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
+                                // `from_index`, and every activation buffer is sized to `num_neurons`.
+                                unsafe { weighted_sum_simd_8records_unchecked(
+                                    &network.synapses,
+                                    &act0,
+                                    &act1,
+                                    &act2,
+                                    &act3,
+                                    &act4,
+                                    &act5,
+                                    &act6,
+                                    &act7,
+                                    start_synapse,
+                                    end_synapse,
+                                    neuron.bias,
+                                ) };
+
+                            // Hot transcendental squashes evaluate all 8 batch
+                            // lanes at once via the vectorised approximation
+                            // (Issue #180); other types keep the scalar inline
+                            // squash so their numerics are unchanged.
+                            let sums = [sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7];
+                            let squashed = match squash_x8(squash, sums) {
+                                Some(vec) => vec,
+                                None => {
+                                    sums.map(|sum| inline_squash(neuron.squash_type, squash, sum))
+                                }
+                            };
+
+                            // Issue #245: resolve the output range once per
+                            // neuron and clamp all 8 lanes through the bounds.
+                            let (low, high) = apply_get_range(squash);
+                            act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
+                            act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
+                            act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
+                            act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
+                            act4[actual_idx] = apply_limit_range_bounds(low, high, squashed[4]);
+                            act5[actual_idx] = apply_limit_range_bounds(low, high, squashed[5]);
+                            act6[actual_idx] = apply_limit_range_bounds(low, high, squashed[6]);
+                            act7[actual_idx] = apply_limit_range_bounds(low, high, squashed[7]);
+                        }
+                    }
+                }
+            }
+
+            // Calculate error for all 8 records
+            for r in 0..8 {
+                let record_idx = base_idx + r;
+                let target_base = record_idx * values_per_record + input_size;
+                let act = match r {
+                    0 => &act0,
+                    1 => &act1,
+                    2 => &act2,
+                    3 => &act3,
+                    4 => &act4,
+                    5 => &act5,
+                    6 => &act6,
+                    _ => &act7,
+                };
+                sum_error += error(
+                    &records[target_base..target_base + num_outputs],
+                    &act[output_start..output_start + num_outputs],
+                );
+            }
+        }
+
+        // Handle remainder: use 4-way for 4-7 remaining records
+        let remainder_start = full_batches * 8;
+        let remaining = num_records - remainder_start;
+
+        if remaining >= 4 {
+            let four_way_batches = remaining / 4;
+            for batch in 0..four_way_batches {
+                let base_idx = remainder_start + batch * 4;
+
+                for r in 0..4 {
+                    let record_idx = base_idx + r;
+                    let base = record_idx * values_per_record;
+                    let inputs = &records[base..base + input_size];
+                    let act = match r {
+                        0 => &mut act0,
+                        1 => &mut act1,
+                        2 => &mut act2,
+                        _ => &mut act3,
+                    };
+                    load_record(act, inputs, num_inputs);
+                }
+
+                for (neuron_idx, neuron) in network.neurons.iter().enumerate() {
+                    let actual_idx = num_inputs + neuron_idx;
+
+                    if neuron.is_constant {
+                        let val = apply_limit_range(SquashType::Identity, neuron.bias);
+                        act0[actual_idx] = val;
+                        act1[actual_idx] = val;
+                        act2[actual_idx] = val;
+                        act3[actual_idx] = val;
+                    } else {
+                        let squash = SquashType::from(neuron.squash_type);
+                        let start_synapse = neuron.start_synapse as usize;
+                        let end_synapse = start_synapse + neuron.num_synapses as usize;
+
+                        match squash {
+                            // Aggregate squashes stay on the exact single-record path.
+                            s if s.is_aggregate() => {
+                                for act in [&mut act0, &mut act1, &mut act2, &mut act3] {
+                                    let value =
+                                        neuron_activation_scalar(&network.synapses, act, neuron);
+                                    act[actual_idx] = value;
+                                }
+                            }
+                            _ => {
+                                // SAFETY: loaded `CompiledNetwork` — `new` rejected every out-of-range
+                                // `from_index`, and every activation buffer is sized to `num_neurons`.
+                                let (sum0, sum1, sum2, sum3) = unsafe {
+                                    weighted_sum_simd_4records_unchecked(
+                                        &network.synapses,
+                                        &act0,
+                                        &act1,
+                                        &act2,
+                                        &act3,
+                                        start_synapse,
+                                        end_synapse,
+                                        neuron.bias,
+                                    )
+                                };
+
+                                // Vectorised squash for the hot transcendental
+                                // types (Issue #180); scalar fallback otherwise.
+                                let sums = [sum0, sum1, sum2, sum3];
+                                let squashed = match squash_x4(squash, sums) {
+                                    Some(vec) => vec,
+                                    None => sums
+                                        .map(|sum| inline_squash(neuron.squash_type, squash, sum)),
+                                };
+
+                                // Issue #245: resolve the range once per neuron.
+                                let (low, high) = apply_get_range(squash);
+                                act0[actual_idx] = apply_limit_range_bounds(low, high, squashed[0]);
+                                act1[actual_idx] = apply_limit_range_bounds(low, high, squashed[1]);
+                                act2[actual_idx] = apply_limit_range_bounds(low, high, squashed[2]);
+                                act3[actual_idx] = apply_limit_range_bounds(low, high, squashed[3]);
+                            }
+                        }
+                    }
+                }
+
+                for r in 0..4 {
+                    let record_idx = base_idx + r;
+                    let target_base = record_idx * values_per_record + input_size;
+                    let act = match r {
+                        0 => &act0,
+                        1 => &act1,
+                        2 => &act2,
+                        _ => &act3,
+                    };
+                    sum_error += error(
+                        &records[target_base..target_base + num_outputs],
+                        &act[output_start..output_start + num_outputs],
+                    );
+                }
+            }
+        }
+
+        // Handle final remainder with single-record processing
+        let final_remainder_start = remainder_start + (remaining / 4) * 4;
+        for record_idx in final_remainder_start..num_records {
+            let base = record_idx * values_per_record;
+            let inputs = &records[base..base + input_size];
+            let target_base = base + input_size;
+
+            load_record(&mut act0, inputs, num_inputs);
+
+            for i in num_inputs..num_neurons {
+                act0[i] = 0.0;
+            }
+
+            for (neuron_idx, neuron) in network.neurons.iter().enumerate() {
+                let value = neuron_activation_scalar(&network.synapses, &act0, neuron);
+                act0[num_inputs + neuron_idx] = value;
+            }
+
+            sum_error += error(
+                &records[target_base..target_base + num_outputs],
+                &act0[output_start..output_start + num_outputs],
+            );
+        }
+
+        sum_error
+    }
+
+    /// A loss that depends on output order and on which record it is given, so
+    /// swapped outputs or lanes change the sum.
+    fn position_sensitive_error(targets: &[f32], outputs: &[f32]) -> f64 {
+        targets
+            .iter()
+            .zip(outputs)
+            .enumerate()
+            .map(|(j, (t, o))| (j as f64 + 1.0) * f64::from(t - o).abs())
+            .sum()
+    }
+
     /// Assert the tile-`R` interleaved kernel is bit-identical to the scattered
-    /// oracle. The oracle reaches the same value by a genuinely independent
-    /// route — the per-lane scattered kernels driven by the shared 8 → 4 → 1
-    /// skeleton — so a lane-transpose slip, a wrong remainder split, or a
-    /// changed `f64` reduction order in the tiled path moves only one side.
+    /// oracle, for one output and for several. The oracle reaches the same value
+    /// by a genuinely independent route, so a lane-transpose slip, a wrong
+    /// remainder split, or a changed `f64` reduction order in the tiled path
+    /// moves only one side.
     fn assert_bit_identical<const R: usize>(squash: SquashType, num_records: usize) {
         let input_size = 6;
         let mut net = build_network(input_size, squash);
-        assert!(
-            !net.has_aggregate_squash(),
-            "{squash:?} must route through the interleaved path"
-        );
-        let records = build_records(num_records, input_size);
-        let values_per_record = input_size + 1;
+        for num_outputs in [1, 3] {
+            let records = build_records(num_records, input_size, num_outputs);
+            let config = RecordScanConfig::new(&records, input_size, num_outputs, true);
+            let layout = config.layout().expect("fixture holds whole records");
+            for (name, error) in [
+                ("MSE", mse_record as fn(&[f32], &[f32]) -> f64),
+                ("position-sensitive", position_sensitive_error),
+            ] {
+                let interleaved = interleaved_error_sum::<R>(&mut net, config, &layout, error);
+                let scattered = scattered_error_sum(&net, &records, input_size, num_outputs, error);
+                assert_eq!(
+                    interleaved.to_bits(),
+                    scattered.to_bits(),
+                    "{squash:?} {name} R={R} n={num_records} outputs={num_outputs}: interleaved {interleaved} not bit-identical to scattered {scattered}"
+                );
+            }
+        }
+    }
 
-        let interleaved = mse_sum_batch_interleaved::<R>(
-            &mut net,
-            &records,
-            values_per_record,
-            input_size,
-            1,
-            num_records,
-        );
-        let scattered = mse_sum_batch_scattered(
-            &net,
-            &records,
-            values_per_record,
-            input_size,
-            1,
-            num_records,
-        );
-        assert_eq!(
-            interleaved.to_bits(),
-            scattered.to_bits(),
-            "{squash:?} R={R} n={num_records}: interleaved MSE {interleaved} not bit-identical to scattered {scattered}"
-        );
+    /// Every public loss gives the batched kernel its own per-record error: the
+    /// sum over a forward-only buffer equals the records scored one at a time.
+    #[test]
+    fn every_loss_matches_its_records_scored_one_at_a_time() {
+        type Loss = fn(&mut CompiledNetwork, &[f32], usize, usize, bool) -> f64;
+        let losses: [(&str, Loss); 7] = [
+            ("MSE", mse_sum_batch_packed),
+            ("MAE", mae_sum_batch_packed),
+            ("cross entropy", cross_entropy_sum_batch_packed),
+            ("MAPE", mape_sum_batch_packed),
+            ("MSLE", msle_sum_batch_packed),
+            ("hinge", hinge_sum_batch_packed),
+            ("categorical", categorical_error_sum_batch_packed),
+        ];
+        let input_size = 6;
+        // Logistic keeps outputs inside (0, 1), where the log losses are defined.
+        let mut net = build_network(input_size, SquashType::Logistic);
+        for num_outputs in [1, 3] {
+            for n in (1..=9).chain([12, 13, 15, 31, 32, 33, 45, 71]) {
+                let records = build_records(n, input_size, num_outputs);
+                for (name, loss) in losses {
+                    let batched = loss(&mut net, &records, input_size, num_outputs, true);
+                    let singly: f64 = records
+                        .chunks(input_size + num_outputs)
+                        .map(|record| loss(&mut net, record, input_size, num_outputs, true))
+                        .sum();
+                    assert!(
+                        (batched - singly).abs() <= 1e-5 * singly.abs().max(1.0),
+                        "{name} n={n} outputs={num_outputs}: batched {batched}, one at a time {singly}"
+                    );
+                }
+            }
+        }
     }
 
     /// Record counts straddling every tier boundary of the 8-lane ladder:
-    /// 8 = one full group; 9 = group + scalar tail; 12 = group + 4-way
+    /// 4/5/7 = a 4-way group with no full group before it; 8 = one full group; 9 = group + scalar tail; 12 = group + 4-way
     /// remainder; 13/15 = group + 4-way + scalar tail; 16 = two full groups;
     /// 4096 = the production steady state (all full groups). At the wider tiles
     /// these also cover "no full tile at all" (n < R) and "full tile + 8-record
     /// remainder tiles", which is the ladder Issue #530 adds.
-    const BOUNDARY_COUNTS: [usize; 15] =
-        [8, 9, 12, 13, 15, 16, 17, 24, 31, 32, 33, 40, 64, 71, 4096];
+    const BOUNDARY_COUNTS: [usize; 18] = [
+        4, 5, 7, 8, 9, 12, 13, 15, 16, 17, 24, 31, 32, 33, 40, 64, 71, 4096,
+    ];
 
-    const PARITY_SQUASHES: [SquashType; 7] = [
+    /// The last three are the aggregates: they reduce in the interleaved layout
+    /// too, and must match the scattered path's one-record-at-a-time kernel.
+    const PARITY_SQUASHES: [SquashType; 10] = [
         SquashType::Tanh,
         SquashType::Logistic,
         SquashType::Gelu,
@@ -2057,6 +1679,9 @@ mod interleaved_mse_parity {
         SquashType::Relu,
         SquashType::Identity,
         SquashType::Sine,
+        SquashType::Minimum,
+        SquashType::Maximum,
+        SquashType::If,
     ];
 
     #[test]
@@ -2102,44 +1727,6 @@ mod interleaved_mse_parity {
         }
     }
 
-    /// A network with an aggregate squash must dispatch to the unchanged
-    /// scattered kernel — never the interleaved gather (whose standard-only
-    /// `squash_x8` fallback would mis-evaluate an aggregate neuron). Asserting
-    /// the public `mse_sum_batch_8way` dispatcher is bit-identical to
-    /// `mse_sum_batch_scattered` proves the routing, and keeps aggregate
-    /// networks bit-identical to their pre-#384 result.
-    #[test]
-    fn aggregate_dispatch_stays_on_scattered_path() {
-        let input_size = 6;
-        let values_per_record = input_size + 1;
-        // Codes 35 and 36 (Issue #831) and 37 (`MEAN`, Issue #977) are
-        // retired: such a network cannot be loaded, so the dispatch sweep
-        // covers the three loadable aggregates.
-        for squash in [SquashType::Minimum, SquashType::Maximum, SquashType::If] {
-            let mut net = build_network(input_size, squash);
-            assert!(
-                net.has_aggregate_squash(),
-                "{squash:?} must be detected as an aggregate squash"
-            );
-            // Multiples of 8 only: the dispatch guarantee (aggregate → scattered)
-            // is proven by the full-group path, which handles every aggregate
-            // type. The scattered path's `< 8` aggregate remainder handling is a
-            // pre-existing concern untouched by #384, so it is out of scope here.
-            for &n in &[8usize, 16, 24, 4096] {
-                let records = build_records(n, input_size);
-                let dispatched =
-                    mse_sum_batch_8way(&mut net, &records, values_per_record, input_size, 1, n);
-                let scattered =
-                    mse_sum_batch_scattered(&net, &records, values_per_record, input_size, 1, n);
-                assert_eq!(
-                    dispatched.to_bits(),
-                    scattered.to_bits(),
-                    "{squash:?} n={n}: aggregate dispatch diverged from scattered path"
-                );
-            }
-        }
-    }
-
     /// Fail-loud guard (debug builds): a hot view that has drifted from
     /// `synapses` must panic rather than score silently-wrong numbers.
     ///
@@ -2162,7 +1749,7 @@ mod interleaved_mse_parity {
         // Same entry point the test drove before Issue #625 moved it in-crate, so
         // `mse_sum_batch_packed`'s own guard call stays pinned rather than only
         // the interleaved kernel's.
-        let records = build_records(8, input_size);
+        let records = build_records(8, input_size, 1);
         let _ = mse_sum_batch_packed(&mut net, &records, input_size, 1, true);
     }
 }

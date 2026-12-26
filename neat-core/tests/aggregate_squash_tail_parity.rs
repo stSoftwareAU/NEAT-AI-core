@@ -145,9 +145,8 @@ fn mse_scalar_tail_matches_reference_for_every_aggregate_squash() {
 
 #[test]
 fn shared_8way_scalar_tail_matches_reference_for_every_aggregate_squash() {
-    // MAE, cross-entropy, MAPE, MSLE and hinge all share the 8-way activation
-    // macro, so they share one scalar tail. Counts 9 and 13 leave that tail
-    // non-empty; the 8-way path needs at least 8 records.
+    // MAE, cross-entropy, MAPE, MSLE and hinge all share one batched kernel, so
+    // they share one scalar tail. Counts 9 and 13 leave that tail non-empty.
     let losses: [(&str, PackedLoss); 5] = [
         ("mae", mae_sum_batch_packed),
         ("cross_entropy", cross_entropy_sum_batch_packed),

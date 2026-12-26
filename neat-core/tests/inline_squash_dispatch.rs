@@ -212,9 +212,8 @@ const PACKED_LOSSES: [(&str, PackedLoss); 6] = [
 ];
 
 /// Two inputs feeding a `Minimum` aggregate hidden neuron and a `squash`
-/// output neuron. The aggregate routes MSE onto the *scattered* 8-way kernel,
-/// which carries its own copy of the dispatch for the standard-squash neurons
-/// travelling with it.
+/// output neuron. The two take different branches of the batched kernel,
+/// and the standard-squash neuron must score the same beside an aggregate.
 fn mixed_aggregate_network(squash: SquashType) -> CompiledNetwork {
     let synapses = vec![
         SynapseData {
@@ -272,7 +271,7 @@ fn mixed_records(num_records: usize) -> Vec<f32> {
 }
 
 #[test]
-fn scattered_mse_fallback_squash_matches_the_scalar_reference() {
+fn mixed_aggregate_mse_fallback_squash_matches_the_scalar_reference() {
     for num_records in [8usize, 13] {
         let records = mixed_records(num_records);
         for squash in FALLBACK_SQUASHES {
@@ -282,7 +281,7 @@ fn scattered_mse_fallback_squash_matches_the_scalar_reference() {
             let scalar = mse_sum_batch_packed(&mut scalar_net, &records, 2, 1, false);
             assert!(
                 (batched - scalar).abs() <= 1.0e-6 * (num_records as f64),
-                "scattered mse {squash:?} n={num_records}: batched {batched} vs scalar {scalar}"
+                "mixed aggregate mse {squash:?} n={num_records}: batched {batched} vs scalar {scalar}"
             );
         }
     }

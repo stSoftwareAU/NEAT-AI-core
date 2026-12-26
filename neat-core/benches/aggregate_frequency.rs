@@ -1,9 +1,9 @@
 //! Aggregate-frequency sweep for production-scale inference (Issue #510).
 //!
-//! Three groups — `aggregate_forward_pass`, `aggregate_traced` and
-//! `aggregate_scoring` — push the `production_exact` creature (2,461 inputs,
+//! Four groups — `aggregate_forward_pass`, `aggregate_traced`,
+//! `aggregate_scoring` and `aggregate_mse` — push the `production_exact` creature (2,461 inputs,
 //! 1,666 non-input neurons, exactly 21,513 synapses) through forward-only,
-//! traced and batched scoring while sweeping the **fraction of neurons using an
+//! traced, batched scoring and fused activate + MSE while sweeping the **fraction of neurons using an
 //! aggregate squash** (`Minimum`/`Maximum`/`If`). Topology, weights and biases
 //! are untouched by the rewrite, so aggregate frequency is the only variable.
 //!
@@ -18,6 +18,7 @@
 //! neuron, so its session-to-session spread measures the host's noise floor.
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use neat_core::loss::mse_sum_batch_packed;
 use std::hint::black_box;
 
 #[allow(dead_code)] // shared fixture module; this bench uses only a subset
@@ -115,5 +116,45 @@ fn bench_scoring(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_forward_pass, bench_traced, bench_scoring);
+/// The same shard through the fused activate + MSE entry point, the one
+/// NEAT-AI-scorer calls.
+fn bench_mse(c: &mut Criterion) {
+    let spec = production_exact();
+    let mut group = c.benchmark_group("aggregate_mse");
+    group.sample_size(20);
+    for percent in AGGREGATE_PERCENTS {
+        let mut net = with_aggregates(build_network(spec, 0x5EED), percent);
+        let (inputs, outputs) = (spec.num_inputs, spec.num_outputs);
+        let records: Vec<f32> = build_records(inputs + outputs, PRODUCTION_SCORING_RECORDS)
+            .into_iter()
+            .flatten()
+            .collect();
+        let label = format!("agg{percent}pct_n{}", aggregate_count(&net));
+        group.throughput(Throughput::Elements(PRODUCTION_SCORING_RECORDS as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(label),
+            &records,
+            |b, records| {
+                b.iter(|| {
+                    black_box(mse_sum_batch_packed(
+                        &mut net,
+                        black_box(records),
+                        inputs,
+                        outputs,
+                        true,
+                    ))
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_forward_pass,
+    bench_traced,
+    bench_scoring,
+    bench_mse
+);
 criterion_main!(benches);
