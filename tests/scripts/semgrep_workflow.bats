@@ -234,6 +234,30 @@ PY
   [ "$status" -eq 0 ]
 }
 
+# `semgrep ci` exits 0 by default when Semgrep itself fails (NEAT-AI#4425).
+@test "every semgrep ci call fails the job when semgrep itself fails" {
+  if ! command -v python3 &>/dev/null; then
+    skip "python3 required for YAML parsing"
+  fi
+  run python3 - <<PY
+import re, yaml
+data = yaml.safe_load(open("$WF"))
+# Shell comments are dropped, so prose naming the command does not count.
+lines = [
+    line
+    for job in data["jobs"].values()
+    for step in job.get("steps", [])
+    for line in step.get("run", "").splitlines()
+    if not line.lstrip().startswith("#")
+]
+calls = [line for line in lines if re.search(r"semgrep ci\b", line)]
+assert len(calls) == 2, calls
+for call in calls:
+    assert "--no-suppress-errors" in call, call
+PY
+  [ "$status" -eq 0 ]
+}
+
 # `semgrep ci` refuses `--config` when SEMGREP_APP_TOKEN is set, then exits
 # without scanning (NEAT-AI#4403).
 @test "semgrep.yml never puts SEMGREP_APP_TOKEN in scope" {
