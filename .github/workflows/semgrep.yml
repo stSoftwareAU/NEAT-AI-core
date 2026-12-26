@@ -89,6 +89,9 @@ jobs:
 
       # No SEMGREP_APP_TOKEN: `semgrep ci` refuses `--config` when that token is
       # set, so configuring the secret would stop the scan (NEAT-AI#4403).
+      # `--no-suppress-errors` makes the job fail when Semgrep itself fails; by
+      # default `semgrep ci` exits 0 there, so a crashed scan would pass
+      # (NEAT-AI#4425).
       - name: Semgrep scan
         env:
           SEMGREP_MODE: ${{ steps.obtain.outputs.mode }}
@@ -99,7 +102,7 @@ jobs:
               -v "$GITHUB_WORKSPACE:/src" \
               -w /src \
               "$SEMGREP_IMAGE" \
-              sh -c 'git config --global --add safe.directory /src && semgrep ci --config p/default'
+              sh -c 'git config --global --add safe.directory /src && semgrep ci --config p/default --no-suppress-errors'
           else
-            semgrep ci --config p/default
+            semgrep ci --config p/default --no-suppress-errors
           fi
