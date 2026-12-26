@@ -112,6 +112,7 @@ jobs:
             scripts/check-deno-pin.sh
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
       # Runs on every PR, not only when something moved: the copies are the
