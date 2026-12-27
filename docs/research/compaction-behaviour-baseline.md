@@ -1,5 +1,14 @@
 # Behaviour-guard captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_behaviour.json` was last written by
+> [capture-producing commit `e9d694bca9011b44d7762bbe5ca549ecc38fce72`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/e9d694bca9011b44d7762bbe5ca549ecc38fce72).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Three records in `neat-core/tests/golden/compact_legacy_behaviour.json` capture
 all three original
 [`CompactBehaviourGuard.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/CompactBehaviourGuard.ts)
@@ -44,7 +53,7 @@ representative consumer fitness. In particular, the absent LOGISTIC candidate
 must not be reported as a measured guard rejection. The wrapper still computes
 both variants internally; this capture does not time a safe-only algorithm.
 
-## Validation and reproduction
+## Validation and reproduction (historical harness)
 
 All three originals passed unchanged. Every raw input and test name was
 independently matched to the original declarations. The integrity test failed

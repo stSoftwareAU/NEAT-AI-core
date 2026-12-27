@@ -1,5 +1,14 @@
 # Large-weight simplification baseline (Issue #778)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_simplify.json` was last written by
+> [capture-producing commit `7b7793943cd8e1c449407287e37ddbc75c17d3e7`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/7b7793943cd8e1c449407287e37ddbc75c17d3e7).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 `neat-core/tests/golden/compact_legacy_simplify.json` freezes
 `simplifyLargeWeights` from NEAT-AI at revision
 `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`. It holds 23 cases, a
@@ -47,7 +56,7 @@ delegates to `neat_core::score`, the one copy of the formula in neat-core.
 NEAT-AI-scorer's `rust_scorer/src/scoring.rs` still restates it until it imports
 from `neat_core::score`; both are pinned to the same corpus.
 
-## Reproduction
+## Reproduction (historical harness)
 
 ```sh
 deno run -A --config ../NEAT-AI/deno.json \

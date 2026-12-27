@@ -1,5 +1,14 @@
 # Parallel bridge ordering and refusal captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_bridges.json` was last written by
+> [capture-producing commit `254b724a2e5ffb8c4e98d0fc3ab0263529d09def`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/254b724a2e5ffb8c4e98d0fc3ab0263529d09def).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Four records in `neat-core/tests/golden/compact_legacy_bridges.json` preserve
 the first four original tests in
 [`ParallelBridgeMergeOrdering.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/ParallelBridgeMergeOrdering.ts).
@@ -49,7 +58,7 @@ recurrent case makes no claim about recurrent activation equivalence.
 helper captures natively, in `neat-core/tests/compact_parallel_bridge.rs`; the
 `compactCreature` whole-pipeline captures stay TypeScript-only.
 
-## Verification and reproduction
+## Verification and reproduction (historical harness)
 
 The integrity test failed before the new fixture existed. All four raw inputs
 and both 25-row corpora were independently compared with the original test's

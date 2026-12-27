@@ -1,5 +1,14 @@
 # Unused-choice baseline (Issue #778)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_unused.json` was last written by
+> [capture-producing commit `21438fecbd76a2f17c2d3b071866ecc1d0023da9`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/21438fecbd76a2f17c2d3b071866ecc1d0023da9).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 `neat-core/tests/golden/compact_legacy_unused.json` freezes what `compactUnused`
 chooses at NEAT-AI revision `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`: the
 removed neuron, the removal branch and every RNG draw. It holds 14 cases from
@@ -71,7 +80,7 @@ recorded only when its order differs from `aligned`.
 - **Order and squash.** `runtimeGraphMatchesAligned` is true in all fourteen.
   CLIPPED is recorded as `HARD_TANH`.
 
-## Reproduction
+## Reproduction (historical harness)
 
 `<checkout>` is a clean NEAT-AI checkout at that revision.
 

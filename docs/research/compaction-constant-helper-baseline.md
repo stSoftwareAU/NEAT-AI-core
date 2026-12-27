@@ -1,5 +1,14 @@
 # Constant-merge helper captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_constants.json` was last written by
+> [capture-producing commit `4bc275da4d683dcb559ee46874ba3a8ea9fc3060`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/4bc275da4d683dcb559ee46874ba3a8ea9fc3060).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Six records in `neat-core/tests/golden/compact_legacy_constants.json` capture
 all six original tests in
 [`ConstantMerge.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/ConstantMerge.ts).

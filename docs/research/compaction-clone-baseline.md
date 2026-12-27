@@ -1,5 +1,14 @@
 # Export-clone boundaries (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_clone.json` was last written by
+> [capture-producing commit `0b271231a8aea2e5d3139140f95ee93ef97f7c23`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/0b271231a8aea2e5d3139140f95ee93ef97f7c23).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 The two records in `neat-core/tests/golden/compact_legacy_clone.json` capture
 both original tests in
 [`test/compact/CloneCreatureExport.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/CloneCreatureExport.ts).

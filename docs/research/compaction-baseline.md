@@ -1,5 +1,14 @@
 # Legacy compaction baseline (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy.json` was last written by
+> [capture-producing commit `2370e3c9d0e76fb14bb4648253bd32e0f39aa322`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/2370e3c9d0e76fb14bb4648253bd32e0f39aa322).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 This is the first capture slice of #776, not its acceptance gate. Production
 implementations remain unchanged. Do not start #777/#778 on the strength of
 these twenty-five captures: the remaining coverage and family checks below are open.
@@ -230,3 +239,55 @@ forest fixture and the unseeded activation samples stay in the original suite.
 Later migration issues retain their explicit dependency gates. The final
 family acceptance issue #780 also depends on consumer cutovers and TypeScript
 retirement in other repositories; this baseline does not close those gates.
+
+## Archived harness and result provenance
+
+The archive revision above is a retrieval point, not evidence that it generated
+the results. The table identifies the core commits that wrote the retained
+bytes, independently checked against the GitHub commit file blob IDs. For
+captures extended in several changes, earlier writing commits are listed too.
+These are committed capture-producing changes; the exact pre-commit working
+tree revision of each recorder execution was not recorded.
+
+The captured TypeScript source revision is
+[`60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`](https://github.com/stSoftwareAU/NEAT-AI/tree/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab).
+It is distinct from the core recorder revision. The synthetic performance report
+also records activation/score bundle core
+`1d44889e405e4e0cfb553321b44cc39e7d771f5f`; the native scorer report records
+scorer `a164969ac4d96ff39eace7086ad22c0538d95705` and resolved core
+`3759355634b1cabc8034cd76df5dbd44a867d18c`. Those measured implementations,
+the samples and the original caveats remain unchanged.
+
+| Retained result | Core writing commits (latest first) |
+|---|---|
+| [`compact_legacy.json`](../../neat-core/tests/golden/compact_legacy.json) | [`2370e3c9d0e76fb14bb4648253bd32e0f39aa322`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/2370e3c9d0e76fb14bb4648253bd32e0f39aa322), [`de516c2d88734d3505995a691686ec65738a3f65`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/de516c2d88734d3505995a691686ec65738a3f65), [`4eda34070fc7999fb5c680c3b9c43ecf4f539fa0`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/4eda34070fc7999fb5c680c3b9c43ecf4f539fa0), [`3d195f8edf453f0cc5dfd39f7b74aa827880d29d`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/3d195f8edf453f0cc5dfd39f7b74aa827880d29d), [`1395501e018cddeacf9cba53f8c0a374f159bf3f`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/1395501e018cddeacf9cba53f8c0a374f159bf3f) |
+| [`compact_legacy_behaviour.json`](../../neat-core/tests/golden/compact_legacy_behaviour.json) | [`e9d694bca9011b44d7762bbe5ca549ecc38fce72`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/e9d694bca9011b44d7762bbe5ca549ecc38fce72) |
+| [`compact_legacy_bridge_cases.json`](../../neat-core/tests/golden/compact_legacy_bridge_cases.json) | [`9f2adead1aed290e2b5975eeac056a6ec333f481`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/9f2adead1aed290e2b5975eeac056a6ec333f481) |
+| [`compact_legacy_bridges.json`](../../neat-core/tests/golden/compact_legacy_bridges.json) | [`254b724a2e5ffb8c4e98d0fc3ab0263529d09def`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/254b724a2e5ffb8c4e98d0fc3ab0263529d09def) |
+| [`compact_legacy_clone.json`](../../neat-core/tests/golden/compact_legacy_clone.json) | [`0b271231a8aea2e5d3139140f95ee93ef97f7c23`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/0b271231a8aea2e5d3139140f95ee93ef97f7c23) |
+| [`compact_legacy_constants.json`](../../neat-core/tests/golden/compact_legacy_constants.json) | [`4bc275da4d683dcb559ee46874ba3a8ea9fc3060`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/4bc275da4d683dcb559ee46874ba3a8ea9fc3060) |
+| [`compact_legacy_forest.json`](../../neat-core/tests/golden/compact_legacy_forest.json) | [`e20102a14fcc2750f7da3406219af3ce39ced17d`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/e20102a14fcc2750f7da3406219af3ce39ced17d) |
+| [`compact_legacy_helpers.json`](../../neat-core/tests/golden/compact_legacy_helpers.json) | [`9ae18a2ced65f8c14784b9861e0e16674f6e5b38`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/9ae18a2ced65f8c14784b9861e0e16674f6e5b38) |
+| [`compact_legacy_metadata.json`](../../neat-core/tests/golden/compact_legacy_metadata.json) | [`7b7793943cd8e1c449407287e37ddbc75c17d3e7`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/7b7793943cd8e1c449407287e37ddbc75c17d3e7), [`ac642d9efc0044703901ced342f9f98a17a4e504`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/ac642d9efc0044703901ced342f9f98a17a4e504), [`370a0319234812ff7d89dae7b0d42b24e562b076`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/370a0319234812ff7d89dae7b0d42b24e562b076) |
+| [`compact_legacy_simplify.json`](../../neat-core/tests/golden/compact_legacy_simplify.json) | [`7b7793943cd8e1c449407287e37ddbc75c17d3e7`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/7b7793943cd8e1c449407287e37ddbc75c17d3e7) |
+| [`compact_legacy_tags.json`](../../neat-core/tests/golden/compact_legacy_tags.json) | [`939ccf5f561277763eb7a473238a86074ca8a8cc`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/939ccf5f561277763eb7a473238a86074ca8a8cc) |
+| [`compact_legacy_unity.json`](../../neat-core/tests/golden/compact_legacy_unity.json) | [`0b874f8fc492580b55aff7ff6015620a89e8f10f`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/0b874f8fc492580b55aff7ff6015620a89e8f10f), [`3e734bceca4f2fda38ee59949d1e86d6faffa8ee`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/3e734bceca4f2fda38ee59949d1e86d6faffa8ee), [`ff93e26bb715b0d32f4854a6f8304cb074c9aa64`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/ff93e26bb715b0d32f4854a6f8304cb074c9aa64) |
+| [`compact_legacy_unused.json`](../../neat-core/tests/golden/compact_legacy_unused.json) | [`21438fecbd76a2f17c2d3b071866ecc1d0023da9`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/21438fecbd76a2f17c2d3b071866ecc1d0023da9) |
+| [`compact_legacy_variants.json`](../../neat-core/tests/golden/compact_legacy_variants.json) | [`eace1d112baf2db45f5d5b146cc98380058c114a`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/eace1d112baf2db45f5d5b146cc98380058c114a) |
+| [`compact_legacy_weights.json`](../../neat-core/tests/golden/compact_legacy_weights.json) | [`8374e423ce6ddb70b3954c5d475f031bf20b13f3`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/8374e423ce6ddb70b3954c5d475f031bf20b13f3) |
+| [`compaction-legacy-tests.json`](../../docs/research/compaction-legacy-tests.json) | [`456cf41aa1a5c697a7c23863d6d8ee26be3795f2`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/456cf41aa1a5c697a7c23863d6d8ee26be3795f2) |
+| [`compaction-native-scorer.json`](../../docs/research/compaction-native-scorer.json) | [`847a3e38a17704104ca05ef1efa08481ff042a17`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/847a3e38a17704104ca05ef1efa08481ff042a17) |
+| [`compaction-related-tests.json`](../../docs/research/compaction-related-tests.json) | [`456cf41aa1a5c697a7c23863d6d8ee26be3795f2`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/456cf41aa1a5c697a7c23863d6d8ee26be3795f2) |
+| [`compaction-synthetic-performance.json`](../../docs/research/compaction-synthetic-performance.json) | [`847a3e38a17704104ca05ef1efa08481ff042a17`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/847a3e38a17704104ca05ef1efa08481ff042a17) |
+
+### Reference audit exceptions
+
+The tracked-file audit found references outside `docs/research` in archived
+PR summaries `docs/archive/pr-summaries/pr-summary-778.md` and
+`pr-summary-830.md`, plus the provenance comment at the top of
+`neat-core/tests/compact_legacy_unused.rs`. These are historical descriptions,
+not executable dependencies, and are preserved. The Rust tests consume the
+committed golden JSON, not the deleted recorder. Imports between the 17 retired
+files disappear together; no retained import, configuration or workflow was
+found to depend on them. The active `check_wasm_*_parity.ts` scripts, Rust
+parity tests, golden captures and stored result payloads are retained.
