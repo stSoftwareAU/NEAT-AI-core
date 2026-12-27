@@ -1,5 +1,14 @@
 # Legacy compaction variant and selection captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_variants.json` was last written by
+> [capture-producing commit `eace1d112baf2db45f5d5b146cc98380058c114a`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/eace1d112baf2db45f5d5b146cc98380058c114a).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Fourteen records in `neat-core/tests/golden/compact_legacy_variants.json` cover
 all fifteen original tests in
 [`test/compact/CompactCreatureVariants.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/CompactCreatureVariants.ts)
@@ -88,7 +97,7 @@ zero-edge guard makes both native modes return `NoOp` for the two original
 MAXIMUM pipeline inputs. Their frozen legacy candidate-existence assertions
 must not be reported as native parity.
 
-## Integrity and reproduction
+## Integrity and reproduction (historical harness)
 
 `neat-core/tests/compact_legacy_variants.rs` checks required records, selected
 roles, original tiny graph/score inputs, distinct versus equal UUIDs, wrapper

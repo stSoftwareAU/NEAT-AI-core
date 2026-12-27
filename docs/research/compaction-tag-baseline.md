@@ -1,5 +1,14 @@
 # Tag-preservation captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_tags.json` was last written by
+> [capture-producing commit `939ccf5f561277763eb7a473238a86074ca8a8cc`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/939ccf5f561277763eb7a473238a86074ca8a8cc).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Eight records in `neat-core/tests/golden/compact_legacy_tags.json` capture all
 eight original tests in
 [`CompactTagPreservation.ts`](https://github.com/stSoftwareAU/NEAT-AI/blob/60d6b4e5d3af20afbaaeb3420d588ad673ab8dab/test/compact/CompactTagPreservation.ts).

@@ -1,5 +1,14 @@
 # Parallel bridge case captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_bridge_cases.json` was last written by
+> [capture-producing commit `9f2adead1aed290e2b5975eeac056a6ec333f481`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/9f2adead1aed290e2b5975eeac056a6ec333f481).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 Twenty-five records in
 `neat-core/tests/golden/compact_legacy_bridge_cases.json` preserve the small
 original tests in
@@ -60,7 +69,7 @@ rounded to a new tolerance. The original bound remains `1e-12`.
 These are capture-integrity checks. They are not a native bridge implementation
 and not activation parity for the unseeded samples.
 
-## Reproduce
+## Reproduce (historical harness)
 
 ```sh
 deno run -A --config ../NEAT-AI/deno.json \

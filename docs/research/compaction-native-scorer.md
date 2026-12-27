@@ -1,5 +1,14 @@
 # Frozen native scorer comparison (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compaction-native-scorer.json` was last written by
+> [capture-producing commit `847a3e38a17704104ca05ef1efa08481ff042a17`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/847a3e38a17704104ca05ef1efa08481ff042a17).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 This extends the [public synthetic TS baseline](compaction-synthetic-performance.md)
 with the actual NEAT-AI-scorer CLI. It is an observation of three public graphs
 and 32 synthetic rows, not full family acceptance or a new parity tolerance.
@@ -64,7 +73,7 @@ above aggressive at the CLI's growth cost. That does not establish a consumer
 acceptance decision: the cost change from the first experiment matters, and
 these targets are not representative training/evaluation data.
 
-## Reproduce
+## Reproduce (historical harness)
 
 Use clean checkouts at the revisions above, with `deno`, the scorer's declared
 Rust toolchain and Python 3.11+ available. From the core checkout:

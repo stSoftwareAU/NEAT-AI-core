@@ -1,5 +1,14 @@
 # Raw legacy compaction helper captures (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_helpers.json` was last written by
+> [capture-producing commit `9ae18a2ced65f8c14784b9861e0e16674f6e5b38`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/9ae18a2ced65f8c14784b9861e0e16674f6e5b38).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 These eleven records supplement the
 [whole-creature baseline](compaction-baseline.md). They freeze the unmodified
 NEAT-AI helpers at `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`, using inputs copied
@@ -77,7 +86,7 @@ for the raw invalid/intermediate graphs. Future native helper replay must
 consume the same boundary inputs and compare actual outcomes to these records;
 passing the current fixture checks cannot discharge that migration gate.
 
-## Regenerate
+## Regenerate (historical harness)
 
 The existing capture command shares its exact-revision and clean-checkout
 guards with a new optional `helpers` mode:

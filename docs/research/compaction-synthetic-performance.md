@@ -1,5 +1,14 @@
 # Public synthetic legacy compaction measurements (Issue #776)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compaction-synthetic-performance.json` was last written by
+> [capture-producing commit `847a3e38a17704104ca05ef1efa08481ff042a17`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/847a3e38a17704104ca05ef1efa08481ff042a17).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 This is a **TypeScript-host baseline**, not completion of #776 or native
 compaction parity. It invokes the frozen legacy `compactCreatureVariants`
 entry point with feedback disabled and MCMC temperature omitted. The legacy
@@ -99,7 +108,7 @@ representative consumer acceptance. This run neither changes production code
 nor satisfies the exhaustive fixture/matrix or release gates in the
 [baseline](compaction-baseline.md).
 
-## Reproduce
+## Reproduce (historical harness)
 
 From the core checkout, with `deno` on `PATH` and a clean legacy checkout at the
 revision above:

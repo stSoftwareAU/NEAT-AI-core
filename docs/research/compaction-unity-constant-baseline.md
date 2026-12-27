@@ -1,5 +1,14 @@
 # Unity-constant removal baseline (Issue #778)
 
+> **Historical harness (archived under #1087).** The capture and benchmark
+> commands below require the [core checkout at `b9d1cdee23954193fd07add3e46b089439ee027f`](https://github.com/stSoftwareAU/NEAT-AI-core/tree/b9d1cdee23954193fd07add3e46b089439ee027f/scripts),
+> the final pre-removal revision containing all 17 harness files. The remainder
+> records the original experiment and its limitations, not current migration status.
+> The retained `compact_legacy_unity.json` was last written by
+> [capture-producing commit `0b874f8fc492580b55aff7ff6015620a89e8f10f`](https://github.com/stSoftwareAU/NEAT-AI-core/commit/0b874f8fc492580b55aff7ff6015620a89e8f10f).
+> See [result provenance](compaction-baseline.md#archived-harness-and-result-provenance)
+> for the distinction between archive, recorder and measured source revisions.
+
 `neat-core/tests/golden/compact_legacy_unity.json` freezes the constant
 ("unity slot") branch of `removeNeuron` from NEAT-AI at revision
 `60d6b4e5d3af20afbaaeb3420d588ad673ab8dab`. It holds 14 cases. The branch is
@@ -100,7 +109,7 @@ holders.
 inserted the constant. The `after` block keeps that constant with no outward
 edge. The native port refuses before changing anything.
 
-## Reproduction
+## Reproduction (historical harness)
 
 ```sh
 deno run -A --config ../NEAT-AI/deno.json \
