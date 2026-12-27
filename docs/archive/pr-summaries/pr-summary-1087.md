@@ -24,9 +24,11 @@ Closes #1087. Part of #1086.
   recorded.
 - Use the existing `version-increment` CI job documented in `RELEASING.md` for
   the parent issue's required version bump.
-- No delegation or reviewer agents were used, as explicitly required by this
-  executor task. The review below is the executor's own check, not independent
-  review.
+- Independent Spec and Standards reviewer sub-agents reviewed the diff from
+  `origin/Develop` (`b9d1cdee23954193fd07add3e46b089439ee027f`) to `bb94d32`.
+  Spec received only that diff and issue #1087's body. Standards received the
+  diff and checked for `CODING-STANDARDS.md`, which is absent; its observations
+  therefore do not establish repository standards compliance.
 
 ### Undiscoverable Facts
 
@@ -59,24 +61,60 @@ Closes #1087. Part of #1086.
 
 ## Acceptance Criteria
 
-Executor assessment; independent reviewer verdicts are unavailable because this
-run explicitly prohibits delegation.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — The compaction parity tests that CI runs are untouched and pass. —
-  evidence: `tests/wasm_compact_parity_test.ts` and
-  `neat-core/tests/compact_creature_json.rs` passed through the targeted Deno
-  run and the complete quality gate respectively; their files are unchanged.
+  evidence: no tests or CI configuration change in the reviewed diff; the
+  targeted Deno run and complete quality gate reported below passed — reviewer:
+  partial — reason: the author's met status includes the previously reported
+  execution results; the reviewer independently confirmed only untouched files,
+  since the permitted diff contains no execution logs or CI results and test
+  passage remains unverified by that reviewer.
 - **met** — The stored results stay, each with the commit that made them. —
-  evidence: the provenance table in `docs/research/compaction-baseline.md`,
-  verified commit blob IDs and unchanged golden/report payloads.
+  evidence: no golden JSON or report payload changes; the 19-result provenance
+  table in `docs/research/compaction-baseline.md` and individual research
+  notices link writing commits — reviewer: met — reason: the reviewer confirms
+  preservation and attribution from the diff, but cannot authenticate the cited
+  commits or blob comparisons from that input; exact recorder execution
+  revisions remain unrecorded, as documented.
+- **met** — Delete the retired harness and record its last containing commit in
+  the research documents. — evidence: all 17 harness scripts are deleted and all
+  17 changed research documents identify the supplied diff base
+  `b9d1cdee23954193fd07add3e46b089439ee027f` as the final pre-removal revision —
+  reviewer: met
+- **partial** — Check that nothing but documents under `docs/research` mentions
+  them. — evidence: `docs/research/compaction-baseline.md` reports reference
+  audit exceptions in two archived PR summaries and a Rust provenance comment;
+  this summary also mentions removed scripts — reviewer: partial — reason: the
+  literal research-only condition is not satisfied; historical references were
+  deliberately preserved, and the absence of executable dependencies cannot be
+  independently reproduced from the reviewer's diff-only input.
+- **unrequested** — Add `docs/archive/pr-summaries/pr-summary-1087.md`. —
+  evidence: the added process, validation and acceptance report goes beyond
+  deleting the harness and annotating research documents — reviewer: unrequested
+  — reason: the executor workflow requires this report and the current task
+  explicitly requires its independent review sections; its claims are not
+  independent verification.
 
 ## Standards Review
 
-- **clean** — Executor checked exact deletion scope, historical-reference
-  exceptions, immutable provenance, retained regression protection, Australian
-  English in additions, and the staged paths. No new implementation or test API.
-- Independent Spec and Standards reviews were not run: executor task prohibits
-  delegation.
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **Limited — repository standards unavailable.** The independent reviewer read
+  the entire diff and confirmed `CODING-STANDARDS.md` is absent from the tracked
+  tree and repository root. Repository standards compliance cannot be assessed;
+  no sibling's standards were substituted.
+- **clean** — The independent reviewer's observations: executable changes only
+  delete the 17 legacy harness scripts; remaining additions are documentation.
+  No Rust implementation, public API, tests, workflows or retained result
+  payloads change. Historical notices consistently identify an immutable archive
+  and distinguish it from result-writing and measured-source revisions. No
+  concrete defect was found on added or changed lines within the permitted
+  evidence. These observations are limited by the unavailable standards file.
+- **Summary maintenance** — The reviewer identified stale claims that delegation
+  was prohibited and independent reviews were unavailable. This summary now
+  records both independent reviews and their limitations. No implementation
+  breach was reported; no code changes or test reruns were required.
 
 ## Test Plan
 
