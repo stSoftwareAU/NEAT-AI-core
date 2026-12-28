@@ -282,6 +282,30 @@ Deno.test("required surface includes the cost contract NEAT-AI calls", () => {
   }
 });
 
+Deno.test("required surface includes the training setup NEAT-AI calls", () => {
+  // NEAT-AI#4488: NEAT-AI keeps no depth, synthetic connection or training
+  // setting rule of its own.
+  for (
+    const name of [
+      "neuron_depths",
+      "serial_chains",
+      "layer_bucket",
+      "synthetic_connections",
+      "untrained_connections",
+      "training_config",
+    ]
+  ) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+    assert(
+      REQUIRED_GLUE_EXPORTS.includes(name),
+      `${name} must be gated in glue`,
+    );
+  }
+});
+
 Deno.test("required surface includes the frozen structure rule NEAT-AI calls", () => {
   for (const name of ["check_frozen_structure", "refit_frozen"]) {
     assert(

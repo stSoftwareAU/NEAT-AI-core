@@ -1,40 +1,31 @@
 //! A creature's edges by index, as the mutation operators read them.
 
+use std::ops::Deref;
+
 use super::MutationError;
 use crate::creature::{CreatureExport, NeuronExport};
 use crate::creature_type::Creature;
-use crate::if_graft::canonical_synapse_keys;
-
-/// The `(from, to)` indices of an edge, inputs first. An `IF` can hear one
-/// source in several roles; they are one edge here.
-pub(super) type Edge = (usize, usize);
+use crate::depth::Wiring;
 
 /// A creature's edges by index.
 pub(super) struct Graph<'a> {
     pub(super) structure: &'a CreatureExport,
-    /// In order of source, then target.
-    pub(super) edges: Vec<Edge>,
-    /// What each neuron hears, in order.
-    sources: Vec<Vec<usize>>,
-    pub(super) size: usize,
+    wiring: Wiring,
+}
+
+impl Deref for Graph<'_> {
+    type Target = Wiring;
+
+    fn deref(&self) -> &Wiring {
+        &self.wiring
+    }
 }
 
 impl<'a> Graph<'a> {
     pub(super) fn new(structure: &'a CreatureExport) -> Self {
-        let keys = canonical_synapse_keys(structure);
-        let mut edges: Vec<Edge> = keys.into_iter().map(|(from, to, _)| (from, to)).collect();
-        edges.sort_unstable();
-        edges.dedup();
-        let size = structure.input + structure.neurons.len();
-        let mut sources = vec![Vec::new(); size];
-        for &(from, to) in &edges {
-            sources[to].push(from);
-        }
         Self {
             structure,
-            edges,
-            sources,
-            size,
+            wiring: Wiring::of(structure),
         }
     }
 
@@ -54,25 +45,6 @@ impl<'a> Graph<'a> {
         Ok(found)
     }
 
-    /// The neurons `index` feeds, itself included when it does.
-    pub(super) fn fed_by(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        let start = self.edges.partition_point(|&(from, _)| from < index);
-        self.edges[start..]
-            .iter()
-            .take_while(move |(from, _)| *from == index)
-            .map(|&(_, to)| to)
-    }
-
-    /// The neurons `index` hears, itself included when it does.
-    pub(super) fn heard_by(&self, index: usize) -> &[usize] {
-        &self.sources[index]
-    }
-
-    /// Whether `to` hears `from`, in any role.
-    pub(super) fn connects(&self, from: usize, to: usize) -> bool {
-        self.sources[to].binary_search(&from).is_ok()
-    }
-
     pub(super) fn self_connected(&self) -> impl Iterator<Item = usize> + '_ {
         self.edges
             .iter()
@@ -82,20 +54,6 @@ impl<'a> Graph<'a> {
 
     pub(super) fn neuron(&self, index: usize) -> &'a NeuronExport {
         &self.structure.neurons[index - self.structure.input]
-    }
-
-    /// Whether `index` is an input or a constant, which hears nothing.
-    pub(super) fn is_source_only(&self, index: usize) -> bool {
-        index < self.structure.input || self.neuron(index).neuron_type == "constant"
-    }
-
-    /// The outputs are the last neurons.
-    pub(super) fn first_output(&self) -> usize {
-        self.size - self.structure.output
-    }
-
-    pub(super) fn is_output(&self, index: usize) -> bool {
-        index >= self.first_output()
     }
 }
 
