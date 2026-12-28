@@ -30,7 +30,8 @@ EXPECTED_COPIES=(
 )
 # Deno consumers found by the default-branch inventory in
 # docs/research/deno-pin-adoption.md. Each receives the pin and its checker.
-DENO_CONSUMERS=(NEAT-AI NEAT-AI-Examples NEAT-AI-Explore NEAT-AI-Lamarck NEAT-AI-Refinery)
+# NEAT-AI-Lamarck left the list when it removed its Deno tooling (Lamarck#362).
+DENO_CONSUMERS=(NEAT-AI NEAT-AI-Examples NEAT-AI-Explore NEAT-AI-Refinery)
 for repo in "${DENO_CONSUMERS[@]}"; do
   EXPECTED_COPIES+=("$repo .deno-version" "$repo scripts/check-deno-pin.sh")
 done

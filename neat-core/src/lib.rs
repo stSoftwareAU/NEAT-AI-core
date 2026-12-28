@@ -68,6 +68,7 @@ pub mod condition_quantise;
 // Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
 pub mod corpus;
+pub mod cost;
 pub mod creature;
 pub mod creature_load;
 mod creature_memetic_wire;
@@ -102,7 +103,6 @@ pub mod loss;
 pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
 pub mod mutate;
-pub mod mutate_json;
 pub mod mutate_turn_json;
 pub mod network;
 pub mod parallel_scoring;
@@ -179,8 +179,6 @@ pub use mutate::{
     FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,
     Resquash, RoleEffect, SquashEffect,
 };
-#[allow(deprecated)]
-pub use mutate_json::mutate_creature_json;
 pub use mutate_turn_json::mutate_turn_json;
 
 // Issue #559 — the shared creature-validation contract.
@@ -392,6 +390,8 @@ pub use accumulate::{
 pub use backprop_signal::{
     BackpropConfig, BiasSignal, LearningRateStrategy, LearningSignal, WeightSignal,
 };
+// NEAT-AI#4487 — the one cost contract: names, tasks, dataset figures, stopping.
+pub use cost::{CostError, CostKind, TaskDescriptor};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
@@ -410,9 +410,10 @@ pub use fused_error::{
     apply_fused_error_distribution_counted,
 };
 pub use loss::{
-    categorical_error_sum_batch_packed, cross_entropy_sum_batch_packed, hinge_sum_batch_packed,
-    mae_sum_batch_packed, mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record,
-    mse_sum_batch_packed, msle_sum_batch_packed,
+    categorical_error_sum_batch_packed, cross_entropy_record, cross_entropy_sum_batch_packed,
+    hinge_record, hinge_sum_batch_packed, mae_record, mae_sum_batch_packed, mape_record,
+    mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record, mse_sum_batch_packed,
+    msle_record, msle_sum_batch_packed,
 };
 pub use propagate_layout::{
     NeuronTemplate, PropagateLayout, SparseSelection, SynapseTemplate, select_sparse,

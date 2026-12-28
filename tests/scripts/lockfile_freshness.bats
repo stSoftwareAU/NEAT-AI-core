@@ -231,7 +231,14 @@ relock = next(
 assert relock is not None, "no step re-locks the sibling lockfiles"
 bump = next((i for i, r in enumerate(runs) if "bump-deps.sh --" in r), None)
 assert bump is not None, "no step runs bump-deps.sh"
-commit = next((i for i, r in enumerate(runs) if "git commit" in r), None)
+commit = next(
+    (
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/bot-push"
+    ),
+    None,
+)
 assert commit is not None, "no step commits the bump"
 assert bump <= relock < commit, (
     f"re-lock at {relock} must sit after the bump at {bump} and before the "

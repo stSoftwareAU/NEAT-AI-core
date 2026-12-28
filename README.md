@@ -98,11 +98,8 @@ consumer, not resurrecting an unbound export surface.
 Lane (d) — Issue #299 — verifies the downstream adoption end-to-end: the
 production trainer's launch script injects a **RAM-aware**
 `--v8-flags=--max-old-space-size` (sized by its memory-budget helper, floored
-safely below the 8 GB tier) and fails **loud** on a V8 heap abort (exit 133).
-The neat-core acceptance model
-[`tests/perf/learn_flags_wiring.ts`](tests/perf/learn_flags_wiring.ts) re-derives
-that selection lock-step with the production selector and pins the budget-fit /
-safe-fall-back invariants; see
+safely below the 8 GB tier) and fails **loud** on a V8 heap abort (exit 133);
+see
 [`docs/research/wasm64-lane-d-learn-wiring-verification.md`](docs/research/wasm64-lane-d-learn-wiring-verification.md).
 
 ## Layout
@@ -112,7 +109,7 @@ safe-fall-back invariants; see
 | `neat-core/` | Shared computation library; **140+** unit tests in `src/**/*.rs` plus integration tests in `neat-core/tests/` (>350 total). |
 | `Cargo.toml` | Virtual workspace root; `[workspace.package]` holds semver for release automation. |
 | `RELEASING.md` | Single source of truth for the versioning/release policy (Issue #251) — semver, what counts as breaking, and `v<version>` tags/releases on `Develop`. |
-| `deny.toml` | `cargo deny` (licences, advisories, bans). The `[bans]` wrappers bound the unmaintained `winapi ← page_size ← criterion`, `tinytemplate ← criterion` and `alloca ← criterion` chains to their one dev-dependency path — see [Orphaned transitive crates](SECURITY.md#orphaned-transitive-crates-issues-676-677-720); `tests/cargo_orphan_containment_test.ts` is the gate that fails if the policy or the chain changes. |
+| `deny.toml` | `cargo deny` (licences, advisories, bans). The `[bans]` wrappers bound the unmaintained `winapi ← page_size ← criterion`, `tinytemplate ← criterion` and `alloca ← criterion` chains to their one dev-dependency path — see [Orphaned transitive crates](SECURITY.md#orphaned-transitive-crates-issues-676-677-720); `neat-core/tests/cargo_orphan_containment.rs` is the gate that fails if the policy or the chain changes. |
 | `neat-core/benches/` | Opt-in Criterion harnesses: `hot_paths` (core hot paths) and `parallel_scoring` (data-parallel scoring, needs `--features parallel`); see `neat-core/benches/README.md`. |
 | `scripts/runlib.sh` | Canonical build → install → clean helper for the NEAT-AI Rust siblings (Issue #680). It lives here and is copied byte-for-byte downstream — see [Canonical `runlib.sh`](#canonical-runlibsh-issue-680). Gated by `tests/scripts/runlib.bats`. |
 | `scripts/family-pins.sh` | Canonical helper that moves a consumer's NEAT-AI family git-tag pins to the latest release (Issue #681). It lives here and is copied byte-for-byte downstream — see [Canonical `family-pins.sh`](#canonical-family-pinssh-issue-681). Gated by `tests/scripts/family_pins.bats`. |
@@ -123,10 +120,13 @@ safe-fall-back invariants; see
 | `scripts/lockfile-freshness.sh` | Lockfile-freshness gate and re-lock (Issue #695). `--check` fails when any committed `Cargo.lock` no longer resolves against the manifest beside it; `--update` re-locks them, which is what the CI `version-increment` job runs after its version bump so the lockfiles outside the root workspace stop naming a superseded `neat-core`. Both modes sweep every `Cargo.lock` in the tree, so a third lockfile is covered without being wired in by hand. Gated by `tests/scripts/lockfile_freshness.bats`. |
 | `quality.sh` | Local gate (fmt, clippy, tests, doc, deny, bats). `bats` is required, not optional: it is the only gate that *runs* the shell scripts (`bash -n` and shellcheck only read them), so a missing binary — or a missing/empty `tests/scripts` suite — fails the run rather than warning and continuing (Issue #631). Install with `brew install bats-core` or `sudo apt-get install -y bats`. |
 | `.github/workflows/ci.yml` | CI gate. Runs on **pull requests** and `workflow_dispatch` only — `Develop` is PR-only, so a push to it is the merge of an already-gated PR and re-running there duplicated the gating run (Issue #580). On pull requests the `quality` job — the full PR pipeline — runs the lint gate (`cargo clippy -D warnings`), which compiles the workspace; the `rust-gates` job carries the same lint gate plus the explicit compile/syntax gate (`cargo check --all-targets`) and is skipped on PRs rather than compiling the workspace twice (Issue #337), leaving `workflow_dispatch` as its on-demand lane. |
+| `.github/actions/` | The composite actions the whole family runs, each pinned by its callers to a commit here: `markdown-lint` (Issue #1060) and `bot-push`, which commits a bot job's changes and pushes them to a pull request's branch (Issue #1105). |
 | `bump-deps.sh` | Cargo dep refresh + advisory scan (`cargo deny check advisories`, falling back to `cargo audit`) + native/WASM build ([Vibe Coder](#glossary-vibe-coder) hook). Exits non-zero only when the tree it produced must not be kept — see [Dependency updates](#dependency-updates-two-channels). |
 | `.github/dependabot.yml` | Weekly Cargo **version-updates** channel for both lockfiles (7-day `cooldown`, 10-PR limit) — see [Dependency updates](#dependency-updates-two-channels). |
 | `deno.json` | Deno/JSR supply-chain config (Issue #603): a 24h `minimumDependencyAge` release-age quarantine for external JSR/npm specifiers (internal `@stsoftware/*` scopes excluded, they bump at 0h), a **frozen** `deno.lock`, and the `imports` map holding the pinned version of every JSR dependency the `.ts` gates use (Issue #646) — see [JSR (Deno) dependencies](#jsr-deno-dependencies). |
+| `.github/workflows/family-dry.yml` | Weekly run of the three ownership checks and `check-family-script-copies.sh` against every sibling's `Develop` (Issue #1104). Fails when a sibling keeps or regains its own copy of shared code. Read-only. |
 | `.github/workflows/deno-outdated.yml` | Weekly JSR/Deno dependency-update PR (Issue #646) — `deno outdated --update --latest` under the `deno.json` quarantine, verified against the frozen lockfile before the PR is opened. The Deno counterpart of `upgrade-dependencies.yml`. |
+| `.github/actions/semgrep/` | The family's one Semgrep scan and version (Issue #1106). Each repository's `semgrep.yml` runs it, pinned to a commit here, so raising the version is one change in this file. |
 | `deno.lock` | Committed integrity pin for every JSR dependency the `.ts` gates import. Frozen: `deno check`/`deno test` fail rather than re-resolve a floating range. |
 | `tests/scripts/` | `bats` suites for shell helpers (e.g. `bump-deps.sh`) and for the CI workflow contracts. Shared assertions live in `tests/scripts/helpers.bash` (loaded with `load helpers`, unit-tested by `helpers_shared.bats`) — put a new assertion there rather than copying it between suites (Issue #477). Any suite that parses YAML must `load helpers`, which is what makes `import yaml` work everywhere (next row). |
 | `tests/scripts/lib/yaml_fallback/` | Vendored YAML subset parser, used **only** when `import yaml` fails (Issue #642). The workflow-contract suites parse YAML with PyYAML, which the unattended worker container's python3 does not ship: 121 of 535 tests failed with `ModuleNotFoundError` instead of running, and `./quality.sh` never reached its later stages. `helpers.bash` puts this directory on `PYTHONPATH` when PyYAML is missing — loudly, on stderr — so the assertions are still *made* rather than skipped; where PyYAML is installed (CI included) it is still what parses. `yaml_fallback.bats` pins the parser against PyYAML — over every YAML file in the repository, and over a corpus of constructs the workflows here do not yet contain — so a divergence fails the suite; on CI, where PyYAML is the oracle, that sweep fails rather than skips if PyYAML ever goes missing. |
@@ -442,8 +442,9 @@ the inline form and the `[dependencies.<name>]` table form both — resolves
 that repository's newest **released** `v<major>.<minor>.<patch>` tag with
 `git ls-remote --tags` (the family repositories are public, so no credential is
 needed), rewrites the pin when the remote carries a newer release, and runs
-`cargo update --package <dep>` so `Cargo.lock` follows. One stderr line is
-printed per pin moved and nothing is written to stdout.
+`cargo update --workspace` once so `Cargo.lock` follows and every other package
+stays where it is. One stderr line is printed per pin moved and nothing is
+written to stdout.
 
 A workflow that bumps crates another way passes its old lockfile to
 `./scripts/family-pins.sh --hold-fresh <old Cargo.lock>`, which applies the same
@@ -467,7 +468,7 @@ flowchart TD
     E --> G{"newer than the pin?"}
     G -- "no" --> D
     G -- "yes" --> H["rewrite the tag,<br/>one stderr line per pin moved"]
-    H --> I["cargo update --package dep<br/>so Cargo.lock follows"]
+    H --> I["cargo update --workspace<br/>so Cargo.lock follows"]
 ```
 
 `tests/scripts/family_pins.bats` is the gate. It runs the real script against
@@ -492,10 +493,10 @@ downstream, and is changed here, never in a sibling.
 
 | Script | What it does | Copied by | Gate |
 |--------|--------------|-----------|------|
-| `scripts/auto-version.sh` | Keeps a crate version moving so unattended machines rebuild. `--print <manifest>` prints the `[package]` version; `<manifest> <base-version> [lockfile]` fails loud on a downgrade against the base branch, leaves a version already ahead alone, and bumps the patch (the manifest and, when given, that crate's own `Cargo.lock` entry) when equal. A third, changed-paths mode, `--base-ref <ref> [--check] [--lockfile <file>] <manifest> <path>...`, reads the base version from git `<ref>`, refuses a downgrade, skips when already ahead or when nothing under the `<path>...` pathspecs changed in `git diff <ref>...HEAD`, and otherwise bumps the patch (`--check` only reports); it exits 0 bumped (or would bump), 1 no bump needed, 2 usage, parse or git error or downgrade. Generic over crate: name and version come from the manifest given. | Forests, Ockham, Rebase, Refinery. The changed-paths mode exists so Backpropagation and Lamarck can drop their own `bump-*-version.sh`, but they still run those scripts until their cut-over. | `tests/scripts/auto_version.bats`, the one shared test replacing each sibling's `<crate>/tests/auto_version.rs` |
+| `scripts/auto-version.sh` | Keeps a crate version moving so unattended machines rebuild. `--print <manifest>` prints the `[package]` version; `<manifest> <base-version> [lockfile]` fails loud on a downgrade against the base branch, leaves a version already ahead alone, and bumps the patch (the manifest and, when given, that crate's own `Cargo.lock` entry) when equal. A third, changed-paths mode, `--base-ref <ref> [--check] [--lockfile <file>] <manifest> <path>...`, reads the base version from git `<ref>`, refuses a downgrade, skips when already ahead or when nothing under the `<path>...` pathspecs changed in `git diff <ref>...HEAD`, and otherwise bumps the patch (`--check` only reports); it exits 0 bumped (or would bump), 1 no bump needed, 2 usage, parse or git error or downgrade. Generic over crate: name and version come from the manifest given. | Forests, Ockham, Rebase, Refinery; Backpropagation and Lamarck use the changed-paths mode. | `tests/scripts/auto_version.bats`, the one shared test replacing each sibling's `<crate>/tests/auto_version.rs` |
 | `scripts/spell-check.sh` | Local codespell preflight using the repository's own `.codespellrc`; `--root <dir>` sets the tree. Exits 1 on typos or a missing codespell. | Backpropagation, Forests, Lamarck, Ockham, scorer (Predict carries a variant). | `tests/scripts/spell_check.bats` |
 | `scripts/test-build-cleanup.sh` | Harness that exercises the sibling's own `quality.sh` and `scripts/report-experiments.sh` against `scripts/cargo-build-cleanup.sh` with stubbed tools. | Forests, Lamarck. | None here: it runs in the sibling (core has neither file), beyond CI's shellcheck and `bash -n` over `scripts/`. |
-| `scripts/check-deno-pin.sh` | Checks that every `denoland/setup-deno` step in `.github/workflows/` and in local composite actions (`.github/actions/*/action.yml`) reads `deno-version-file: .deno-version`, passes no inline `deno-version`, and (in a workflow job) checks the repository out first, and that `.deno-version` holds one `2.9.x` line. `--root <dir>` sweeps a checkout (default the current directory); `--pin <file> <yaml>...` checks named files. Exits 0 clean, 1 violations, 2 usage error or a sweep that found no setup-deno step. Needs python3 with PyYAML. The canonical pair includes this repository's `.deno-version` (Issue #1059); the pin remains `2.9.9`. | Expected in NEAT-AI, Examples, Explore, Lamarck and Refinery, refreshed on their PRs by this repository's reusable `.github/workflows/deno-pin-sync.yml`, which each calls from its own few-line `deno-pin-sync.yml`; [downstream adoption is pending](docs/research/deno-pin-adoption.md). | `tests/scripts/workflow_deno_version_pin.bats` |
+| `scripts/check-deno-pin.sh` | Checks that every `denoland/setup-deno` step in `.github/workflows/` and in local composite actions (`.github/actions/*/action.yml`) reads `deno-version-file: .deno-version`, passes no inline `deno-version`, and (in a workflow job) checks the repository out first, and that `.deno-version` holds one `2.9.x` line. `--root <dir>` sweeps a checkout (default the current directory); `--pin <file> <yaml>...` checks named files. Exits 0 clean, 1 violations, 2 usage error or a sweep that found no setup-deno step. Needs python3 with PyYAML. The canonical pair includes this repository's `.deno-version` (Issue #1059); the pin remains `2.9.9`. | Expected in NEAT-AI, Examples, Explore and Refinery, refreshed on their PRs by this repository's reusable `.github/workflows/deno-pin-sync.yml`, which each calls from its own few-line `deno-pin-sync.yml`; [downstream adoption is pending](docs/research/deno-pin-adoption.md). | `tests/scripts/workflow_deno_version_pin.bats` |
 
 ```mermaid
 flowchart LR
@@ -534,11 +535,15 @@ checkout root or has no commit. Every finding is listed, not just the first.
 Exit 0 means all copies match; exit 2 is a usage or dependency error. The
 policy lists live once, in the script (`--list-copies`, `--list-retired`,
 `--list-checkouts`), and `tests/scripts/family_script_copies.bats` builds its
-synthetic workspaces from them. CI has no family workspace, so it runs only
-that suite, not the check against real siblings, and the check does not read
-any sibling's `family-sync` list.
+synthetic workspaces from them. A pull request runs only that suite: the check
+against the real siblings, together with the three ownership checks
+(`check-backprop-ownership.sh`, `check-cancel-log-ownership.sh` and
+`check-incumbent-scorer-ownership.sh`), runs every Monday in
+`.github/workflows/family-dry.yml` against fresh `Develop` checkouts, and that
+run fails when any of the four does (Issue #1104). The check does not read any
+sibling's `family-sync` list.
 
-The policy includes `.deno-version` and `scripts/check-deno-pin.sh` in the five
+The policy includes `.deno-version` and `scripts/check-deno-pin.sh` in the four
 Deno siblings, plus the superseded standalone pin helpers. Multipurpose
 workflow tests and Examples' composite action are retained. This diagnostic
 reports incomplete adoption; it does not synchronise files or establish that
@@ -2300,8 +2305,7 @@ running only forward.
 Over the WASM boundary `mutate_creature_turn(request, random) -> response`
 (`mutate_turn_json.rs`) gives a creature its whole turn, every mutation and the
 repair, because copying a large creature costs far more than changing it. `random`
-is the host's own `() => number`. `mutate_creature` makes one mutation, and goes
-once NEAT-AI calls the other. `neat-core/tests/mutate.rs` replays recorded
+is the host's own `() => number`. `neat-core/tests/mutate.rs` replays recorded
 TypeScript mutations and repairs.
 
 ### Setting a training run up (NEAT-AI#4488)

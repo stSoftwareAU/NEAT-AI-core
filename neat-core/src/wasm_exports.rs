@@ -17,6 +17,10 @@
 use wasm_bindgen::prelude::*;
 
 use crate::compact_creature_json::compact_creature_json;
+use crate::cost::{
+    cost_facts_json, cost_record_error, finalise_mean, is_better_champion, output_squash_for_cost,
+    should_stop_early,
+};
 use crate::creature_round_trip_json::creature_round_trip_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
@@ -25,9 +29,6 @@ use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
-use crate::magnitude_outlier_repair::{pick_outlier, shrink_outlier};
-#[allow(deprecated)]
-use crate::mutate_json::mutate_creature_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
@@ -489,14 +490,6 @@ pub fn wasm_score_verified_prune(
 // response and why it cannot panic are in `mutate_turn_json`.
 // ---------------------------------------------------------------------------
 
-/// JS `mutate_creature(request: string, random: () => number) -> string`, which
-/// `mutate_creature_turn` replaces. It goes for NEAT-AI#4453, once NEAT-AI calls that.
-#[wasm_bindgen(js_name = mutate_creature)]
-#[allow(deprecated)]
-pub fn wasm_mutate_creature(request: &str, random: &RandomCallback) -> String {
-    mutate_creature_json(request, || next_random(random))
-}
-
 /// JS `mutate_creature_turn(request: string, random: () => number) -> string`: every
 /// mutation of a creature's turn, and the repair after them, in one copy of it.
 #[wasm_bindgen(js_name = mutate_creature_turn)]
@@ -650,29 +643,6 @@ pub fn wasm_apply_remove_neuron_compensation_rows(
 }
 
 // ---------------------------------------------------------------------------
-// shrink_outlier / pick_outlier — graduated magnitude repair (NEAT-AI#4340).
-//
-// The decade step and the decade-weighted pick are
-// `crate::magnitude_outlier_repair`; these shims rename them for JS and turn a
-// refusal into a thrown error carrying its message, so NEAT-AI's ModWeight and
-// ModBias keep no copy of the maths.
-// ---------------------------------------------------------------------------
-
-/// JS `shrink_outlier(value, limit) -> number`; throws on a refusal.
-#[wasm_bindgen(js_name = shrink_outlier)]
-pub fn wasm_shrink_outlier(value: f64, limit: f64) -> Result<f64, JsValue> {
-    shrink_outlier(value, limit).map_err(|error| JsValue::from_str(&error.to_string()))
-}
-
-/// JS `pick_outlier(values: Float64Array, limit, draw) -> number`; throws on a refusal.
-#[wasm_bindgen(js_name = pick_outlier)]
-pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, JsValue> {
-    let index =
-        pick_outlier(values, limit, draw).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    u32::try_from(index).map_err(|_| JsValue::from_str("outlier index does not fit in u32"))
-}
-
-// ---------------------------------------------------------------------------
 // validate_output_weights — typed array in, JSON out (NEAT-AI#4339).
 //
 // The one output-weights rule (one weight per output, each finite and greater
@@ -689,6 +659,54 @@ pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, J
 #[wasm_bindgen(js_name = validate_output_weights)]
 pub fn wasm_validate_output_weights(weights: &[f32], outputs: u32) -> String {
     validate_output_weights_json(weights, outputs as usize)
+}
+
+// ---------------------------------------------------------------------------
+// The cost contract (NEAT-AI#4487): `crate::cost`, renamed for JS.
+//
+// Every one takes the cost's name. Only `cost_record_error` needs a cost core
+// knows; the others answer for a caller's own cost too.
+// ---------------------------------------------------------------------------
+
+/// JS `cost_facts(cost_name: string) -> string`: [`cost_facts_json`].
+#[wasm_bindgen(js_name = cost_facts)]
+pub fn wasm_cost_facts(cost_name: &str) -> String {
+    cost_facts_json(cost_name)
+}
+
+/// JS `cost_record_error(cost_name, targets: Float32Array, outputs: Float32Array)
+/// -> number`; throws when core cannot score the record.
+#[wasm_bindgen(js_name = cost_record_error)]
+pub fn wasm_cost_record_error(
+    cost_name: &str,
+    targets: &[f32],
+    outputs: &[f32],
+) -> Result<f64, JsError> {
+    cost_record_error(cost_name, targets, outputs).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// JS `cost_finalise_mean(cost_name, error_sum, record_count) -> number`.
+#[wasm_bindgen(js_name = cost_finalise_mean)]
+pub fn wasm_cost_finalise_mean(cost_name: &str, error_sum: f64, record_count: f64) -> f64 {
+    finalise_mean(cost_name, error_sum, record_count)
+}
+
+/// JS `cost_output_squash(cost_name, outputs) -> string | undefined`.
+#[wasm_bindgen(js_name = cost_output_squash)]
+pub fn wasm_cost_output_squash(cost_name: &str, outputs: f64) -> Option<String> {
+    output_squash_for_cost(cost_name, outputs).map(str::to_string)
+}
+
+/// JS `cost_should_stop_early(error, target_error, cost_name) -> boolean`.
+#[wasm_bindgen(js_name = cost_should_stop_early)]
+pub fn wasm_cost_should_stop_early(error: f64, target_error: f64, cost_name: &str) -> bool {
+    should_stop_early(error, target_error, cost_name)
+}
+
+/// JS `is_better_champion(candidate_score, best_score) -> boolean`.
+#[wasm_bindgen(js_name = is_better_champion)]
+pub fn wasm_is_better_champion(candidate_score: f64, best_score: f64) -> bool {
+    is_better_champion(candidate_score, best_score)
 }
 
 // ---------------------------------------------------------------------------
