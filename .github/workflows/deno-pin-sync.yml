@@ -22,11 +22,11 @@ name: Deno Pin Sync
 # A fetch error fails the job: a swallowed fetch would leave the stale copy in
 # place and report success.
 #
-# The push uses the App -> ACTIONS_PUSH -> GITHUB_TOKEN chain the siblings'
-# `bot-push` action uses. Callers pass just the three secrets declared below,
-# by name, never `secrets: inherit` (Semgrep blocks it). A push made with
-# the GITHUB_TOKEN fallback starts no new workflow run, so the job warns that
-# the refreshed Deno is only exercised by the branch's next push.
+# The push is this repository's `bot-push` action (Issue #1105), which uses the
+# App -> ACTIONS_PUSH -> GITHUB_TOKEN chain. Callers pass just the three
+# secrets declared below, by name, never `secrets: inherit` (Semgrep blocks
+# it). A push made with the GITHUB_TOKEN fallback starts no new workflow run,
+# so the refreshed Deno is only exercised by the branch's next push.
 
 on:
   workflow_call:
@@ -129,12 +129,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    env:
-      BRANCH: ${{ github.event.pull_request.head.ref }}
-      PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
     steps:
-      # The credential stays off disk: the push below passes its token as a
-      # one-off header instead.
+      # The credential stays off disk: bot-push passes its token as a one-off
+      # header instead.
       - name: Checkout PR branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -159,45 +156,17 @@ jobs:
             esac
           done
 
-      - name: Mint repo-scoped push token
-        id: push-token
-        if: env.PUSH_APP_CONFIGURED == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
-        with:
-          client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
+      # Named by repository and commit, not `./`: in a reusable workflow a local
+      # path is looked up in the caller's checkout.
       - name: Commit and push the refreshed pin
-        env:
-          GH_PAT: ${{ steps.push-token.outputs.token || secrets.ACTIONS_PUSH || github.token }}
-          USES_FALLBACK: ${{ steps.push-token.outputs.token == '' && secrets.ACTIONS_PUSH == '' }}
-        run: |
-          set -euo pipefail
-          if [ "$USES_FALLBACK" = "true" ]; then
-            echo "::warning::this push uses the GITHUB_TOKEN fallback, which starts no new workflow run — the refreshed Deno is exercised by the branch's next push"
-          fi
-          git -c core.hooksPath=/dev/null config user.name "github-actions[bot]"
-          git -c core.hooksPath=/dev/null config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # shellcheck disable=SC2086  # a space-separated path list, on purpose
-          git -c core.hooksPath=/dev/null add -- $CANONICAL_PATHS
-          if git diff --cached --quiet; then
-            echo "::notice::${BRANCH} already carries the refreshed pin"
-            exit 0
-          fi
-          git -c core.hooksPath=/dev/null commit -m "chore: sync the Deno pin from NEAT-AI-core Develop" \
-            -m "Refresh ${CANONICAL_PATHS// /, } from ${CANONICAL_REPO}@${CANONICAL_REF} (NEAT-AI-core#1059)."
-          # GitHub masks the token itself, not its base64 form.
-          AUTH_B64="$(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
-          echo "::add-mask::${AUTH_B64}"
-          AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
-          git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" \
-            fetch --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
-          if ! git -c core.hooksPath=/dev/null rebase "refs/remotes/origin/${BRANCH}"; then
-            git -c core.hooksPath=/dev/null rebase --abort || echo "::warning::could not abort the conflicted rebase"
-            echo "::error::could not rebase the sync commit onto origin/${BRANCH} — the same files changed on the branch; resolve them there and push again"
-            exit 1
-          fi
-          git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" \
-            push origin "HEAD:${BRANCH}"
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        with:
+          branch: ${{ github.event.pull_request.head.ref }}
+          commit-message: |-
+            chore: sync the Deno pin from NEAT-AI-core Develop
+
+            Refresh ${{ env.CANONICAL_PATHS }} from ${{ env.CANONICAL_REPO }}@${{ env.CANONICAL_REF }} (NEAT-AI-core#1059).
+          add-paths: ${{ env.CANONICAL_PATHS }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
