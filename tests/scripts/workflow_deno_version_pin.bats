@@ -50,10 +50,33 @@ GOOD_JOB="jobs:
   run "$CHECK" --root "$REPO_ROOT"
   echo "$output"
   [ "$status" -eq 0 ]
-  # ci.yml (three), deno-outdated.yml, markdown-lint.yml and wasm-bundle.yml
-  # install Deno; a smaller sweep missed one.
+  # Derive the sweep size from the live configuration: ports to Python remove
+  # Deno steps (Issue #1088), so a historical minimum count becomes stale.
   [[ "$output" =~ steps=([0-9]+) ]]
-  [ "${BASH_REMATCH[1]}" -ge 6 ]
+  local actual="${BASH_REMATCH[1]}"
+  run python3 - "$REPO_ROOT/.github" <<'PYTHON'
+from pathlib import Path
+import sys
+import yaml
+
+# Walk the YAML independently of the checker's workflow/job traversal.
+def count_steps(value):
+    if isinstance(value, dict):
+        return int(str(value.get("uses", "")).startswith("denoland/setup-deno@")) + sum(
+            count_steps(child) for child in value.values()
+        )
+    if isinstance(value, list):
+        return sum(count_steps(child) for child in value)
+    return 0
+
+expected = sum(count_steps(yaml.safe_load(path.read_text(encoding="utf-8")))
+               for path in Path(sys.argv[1]).rglob("*")
+               if path.suffix in {".yml", ".yaml"})
+assert expected > 0, "no setup-deno steps remain; retire this gate explicitly"
+print(expected)
+PYTHON
+  [ "$status" -eq 0 ]
+  [ "$actual" -eq "$output" ]
 }
 
 @test ".deno-version is committed, not swallowed by the dotfile ignore rule" {

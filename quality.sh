@@ -98,10 +98,10 @@ deno fmt --check </dev/null
 # <<< deno-style-gate
 
 # Mermaid gate (Issue #379) — repo-owned, always-on; mirrors the CI
-# markdown-lint job. Fails loud: a missing deno exits non-zero under `set -e`.
+# markdown-lint job. Fails loud: a missing python3 exits non-zero under `set -e`.
 echo "🧜 Validating Mermaid blocks..."
-deno test --allow-read --allow-write tests/check_mermaid_test.ts </dev/null
-deno run --allow-read scripts/check_mermaid.ts . </dev/null
+python3 -m unittest discover -s tests -p check_mermaid_test.py </dev/null
+python3 scripts/check_mermaid.py . </dev/null
 
 # Native/WASM pruning parity record (Issue #592) — the comparator and the
 # committed golden record, which are what stop the wasm entry surface drifting
