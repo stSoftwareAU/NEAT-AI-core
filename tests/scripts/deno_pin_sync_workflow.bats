@@ -44,12 +44,16 @@ print(yaml.safe_load(open(sys.argv[1]))["env"]["CANONICAL_PATHS"])' "$WF")"
   [ ! -e .github ]
 }
 
-@test "the base64 form of the push credential is masked before it is used" {
+@test "the push is the shared bot-push action, named by commit and limited to the two files" {
   run python3 - "$WF" <<'PY'
-import sys, yaml
+import re, sys, yaml
 data = yaml.safe_load(open(sys.argv[1]))
-run = next(s["run"] for s in data["jobs"]["push"]["steps"] if "base64" in s.get("run", ""))
-assert run.index("::add-mask::${AUTH_B64}") < run.index("AUTH_HEADER=")
+steps = data["jobs"]["push"]["steps"]
+push = next(s for s in steps if "bot-push" in s.get("uses", ""))
+# `./` would be looked up in the calling repository's checkout.
+assert re.fullmatch(r"stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@[0-9a-f]{40}", push["uses"]), push["uses"]
+assert push["with"]["add-paths"] == "${{ env.CANONICAL_PATHS }}", push["with"]
+assert not any("git push" in s.get("run", "") or "secrets." in s.get("run", "") for s in steps)
 PY
   [ "$status" -eq 0 ]
 }
