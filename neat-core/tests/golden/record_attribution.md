@@ -30,7 +30,7 @@ wasm build agreed with it to the last bit on those 21,000 creatures.
 
 ## Changed since the capture
 
-#1103 corrected core's Mish slope, which the recorder divides by. The entries it
+Issue #1103 corrected core's Mish slope, which the recorder divides by. The entries it
 moved, 24 in 9 creatures that all have a Mish neuron, were replaced. In eight of
 them the first Mish neuron's error changed by exactly the old slope over the
 true one, and the others follow from it. In `Mish-2-82` an output sits at an
