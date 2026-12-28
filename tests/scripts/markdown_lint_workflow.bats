@@ -267,7 +267,7 @@ import yaml
 data = yaml.safe_load(open("$WORKFLOW"))
 runs = [s.get("run", "") for s in data["jobs"]["markdownlint"]["steps"]]
 assert any(
-    "deno test" in r and "tests/check_mermaid_test.ts" in r for r in runs
+    "python3 -m unittest discover -s tests -p check_mermaid_test.py" in r for r in runs
 ), runs
 PY
   [ "$status" -eq 0 ]

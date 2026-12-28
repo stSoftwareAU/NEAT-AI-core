@@ -206,13 +206,76 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "AGENTS.md CI section states the repo-owned, unconditional gate rule" {
-  run ci_secrets_section
-  [ "$status" -eq 0 ]
-  local section="$output"
+assert_ci_gate_documentation() {
+  local section
+  section="$(ci_secrets_section)" || return
+  printf '%s\n' "$section" | grep -Eqi 'repo-owned and unconditional' || return
+  local checker
+  checker="$(python3 - "$WORKFLOWS/markdown-lint.yml" <<'PYTHON'
+import shlex
+import sys
+import yaml
 
-  printf '%s\n' "$section" | grep -Eqi 'repo-owned and unconditional'
-  printf '%s\n' "$section" | grep -q 'check_mermaid\.py'
-  printf '%s\n' "$section" | grep -Eqi 'timeout-minutes.*(caller|reusable)'
+with open(sys.argv[1], encoding="utf-8") as source:
+    workflow = yaml.safe_load(source)
+steps = [s for job in workflow["jobs"].values() for s in job["steps"]
+         if s.get("name") == "Validate Mermaid blocks"]
+assert len(steps) == 1, "Validate Mermaid blocks step missing or duplicated"
+command = shlex.split(steps[0]["run"])
+assert len(command) > 1 and command[0] == "python3", command
+print(command[1])
+PYTHON
+)" || return
+  printf '%s\n' "$section" | grep -Fq -- "$checker" || return
+  printf '%s\n' "$section" | grep -Eqi 'timeout-minutes.*(caller|reusable)' || return
   printf '%s\n' "$section" | grep -q 'security\.yml'
+}
+
+@test "AGENTS.md CI section states the repo-owned, unconditional gate rule" {
+  run assert_ci_gate_documentation
+  [ "$status" -eq 0 ]
+}
+
+@test "CI documentation assertion detects workflow checker path drift" {
+  local original_workflows="$WORKFLOWS"
+  WORKFLOWS="$BATS_TEST_TMPDIR/workflows"
+  mkdir -p "$WORKFLOWS"
+  cp "${original_workflows}/markdown-lint.yml" "$WORKFLOWS/markdown-lint.yml"
+  ci_secrets_section > "$BATS_TEST_TMPDIR/AGENTS.md"
+  AGENTS="$BATS_TEST_TMPDIR/AGENTS.md"
+
+  run assert_ci_gate_documentation
+  [ "$status" -eq 0 ]
+
+  # Change the command alone: stale prose must now fail the live assertion.
+  python3 - "$WORKFLOWS/markdown-lint.yml" <<'PYTHON'
+from pathlib import Path
+import shlex
+import sys
+import yaml
+path = Path(sys.argv[1])
+workflow = yaml.safe_load(path.read_text())
+step, = [s for job in workflow["jobs"].values() for s in job["steps"]
+         if s.get("name") == "Validate Mermaid blocks"]
+checker = shlex.split(step["run"])[1]
+path.write_text(path.read_text().replace(checker, "scripts/renamed_mermaid.py"))
+PYTHON
+  run assert_ci_gate_documentation
+  [ "$status" -ne 0 ]
+
+  # Updating the prose to the new command restores agreement.
+  python3 - "$AGENTS" "${original_workflows}/markdown-lint.yml" <<'PYTHON'
+from pathlib import Path
+import shlex
+import sys
+import yaml
+path = Path(sys.argv[1])
+workflow = yaml.safe_load(Path(sys.argv[2]).read_text())
+step, = [s for job in workflow["jobs"].values() for s in job["steps"]
+         if s.get("name") == "Validate Mermaid blocks"]
+checker = shlex.split(step["run"])[1]
+path.write_text(path.read_text().replace(checker, "scripts/renamed_mermaid.py"))
+PYTHON
+  run assert_ci_gate_documentation
+  [ "$status" -eq 0 ]
 }
