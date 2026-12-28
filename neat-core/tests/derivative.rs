@@ -136,3 +136,31 @@ fn bent_identity_derivative_survives_square_overflow() {
         assert_eq!(apply_derivative(SquashType::BentIdentity, -x), 0.5);
     }
 }
+
+#[test]
+fn log_sigmoid_slope_is_1_far_below_zero() {
+    // From -88.73 down, `exp` of its negative is more than an f32 holds.
+    for x in [
+        -20.0,
+        -87.99,
+        -88.0,
+        -88.8,
+        -400.0,
+        -708.9,
+        -709.0,
+        f32::MIN,
+    ] {
+        assert_eq!(apply_derivative(SquashType::LogSigmoid, x), 1.0, "x={x}");
+    }
+}
+
+#[test]
+fn no_slope_is_nan() {
+    for kind in 0..=u8::MAX {
+        let squash = SquashType::from(kind);
+        for step in -100_000..=100_000_i32 {
+            let x = step as f32 / 100.0;
+            assert!(!apply_derivative(squash, x).is_nan(), "{squash:?} at {x}");
+        }
+    }
+}

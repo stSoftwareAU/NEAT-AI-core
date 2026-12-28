@@ -282,11 +282,11 @@ pub fn apply_derivative(squash_type: SquashType, x: f32) -> f32 {
         // f(x) = log(sigmoid(x)) = -log(1 + exp(-x))
         // f'(x) = 1 - sigmoid(x) = exp(-x) / (1 + exp(-x))
         SquashType::LogSigmoid => {
-            // Handle overflow/underflow
             if x >= 709.0 {
                 return 0.0;
             }
-            if x <= -709.0 {
+            // `exp` overflows an f32 from 88.73. The slope is 1 long before that.
+            if x <= -88.0 {
                 return 1.0;
             }
 
