@@ -70,7 +70,7 @@ Bumping is automated by the `version-increment` job in
   is computed but not pushed (a warning annotation says so) and the PR merges
   on its current version — the version gate accepts that for a non-breaking
   change, and the next PR bumps; an empty `ACTIONS_PUSH` for any other actor
-  fails the job (Issue #745, `tests/scripts/ci_dependabot_push.bats`). A human
+  fails the job (Issue #745, `tests/scripts/bot_push_action.bats`). A human
   push to the Dependabot branch (e.g. merging `Develop` in) re-runs CI with
   secrets and the bump is pushed as usual.
 

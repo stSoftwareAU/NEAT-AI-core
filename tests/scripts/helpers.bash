@@ -236,8 +236,9 @@ PY
 # Concretely: every checkout in the job runs with `persist-credentials: false`
 # (so no credential lands in .git/config while PR-head scripts such as
 # bump-deps.sh execute), the secret is not exposed job-wide or to any
-# non-pushing step, and the one step that pushes receives it as its own env var
-# and pushes to an explicitly authenticated https remote rather than `origin`.
+# non-pushing step, and the job pushes through the family's bot-push action
+# (Issue #1105), which holds the credential for one git command at a time. A job
+# that must never push with the GITHUB_TOKEN fallback says so.
 assert_just_in_time_push_credential() {
   python3 - "$1" "$2" "$3" <<'PY'
 import re
@@ -277,34 +278,27 @@ assert not mentions(job.get("env") or {}), (
     f"{job_name}: {secret} is exposed to every step through job-level env"
 )
 
-pushers = [i for i, s in enumerate(steps) if "git push" in (s.get("run") or "")]
-assert pushers, f"{job_name}: no step runs git push"
+for step in steps:
+    assert "git push" not in (step.get("run") or ""), (
+        f"{job_name}: step {step.get('name')!r} pushes by itself; use bot-push"
+    )
+pushers = [
+    i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/bot-push"
+]
+assert pushers, f"{job_name}: no step uses ./.github/actions/bot-push"
 for i, step in enumerate(steps):
-    if i in pushers:
+    if i not in pushers:
+        assert not mentions(step), (
+            f"{job_name}: non-pushing step {step.get('name')!r} sees {secret}"
+        )
         continue
-    assert not mentions(step), (
-        f"{job_name}: non-pushing step {step.get('name')!r} sees {secret}"
+    with_ = step.get("with") or {}
+    assert ref.search(str(with_.get("push-pat"))), (
+        f"{job_name}: bot-push is not handed {secret} as push-pat"
     )
-
-for i in pushers:
-    step = steps[i]
-    env = step.get("env") or {}
-    names = sorted(k for k, v in env.items() if ref.search(str(v)))
-    assert names, (
-        f"{job_name}: pushing step {step.get('name')!r} does not receive "
-        f"{secret} just-in-time as a step env var"
+    assert with_.get("allow-github-token") == "false", (
+        f"{job_name}: a push with GITHUB_TOKEN would start no checks"
     )
-    for line in step["run"].splitlines():
-        if not re.search(r"\bgit push\b", line):
-            continue
-        assert re.search(r'git push\s+"?https://', line), (
-            f"{job_name}: push target is not an explicitly authenticated https "
-            f"remote — `origin` carries no credential once persist-credentials "
-            f"is false: {line.strip()!r}"
-        )
-        assert any(n in line for n in names), (
-            f"{job_name}: push URL does not interpolate {names}: {line.strip()!r}"
-        )
 PY
 }
 
