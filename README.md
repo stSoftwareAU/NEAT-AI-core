@@ -2323,9 +2323,15 @@ which of them it left there. `TrainingConfig` fills in the settings NEAT-AI's
 training options leave out, and `TrainingOptions::from_json` refuses an option
 NEAT-AI no longer has.
 
+`probe_gradient_depth` measures how much gradient reaches the hidden neurons of
+each depth, and of the longest serial chain, and counts what stopped it where it is 0:
+a flat squash, a lost `MINIMUM` or `MAXIMUM`, an `IF`, a weight of 0. It changes
+nothing and draws no random number, and no trainer calls it.
+
 Over the WASM boundary these are `neuron_depths`, `serial_chains`, `layer_bucket`,
-`synthetic_connections`, `untrained_connections` and `training_config`.
-`neat-core/tests/training_support.rs` replays the TypeScript's recorded answers.
+`synthetic_connections`, `untrained_connections`, `training_config` and
+`gradient_depth`. `neat-core/tests/training_support.rs` and
+`neat-core/tests/gradient_depth.rs` replay the TypeScript's recorded answers.
 
 ## Related Repositories
 

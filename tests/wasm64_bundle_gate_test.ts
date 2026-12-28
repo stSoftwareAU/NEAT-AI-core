@@ -277,6 +277,7 @@ Deno.test("required surface includes the training setup NEAT-AI calls", () => {
       "synthetic_connections",
       "untrained_connections",
       "training_config",
+      "gradient_depth",
     ]
   ) {
     assert(
