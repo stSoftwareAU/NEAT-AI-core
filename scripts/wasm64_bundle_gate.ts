@@ -84,6 +84,19 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "breed",
   "bredchild_json",
   "bredchild_synapses",
+  "fitnessranking_new",
+  "fitnessranking_order",
+  "fitnessranking_total",
+  "fitnessranking_min",
+  "fitnessranking_adjusted_total",
+  "fitnessranking_power",
+  "fitnessranking_fitness_proportionate",
+  "fitnessranking_tournament",
+  "tournament_size",
+  "shared_fitness",
+  "group_relative_advantages",
+  "soft_compatibility_gate",
+  "most_diverse",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -123,6 +136,12 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "father_renames",
   "breed",
   "BredChild",
+  "FitnessRanking",
+  "tournament_size",
+  "shared_fitness",
+  "group_relative_advantages",
+  "soft_compatibility_gate",
+  "most_diverse",
 ];
 
 /** Parsed limits of the first memory declared in a module. */
