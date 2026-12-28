@@ -1,0 +1,119 @@
+# Issue #1106 — the one Semgrep scan, and the one Semgrep version, for the
+# NEAT-AI family. Every family repository runs it from its own `semgrep.yml`:
+#
+#   jobs:
+#     semgrep:                 # keep the repository's existing job name
+#       runs-on: ubuntu-latest
+#       timeout-minutes: 20
+#       steps:
+#         - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@<core commit SHA>  # NEAT-AI-core Develop <date>
+#
+# It is a composite action, as `markdown-lint` is (Issue #1060), so each
+# repository keeps its own job and required check name. Callers pin a core commit
+# SHA (Issue #1079), and Dependabot moves that pin, so a new version here is one
+# change. Core runs the action from its own checkout (`checkout: "false"`), so a
+# pull request that changes it is scanned by the changed action.
+#
+# The job must not set `container:`. The runner pulls such an image before any
+# step runs, 3 times about 3 seconds apart, and a Docker Hub outage there fails
+# the job as if the scan had (PR #393).
+#
+# Nor may it pass SEMGREP_APP_TOKEN: `semgrep ci` refuses `--config` when that
+# is set, so configuring the secret would stop the scan (NEAT-AI#4403).
+name: NEAT-AI family Semgrep scan
+description: >-
+  Check out the calling repository without persisted credentials and scan all of
+  it with one pinned Semgrep. A blocking finding fails the job, and so does a
+  scan that could not run.
+
+inputs:
+  checkout:
+    description: >-
+      Check out the calling repository first. "false" scans what an earlier
+      step checked out.
+    required: false
+    default: "true"
+  configs:
+    description: Whitespace-separated rule sets.
+    required: false
+    default: p/default
+  exclude-rules:
+    description: >-
+      Whitespace-separated rule ids to leave out. Write the reason beside them
+      in the caller.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.checkout == 'true'
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      with:
+        persist-credentials: false
+
+    # Docker Hub is one point of failure for this gate, and retries alone did
+    # not outlast an outage, so the PyPI release of the same version stands in
+    # once the pinned image cannot be pulled (PR #468).
+    - name: Obtain semgrep
+      id: obtain
+      shell: bash
+      env:
+        # The digest makes the image immutable (Issue #335), and the tag beside
+        # it is what an updater resolves (Issue #716). Refresh with
+        # `docker buildx imagetools inspect semgrep/semgrep:latest`.
+        SEMGREP_IMAGE: semgrep/semgrep:1.175.0@sha256:b94b53d02fd4a022f9eac4e2af1380f5c3c4c21400e79d3336bdff1d1db5e796
+      run: |
+        set -euo pipefail
+        echo "image=$SEMGREP_IMAGE" >>"$GITHUB_OUTPUT"
+        attempts=5
+        for attempt in $(seq 1 "$attempts"); do
+          if docker pull "$SEMGREP_IMAGE"; then
+            echo "Pulled $SEMGREP_IMAGE on attempt $attempt."
+            echo "mode=docker" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$attempt" -lt "$attempts" ]; then
+            backoff=$((attempt * 15))
+            echo "docker pull failed (attempt $attempt/$attempts); retrying in ${backoff}s."
+            sleep "$backoff"
+          fi
+        done
+        version="${SEMGREP_IMAGE#*:}"
+        version="${version%@*}"
+        echo "::warning::Could not pull $SEMGREP_IMAGE after $attempts attempts; falling back to semgrep $version from PyPI."
+        if ! pipx install "semgrep==${version}"; then
+          echo "::error::Neither the pinned container nor PyPI provided semgrep, so no SAST scan ran."
+          exit 1
+        fi
+        echo "mode=pypi" >>"$GITHUB_OUTPUT"
+
+    # `semgrep ci` exits 0 when Semgrep itself fails unless it is told not to
+    # suppress errors, so a crashed scan would pass (NEAT-AI#4425). Without the
+    # GitHub variables it scans the whole repository rather than the pull
+    # request's changes: the container is not given them, and the fallback drops
+    # the one Semgrep looks for, so both report the same.
+    - name: Semgrep scan
+      shell: bash
+      env:
+        SEMGREP_IMAGE: ${{ steps.obtain.outputs.image }}
+        SEMGREP_MODE: ${{ steps.obtain.outputs.mode }}
+        CONFIGS: ${{ inputs.configs }}
+        EXCLUDE_RULES: ${{ inputs.exclude-rules }}
+      run: |
+        set -euo pipefail
+        configs=() excluded=()
+        read -r -d '' -a configs <<<"$CONFIGS" || true
+        read -r -d '' -a excluded <<<"$EXCLUDE_RULES" || true
+        if [ "${#configs[@]}" -eq 0 ]; then
+          echo "::error::no Semgrep rule set given, so nothing would be scanned"
+          exit 1
+        fi
+        args=(--no-suppress-errors "${configs[@]/#/--config=}" "${excluded[@]/#/--exclude-rule=}")
+        if [ "$SEMGREP_MODE" = "docker" ]; then
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$SEMGREP_IMAGE" \
+            sh -c 'git config --global --add safe.directory /src && exec semgrep ci "$@"' \
+            semgrep "${args[@]}"
+        else
+          env -u GITHUB_ACTIONS semgrep ci "${args[@]}"
+        fi
