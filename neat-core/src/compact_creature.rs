@@ -1625,6 +1625,9 @@ pub(crate) fn same_content(a: &CreatureExport, b: &CreatureExport) -> bool {
     {
         return false;
     }
+    if a.neurons == b.neurons && a.synapses == b.synapses {
+        return true;
+    }
     let mut a_neurons: Vec<_> = a.neurons.iter().collect();
     let mut b_neurons: Vec<_> = b.neurons.iter().collect();
     a_neurons.sort_by(|x, y| x.uuid.cmp(&y.uuid));

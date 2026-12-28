@@ -147,6 +147,14 @@ impl Creature {
         options: &LoadOptions<'_>,
     ) -> Result<(Self, LoadReport), CreatureLoadError> {
         let json = JsonValue::parse(text).map_err(|error| malformed(error.to_string()))?;
+        Self::load_value(&json, options)
+    }
+
+    /// As [`Self::load`], from text already parsed.
+    pub(crate) fn load_value(
+        json: &JsonValue,
+        options: &LoadOptions<'_>,
+    ) -> Result<(Self, LoadReport), CreatureLoadError> {
         let json = json
             .as_object()
             .ok_or_else(|| malformed("a creature must be a JSON object"))?;

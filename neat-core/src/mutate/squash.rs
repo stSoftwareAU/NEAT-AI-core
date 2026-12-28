@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::connect::{IF_ROLES, any_if_role, random_weight};
+use super::connect::{IF_ROLES, any_if_role, hears_itself, random_weight};
 use super::find::Find;
 use super::graph::Graph;
 use super::serial_run::{depths, serial_runs};
@@ -280,10 +280,7 @@ impl Creature {
                 .map_err(MutationError::Repair)?;
             self.replace_synapse_rows(repair.rows.creature.synapses, &repair.rows.source_rows);
         }
-        if matches!(
-            new,
-            SquashType::If | SquashType::Minimum | SquashType::Maximum
-        ) {
+        if !hears_itself(new) {
             self.disconnect(uuid, uuid, SynapseType::Standard);
             let feeds = |s: &SynapseExport| s.from_uuid == uuid;
             if self.structure().neurons[place].neuron_type == "hidden"
@@ -325,8 +322,19 @@ impl Creature {
         let unmoved: Vec<Vec<usize>> = (0..synapses.len()).map(|row| vec![row]).collect();
         self.replace_synapse_rows(synapses, &unmoved);
 
-        let index = self.structure().input + place;
-        for role in wanted {
+        self.hear_more(uuid, self.structure().input + place, wanted, random)
+    }
+
+    /// Connect the neuron at `index`, called `uuid`, to another source for each
+    /// of `roles`. Answers whether there were enough.
+    pub(super) fn hear_more(
+        &mut self,
+        uuid: &str,
+        index: usize,
+        roles: impl IntoIterator<Item = SynapseType>,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool, MutationError> {
+        for role in roles {
             let Some(source) = self.another_source(uuid, index, random)? else {
                 return Ok(false);
             };
@@ -493,6 +501,6 @@ fn blocks_gradient(squash: SquashType) -> bool {
     (0..SAMPLES).filter(flat).count() > usize::from(SAMPLES / 2)
 }
 
-fn squash_of(neuron: &NeuronExport) -> Result<SquashType, CreatureError> {
+pub(super) fn squash_of(neuron: &NeuronExport) -> Result<SquashType, CreatureError> {
     parse_squash_name(neuron.squash.as_deref().unwrap_or("IDENTITY"))
 }

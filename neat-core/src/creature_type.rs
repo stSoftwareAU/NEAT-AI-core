@@ -311,6 +311,11 @@ impl Creature {
         })
     }
 
+    /// Whether a neuron, input or not, is called `uuid`.
+    pub(crate) fn has_neuron(&self, uuid: &str) -> bool {
+        self.neuron_index(uuid).is_ok()
+    }
+
     /// The index of the neuron called `uuid`, inputs first.
     fn neuron_index(&self, uuid: &str) -> Result<usize, ValidationFailure> {
         let input = self.structure.input;

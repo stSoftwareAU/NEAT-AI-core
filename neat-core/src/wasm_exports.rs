@@ -25,7 +25,9 @@ use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
 use crate::magnitude_outlier_repair::{pick_outlier, shrink_outlier};
+#[allow(deprecated)]
 use crate::mutate_json::mutate_creature_json;
+use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
 use crate::record_attribution::{RecordTopology, RecordTopologyInput};
@@ -478,19 +480,32 @@ pub fn wasm_score_verified_prune(
 }
 
 // ---------------------------------------------------------------------------
-// One mutation of a whole creature (NEAT-AI#4453). The request, the response
-// and why it cannot panic are in `mutate_json`.
+// A creature's turn to mutate, repair included (NEAT-AI#4453). The request, the
+// response and why it cannot panic are in `mutate_turn_json`.
 // ---------------------------------------------------------------------------
 
-/// JS `mutate_creature(request: string, random: () => number) -> string`.
+/// JS `mutate_creature(request: string, random: () => number) -> string`, which
+/// `mutate_creature_turn` replaces. It goes for NEAT-AI#4453, once NEAT-AI calls that.
 #[wasm_bindgen(js_name = mutate_creature)]
+#[allow(deprecated)]
 pub fn wasm_mutate_creature(request: &str, random: &RandomCallback) -> String {
-    mutate_creature_json(request, || match random.call_random(&JsValue::UNDEFINED) {
+    mutate_creature_json(request, || next_random(random))
+}
+
+/// JS `mutate_creature_turn(request: string, random: () => number) -> string`: every
+/// mutation of a creature's turn, and the repair after them, in one copy of it.
+#[wasm_bindgen(js_name = mutate_creature_turn)]
+pub fn wasm_mutate_creature_turn(request: &str, random: &RandomCallback) -> String {
+    mutate_turn_json(request, || next_random(random))
+}
+
+fn next_random(random: &RandomCallback) -> Result<f64, String> {
+    match random.call_random(&JsValue::UNDEFINED) {
         Ok(value) => value
             .as_f64()
             .ok_or_else(|| "the random source did not return a number".to_owned()),
         Err(thrown) => Err(thrown_text(&thrown)),
-    })
+    }
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.
