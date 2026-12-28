@@ -68,6 +68,7 @@ pub mod condition_quantise;
 // Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
 pub mod corpus;
+pub mod cost;
 pub mod creature;
 pub mod creature_load;
 mod creature_memetic_wire;
@@ -78,6 +79,7 @@ pub mod creature_validate_json;
 pub mod creature_validate_packed;
 pub mod creature_validate_runtime;
 pub mod decision_tree;
+pub mod depth;
 pub mod derivative;
 pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
@@ -92,6 +94,7 @@ pub mod fixtures;
 pub mod frozen_json;
 pub mod frozen_topology;
 pub mod fused_error;
+pub mod gradient_depth;
 pub mod if_graft;
 // Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
@@ -127,12 +130,14 @@ mod squash_profile;
 pub mod squash_simd;
 pub mod squash_trial;
 pub mod synapse_type;
+pub mod synthetic_connections;
 pub mod target_removal;
 pub mod topological_backprop;
 pub mod topology_export;
 pub mod topology_invariants;
 pub mod topology_ops;
 pub mod training_bin_stream;
+pub mod training_config;
 pub mod training_data;
 pub mod training_state;
 pub mod unsquash;
@@ -161,10 +166,23 @@ pub use creature_load::{CreatureLoadError, LoadOptions, LoadReport};
 pub use creature_round_trip_json::creature_round_trip_json;
 pub use creature_type::{Creature, Tags};
 pub use js_json::{JsonObject, JsonValue};
+// NEAT-AI#4488 — how deep each neuron is, and what a training run is set up with.
+pub use depth::{LayerBucket, SerialChain, Wiring, WiringError};
+pub use gradient_depth::{
+    GradientDepthBucket, GradientDepthError, GradientDepthProfile, SerialChainProfile,
+    ZeroGradientCause, gradient_depth_json, probe_gradient_depth,
+};
+pub use synthetic_connections::{
+    SyntheticConnections, synthetic_connections, synthetic_connections_json, untrained_connections,
+};
+pub use training_config::{
+    GradientOrthogonalisation, TrainingConfig, TrainingConfigError, TrainingOptions,
+    training_config_json,
+};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
-    FanIn, LayerBucket, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole,
-    Regularisation, Resquash, RoleEffect, SquashEffect,
+    FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,
+    Resquash, RoleEffect, SquashEffect,
 };
 pub use mutate_turn_json::mutate_turn_json;
 
@@ -377,6 +395,8 @@ pub use accumulate::{
 pub use backprop_signal::{
     BackpropConfig, BiasSignal, LearningRateStrategy, LearningSignal, WeightSignal,
 };
+// NEAT-AI#4487 — the one cost contract: names, tasks, dataset figures, stopping.
+pub use cost::{CostError, CostKind, TaskDescriptor};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
@@ -395,9 +415,10 @@ pub use fused_error::{
     apply_fused_error_distribution_counted,
 };
 pub use loss::{
-    categorical_error_sum_batch_packed, cross_entropy_sum_batch_packed, hinge_sum_batch_packed,
-    mae_sum_batch_packed, mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record,
-    mse_sum_batch_packed, msle_sum_batch_packed,
+    categorical_error_sum_batch_packed, cross_entropy_record, cross_entropy_sum_batch_packed,
+    hinge_record, hinge_sum_batch_packed, mae_record, mae_sum_batch_packed, mape_record,
+    mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record, mse_sum_batch_packed,
+    msle_record, msle_sum_batch_packed,
 };
 pub use propagate_layout::{
     NeuronTemplate, PropagateLayout, SparseSelection, SynapseTemplate, select_sparse,

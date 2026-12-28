@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use super::connect::{IF_ROLES, any_if_role, hears_itself, random_weight};
 use super::find::Find;
-use super::graph::Graph;
-use super::serial_run::{depths, serial_runs};
+use super::serial_run::serial_runs;
 use super::{Mutation, MutationError, MutationOptions, Resquash, draw};
 use crate::compact_duplicate_synapses::repair_inward_synapses_unchecked;
 use crate::creature::{
     CreatureError, NeuronExport, SynapseExport, parse_squash_name, synapse_type_name_from,
 };
 use crate::creature_type::Creature;
+use crate::depth::{LayerBucket, Wiring};
 use crate::derivative::apply_derivative;
 use crate::frozen_topology::{FrozenCheck, check_frozen_structure};
 use crate::squash::SquashType;
@@ -63,19 +63,6 @@ const DEFAULT_WEIGHTS: [(&str, f64); 35] = [
     ("TAN", 2.0),
     ("TANH", 30.0),
 ];
-
-/// Where a neuron sits between the inputs and the outputs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum LayerBucket {
-    /// Fed by nothing but inputs and constants.
-    InputAdjacent,
-    /// Between the other two.
-    Mid,
-    /// An output, or as deep as any hidden neuron is.
-    OutputAdjacent,
-}
 
 /// How many connections a neuron hears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -377,25 +364,14 @@ impl Creature {
             many if many >= effect.fan_in_high_threshold => FanIn::High,
             _ => FanIn::Medium,
         };
-        let graph = Graph::new(structure);
-        let layer = if graph.is_output(index) {
-            LayerBucket::OutputAdjacent
-        } else {
-            let depths = depths(&graph);
-            let deepest = depths[..graph.first_output()].iter().max();
-            match depths[index] {
-                0 | 1 => LayerBucket::InputAdjacent,
-                depth if Some(&depth) == deepest => LayerBucket::OutputAdjacent,
-                _ => LayerBucket::Mid,
-            }
-        };
+        let layer = Wiring::of(structure).layer_bucket(index);
         NeuronRole { layer, fan_in }
     }
 
     /// How many hidden neurons are in the serial run that `index` is part of.
     fn run_length(&self, index: usize) -> usize {
-        let runs = serial_runs(&Graph::new(self.structure()));
-        let own = runs.iter().find(|run| run.members.contains(&index));
+        let wiring = Wiring::of(self.structure());
+        let own = serial_runs(&wiring).find(|run| run.members.contains(&index));
         own.map_or(0, |run| run.members.len())
     }
 }

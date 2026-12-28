@@ -17,13 +17,19 @@
 use wasm_bindgen::prelude::*;
 
 use crate::compact_creature_json::compact_creature_json;
+use crate::cost::{
+    cost_facts_json, cost_record_error, finalise_mean, is_better_champion, output_squash_for_cost,
+    should_stop_early,
+};
 use crate::creature_round_trip_json::creature_round_trip_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
+use crate::depth::Wiring;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
+use crate::gradient_depth::gradient_depth_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
@@ -31,6 +37,10 @@ use crate::record_attribution::{RecordTopology, RecordTopologyInput};
 use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
+use crate::synthetic_connections::{
+    UNTRAINED_THRESHOLD, synthetic_connections_json, untrained_connections,
+};
+use crate::training_config::training_config_json;
 use crate::unsquash::apply_unsquash;
 use crate::weighted_mse::validate_output_weights_json;
 
@@ -497,6 +507,92 @@ fn next_random(random: &RandomCallback) -> Result<f64, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Depth and training setup (NEAT-AI#4488).
+//
+// The three on depth run once a mutation, so they take columns, not a creature:
+// `source_only`, 1 for an input or a constant; how many of the last neurons are
+// outputs; and the ends of each connection. They throw when these do not make a
+// `crate::depth::Wiring`.
+// ---------------------------------------------------------------------------
+
+fn wiring(source_only: &[u8], outputs: u32, from: &[u32], to: &[u32]) -> Result<Wiring, JsError> {
+    Wiring::from_columns(source_only, outputs, from, to).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// JS `neuron_depths(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array) -> Uint32Array`.
+#[wasm_bindgen(js_name = neuron_depths)]
+pub fn wasm_neuron_depths(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+) -> Result<Vec<u32>, JsError> {
+    let depths = wiring(source_only, outputs, from, to)?.depths();
+    Ok(depths.into_iter().map(|depth| depth as u32).collect())
+}
+
+/// JS `serial_chains(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array) -> Uint32Array`: for each chain, its first depth, how many
+/// members it has, and those.
+#[wasm_bindgen(js_name = serial_chains)]
+pub fn wasm_serial_chains(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+) -> Result<Vec<u32>, JsError> {
+    let chains = wiring(source_only, outputs, from, to)?.serial_chains();
+    let flat = chains
+        .into_iter()
+        .flat_map(|chain| [vec![chain.start_depth, chain.members.len()], chain.members].concat());
+    Ok(flat.map(|number| number as u32).collect())
+}
+
+/// JS `layer_bucket(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array, index) -> string`; throws when there is no such neuron.
+#[wasm_bindgen(js_name = layer_bucket)]
+pub fn wasm_layer_bucket(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+    index: u32,
+) -> Result<String, JsError> {
+    let wiring = wiring(source_only, outputs, from, to)?;
+    let index = index as usize;
+    if index >= wiring.neurons() {
+        return Err(JsError::new(&format!("there is no neuron {index}")));
+    }
+    Ok(wiring.layer_bucket(index).name().to_owned())
+}
+
+/// JS `synthetic_connections(request: string) -> string`.
+#[wasm_bindgen(js_name = synthetic_connections)]
+pub fn wasm_synthetic_connections(request: &str) -> String {
+    synthetic_connections_json(request)
+}
+
+/// JS `untrained_connections(weights: Float64Array, threshold?) -> Uint32Array`.
+#[wasm_bindgen(js_name = untrained_connections)]
+pub fn wasm_untrained_connections(weights: &[f64], threshold: Option<f64>) -> Vec<u32> {
+    let untrained = untrained_connections(weights, threshold.unwrap_or(UNTRAINED_THRESHOLD));
+    untrained.into_iter().map(|index| index as u32).collect()
+}
+
+/// JS `gradient_depth(creature: string, samples: Float32Array, limit?) -> string`.
+#[wasm_bindgen(js_name = gradient_depth)]
+pub fn wasm_gradient_depth(creature: &str, samples: &[f32], limit: Option<u32>) -> String {
+    gradient_depth_json(creature, samples, limit.map(|limit| limit as usize))
+}
+
+/// JS `training_config(options: string, random: () => number) -> string`.
+#[wasm_bindgen(js_name = training_config)]
+pub fn wasm_training_config(options: &str, random: &RandomCallback) -> String {
+    training_config_json(options, || next_random(random))
+}
+
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.
 /// The host may skip JSON coalescing only when this answers false.
 #[wasm_bindgen(js_name = has_duplicate_synapses_indexed)]
@@ -570,6 +666,54 @@ pub fn wasm_apply_remove_neuron_compensation_rows(
 #[wasm_bindgen(js_name = validate_output_weights)]
 pub fn wasm_validate_output_weights(weights: &[f32], outputs: u32) -> String {
     validate_output_weights_json(weights, outputs as usize)
+}
+
+// ---------------------------------------------------------------------------
+// The cost contract (NEAT-AI#4487): `crate::cost`, renamed for JS.
+//
+// Every one takes the cost's name. Only `cost_record_error` needs a cost core
+// knows; the others answer for a caller's own cost too.
+// ---------------------------------------------------------------------------
+
+/// JS `cost_facts(cost_name: string) -> string`: [`cost_facts_json`].
+#[wasm_bindgen(js_name = cost_facts)]
+pub fn wasm_cost_facts(cost_name: &str) -> String {
+    cost_facts_json(cost_name)
+}
+
+/// JS `cost_record_error(cost_name, targets: Float32Array, outputs: Float32Array)
+/// -> number`; throws when core cannot score the record.
+#[wasm_bindgen(js_name = cost_record_error)]
+pub fn wasm_cost_record_error(
+    cost_name: &str,
+    targets: &[f32],
+    outputs: &[f32],
+) -> Result<f64, JsError> {
+    cost_record_error(cost_name, targets, outputs).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// JS `cost_finalise_mean(cost_name, error_sum, record_count) -> number`.
+#[wasm_bindgen(js_name = cost_finalise_mean)]
+pub fn wasm_cost_finalise_mean(cost_name: &str, error_sum: f64, record_count: f64) -> f64 {
+    finalise_mean(cost_name, error_sum, record_count)
+}
+
+/// JS `cost_output_squash(cost_name, outputs) -> string | undefined`.
+#[wasm_bindgen(js_name = cost_output_squash)]
+pub fn wasm_cost_output_squash(cost_name: &str, outputs: f64) -> Option<String> {
+    output_squash_for_cost(cost_name, outputs).map(str::to_string)
+}
+
+/// JS `cost_should_stop_early(error, target_error, cost_name) -> boolean`.
+#[wasm_bindgen(js_name = cost_should_stop_early)]
+pub fn wasm_cost_should_stop_early(error: f64, target_error: f64, cost_name: &str) -> bool {
+    should_stop_early(error, target_error, cost_name)
+}
+
+/// JS `is_better_champion(candidate_score, best_score) -> boolean`.
+#[wasm_bindgen(js_name = is_better_champion)]
+pub fn wasm_is_better_champion(candidate_score: f64, best_score: f64) -> bool {
+    is_better_champion(candidate_score, best_score)
 }
 
 // ---------------------------------------------------------------------------
