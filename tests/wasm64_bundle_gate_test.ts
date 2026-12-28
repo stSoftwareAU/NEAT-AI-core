@@ -234,18 +234,11 @@ Deno.test("required surface includes both typed compaction transports", () => {
   }
 });
 
-Deno.test("required surface includes the outlier repair NEAT-AI calls", () => {
-  // NEAT-AI#4340: ModWeight and ModBias step outliers only through these.
-  for (const name of ["shrink_outlier", "pick_outlier"]) {
-    assert(
-      REQUIRED_WASM_EXPORTS.includes(name),
-      `${name} must be gated in wasm`,
-    );
-    assert(
-      REQUIRED_GLUE_EXPORTS.includes(name),
-      `${name} must be gated in glue`,
-    );
-  }
+Deno.test("required surface includes the mutation turn NEAT-AI calls", () => {
+  // NEAT-AI#4453: every mutation NEAT-AI makes goes through this.
+  const name = "mutate_creature_turn";
+  assert(REQUIRED_WASM_EXPORTS.includes(name), `${name} must be gated in wasm`);
+  assert(REQUIRED_GLUE_EXPORTS.includes(name), `${name} must be gated in glue`);
 });
 
 Deno.test("required surface includes the error recorder NEAT-AI calls", () => {
@@ -264,6 +257,29 @@ Deno.test("required surface includes the output-weights rule NEAT-AI calls", () 
   // so a bundle without it would leave NEAT-AI with no rule at all.
   assert(REQUIRED_WASM_EXPORTS.includes("validate_output_weights"));
   assert(REQUIRED_GLUE_EXPORTS.includes("validate_output_weights"));
+});
+
+Deno.test("required surface includes the cost contract NEAT-AI calls", () => {
+  // NEAT-AI#4487: NEAT-AI keeps no loss, cost table or stopping rule of its own.
+  for (
+    const name of [
+      "cost_facts",
+      "cost_record_error",
+      "cost_finalise_mean",
+      "cost_output_squash",
+      "cost_should_stop_early",
+      "is_better_champion",
+    ]
+  ) {
+    assert(
+      REQUIRED_WASM_EXPORTS.includes(name),
+      `${name} must be gated in wasm`,
+    );
+    assert(
+      REQUIRED_GLUE_EXPORTS.includes(name),
+      `${name} must be gated in glue`,
+    );
+  }
 });
 
 Deno.test("required surface includes the training setup NEAT-AI calls", () => {

@@ -70,7 +70,7 @@ Bumping is automated by the `version-increment` job in
   is computed but not pushed (a warning annotation says so) and the PR merges
   on its current version — the version gate accepts that for a non-breaking
   change, and the next PR bumps; an empty `ACTIONS_PUSH` for any other actor
-  fails the job (Issue #745, `tests/scripts/ci_dependabot_push.bats`). A human
+  fails the job (Issue #745, `tests/scripts/bot_push_action.bats`). A human
   push to the Dependabot branch (e.g. merging `Develop` in) re-runs CI with
   secrets and the bump is pushed as usual.
 
@@ -229,6 +229,52 @@ gate still runs, which is what proves there was no consumer.
 Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
+
+### `0.50.0` — Mish has its true slope (Issue #1103)
+
+- **`apply_derivative` answers the slope of core's own Mish**, negative part
+  included. It was wrong at most inputs, and 0 wherever the true slope is
+  negative. Training results change for creatures with Mish neurons.
+
+No name or signature changed.
+
+**Migration** — none for a caller that only passes the slope on. One that relied
+on Mish's slope never being negative must handle that now.
+
+### `0.49.0` — `mutate_creature` and the outlier exports are deleted (NEAT-AI#4453)
+
+- **`mutate_creature_json`** (deprecated in `0.48.2`) and its JS export
+  `mutate_creature` are deleted, with the module `mutate_json`.
+- **`shrink_outlier` and `pick_outlier`** are no longer JS exports. The Rust
+  functions stay: `Creature::mutate` calls them.
+
+Only NEAT-AI called these, and it calls `mutate_creature_turn` since its 9.1.111.
+
+**Migration** — send the mutation as a turn of one, in `mutate_turn_json` or the
+JS `mutate_creature_turn`, and read what became of it from `mutations[0]`:
+
+```jsonc
+// Before
+{ "operator": "SUB_CONN", "focus": ["a"], "creature": {}, "options": {} }
+// After
+{ "mutations": [{ "operator": "SUB_CONN", "focus": ["a"] }], "creature": {}, "options": {} }
+```
+
+### `0.48.0` — `Mutation` is `#[non_exhaustive]` and carries `resquash` (NEAT-AI#4453)
+
+- **`Mutation` has a `resquash` field**: what to record once the creature is
+  scored, when the mutation gave a neuron another squash.
+- **`Mutation` is `#[non_exhaustive]`**, so the next field is not a break.
+
+**Migration** — only `Creature::mutate` and its siblings make a `Mutation`. Code
+that takes one apart ends its pattern with `..`:
+
+```rust,ignore
+// Before
+let Mutation { site } = mutation;
+// After
+let Mutation { site, .. } = mutation;
+```
 
 ### `0.47.0` — `CreatureError::DuplicateNeuronUuid` (Issue #1038)
 
