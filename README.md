@@ -2281,8 +2281,12 @@ let mutation = creature.mutate(MutationOperator::SubSelfConnection, None, &mut |
 
 `SubSelfConnection` removes a neuron's connection to itself, and
 `SubBackConnection` a connection from an earlier neuron to a later one that both
-ends can spare. The other operators follow, one step at a time. Where these
-differ from the TypeScript on purpose is listed at the top of `mutate.rs`.
+ends can spare. `AddSelfConnection` and `AddBackConnection` add what those two
+remove. `AddConnection` adds one from any neuron to a later one, and
+`AddSkipConnection` one around the longest run of neurons in single file.
+`Creature::mutate_with` takes `MutationOptions`, which tune them. The other
+operators follow, one step at a time. Where these differ from the TypeScript on
+purpose is listed at the top of `mutate.rs`.
 
 Over the WASM boundary it is `mutate_creature(request, random) -> response`
 (`mutate_json.rs`), where `random` is the host's own `() => number`.

@@ -49,7 +49,7 @@ const DEFAULT_SEMANTIC_VERSION: &str = "4.0.0";
 /// `MAX_CREATURE_NEURONS` in NEAT-AI: the widest `input` or `output` read.
 const MAX_SHAPE_COUNT: f64 = 1_000_000.0;
 /// `MAX_SAFE_WEIGHT_BIAS` in NEAT-AI.
-const MAX_WEIGHT_BIAS: f64 = 9_007_199_254_740_991.0;
+pub(crate) const MAX_WEIGHT_BIAS: f64 = 9_007_199_254_740_991.0;
 /// Runtime ids a hidden or constant neuron may bring with it.
 const STRUCTURAL_IDS: std::ops::Range<i64> = 1_000_000..2_000_000_000;
 
