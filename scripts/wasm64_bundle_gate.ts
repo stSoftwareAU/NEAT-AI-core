@@ -82,6 +82,8 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "genetic_compatibility",
   "father_renames",
   "breed",
+  "bredchild_json",
+  "bredchild_synapses",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -120,6 +122,7 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "genetic_compatibility",
   "father_renames",
   "breed",
+  "BredChild",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

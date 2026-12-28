@@ -158,7 +158,7 @@ pub mod wasm_exports;
 pub mod wasm_arch;
 
 // Re-export key types for convenience
-pub use breed_json::breed_json;
+pub use breed_json::{BredChild, breed_json};
 pub use creature::{
     CreatureError, CreatureExport, MemeticExport, MemeticWeightExport, MemeticWeightRowExport,
     MemeticWeights, NeuronExport, SynapseExport, compile_creature, creature_to_json,

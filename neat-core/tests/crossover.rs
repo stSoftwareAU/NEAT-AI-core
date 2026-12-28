@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use neat_core::crossover::{BreedOptions, CrossoverError};
-use neat_core::{Creature, breed_json};
+use neat_core::{BredChild, Creature, breed_json};
 use serde_json::{Value, json};
 
 const RECORDED: &str = include_str!("golden/crossover.json");
@@ -72,6 +72,89 @@ fn makes_the_recorded_children() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// `a` with each number as JavaScript has it: one kind, so 1 is 1.0.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+/// Synapses go in and out as numbers without a change to the child.
+#[test]
+fn makes_the_recorded_children_from_numbers() {
+    let recorded: Value = serde_json::from_str(RECORDED).unwrap();
+    for case in recorded["cases"].as_array().unwrap() {
+        let parent = |key: &str| {
+            let mut parent: Value =
+                serde_json::from_str(&load(&case[key]).to_json().unwrap()).unwrap();
+            let synapses = numbered(&mut parent);
+            (parent, synapses)
+        };
+        let ((mother, hers), (father, his)) = (parent("mother"), parent("father"));
+        let answers = |key: &str| case[key].as_array().unwrap().clone().into_iter();
+        let (mut draws, mut uuids) = (answers("draws"), answers("uuids"));
+        let answer = breed_json(
+            &json!({ "mother": mother, "father": father, "options": case["options"] }).to_string(),
+            &hers,
+            &his,
+            || Ok(draws.next().unwrap().as_f64().unwrap()),
+            || Ok(uuids.next().unwrap().as_str().unwrap().to_owned()),
+        );
+        let mut expected = json!({ "ok": true });
+        if let Some(child) = case["expected"].as_object() {
+            let mut child = child.clone();
+            child.remove("memetic");
+            expected["creature"] = child.into();
+        }
+        let answer = whole(&answer);
+        assert!(
+            same(&answer, &expected),
+            "{}:\n  made {answer}\n  not  {expected}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn numbers_that_are_no_synapse_are_refused() {
+    let (mother, father) = same_placeholder();
+    let request = json!({ "mother": mother, "father": father }).to_string();
+    let message = |row: &[f64]| {
+        let answer = breed_json(&request, row, &[], || unreachable!(), || unreachable!());
+        let answer = whole(&answer);
+        answer["failure"]["message"].as_str().unwrap().to_owned()
+    };
+    // Four neurons, so the last is 3.
+    for row in [
+        &[0.0, 1.0, 1.0][..],
+        &[0.0, 4.0, 1.0, 0.0],
+        &[-1.0, 1.0, 1.0, 0.0],
+        &[0.5, 1.0, 1.0, 0.0],
+        &[f64::NAN, 1.0, 1.0, 0.0],
+        &[0.0, 1.0, 1.0, 4.0],
+    ] {
+        let expected = format!("MALFORMED_REQUEST: {row:?} is not a numbered synapse");
+        assert_eq!(message(row), expected);
+    }
+    assert_eq!(
+        message(&[2.0, 1.0, 1.0, 0.0]),
+        "Recurrent synapse s->legacy-neuron-1 on a forward-only creature"
+    );
+    assert_eq!(
+        message(&[0.0, 1.0, f64::INFINITY, 0.0]),
+        "Synapse input-0->legacy-neuron-1: 'weight' must be a finite number, got inf"
+    );
+}
+
 /// A forward-only creature of one input and one output. Each hidden neuron is a
 /// name and its bias, each synapse the names it is from and to.
 fn creature(hidden: &[(&str, f64)], synapses: &[(&str, &str)]) -> Value {
@@ -111,19 +194,94 @@ fn same_placeholder() -> (Value, Value) {
     (mother, father)
 }
 
+/// Where the neuron called `uuid` is, the inputs first.
+fn position(creature: &Value, uuid: &Value) -> f64 {
+    let inputs = creature["input"].as_u64().unwrap();
+    let neurons = creature["neurons"].as_array().unwrap().iter();
+    let names = neurons.map(|neuron| neuron["uuid"].clone());
+    let mut names = (0..inputs)
+        .map(|i| json!(format!("input-{i}")))
+        .chain(names);
+    names.position(|name| name == *uuid).unwrap() as f64
+}
+
+const ROLES: [&str; 4] = ["standard", "condition", "negative", "positive"];
+
+/// Take the synapses out of `creature` that can be numbers.
+fn numbered(creature: &mut Value) -> Vec<f64> {
+    let synapses = creature["synapses"].take();
+    let (plain, rest): (Vec<Value>, Vec<Value>) = synapses
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .partition(|synapse| synapse["tags"].is_null() && synapse["frozen"].is_null());
+    creature["synapses"] = rest.into();
+    let number = |synapse: &Value| {
+        let role = ROLES
+            .iter()
+            .position(|role| synapse["type"] == *role)
+            .unwrap_or(0);
+        [
+            position(creature, &synapse["fromUUID"]),
+            position(creature, &synapse["toUUID"]),
+            synapse["weight"].as_f64().unwrap(),
+            role as f64,
+        ]
+    };
+    plain.iter().flat_map(number).collect()
+}
+
+/// The response, with every synapse of the child in its place.
+fn whole(answer: &BredChild) -> Value {
+    let mut response: Value = serde_json::from_str(&answer.json).unwrap();
+    let Some(child) = response.get_mut("creature") else {
+        assert!(answer.synapses.is_empty());
+        return response;
+    };
+    assert!(
+        numbered(&mut child.clone()).is_empty(),
+        "a plain synapse is not a number"
+    );
+    let inputs = child["input"].as_u64().unwrap() as usize;
+    let name = |place: f64| match (place as usize).checked_sub(inputs) {
+        Some(listed) => child["neurons"][listed]["uuid"].clone(),
+        None => json!(format!("input-{place}")),
+    };
+    let mut synapses = child["synapses"].as_array().unwrap().clone();
+    for row in answer.synapses.chunks(4) {
+        let mut synapse = json!({ "fromUUID": name(row[0]), "toUUID": name(row[1]),
+            "weight": row[2] });
+        if row[3] > 0.0 {
+            synapse["type"] = json!(ROLES[row[3] as usize]);
+        }
+        synapses.push(synapse);
+    }
+    let key = |synapse: &Value| {
+        let role = ROLES.iter().position(|role| synapse["type"] == *role);
+        let end = |key: &str| position(child, &synapse[key]) as usize;
+        (end("fromUUID"), end("toUUID"), role)
+    };
+    synapses.sort_by_key(key);
+    child["synapses"] = synapses.into();
+    response
+}
+
 /// What `breed_json` answers when its callbacks give `draws` and `uuids` in turn,
 /// and throw when these run out.
 fn answer(mother: &Value, father: &Value, draws: &[f64], uuids: &[&str]) -> Value {
     let (mut draws, mut uuids) = (draws.iter(), uuids.iter());
     let response = breed_json(
         &json!({ "mother": mother, "father": father }).to_string(),
+        &[],
+        &[],
         || draws.next().copied().ok_or("no draw is left".to_owned()),
         || {
             let uuid = uuids.next().copied().map(str::to_owned);
             uuid.ok_or("no UUID is left".to_owned())
         },
     );
-    serde_json::from_str(&response).unwrap()
+    whole(&response)
 }
 
 /// The draws for [`same_placeholder`]: the father's placeholder is not picked,
@@ -210,7 +368,13 @@ fn parents_that_do_not_fit_together_are_refused() {
 fn a_request_with_an_unknown_field_is_malformed() {
     let (mother, father) = same_placeholder();
     let request = json!({ "mother": mother, "father": father, "options": { "graft": 1 } });
-    let response = breed_json(&request.to_string(), || unreachable!(), || unreachable!());
-    let response: Value = serde_json::from_str(&response).unwrap();
+    let response = breed_json(
+        &request.to_string(),
+        &[],
+        &[],
+        || unreachable!(),
+        || unreachable!(),
+    );
+    let response = whole(&response);
     assert_eq!(response["failure"]["malformed"], true, "{response}");
 }

@@ -39,10 +39,11 @@ use crate::creature::{
     CreatureExport, NeuronExport, SynapseExport, canonical_input_index, parse_synapse_type,
 };
 use crate::creature_memetic_wire::{MemeticGraph, canonical_memetic};
-use crate::creature_type::{Creature, Extras, Tags};
+use crate::creature_type::{Creature, Extras, Tags, check_weight, role_name};
 use crate::creature_validate::{ValidateOptions, ValidationFailure, derived_neuron_id, reason};
 use crate::js_json::{JsonObject, JsonValue};
 use crate::prune_cleanup::{CleanupError, cleanup_orphaned_neurons};
+use crate::synapse_type::SynapseType;
 
 /// The version a creature that names none is saved as.
 pub(crate) const DEFAULT_SEMANTIC_VERSION: &str = "4.0.0";
@@ -155,11 +156,45 @@ impl Creature {
         json: &JsonValue,
         options: &LoadOptions<'_>,
     ) -> Result<(Self, LoadReport), CreatureLoadError> {
-        let json = json
-            .as_object()
-            .ok_or_else(|| malformed("a creature must be a JSON object"))?;
+        let json = json.as_object().ok_or_else(not_an_object)?;
         Loader::new(json, *options)?.load()
     }
+
+    /// As [`Self::load_value`], with more synapses, which [`numbered`] reads.
+    pub(crate) fn load_numbered(
+        json: &JsonValue,
+        synapses: &[f64],
+    ) -> Result<Self, CreatureLoadError> {
+        let json = json.as_object().ok_or_else(not_an_object)?;
+        let mut loader = Loader::new(json, LoadOptions::default())?;
+        loader.numbered = synapses;
+        loader.load().map(|(creature, _)| creature)
+    }
+}
+
+/// How many numbers a numbered synapse is: the positions of the neurons it is
+/// from and to, the inputs first; its weight; and its [`SynapseType`].
+pub(crate) const NUMBERED: usize = 4;
+
+/// The positions, weight and role of a numbered synapse, in a creature of
+/// `count` neurons.
+fn numbered(row: &[f64], count: usize) -> Option<(usize, usize, f64, SynapseType)> {
+    let whole = |number: f64, end: usize| {
+        (number.fract() == 0.0 && (0.0..end as f64).contains(&number)).then_some(number as usize)
+    };
+    let &[from, to, weight, role] = row else {
+        return None;
+    };
+    Some((
+        whole(from, count)?,
+        whole(to, count)?,
+        weight,
+        SynapseType::from(whole(role, 4)? as u8),
+    ))
+}
+
+fn not_an_object() -> CreatureLoadError {
+    malformed("a creature must be a JSON object")
 }
 
 /// The value under `key`, unless JavaScript would call it false.
@@ -369,6 +404,8 @@ struct Loader<'a> {
     options: LoadOptions<'a>,
     neurons: &'a [JsonValue],
     synapses: &'a [JsonValue],
+    /// Synapses beside those of the file, [`NUMBERED`] numbers each.
+    numbered: &'a [f64],
     creature: Creature,
     report: LoadReport,
     /// The memetic weight that did not survive reading, for validation to refuse.
@@ -399,6 +436,7 @@ impl<'a> Loader<'a> {
             options,
             neurons,
             synapses,
+            numbered: &[],
             creature: Creature {
                 structure: CreatureExport {
                     input,
@@ -425,6 +463,7 @@ impl<'a> Loader<'a> {
         self.load_neurons()?;
         self.check_names()?;
         self.load_synapses()?;
+        self.load_numbered()?;
         self.merge_duplicates()?;
         if self.report.merged_synapses == 0 {
             self.load_memetic()?;
@@ -562,6 +601,37 @@ impl<'a> Loader<'a> {
                 tags: tag_list(json, &owner)?.map_or_else(Tags::default, Tags::from_file),
                 trace: trace(json, &SYNAPSE_TRACE),
             });
+        }
+        Ok(())
+    }
+
+    fn load_numbered(&mut self) -> Result<(), CreatureLoadError> {
+        let structure = &mut self.creature.structure;
+        let count = structure.input + structure.neurons.len();
+        let names: Vec<String> = (0..count)
+            .map(|place| Creature::wire_uuid(structure, place))
+            .collect();
+        for row in self.numbered.chunks(NUMBERED) {
+            let (from, to, weight, role) = numbered(row, count)
+                .ok_or_else(|| malformed(format!("{row:?} is not a numbered synapse")))?;
+            if structure.forward_only && from >= to {
+                return Err(topology(
+                    reason::INVALID_CONNECTION,
+                    format!(
+                        "Recurrent synapse {}->{} on a forward-only creature",
+                        names[from], names[to]
+                    ),
+                ));
+            }
+            check_weight(&names[from], &names[to], weight)?;
+            structure.synapses.push(SynapseExport {
+                from_uuid: names[from].clone(),
+                to_uuid: names[to].clone(),
+                weight: clamp(weight, &mut self.report.clamped_weights),
+                synapse_type: (role != SynapseType::Standard).then(|| role_name(role).to_owned()),
+                frozen: None,
+            });
+            self.creature.synapse_extras.push(Extras::default());
         }
         Ok(())
     }

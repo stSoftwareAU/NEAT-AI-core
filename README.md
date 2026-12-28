@@ -2393,8 +2393,9 @@ caller gives the random numbers and the UUIDs of new neurons. A `legacy-neuron-â
 name in both parents is two neurons, and when both reach the child one gets a new
 UUID. The child has no memetic record, which stays the caller's to make.
 
-Over the WASM boundary `breed(request, random, uuid) -> response`
-(`breed_json.rs`) makes a child in one call. `neat-core/tests/crossover.rs` replays
+Over the WASM boundary `breed` (`breed_json.rs`) makes a child in one call. The
+creatures go in and out as JSON, and their many plain synapses as numbers beside it,
+which halves the time for large parents. `neat-core/tests/crossover.rs` replays
 the TypeScript's 90 recorded children, draw for draw.
 
 ## Related Repositories
