@@ -338,7 +338,7 @@ pub(crate) fn number_text(value: f64) -> String {
 /// Append a number to `out`, as `JSON.stringify` writes it.
 ///
 /// Both languages print the shortest digits that read back as the same value.
-/// They differ in the last digit of a tie ([`even_last_digit`]) and in layout:
+/// They differ in the last digit of a tie (`even_last_digit`) and in layout:
 /// JavaScript uses an exponent from `1e21` up and below `1e-6`, writes its
 /// sign, and has no negative zero. A value JSON has no number for becomes
 /// `null`.
