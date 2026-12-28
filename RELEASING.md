@@ -249,6 +249,22 @@ JS `mutate_creature_turn`, and read what became of it from `mutations[0]`:
 { "mutations": [{ "operator": "SUB_CONN", "focus": ["a"] }], "creature": {}, "options": {} }
 ```
 
+### `0.48.0` — `Mutation` is `#[non_exhaustive]` and carries `resquash` (NEAT-AI#4453)
+
+- **`Mutation` has a `resquash` field**: what to record once the creature is
+  scored, when the mutation gave a neuron another squash.
+- **`Mutation` is `#[non_exhaustive]`**, so the next field is not a break.
+
+**Migration** — only `Creature::mutate` and its siblings make a `Mutation`. Code
+that takes one apart ends its pattern with `..`:
+
+```rust,ignore
+// Before
+let Mutation { site } = mutation;
+// After
+let Mutation { site, .. } = mutation;
+```
+
 ### `0.47.0` — `CreatureError::DuplicateNeuronUuid` (Issue #1038)
 
 Two breaking counts, both on `compile_creature`'s UUID map:
