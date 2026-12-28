@@ -2280,18 +2280,18 @@ let mutation = creature.mutate(MutationOperator::SubSelfConnection, None, &mut |
 ```
 
 `SubSelfConnection` removes a neuron's connection to itself, and
-`SubBackConnection` a connection from an earlier neuron to a later one that both
-ends can spare. `AddSelfConnection` and `AddBackConnection` add what those two
-remove. `AddConnection` adds one from any neuron to a later one, and
-`AddSkipConnection` one around the longest run of neurons in single file.
-`ModifyWeight` and `ModifyBias` move one number a random step, and one beyond its
-limit back towards it. `ModifySquash` gives a neuron another squash, and
-`SwapNeurons` swaps the squash and bias of two. Both fit the neurons'
-connections to what they now compute, and change nothing where that cannot be
-done. `AddNeuron` adds a neuron between two others, and `SubNeuron` and
-`SubConnection` take a neuron or a connection away, with whatever that strands.
-`Creature::mutate_with` takes `MutationOptions`, which tune them. Where these
-differ from the TypeScript on purpose is listed at the top of `mutate.rs`.
+`SubBackConnection` a connection from a neuron to an earlier one.
+`AddSelfConnection` and `AddBackConnection` add what those two remove.
+`AddConnection` adds one from any neuron to a later one, and `AddSkipConnection`
+one around the longest run of neurons in single file. `ModifyWeight` and
+`ModifyBias` move one number a random step, and one beyond its limit back
+towards it. `ModifySquash` gives a neuron another squash, and `SwapNeurons`
+swaps the squash and bias of two. Both fit the neurons' connections to what they
+now compute, and change nothing where that cannot be done. `AddNeuron` adds a
+neuron between two others, and `SubNeuron` and `SubConnection` take a neuron or
+a connection away, with whatever that strands. `Creature::mutate_with` takes
+`MutationOptions`, which tune them. Where these differ from the TypeScript on
+purpose is listed at the top of `mutate.rs`.
 
 `Creature::repair` then makes every neuron one that can be computed: it removes
 what feeds nothing, connects what hears nothing, and can leave the creature

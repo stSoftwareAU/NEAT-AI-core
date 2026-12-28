@@ -243,12 +243,7 @@ fn the_recorded_additions_cover_every_outcome() {
     };
     let changed = |c: &Value| c.get("saved").is_some();
     let draws = |c: &Value| c["draws"].as_array().unwrap().len();
-    for operator in [
-        "ADD_SELF_CONN",
-        "ADD_BACK_CONN",
-        "ADD_CONN",
-        "ADD_SKIP_CONN",
-    ] {
+    for operator in ["ADD_SELF_CONN", "ADD_CONN", "ADD_SKIP_CONN"] {
         assert!(count(operator, &changed) > 5, "{operator}");
         assert!(count(operator, &|c| !changed(c)) > 5, "{operator}");
         let focused = |c: &Value| changed(c) && c.get("focus").is_some();
@@ -272,30 +267,19 @@ fn the_recorded_removals_cover_every_outcome() {
         let found = neurons.iter().find(|n| n["uuid"] == *uuid);
         found.map(|n| n["type"].as_str().unwrap().to_owned())
     };
-    for operator in ["SUB_SELF_CONN", "SUB_BACK_CONN"] {
-        let count = |matches: &dyn Fn(&Value) -> bool| {
-            let of = cases.iter().filter(|case| case["operator"] == operator);
-            of.filter(|case| matches(case)).count()
-        };
-        assert!(count(&|c| c.get("saved").is_some()) > 20);
-        assert!(count(&|c| c["used"] == 0) > 0, "nothing to remove");
-        let refused = |c: &Value| c["used"] == 1 && c.get("saved").is_none();
-        assert!(count(&refused) > 0, "a frozen structure left alone");
-        assert!(count(&|c| c.get("focus").is_some()) > 0);
-        let converted = |c: &Value| {
-            c.get("saved").is_some_and(|saved| {
-                kind(&c["input"], &c["site"]).as_deref() == Some("hidden")
-                    && kind(saved, &c["site"]).as_deref() == Some("constant")
-            })
-        };
-        assert!(count(&converted) > 5, "a neuron made constant");
-    }
-    let cascades = cases.iter().filter(|c| {
-        let size = |creature: &Value| creature["neurons"].as_array().unwrap().len();
-        c.get("saved")
-            .is_some_and(|saved| size(saved) + 1 < size(&c["input"]))
-    });
-    assert!(cascades.count() > 0, "a removal that strands what fed it");
+    let count = |matches: &dyn Fn(&Value) -> bool| cases.iter().filter(|c| matches(c)).count();
+    assert!(count(&|c| c.get("saved").is_some()) > 20);
+    assert!(count(&|c| c["used"] == 0) > 0, "nothing to remove");
+    let refused = |c: &Value| c["used"] == 1 && c.get("saved").is_none();
+    assert!(count(&refused) > 0, "a frozen structure left alone");
+    assert!(count(&|c| c.get("focus").is_some()) > 0);
+    let converted = |c: &Value| {
+        c.get("saved").is_some_and(|saved| {
+            kind(&c["input"], &c["site"]).as_deref() == Some("hidden")
+                && kind(saved, &c["site"]).as_deref() == Some("constant")
+        })
+    };
+    assert!(count(&converted) > 5, "a neuron made constant");
 }
 
 /// A creature from `(uuid, type, squash)` neurons with bias 0.5, each entry of
@@ -345,19 +329,8 @@ fn chain() -> Value {
     )
 }
 
-/// The candidates are in order of target, then source, so `a>b` is the second.
-const A_TO_B: f64 = 0.3;
-
-#[test]
-fn a_source_left_feeding_nothing_goes_even_when_its_target_became_a_constant() {
-    let mut creature = load(&chain());
-    let mutation = creature.mutate(SubBackConnection, None, &mut || A_TO_B);
-    assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("b"));
-    assert_eq!(edges(&creature), ["input-0>output-0", "b>output-0"]);
-    let neurons = &creature.structure().neurons;
-    assert_eq!(neurons.len(), 2, "a is gone");
-    assert_eq!(neurons[0].neuron_type, "constant");
-}
+/// Of the hidden neurons `a` and `b`, a draw that picks `a`.
+const FIRST: f64 = 0.3;
 
 #[test]
 fn a_frozen_creature_is_left_alone_when_the_change_would_strand_a_frozen_part() {
@@ -365,7 +338,7 @@ fn a_frozen_creature_is_left_alone_when_the_change_would_strand_a_frozen_part() 
     frozen["neurons"][0]["frozen"] = json!(true);
     let mut creature = load(&frozen);
     let before = creature.to_json().unwrap();
-    let mutation = creature.mutate(SubBackConnection, None, &mut || A_TO_B);
+    let mutation = creature.mutate(SubNeuron, None, &mut || FIRST);
     assert_eq!(mutation.unwrap(), None);
     assert_eq!(creature.to_json().unwrap(), before);
 }
@@ -394,7 +367,7 @@ fn a_neuron_made_constant_emits_what_the_network_computed() {
     creature["neurons"][1]["squash"] = json!("StdInverse");
     creature["neurons"][1]["bias"] = json!(1.2006);
     let mut creature = load(&creature);
-    let mutation = creature.mutate(SubBackConnection, None, &mut || A_TO_B);
+    let mutation = creature.mutate(SubNeuron, None, &mut || FIRST);
     assert!(mutation.unwrap().is_some());
     let bias = creature.structure().neurons[0].bias;
     assert_eq!(bias, f64::from(1.0_f32 / 1.2006_f32));
@@ -407,7 +380,7 @@ fn a_change_drops_the_memetic_record_and_keeps_every_tag() {
     tagged["neurons"][1]["tags"] = json!([{ "name": "origin", "value": "b" }]);
     tagged["synapses"][3]["tags"] = json!([{ "name": "why", "value": "kept" }]);
     tagged["memetic"] = json!({ "generation": 1, "score": 1, "weights": {}, "biases": {} });
-    let (got, _) = mutate("SUB_BACK_CONN", &tagged, &Value::Null, A_TO_B);
+    let (got, _) = mutate("SUB_NODE", &tagged, &Value::Null, FIRST);
     let got = &got["creature"];
     assert_eq!(got.get("memetic"), None);
     assert_eq!(got["tags"], tagged["tags"]);
@@ -420,24 +393,119 @@ fn a_focus_reaches_what_it_feeds_and_what_feeds_itself() {
     let mut chain_with_loop = chain();
     let sites = |creature: &Value, focus: &str| {
         let focus = [focus.to_owned()];
-        // The first and the last candidate.
+        // The first and the last hidden neuron in focus.
         [0.0, 0.99].map(|draw| {
-            let mutation = load(creature).mutate(SubBackConnection, Some(&focus), &mut || draw);
+            let mutation = load(creature).mutate(AddSelfConnection, Some(&focus), &mut || draw);
             mutation.unwrap().map(|m| m.site.unwrap())
         })
     };
     let found = |sites: [&str; 2]| sites.map(|site| Some(site.to_owned()));
-    assert_eq!(sites(&chain(), "a"), found(["b", "output-0"]));
-    assert_eq!(sites(&chain(), "b"), found(["output-0", "output-0"]));
+    assert_eq!(sites(&chain(), "a"), found(["a", "b"]));
+    assert_eq!(sites(&chain(), "b"), found(["b", "b"]));
     assert_eq!(sites(&chain(), "output-0"), [None, None]);
     chain_with_loop["synapses"]
         .as_array_mut()
         .unwrap()
         .push(json!({ "weight": 1, "fromUUID": "a", "toUUID": "a" }));
-    assert_eq!(
-        sites(&chain_with_loop, "output-0"),
-        found(["b", "output-0"])
-    );
+    // `a` is in focus now, but has a self-connection already.
+    assert_eq!(sites(&chain_with_loop, "output-0"), found(["b", "b"]));
+}
+
+/// `input-0 > a > b > c > output-0`, with `b > a` and `c > b` running back.
+fn looped() -> Value {
+    creature(
+        &[
+            ("a", "hidden", "TANH"),
+            ("b", "hidden", "IDENTITY"),
+            ("c", "hidden", "TANH"),
+            ("output-0", "output", "IDENTITY"),
+        ],
+        &["input-0>a", "a>b", "b>a", "b>c", "c>b", "c>output-0"],
+    )
+}
+
+/// The edges of `before` that are not in `after`.
+fn lost(before: &Value, after: &Creature) -> Vec<String> {
+    let after = edges(after);
+    let before = edges(&load(before)).into_iter();
+    before.filter(|edge| !after.contains(edge)).collect()
+}
+
+#[test]
+fn only_a_connection_that_runs_back_is_removed_as_one() {
+    let mut never = || panic!("nothing to choose from, so nothing to draw for");
+    let forward = load(&chain()).mutate(SubBackConnection, None, &mut never);
+    assert_eq!(forward.unwrap(), None);
+
+    let remove = |creature: &Value, focus: Option<&[String]>, draw: f64| {
+        let mut changed = load(creature);
+        let mutation = changed.mutate(SubBackConnection, focus, &mut || draw);
+        (mutation.unwrap().map(|m| m.site.unwrap()), changed)
+    };
+    for (draw, site, edge) in [(0.0, "a", "b>a"), (0.99, "b", "c>b")] {
+        let (changed_at, changed) = remove(&looped(), None, draw);
+        assert_eq!(changed_at.as_deref(), Some(site));
+        assert_eq!(lost(&looped(), &changed), [edge]);
+    }
+
+    let mut frozen = looped();
+    frozen["neurons"][0]["frozen"] = json!(true);
+    let (changed_at, changed) = remove(&frozen, None, 0.0);
+    assert_eq!(changed_at, None);
+    assert_eq!(lost(&frozen, &changed), [""; 0]);
+}
+
+#[test]
+fn an_ifs_connections_that_run_back_go_one_role_at_a_time() {
+    let mut creature = looped();
+    creature["neurons"][0]["squash"] = json!("IF");
+    creature["synapses"] = json!([
+        { "weight": 1, "fromUUID": "input-0", "toUUID": "a", "type": "condition" },
+        { "weight": 1, "fromUUID": "input-0", "toUUID": "a", "type": "negative" },
+        { "weight": 1, "fromUUID": "input-0", "toUUID": "a", "type": "positive" },
+        { "weight": 1, "fromUUID": "b", "toUUID": "a", "type": "negative" },
+        { "weight": 1, "fromUUID": "b", "toUUID": "a", "type": "positive" },
+        { "weight": 1, "fromUUID": "a", "toUUID": "b" },
+        { "weight": 1, "fromUUID": "b", "toUUID": "c" },
+        { "weight": 1, "fromUUID": "c", "toUUID": "output-0" },
+    ]);
+    let mut changed = load(&creature);
+    changed
+        .mutate(SubBackConnection, None, &mut || 0.0)
+        .unwrap();
+    let left = changed.structure().synapses.iter();
+    let left: Vec<_> = left
+        .filter(|s| s.from_uuid == "b" && s.to_uuid == "a")
+        .map(|s| s.synapse_type.as_deref())
+        .collect();
+    assert_eq!(left, [Some("positive")]);
+}
+
+#[test]
+fn a_back_connection_is_added_from_a_later_neuron_to_an_earlier_one() {
+    // `b > a` is the only pair: an output is no source, and an input no target.
+    let mut changed = load(&chain());
+    let mutation = changed.mutate(AddBackConnection, None, &mut answers(&[0.99, 0.7]));
+    assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("a"));
+    assert_eq!(added(&chain(), &changed), ["b>a"]);
+
+    // With it there, only forward pairs are left.
+    let mut never = || panic!("nothing to choose from, so nothing to draw for");
+    let again = changed.mutate(AddBackConnection, None, &mut never);
+    assert_eq!(again.unwrap(), None);
+
+    let mut forward_only = chain();
+    forward_only["forwardOnly"] = json!(true);
+    let refused = load(&forward_only).mutate(AddBackConnection, None, &mut never);
+    assert_eq!(refused.unwrap(), None);
+
+    let focus = |name: &str| {
+        let focus = [name.to_owned()];
+        let mutation = load(&chain()).mutate(AddBackConnection, Some(&focus), &mut || 0.7);
+        mutation.unwrap().is_some()
+    };
+    assert!(focus("a"), "it feeds b, so both are in focus");
+    assert!(!focus("b"), "a is not");
 }
 
 #[test]
@@ -447,7 +515,7 @@ fn what_cannot_be_tried_is_an_error_and_changes_nothing() {
     let refuses = |creature: &Value, focus: Option<&[String]>, draw: f64| {
         let mut creature = load(creature);
         let before = creature.to_json().unwrap();
-        let error = creature.mutate(SubBackConnection, focus, &mut || draw);
+        let error = creature.mutate(SubNeuron, focus, &mut || draw);
         assert_eq!(creature.to_json().unwrap(), before);
         error.unwrap_err()
     };
@@ -460,7 +528,7 @@ fn what_cannot_be_tried_is_an_error_and_changes_nothing() {
         error.to_string(),
         "The creature has no neuron 'nobody' to focus on"
     );
-    let error = refuses(&unknown_squash, None, A_TO_B);
+    let error = refuses(&unknown_squash, None, FIRST);
     assert!(matches!(error, MutationError::Creature(_)), "{error}");
 }
 
@@ -475,14 +543,14 @@ fn a_failure_crosses_the_boundary_with_its_reason() {
     };
     let request = |operator: &str| json!({ "operator": operator, "creature": chain() });
 
-    let thrown = fails(request("SUB_BACK_CONN"), Err("no numbers left".to_owned()));
+    let thrown = fails(request("SUB_NODE"), Err("no numbers left".to_owned()));
     assert_eq!(thrown["class"], "AssertionError");
     assert_eq!(thrown["message"], "no numbers left");
     assert_eq!(thrown["malformed"], false);
-    let outside = fails(request("SUB_BACK_CONN"), Ok(1.0));
+    let outside = fails(request("SUB_NODE"), Ok(1.0));
     assert_eq!(outside["message"], "A random draw must be in [0, 1), got 1");
 
-    let mut nobody = request("SUB_BACK_CONN");
+    let mut nobody = request("SUB_NODE");
     nobody["focus"] = json!(["nobody"]);
     let nobody = fails(nobody, Ok(0.5));
     assert_eq!(
@@ -491,11 +559,11 @@ fn a_failure_crosses_the_boundary_with_its_reason() {
     );
 
     assert_eq!(fails(request("NOPE"), Ok(0.5))["malformed"], true);
-    let mut extra = request("SUB_BACK_CONN");
+    let mut extra = request("SUB_NODE");
     extra["extra"] = json!(1);
     assert_eq!(fails(extra, Ok(0.5))["malformed"], true);
 
-    let mut broken = request("SUB_BACK_CONN");
+    let mut broken = request("SUB_NODE");
     broken["creature"]["neurons"][0]["bias"] = json!("x");
     assert_eq!(fails(broken, Ok(0.5))["malformed"], false);
 }

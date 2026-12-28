@@ -33,12 +33,11 @@
 //!
 //! # Where this and the TypeScript it replaces differ
 //!
-//! - **A frozen creature is left alone, not refused.** `SubBackCon` and
-//!   `SubNeuron` threw when what they would strand could not be removed for a
-//!   frozen neighbour.
-//! - **`SubBackCon` clears away the source it stranded.** When the target became
-//!   a constant, TypeScript looked for the source at its old index, found another
-//!   neuron, and left the source behind feeding nothing.
+//! - **A frozen creature is left alone, not refused.** `SubNeuron` threw when
+//!   what it would strand could not be removed for a frozen neighbour.
+//! - **A back connection runs backward,** from a later neuron to an earlier one.
+//!   `SubBackCon` took forward ones (NEAT-AI#4464), and `AddBackCon` added them
+//!   (NEAT-AI#4466).
 //! - **`SubSelfCon` passes over a neuron that feeds only itself** however many
 //!   roles it does so in. TypeScript counted an `IF`'s roles as outward
 //!   connections, and left it feeding nothing.
@@ -127,16 +126,13 @@ pub enum MutationOperator {
     /// Remove one self-connection.
     #[serde(rename = "SUB_SELF_CONN")]
     SubSelfConnection,
-    /// Remove one connection between two neurons, from the earlier to the later.
-    ///
-    /// NEAT-AI calls that a back connection.
+    /// Remove one connection from a neuron to an earlier one.
     #[serde(rename = "SUB_BACK_CONN")]
     SubBackConnection,
     /// Add a connection from a hidden neuron to itself.
     #[serde(rename = "ADD_SELF_CONN")]
     AddSelfConnection,
-    /// Add a connection between two neurons that are not inputs, from the
-    /// earlier to the later.
+    /// Add a connection from a hidden or constant neuron to an earlier one.
     #[serde(rename = "ADD_BACK_CONN")]
     AddBackConnection,
     /// Add a connection from any neuron to a later one.
@@ -357,15 +353,9 @@ impl Creature {
         options.check()?;
         let narrow = focus.is_some();
         match operator {
-            MutationOperator::SubSelfConnection => {
-                self.cut(focus, random, |graph, focus, random| {
-                    Ok(pick(&graph.removable_self_connections(focus), random)?.copied())
-                })
-            }
+            MutationOperator::SubSelfConnection => self.remove_self_connection(focus, random),
             MutationOperator::SubBackConnection => {
-                self.cut(focus, random, |graph, focus, random| {
-                    Ok(pick(&graph.back_connections(focus), random)?.copied())
-                })
+                self.prune_connection(focus, random, |graph, focus| graph.back_connections(focus))
             }
             MutationOperator::AddSelfConnection => {
                 self.join(focus, 1.0, random, |graph, focus, random| {
@@ -399,25 +389,29 @@ impl Creature {
             MutationOperator::SwapNeurons => self.swap_neurons(focus, random),
             MutationOperator::AddNeuron => self.add_neuron(focus, options, random),
             MutationOperator::SubNeuron => self.remove_neuron(focus, random),
-            MutationOperator::SubConnection => self.prune_connection(focus, random),
+            MutationOperator::SubConnection => {
+                self.prune_connection(focus, random, |graph, focus| {
+                    graph.forward_connections(focus)
+                })
+            }
         }
     }
 
-    /// Remove the connection `choose` answers, unless something frozen would not
+    /// Remove one neuron's self-connection, unless something frozen would not
     /// survive it.
-    fn cut(
+    fn remove_self_connection(
         &mut self,
         focus: Option<&[String]>,
         random: &mut dyn FnMut() -> f64,
-        choose: impl Fn(&Graph<'_>, &[bool], &mut dyn FnMut() -> f64) -> ChosenEdge,
     ) -> Result<Option<Mutation>, MutationError> {
         let graph = Graph::new(self.structure());
-        let Some(edge) = choose(&graph, &graph.focus(focus)?, random)? else {
+        let looped = graph.removable_self_connections(&graph.focus(focus)?);
+        let Some(&index) = pick(&looped, random)? else {
             return Ok(None);
         };
-        let site = Self::wire_uuid(self.structure(), edge.1);
+        let site = Self::wire_uuid(self.structure(), index);
         let mut changed = self.clone();
-        changed.replace_structure(graph.without(edge)?);
+        changed.replace_structure(graph.without_self_connection(index)?);
         Ok(self.become_unless_frozen(changed, site))
     }
 
@@ -435,15 +429,16 @@ impl Creature {
         Some(mutation)
     }
 
-    /// Remove one connection from any neuron to a later one, and rewrite what
-    /// that decides.
+    /// Remove the connection on one of the rows `choices` answers, and rewrite
+    /// what that decides.
     fn prune_connection(
         &mut self,
         focus: Option<&[String]>,
         random: &mut dyn FnMut() -> f64,
+        choices: impl Fn(&Graph<'_>, &[bool]) -> Vec<usize>,
     ) -> Result<Option<Mutation>, MutationError> {
         let graph = Graph::new(self.structure());
-        let rows = graph.forward_connections(&graph.focus(focus)?);
+        let rows = choices(&graph, &graph.focus(focus)?);
         let Some(&row) = pick(&rows, random)? else {
             return Ok(None);
         };

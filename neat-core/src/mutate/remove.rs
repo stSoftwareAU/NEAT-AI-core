@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::MutationError;
-use super::graph::{Edge, Graph};
+use super::graph::Graph;
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
 use crate::creature::{CreatureError, CreatureExport, NeuronExport, parse_squash_name};
 use crate::creature_type::Creature;
@@ -12,57 +12,35 @@ use crate::prune_cleanup::zero_inward_activation;
 use crate::squash::aggregate_squash_patterns;
 
 impl Graph<'_> {
-    /// The self-connections of `in_focus`, except where a hidden neuron feeds
-    /// nothing else.
-    pub(super) fn removable_self_connections(&self, in_focus: &[bool]) -> Vec<Edge> {
+    /// The neurons of `in_focus` that feed themselves, except a hidden one that
+    /// feeds nothing else.
+    pub(super) fn removable_self_connections(&self, in_focus: &[bool]) -> Vec<usize> {
         self.self_connected()
             .filter(|&index| in_focus[index])
             .filter(|&index| {
                 self.neuron(index).neuron_type != "hidden"
                     || self.fed_by(index).any(|to| to != index)
             })
-            .map(|index| (index, index))
             .collect()
     }
 
-    /// The edges that run from an earlier neuron to a later one, both in focus,
-    /// in order of target.
-    pub(super) fn back_connections(&self, in_focus: &[bool]) -> Vec<Edge> {
-        let mut edges: Vec<Edge> = self
-            .edges
-            .iter()
-            .copied()
-            .filter(|&(from, to)| from < to && in_focus[from] && in_focus[to])
-            .collect();
-        edges.sort_by_key(|&(_, to)| to);
-        edges
-    }
-
-    /// The creature with `edge` gone, and what that strands seen to: a hidden
-    /// neuron that now hears nothing becomes a constant, and a hidden or
-    /// constant one that now feeds nothing is removed, with all that fed only it.
-    pub(super) fn without(&self, edge: Edge) -> Result<CreatureExport, MutationError> {
-        let (from, to) = edge;
-        let uuid = |index| Creature::wire_uuid(self.structure, index);
-        let (from_uuid, to_uuid) = (uuid(from), uuid(to));
+    /// The creature with the neuron at `index` no longer feeding itself. A hidden
+    /// one that then hears nothing becomes a constant.
+    pub(super) fn without_self_connection(
+        &self,
+        index: usize,
+    ) -> Result<CreatureExport, MutationError> {
+        let uuid = Creature::wire_uuid(self.structure, index);
         let mut creature = self.structure.clone();
         creature
             .synapses
-            .retain(|s| s.from_uuid != from_uuid || s.to_uuid != to_uuid);
-
-        let target = self.neuron(to);
-        let hears = self.edges.iter().any(|&e| e != edge && e.1 == to);
-        if target.neuron_type == "hidden" && !hears {
-            if self.fed_by(to).any(|fed| fed != to) {
-                become_constant(&mut creature, to - self.structure.input)?;
-            } else {
-                remove_with_orphan_cascade(&mut creature, &to_uuid);
-            }
-        }
-        let feeds = self.edges.iter().any(|&e| e != edge && e.0 == from);
-        let kept = from < self.structure.input || self.neuron(from).neuron_type == "output";
-        if from != to && !feeds && !kept {
-            remove_with_orphan_cascade(&mut creature, &from_uuid);
+            .retain(|s| s.from_uuid != uuid || s.to_uuid != uuid);
+        let hears = self
+            .edges
+            .iter()
+            .any(|&(from, to)| to == index && from != index);
+        if self.neuron(index).neuron_type == "hidden" && !hears {
+            become_constant(&mut creature, index - self.structure.input)?;
         }
         sort_synapses_canonically(&mut creature);
         Ok(creature)
@@ -71,15 +49,26 @@ impl Graph<'_> {
     /// The rows of the connections that run from any neuron to a later one, with
     /// either end in focus.
     pub(super) fn forward_connections(&self, in_focus: &[bool]) -> Vec<usize> {
+        self.rows(|from, to| from < to && (in_focus[from] || in_focus[to]))
+    }
+
+    /// The rows of the connections that run from a neuron to an earlier one, with
+    /// both ends in focus.
+    pub(super) fn back_connections(&self, in_focus: &[bool]) -> Vec<usize> {
+        self.rows(|from, to| from > to && in_focus[from] && in_focus[to])
+    }
+
+    fn rows(&self, wanted: impl Fn(usize, usize) -> bool) -> Vec<usize> {
         let keys = canonical_synapse_keys(self.structure).into_iter();
         keys.enumerate()
-            .filter(|&(_, (from, to, _))| from < to && (in_focus[from] || in_focus[to]))
+            .filter(|&(_, (from, to, _))| wanted(from, to))
             .map(|(row, _)| row)
             .collect()
     }
 
     /// The creature with the neuron at `index` gone, and what that strands seen
-    /// to, as in [`Self::without`].
+    /// to: a hidden neuron that now hears nothing becomes a constant, and one that
+    /// now feeds nothing goes, with all that fed only it.
     pub(super) fn without_neuron(&self, index: usize) -> Result<CreatureExport, MutationError> {
         let mut creature = self.structure.clone();
         remove_with_orphan_cascade(&mut creature, &self.neuron(index).uuid);
