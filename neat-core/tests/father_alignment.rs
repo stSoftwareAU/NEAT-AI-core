@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use neat_core::father_alignment::father_renames_json;
+use neat_core::creature::CreatureExport;
+use neat_core::father_alignment::father_renames_indexed;
 use neat_core::{Creature, father_renames};
 use serde_json::{Value, json};
 
@@ -36,8 +37,31 @@ fn chain(hidden: &[&str]) -> Value {
     })
 }
 
+/// The synapses as rows of positions and weights.
+fn rows(creature: &Value) -> Vec<f64> {
+    let inputs = creature["input"].as_u64().unwrap();
+    let mut names: Vec<String> = (0..inputs).map(|i| format!("input-{i}")).collect();
+    for neuron in creature["neurons"].as_array().unwrap() {
+        names.push(neuron["uuid"].as_str().unwrap().to_owned());
+    }
+    let place = |end: &Value| names.iter().position(|name| end == name).unwrap() as f64;
+    let synapses = creature["synapses"].as_array().unwrap().iter();
+    synapses
+        .flat_map(|s| {
+            let weight = s["weight"].as_f64().unwrap();
+            [place(&s["fromUUID"]), place(&s["toUUID"]), weight]
+        })
+        .collect()
+}
+
 fn renames(mother: &Value, father: &Value, threshold: f64) -> Vec<(String, String)> {
-    let answer = father_renames_json(&mother.to_string(), &father.to_string(), threshold);
+    let answer = father_renames_indexed(
+        &mother.to_string(),
+        &rows(mother),
+        &father.to_string(),
+        &rows(father),
+        threshold,
+    );
     serde_json::from_str(&answer.unwrap()).unwrap()
 }
 
@@ -58,7 +82,7 @@ fn gives_the_recorded_answers() {
         let expected = load(&case["expected"]).to_json().unwrap();
         assert_eq!(aligned.to_json().unwrap(), expected, "{name}");
 
-        // The names alone, from the JSON, are the same names.
+        // The names alone, from the numbered synapses, are the same names.
         let renames: HashMap<_, _> = renames(&case["mother"], &case["father"], threshold)
             .into_iter()
             .collect();
@@ -140,9 +164,17 @@ fn a_synapse_to_a_missing_neuron_joins_nothing() {
     let synapses = father["synapses"].as_array_mut().unwrap();
     synapses.push(json!({ "fromUUID": "gone", "toUUID": "f", "weight": 9 }));
     synapses.push(json!({ "fromUUID": "input-7", "toUUID": "f", "weight": -9 }));
-    assert_eq!(renames(&chain(&["m"]), &father, 0.0), [pair("f", "m")]);
+    let father: CreatureExport = serde_json::from_value(father).unwrap();
+    let mother = load(&chain(&["m"]));
+    assert_eq!(
+        father_renames(mother.structure(), &father, 0.0),
+        [("f", "m")]
+    );
     // Nor is either his strongest connection.
-    assert_eq!(renames(&chain(&["m"]), &father, 0.2), [pair("f", "m")]);
+    assert_eq!(
+        father_renames(mother.structure(), &father, 0.2),
+        [("f", "m")]
+    );
 }
 
 #[test]
@@ -182,18 +214,35 @@ fn renames_come_in_the_fathers_order() {
 
 #[test]
 fn says_which_parent_cannot_be_read() {
-    let good = chain(&["a"]).to_string();
-    let error = father_renames_json("{", &good, 0.2).unwrap_err();
-    assert!(error.starts_with("the mother: "), "{error}");
-    let error = father_renames_json(&good, "[]", 0.2).unwrap_err();
-    assert!(error.starts_with("the father: "), "{error}");
-
-    let huge = json!({ "input": 4_000_000_000_u64, "neurons": [], "synapses": [] });
-    let error = father_renames_json(&good, &huge.to_string(), 0.2).unwrap_err();
-    assert!(
-        error.starts_with("the father: 4000000000 inputs"),
-        "{error}"
-    );
+    let good = chain(&["a"]);
+    let (good, synapses) = (good.to_string(), rows(&good));
+    let of_mother = |mother: &str, rows: &[f64]| {
+        father_renames_indexed(mother, rows, &good, &synapses, 0.2).unwrap_err()
+    };
+    let of_father = |father: &str, rows: &[f64]| {
+        father_renames_indexed(&good, &synapses, father, rows, 0.2).unwrap_err()
+    };
+    for (error, start) in [
+        (of_mother("{", &synapses), "the mother: EOF"),
+        (of_father("[]", &synapses), "the father: invalid length 0"),
+        (of_mother(&good, &[0.0, 1.0]), "the mother: 2 numbers"),
+        (
+            of_father(&good, &[0.0, 1.0, 1.0, 1.0, 3.0, 1.0]),
+            "the father: synapse 1 joins neuron 3, and there are 3",
+        ),
+        (of_father(&good, &[-1.0, 1.0, 1.0]), "the father: synapse 0"),
+        (of_mother(&good, &[0.0, 1.5, 1.0]), "the mother: synapse 0"),
+        (
+            of_mother(&good, &[f64::NAN, 1.0, 1.0]),
+            "the mother: synapse 0",
+        ),
+        (
+            of_father(r#"{"input":4000000000,"neurons":[]}"#, &[]),
+            "the father: 4000000000 inputs",
+        ),
+    ] {
+        assert!(error.starts_with(start), "{error}");
+    }
 }
 
 #[test]

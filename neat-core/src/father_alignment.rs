@@ -60,21 +60,33 @@ pub fn father_renames<'a>(
     renames(&mother.into(), &father.into(), location_threshold)
 }
 
-/// [`father_renames`] of two creatures' JSON, as a JSON array of pairs:
-/// `[["his","hers"]]`.
+/// [`father_renames`] of two parents sent as names and numbers, as a JSON array
+/// of pairs: `[["his","hers"]]`.
 ///
-/// Only `input`, each neuron's `type` and `uuid`, and each synapse's `fromUUID`,
-/// `toUUID` and `weight` are read, so the caller need send nothing else.
+/// `mother` and `father` are JSON with `input` and each neuron's `type` and
+/// `uuid`; nothing else is read. The synapses are rows of three numbers: from, to
+/// and weight. An end is a neuron's position, the inputs first and then the
+/// neurons as listed. The names of tens of thousands of synapses would take
+/// longer to send and read than the matching takes.
 ///
 /// # Errors
 /// Which parent cannot be read, and where.
-pub fn father_renames_json(
+pub fn father_renames_indexed(
     mother: &str,
+    mother_synapses: &[f64],
     father: &str,
+    father_synapses: &[f64],
     location_threshold: f64,
 ) -> Result<String, String> {
-    let (mother, father) = (read("mother", mother)?, read("father", father)?);
-    let pairs = renames(&(&mother).into(), &(&father).into(), location_threshold);
+    let hers = ParentJson::read(mother).map_err(|error| format!("the mother: {error}"))?;
+    let his = ParentJson::read(father).map_err(|error| format!("the father: {error}"))?;
+    let mother = hers
+        .parent(mother_synapses)
+        .map_err(|error| format!("the mother: {error}"))?;
+    let father = his
+        .parent(father_synapses)
+        .map_err(|error| format!("the father: {error}"))?;
+    let pairs = renames(&mother, &father, location_threshold);
     Ok(serde_json::to_string(&pairs).expect("pairs of strings are JSON"))
 }
 
@@ -103,7 +115,9 @@ impl Creature {
 struct Parent<'a> {
     input: usize,
     neurons: Vec<Listed<'a>>,
-    synapses: Vec<(&'a str, &'a str, f64)>,
+    /// The positions a synapse joins, inputs first and then `neurons`, and its
+    /// weight.
+    synapses: Vec<(usize, usize, f64)>,
 }
 
 /// A neuron that a creature lists: any but an input.
@@ -114,14 +128,23 @@ struct Listed<'a> {
 
 impl<'a> From<&'a CreatureExport> for Parent<'a> {
     fn from(creature: &'a CreatureExport) -> Self {
+        let inputs: Vec<String> = (0..creature.input).map(input_wire_uuid).collect();
+        let listed = creature.neurons.iter().map(|neuron| neuron.uuid.as_str());
+        let names = inputs.iter().map(String::as_str).chain(listed);
+        let places: HashMap<&str, usize> = names.zip(0..).collect();
+        // A synapse to a neuron that is not there joins nothing.
+        let synapses = creature.synapses.iter().filter_map(|synapse| {
+            let place = |name: &String| places.get(name.as_str()).copied();
+            Some((
+                place(&synapse.from_uuid)?,
+                place(&synapse.to_uuid)?,
+                synapse.weight,
+            ))
+        });
         let neurons = creature.neurons.iter().map(|neuron| Listed {
             kind: &neuron.neuron_type,
             uuid: &neuron.uuid,
         });
-        let synapses = creature
-            .synapses
-            .iter()
-            .map(|s| (s.from_uuid.as_str(), s.to_uuid.as_str(), s.weight));
         Self {
             input: creature.input,
             neurons: neurons.collect(),
@@ -130,14 +153,12 @@ impl<'a> From<&'a CreatureExport> for Parent<'a> {
     }
 }
 
-/// A parent as the JSON has it, its text copied only where it has an escape.
+/// A parent's names as the JSON has them, copied only where one has an escape.
 #[derive(Deserialize)]
 struct ParentJson<'a> {
     input: usize,
     #[serde(borrow)]
     neurons: Vec<NeuronJson<'a>>,
-    #[serde(borrow)]
-    synapses: Vec<SynapseJson<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -148,39 +169,53 @@ struct NeuronJson<'a> {
     uuid: Cow<'a, str>,
 }
 
-#[derive(Deserialize)]
-struct SynapseJson<'a> {
-    #[serde(borrow, rename = "fromUUID")]
-    from: Cow<'a, str>,
-    #[serde(borrow, rename = "toUUID")]
-    to: Cow<'a, str>,
-    weight: f64,
-}
-
-fn read<'a>(name: &str, json: &'a str) -> Result<ParentJson<'a>, String> {
-    let parent: ParentJson =
-        serde_json::from_str(json).map_err(|error| format!("the {name}: {error}"))?;
-    if parent.input > MAX_NODE_COUNT {
-        return Err(format!(
-            "the {name}: {} inputs, more than the {MAX_NODE_COUNT} nodes a creature can have",
-            parent.input
-        ));
+impl<'a> ParentJson<'a> {
+    fn read(json: &'a str) -> Result<Self, String> {
+        let parent: Self = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        if parent.input > MAX_NODE_COUNT {
+            return Err(format!(
+                "{} inputs, more than the {MAX_NODE_COUNT} nodes a creature can have",
+                parent.input
+            ));
+        }
+        Ok(parent)
     }
-    Ok(parent)
-}
 
-impl<'a> From<&'a ParentJson<'_>> for Parent<'a> {
-    fn from(parent: &'a ParentJson<'_>) -> Self {
-        let neurons = parent.neurons.iter().map(|neuron| Listed {
+    fn parent(&self, synapses: &[f64]) -> Result<Parent<'_>, String> {
+        let count = self.input + self.neurons.len();
+        let (rows, rest) = synapses.as_chunks::<3>();
+        if !rest.is_empty() {
+            return Err(format!(
+                "{} numbers of synapses, which is not three for each",
+                synapses.len()
+            ));
+        }
+        let position = |row: usize, end: f64| {
+            let place = end as usize;
+            if place as f64 == end && place < count {
+                Ok(place)
+            } else {
+                Err(format!(
+                    "synapse {row} joins neuron {end}, and there are {count}"
+                ))
+            }
+        };
+        let synapses = rows
+            .iter()
+            .enumerate()
+            .map(|(row, &[from, to, weight])| {
+                Ok((position(row, from)?, position(row, to)?, weight))
+            })
+            .collect::<Result<_, String>>()?;
+        let neurons = self.neurons.iter().map(|neuron| Listed {
             kind: &neuron.kind,
             uuid: &neuron.uuid,
         });
-        let synapses = parent.synapses.iter().map(|s| (&*s.from, &*s.to, s.weight));
-        Self {
-            input: parent.input,
+        Ok(Parent {
+            input: self.input,
             neurons: neurons.collect(),
-            synapses: synapses.collect(),
-        }
+            synapses,
+        })
     }
 }
 
@@ -364,19 +399,13 @@ impl Graph {
         let listed: Vec<usize> = listed.map(|neuron| names.number(neuron.uuid)).collect();
         let inputs: Vec<usize> = (0..parent.input).collect();
 
-        let known: HashSet<usize> = inputs.iter().chain(&listed).copied().collect();
-        let number = |name| {
-            let number = names.numbers.get(name).copied();
-            number.filter(|number| known.contains(number))
-        };
+        let numbers: Vec<usize> = inputs.iter().chain(&listed).copied().collect();
         let mut incoming = vec![Vec::new(); names.list.len()];
         let mut outgoing = vec![Vec::new(); names.list.len()];
         for &(from, to, weight) in &parent.synapses {
-            // A synapse to a neuron that is not there joins nothing.
-            if let (Some(from), Some(to)) = (number(from), number(to)) {
-                incoming[to].push((from, weight));
-                outgoing[from].push(to);
-            }
+            let (from, to) = (numbers[from], numbers[to]);
+            incoming[to].push((from, weight));
+            outgoing[from].push(to);
         }
         Self {
             listed,

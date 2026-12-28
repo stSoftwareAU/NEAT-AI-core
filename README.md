@@ -2367,10 +2367,10 @@ by it. After that, hidden neurons with the same connections match.
 let aligned = father.aligned_to(&mother, 0.2);
 ```
 
-`father_renames` gives only the pairs of names. Over the WASM boundary that is
-all `father_renames(mother, father, location_threshold)` answers with, as
-`[["his","hers"]]`: the caller has the father, and copying him back costs more
-than matching him. A `legacy-neuron-…` name is not shared here either, and is
+`father_renames` gives only the pairs of names, and so does the WASM export of the
+same name, as `[["his","hers"]]`: the caller has the father, and copying him back
+costs more than matching him. For the same reason the export takes the synapses
+as numbers, `from, to, weight` by position, beside the JSON of the names. A `legacy-neuron-…` name is not shared here either, and is
 never given to the father. `neat-core/tests/father_alignment.rs` replays the
 TypeScript's recorded answers.
 
