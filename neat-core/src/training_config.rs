@@ -228,7 +228,17 @@ impl TrainingOptions {
         if let Some((option, why)) = removed.find(|(option, _)| options.contains_key(*option)) {
             return Err(TrainingConfigError::RemovedOption { option, why });
         }
-        serde_json::from_value(Value::Object(options)).map_err(invalid)
+        serde_json::from_value(Value::Object(options.clone())).map_err(|error| {
+            // Serde says what was wrong, but not with which option.
+            let named = options.into_iter().find_map(|(option, value)| {
+                let alone = Map::from_iter([(option.clone(), value)]);
+                let error = serde_json::from_value::<Self>(Value::Object(alone)).err()?;
+                Some(TrainingConfigError::InvalidType(format!(
+                    "{option}: {error}"
+                )))
+            });
+            named.unwrap_or_else(|| invalid(error))
+        })
     }
 }
 

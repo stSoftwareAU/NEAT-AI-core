@@ -320,19 +320,26 @@ fn options_that_cannot_be_used_say_why() {
         let answer = training_config_json(options, || Err("no numbers left".to_owned()));
         serde_json::from_str(&answer).unwrap()
     };
-    for options in [
-        "[]",
-        r#"{ "learningRate": "fast" }"#,
-        r#"{ "learningRateStrategy": "warmRestart" }"#,
-        r#"{ "gradientOrthogonalisation": "adam" }"#,
+    for (options, start) in [
+        ("[]", "invalid type: sequence"),
+        (
+            r#"{ "dropoutRate": 0, "learningRate": "fast" }"#,
+            "learningRate: invalid type: string \"fast\"",
+        ),
+        (
+            r#"{ "learningRateStrategy": "warmRestart" }"#,
+            "learningRateStrategy: unknown variant `warmRestart`",
+        ),
+        (
+            r#"{ "gradientOrthogonalisation": "adam" }"#,
+            "gradientOrthogonalisation: unknown variant `adam`",
+        ),
     ] {
         let failure = &answer(options)["failure"];
         assert_eq!(failure["reason"], "INVALID_TYPE", "{options}");
         let message = failure["message"].as_str().unwrap();
-        assert!(
-            message.starts_with("invalid training options: "),
-            "{message}"
-        );
+        let start = format!("invalid training options: {start}");
+        assert!(message.starts_with(&start), "{message}");
     }
     assert_eq!(
         answer("{}"),
