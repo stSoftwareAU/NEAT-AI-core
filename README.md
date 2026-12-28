@@ -2337,6 +2337,67 @@ Over the WASM boundary these are `neuron_depths`, `serial_chains`, `layer_bucket
 `gradient_depth`. `neat-core/tests/training_support.rs` and
 `neat-core/tests/gradient_depth.rs` replay the TypeScript's recorded answers.
 
+### How alike two parents are (NEAT-AI#4477)
+
+`genetic_distance::genetic_compatibility` (`neat-core/src/genetic_distance.rs`) is
+the share of the smaller parent's hidden neurons that the other one has too, from
+0 to 1. A neuron is shared when it has the same UUID in both. A
+`legacy-neuron-…` name never is: it is made up for a neuron from a file older
+than UUIDs, so two unrelated files can both hold it. NEAT-AI's TypeScript counted
+such a match.
+
+```rust
+let alike = mother.genetic_compatibility(&father);
+```
+
+Over the WASM boundary this is `genetic_compatibility`, which takes each parent's
+hidden UUIDs as a JSON array. `neat-core/tests/genetic_distance.rs` replays the
+TypeScript's recorded answers.
+
+### Giving a father his mother's names (NEAT-AI#4478)
+
+Crossover pairs neurons by UUID, and parents that grew apart can hold the same
+neuron under two names. `Creature::aligned_to` gives a father neuron the UUID of
+the mother neuron it matches. When the parents share too few hidden neurons, the
+match is by location: the same number of steps from the same input, output or
+shared neuron, the same sign of the strongest incoming weight, and the same rank
+by it. After that, hidden neurons with the same connections match.
+
+```rust
+let aligned = father.aligned_to(&mother, 0.2);
+```
+
+`father_renames` gives only the pairs of names, and so does the WASM export of the
+same name, as `[["his","hers"]]`: the caller has the father, and copying him back
+costs more than matching him. For the same reason the export takes the synapses
+as numbers, `from, to, weight` by position, beside the JSON of the names. A `legacy-neuron-…` name is not shared here either, and is
+never given to the father. `neat-core/tests/father_alignment.rs` replays the
+TypeScript's recorded answers.
+
+### Making a child of two parents (NEAT-AI#4479)
+
+`Creature::breed` (`neat-core/src/crossover.rs`) crosses a mother and a father, who
+should first have her names. Each neuron comes from one of them, with all that it
+hears. Parents less alike than `genetic_compatibility_threshold` are grafted: his
+neurons take the places of those of hers they are most like. Below
+`inter_species_crossover_threshold` too, a piece of the father is planted in the
+mother, or his weights are blended into hers.
+
+```rust
+let child = mother.breed(&father, &options, &mut random, &mut fresh_uuid)?;
+```
+
+The answer is `None` when the parents have no child this time: it would be a copy of
+one of them, no neuron order fits both, or something frozen would be lost. The
+caller gives the random numbers and the UUIDs of new neurons. A `legacy-neuron-…`
+name in both parents is two neurons, and when both reach the child one gets a new
+UUID. The child has no memetic record, which stays the caller's to make.
+
+Over the WASM boundary `breed` (`breed_json.rs`) makes a child in one call. The
+creatures go in and out as JSON, and their many plain synapses as numbers beside it,
+which halves the time for large parents. `neat-core/tests/crossover.rs` replays
+the TypeScript's 90 recorded children, draw for draw.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.
@@ -2660,6 +2721,10 @@ feature in Discovery too, changing existing f32 JSON input rounding. The separat
 crate shares the rewrite without changing either parser contract. The normal
 quality gate builds an isolated consumer and checks midpoint parsing, and checks
 that the rewrite package's resolved dependency graph remains empty.
+
+It also holds the squash maths (`squash`) and the matching slopes
+(`derivative::apply_derivative`), so Discovery can use core's formulas instead of
+its own. `neat-core` re-exports both under their existing paths.
 
 ### Shared CLI cancellation and logging (Issue #998)
 

@@ -16,6 +16,7 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::breed_json::{BredChild, breed_json};
 use crate::compact_creature_json::compact_creature_json;
 use crate::cost::{
     cost_facts_json, cost_record_error, finalise_mean, is_better_champion, output_squash_for_cost,
@@ -27,8 +28,10 @@ use crate::creature_validate_packed::creature_validate_packed;
 use crate::depth::Wiring;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
+use crate::father_alignment::father_renames_indexed;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
+use crate::genetic_distance::genetic_compatibility_json;
 use crate::gradient_depth::gradient_depth_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
@@ -412,6 +415,12 @@ extern "C" {
     #[wasm_bindgen(method, structural, catch, js_name = call)]
     fn call_random(this: &RandomCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
 
+    /// A JS `() => string` source of UUIDs.
+    #[wasm_bindgen(typescript_type = "() => string")]
+    pub type UuidCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_uuid(this: &UuidCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
+
     /// Whatever a callback threw, read for its `message`.
     type ThrownError;
     ///
@@ -507,6 +516,49 @@ fn next_random(random: &RandomCallback) -> Result<f64, String> {
     }
 }
 
+/// What `breed` answers. JS reads `json` first: `synapses()` gives the numbers
+/// away, and this with them. A caller that does not want these calls `free()`.
+#[wasm_bindgen(js_name = BredChild)]
+pub struct WasmBredChild(BredChild);
+
+#[wasm_bindgen(js_class = BredChild)]
+impl WasmBredChild {
+    #[wasm_bindgen(getter)]
+    pub fn json(&self) -> String {
+        self.0.json.clone()
+    }
+
+    pub fn synapses(self) -> Vec<f64> {
+        self.0.synapses
+    }
+}
+
+/// JS `breed(request: string, mother_synapses: Float64Array, father_synapses:
+/// Float64Array, random: () => number, uuid: () => string) -> BredChild`: the child
+/// of two parents (NEAT-AI#4479). The request, the numbers, the response and why it
+/// cannot panic are in `breed_json`.
+#[wasm_bindgen(js_name = breed)]
+pub fn wasm_breed(
+    request: &str,
+    mother_synapses: &[f64],
+    father_synapses: &[f64],
+    random: &RandomCallback,
+    uuid: &UuidCallback,
+) -> WasmBredChild {
+    WasmBredChild(breed_json(
+        request,
+        mother_synapses,
+        father_synapses,
+        || next_random(random),
+        || match uuid.call_uuid(&JsValue::UNDEFINED) {
+            Ok(value) => value
+                .as_string()
+                .ok_or_else(|| "the source of UUIDs did not return a string".to_owned()),
+            Err(thrown) => Err(thrown_text(&thrown)),
+        },
+    ))
+}
+
 // ---------------------------------------------------------------------------
 // Depth and training setup (NEAT-AI#4488).
 //
@@ -591,6 +643,35 @@ pub fn wasm_gradient_depth(creature: &str, samples: &[f32], limit: Option<u32>) 
 #[wasm_bindgen(js_name = training_config)]
 pub fn wasm_training_config(options: &str, random: &RandomCallback) -> String {
     training_config_json(options, || next_random(random))
+}
+
+/// JS `genetic_compatibility(mother: string, father: string) -> number`, each a
+/// JSON array of hidden neurons' UUIDs; throws when one is not.
+#[wasm_bindgen(js_name = genetic_compatibility)]
+pub fn wasm_genetic_compatibility(mother: &str, father: &str) -> Result<f64, JsValue> {
+    genetic_compatibility_json(mother, father).map_err(|error| JsValue::from_str(&error))
+}
+
+/// JS `father_renames(mother: string, mother_synapses: Float64Array, father:
+/// string, father_synapses: Float64Array, location_threshold: number) -> string`,
+/// each parent as [`father_renames_indexed`] has it; throws when one cannot be
+/// read.
+#[wasm_bindgen(js_name = father_renames)]
+pub fn wasm_father_renames(
+    mother: &str,
+    mother_synapses: &[f64],
+    father: &str,
+    father_synapses: &[f64],
+    location_threshold: f64,
+) -> Result<String, JsValue> {
+    father_renames_indexed(
+        mother,
+        mother_synapses,
+        father,
+        father_synapses,
+        location_threshold,
+    )
+    .map_err(|error| JsValue::from_str(&error))
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.

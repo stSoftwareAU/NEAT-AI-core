@@ -43,6 +43,7 @@ use crate::creature::{
     CreatureExport, MemeticExport, NeuronExport, SynapseExport, canonical_input_index,
     input_wire_uuid, is_if_squash, parse_synapse_type,
 };
+use crate::creature_load::NUMBERED;
 use crate::creature_validate::{
     ValidateOptions, ValidationFailure, ValidationStats, creature_validate, reason,
 };
@@ -466,6 +467,25 @@ impl Creature {
         self.neuron_extras.insert(place, Extras::default());
     }
 
+    /// Give neurons the UUIDs that `renames` has for theirs, wherever they are named
+    /// but in the memetic record, which the caller has dropped.
+    pub(crate) fn rename_neurons(&mut self, renames: &HashMap<&str, &str>) {
+        let rename = |uuid: &mut String| {
+            let new = renames.get(uuid.as_str());
+            new.map(|new| (*new).clone_into(uuid)).is_some()
+        };
+        for neuron in &mut self.structure.neurons {
+            if rename(&mut neuron.uuid) {
+                // The id was made from the old UUID.
+                neuron.id = None;
+            }
+        }
+        for synapse in &mut self.structure.synapses {
+            rename(&mut synapse.from_uuid);
+            rename(&mut synapse.to_uuid);
+        }
+    }
+
     /// Set the squash of the neuron at `place`, whose connections already suit it
     /// or are about to.
     pub(crate) fn set_squash(&mut self, place: usize, squash: &str) {
@@ -621,7 +641,7 @@ fn prune_wire_snapshot(
     }
 }
 
-fn check_weight(from: &str, to: &str, weight: f64) -> Result<(), ValidationFailure> {
+pub(crate) fn check_weight(from: &str, to: &str, weight: f64) -> Result<(), ValidationFailure> {
     if weight.is_finite() {
         return Ok(());
     }
@@ -631,7 +651,7 @@ fn check_weight(from: &str, to: &str, weight: f64) -> Result<(), ValidationFailu
     ))
 }
 
-const fn role_name(role: SynapseType) -> &'static str {
+pub(crate) const fn role_name(role: SynapseType) -> &'static str {
     match role {
         SynapseType::Standard => "standard",
         SynapseType::Condition => "condition",
@@ -711,6 +731,32 @@ impl Creature {
         }
         out.push('}');
         Ok(out)
+    }
+
+    /// [`Self::to_json`] without the synapses that are neither frozen nor
+    /// tagged, and those as [`Self::load_numbered`] reads them. For a creature of
+    /// many synapses this is several times as fast.
+    pub(crate) fn into_numbered_json(mut self) -> Result<(String, Vec<f64>), ValidationFailure> {
+        self.refuse_backward_synapse()?;
+        let keys = canonical_synapse_keys(&self.structure);
+        let mut numbered = Vec::with_capacity(keys.len() * NUMBERED);
+        let mut plain = Vec::with_capacity(keys.len());
+        let rows = self.structure.synapses.iter().zip(&self.synapse_extras);
+        for ((from, to, role), (synapse, extras)) in keys.into_iter().zip(rows) {
+            let is_plain = !synapse.is_frozen() && extras.tags == Tags::default();
+            if is_plain {
+                numbered.extend([from as f64, to as f64, synapse.weight, f64::from(role)]);
+            }
+            plain.push(is_plain);
+        }
+        let mut is_plain = plain.iter();
+        self.synapse_extras
+            .retain(|_| !is_plain.next().expect("one for each"));
+        let mut is_plain = plain.iter();
+        self.structure
+            .synapses
+            .retain(|_| !is_plain.next().expect("one for each"));
+        Ok((self.to_json()?, numbered))
     }
 
     fn refuse_backward_synapse(&self) -> Result<(), ValidationFailure> {
