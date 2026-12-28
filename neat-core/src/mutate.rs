@@ -74,6 +74,23 @@
 //!   stands.** TypeScript passed over the first three positions, inputs included.
 //! - **`SubNeuron` names no site,** the neuron being gone. TypeScript named the one
 //!   that took its place.
+//!
+//! [`Creature::repair`] is NEAT-AI's `creature.fix()`, and differs in these:
+//!
+//! - **An `IF` that cannot hear all three roles is an `IDENTITY`.** TypeScript made
+//!   it a random squash, a `TANH` or an `IDENTITY`, or moved a connection from one
+//!   role to another, which changed what the `IF` decided.
+//! - **A connection into an `IF` without a role is a positive one,** as it is when
+//!   the network runs. TypeScript gave it the first role that was missing.
+//! - **An aggregate that feeds only itself goes.** TypeScript took its
+//!   self-connection away and then gave it something to feed at random.
+//! - **A `MINIMUM` or `MAXIMUM` given its only value is an `IDENTITY` at once.**
+//!   TypeScript left that to the next repair.
+//! - **An output after the first that hears nothing leans to the last hidden
+//!   neuron.** Its draw covers the outputs before it, and stops there instead.
+//! - **A connection that takes over another's weight does not take its tags.**
+//! - **Only what the frozen parts need stands in the way.** TypeScript also refused
+//!   to remove what a frozen neuron fed.
 
 use std::fmt;
 
@@ -98,6 +115,7 @@ mod find;
 mod graph;
 mod neurons;
 mod remove;
+mod repair;
 mod serial_run;
 mod squash;
 mod values;
@@ -266,7 +284,8 @@ pub enum MutationError {
     /// The creature would not take the change.
     Refused(ValidationFailure),
     /// The connections of a neuron that was an `IF` could not be made one a
-    /// source.
+    /// source, or the creature could not be made whole without changing what it
+    /// computes or losing a frozen neuron.
     Repair(CleanupError),
     /// What was left without a connection could not be made whole.
     Prune(PruneError),

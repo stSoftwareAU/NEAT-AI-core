@@ -21,6 +21,14 @@ pub(super) const IF_ROLES: [SynapseType; 3] = [
     SynapseType::Positive,
 ];
 
+/// Whether a neuron with this squash can hear itself.
+pub(super) const fn hears_itself(squash: SquashType) -> bool {
+    !matches!(
+        squash,
+        SquashType::If | SquashType::Minimum | SquashType::Maximum
+    )
+}
+
 impl Graph<'_> {
     /// The neurons a self-connection can be added to.
     ///
@@ -34,12 +42,7 @@ impl Graph<'_> {
             .filter(|&index| !self.connects(index, index))
             .filter(|&index| {
                 let squash = self.neuron(index).squash.as_deref().map(parse_squash_name);
-                !matches!(
-                    squash,
-                    Some(Ok(SquashType::If
-                        | SquashType::Minimum
-                        | SquashType::Maximum))
-                )
+                squash.is_none_or(|squash| squash.is_ok_and(hears_itself))
             })
             .map(|index| (index, index))
             .collect()

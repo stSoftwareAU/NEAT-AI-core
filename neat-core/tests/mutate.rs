@@ -1,6 +1,11 @@
 //! `Creature::mutate` makes the change NEAT-AI's TypeScript made with the same
 //! random draws, apart from the differences its docs list (NEAT-AI#4453).
 
+#![allow(
+    deprecated,
+    reason = "`mutate_creature_json` is held to its answers until NEAT-AI#4453 deletes it"
+)]
+
 use neat_core::MutationOperator::{
     AddBackConnection, AddConnection, AddNeuron, AddSelfConnection, AddSkipConnection, ModifyBias,
     ModifySquash, ModifyWeight, SubBackConnection, SubConnection, SubNeuron, SubSelfConnection,
@@ -8,7 +13,7 @@ use neat_core::MutationOperator::{
 };
 use neat_core::{
     Creature, MutationError, MutationOperator, MutationOptions, NeuronRole, SquashEffect,
-    mutate_creature_json,
+    mutate_creature_json, mutate_turn_json,
 };
 use serde_json::{Value, json};
 
@@ -16,6 +21,7 @@ const REMOVALS: &str = include_str!("fixtures/mutate/removals.json");
 const ADDITIONS: &str = include_str!("fixtures/mutate/additions.json");
 const VALUES: &str = include_str!("fixtures/mutate/values.json");
 const NEURONS: &str = include_str!("fixtures/mutate/neurons.json");
+const REPAIRS: &str = include_str!("fixtures/mutate/repairs.json");
 
 fn recorded() -> Vec<Value> {
     serde_json::from_str(REMOVALS).unwrap()
@@ -1035,4 +1041,226 @@ fn a_neuron_or_connection_a_frozen_part_needs_is_left() {
         assert_eq!(mutation.unwrap(), None, "{operator:?}");
         assert_eq!(creature.to_json().unwrap(), before);
     }
+}
+
+/// What `request` answers when the random source answers `draws` in turn.
+fn turn(request: &Value, draws: &[f64]) -> Value {
+    let mut used = 0;
+    let mut next = answers(draws);
+    let response = mutate_turn_json(&request.to_string(), || {
+        used += 1;
+        Ok(next())
+    });
+    assert_eq!(used, draws.len(), "{response}");
+    serde_json::from_str(&response).unwrap()
+}
+
+#[test]
+fn every_recorded_repair_comes_out_as_in_typescript() {
+    let cases: Vec<Value> = serde_json::from_str(REPAIRS).unwrap();
+    for (index, case) in cases.iter().enumerate() {
+        let draws = case["draws"].as_array().unwrap().iter();
+        let draws: Vec<f64> = draws.map(|draw| draw.as_f64().unwrap()).collect();
+        let request = json!({
+            "creature": case["input"], "mutations": [],
+            "repair": { "forwardOnly": case["forwardOnly"] },
+        });
+        let got = turn(&request, &draws);
+        let label = format!("case {index}\n{case}\n{got}");
+        assert_eq!(got["ok"], true, "{label}");
+        assert_eq!(
+            got.get("creature").is_some(),
+            case.get("saved").is_some(),
+            "{label}"
+        );
+        if let Some(saved) = case.get("saved") {
+            assert_same_creature(&got["creature"], saved, &label);
+        }
+    }
+}
+
+/// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
+#[test]
+fn the_recorded_repairs_cover_every_outcome() {
+    let cases: Vec<Value> = serde_json::from_str(REPAIRS).unwrap();
+    let count = |matches: &dyn Fn(&Value) -> bool| cases.iter().filter(|c| matches(c)).count();
+    let given = |case: &Value| case["draws"].as_array().unwrap().len() >= 2;
+    let squashes = |creature: &Value, squash: &str| {
+        let neurons = creature["neurons"].as_array().into_iter().flatten();
+        neurons.filter(|n| n["squash"] == squash).count()
+    };
+    for forward_only in [true, false] {
+        let of = |case: &Value| case["forwardOnly"] == forward_only;
+        assert!(count(&|c| of(c) && c.get("saved").is_none()) > 3);
+        assert!(count(&|c| of(c) && given(c)) > 10);
+    }
+    for squash in ["IF", "MINIMUM", "MAXIMUM"] {
+        let lost = |c: &Value| squashes(&c["saved"], squash) < squashes(&c["input"], squash);
+        assert!(
+            count(&|c| c.get("saved").is_some() && lost(c)) > 1,
+            "{squash}"
+        );
+    }
+}
+
+#[test]
+fn a_repair_takes_away_what_feeds_nothing_and_what_runs_backward() {
+    let neurons = [
+        ("a", "hidden", "TANH"),
+        ("spare", "hidden", "MAXIMUM"),
+        ("b", "hidden", "TANH"),
+        ("output-0", "output", "IDENTITY"),
+    ];
+    let wired = ["input-0>a", "a>a", "a>b", "b>a", "b>output-0"];
+    let to_spare = ["a>spare", "input-0>spare", "spare>spare"];
+    let creature = creature(&neurons, &[&wired[..], &to_spare[..]].concat());
+    let repaired = |forward_only| {
+        let mut creature = load(&creature);
+        assert!(creature.repair(forward_only, &mut || 0.5).unwrap());
+        assert_eq!(creature.structure().forward_only, forward_only);
+        edges(&creature)
+    };
+    // Hearing only itself does not count as feeding something: an aggregate
+    // may not, and `spare` then feeds nothing.
+    assert_eq!(
+        repaired(false),
+        ["input-0>a", "a>a", "a>b", "b>a", "b>output-0"]
+    );
+    assert_eq!(repaired(true), ["input-0>a", "a>b", "b>output-0"]);
+}
+
+#[test]
+fn an_if_is_given_the_roles_it_lacks_or_becomes_an_identity() {
+    let neurons = [
+        ("a", "hidden", "TANH"),
+        ("b", "hidden", "TANH"),
+        ("output-0", "output", "IF"),
+    ];
+    let wired = [
+        "input-0>a",
+        "input-0>b",
+        "a>output-0:condition",
+        "b>output-0",
+    ];
+    let mut whole = load(&creature(&neurons, &wired));
+    // The connection without a role is already the positive one.
+    assert!(whole.repair(true, &mut answers(&[0.1, 0.75])).unwrap());
+    assert_eq!(squash(&whole, "output-0").as_deref(), Some("IF"));
+    let given = &whole.structure().synapses[2];
+    assert_eq!(
+        (&*given.from_uuid, &*given.to_uuid),
+        ("input-0", "output-0")
+    );
+    assert_eq!(given.synapse_type.as_deref(), Some("negative"));
+
+    let mut short = load(&creature(
+        &[neurons[0], neurons[2]],
+        &["input-0>a", "a>output-0:condition"],
+    ));
+    assert!(short.repair(true, &mut || 0.25).unwrap());
+    assert_eq!(squash(&short, "output-0").as_deref(), Some("IDENTITY"));
+}
+
+#[test]
+fn a_repair_that_would_lose_a_frozen_neuron_is_an_error() {
+    let mut creature = chain();
+    creature["synapses"].as_array_mut().unwrap().pop();
+    creature["neurons"][1]["frozen"] = json!(true);
+    let mut creature = load(&creature);
+    let before = creature.to_json().unwrap();
+    let error = creature.repair(true, &mut || 0.5).unwrap_err();
+    assert!(matches!(error, MutationError::Repair(_)), "{error}");
+    assert_eq!(creature.to_json().unwrap(), before);
+}
+
+#[test]
+fn a_turn_makes_every_mutation_then_one_repair() {
+    let request = json!({
+        "creature": chain(),
+        "mutations": [
+            { "operator": "SUB_NODE", "focus": ["a"] },
+            { "operator": "SUB_SELF_CONN" },
+            { "operator": "MOD_BIAS", "focus": ["a", "output-0"] },
+        ],
+        "repair": { "forwardOnly": true },
+    });
+    let got = turn(&request, &[0.0, 0.9, 0.75, 0.5]);
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(
+        got["mutations"],
+        json!([
+            { "changed": true },
+            { "changed": false },
+            { "changed": true, "site": "output-0" },
+        ]),
+        "`a` is gone, and so is out of the later focus"
+    );
+    assert_eq!(got["creature"]["forwardOnly"], true);
+}
+
+#[test]
+fn a_turn_that_changed_nothing_repairs_nothing() {
+    let mut damaged = chain();
+    damaged["synapses"].as_array_mut().unwrap().pop();
+    let mut request = json!({
+        "creature": damaged,
+        "mutations": [{ "operator": "SUB_SELF_CONN" }],
+        "repair": { "forwardOnly": true },
+    });
+    let nothing = json!({ "ok": true, "mutations": [{ "changed": false }] });
+    assert_eq!(turn(&request, &[]), nothing);
+
+    request["mutations"] = json!([]);
+    let repaired = turn(&request, &[]);
+    assert_eq!(repaired["mutations"], json!([]));
+    let neurons = repaired["creature"]["neurons"].as_array().unwrap();
+    assert_eq!(neurons.len(), 1, "{repaired}");
+}
+
+#[test]
+fn a_focus_the_creature_never_had_fails_the_turn_before_it_starts() {
+    let request = json!({
+        "creature": chain(),
+        "mutations": [
+            { "operator": "MOD_BIAS" },
+            { "operator": "MOD_BIAS", "focus": ["nobody"] },
+        ],
+    });
+    let got = turn(&request, &[]);
+    assert_eq!(
+        got["failure"]["message"],
+        "The creature has no neuron 'nobody' to focus on"
+    );
+}
+
+#[test]
+fn a_forward_only_repair_takes_a_creature_that_holds_a_backward_connection() {
+    let mut backward = chain();
+    let synapses = backward["synapses"].as_array_mut().unwrap();
+    synapses.push(json!({ "weight": 1, "fromUUID": "b", "toUUID": "b" }));
+    backward["forwardOnly"] = json!(true);
+    let mut request = json!({
+        "creature": backward,
+        "mutations": [{ "operator": "SUB_SELF_CONN" }],
+    });
+    assert_eq!(turn(&request, &[])["ok"], false, "no repair was asked for");
+
+    request["repair"] = json!({ "forwardOnly": true });
+    let got = turn(&request, &[]);
+    assert_eq!(got["mutations"], json!([{ "changed": false }]));
+    assert_eq!(got["creature"]["synapses"], chain()["synapses"], "{got}");
+}
+
+#[test]
+fn a_value_brought_into_range_is_a_change_though_no_mutation_was() {
+    let mut runaway = chain();
+    runaway["neurons"][0]["bias"] = json!(9.9e15);
+    let request = json!({
+        "creature": runaway,
+        "mutations": [{ "operator": "SUB_SELF_CONN" }],
+    });
+    let got = turn(&request, &[]);
+    assert_eq!(got["mutations"], json!([{ "changed": false }]));
+    let bias = &got["creature"]["neurons"][0]["bias"];
+    assert_eq!(bias.as_f64(), Some(9_007_199_254_740_991.0), "{got}");
 }

@@ -102,6 +102,7 @@ pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
 pub mod mutate;
 pub mod mutate_json;
+pub mod mutate_turn_json;
 pub mod network;
 pub mod parallel_scoring;
 pub mod propagate_layout;
@@ -166,7 +167,9 @@ pub use mutate::{
     FanIn, LayerBucket, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole,
     Regularisation, Resquash, RoleEffect, SquashEffect,
 };
+#[allow(deprecated)]
 pub use mutate_json::mutate_creature_json;
+pub use mutate_turn_json::mutate_turn_json;
 
 // Issue #559 — the shared creature-validation contract.
 pub use creature_validate::{

@@ -1,8 +1,9 @@
-# One mutation, as NEAT-AI made it
+# One mutation or repair, as NEAT-AI made it
 
-These record what NEAT-AI's TypeScript mutation operators did to small random
-creatures, given the same random draws. `neat-core/tests/mutate.rs` holds
-`Creature::mutate` to every one of them (NEAT-AI#4453).
+These record what NEAT-AI's TypeScript mutation operators, and the repair after
+them, did to small random creatures, given the same random draws.
+`neat-core/tests/mutate.rs` holds `Creature::mutate` and `Creature::repair` to every
+one of them (NEAT-AI#4453).
 
 | | |
 |---|---|
@@ -12,6 +13,7 @@ creatures, given the same random draws. `neat-core/tests/mutate.rs` holds
 | `additions.json` | `new AddSelfCon(creature, options).mutate(focus)`, and `AddBackCon`, `AddConnection`, `AddSkipConnection` |
 | `values.json` | `new ModWeight(creature, options).mutate(focus)`, and `ModBias`, `ModActivation`, `SwapNeurons` |
 | `neurons.json` | `new AddNeuron(creature, options).mutate(focus)`, and `SubNeuron`, `SubConnection` |
+| `repairs.json` | `creature.fix({ forwardOnly })`, at `7e48991` (9.1.107), after one to three random cuts, zeroed weights or changes of squash |
 | `input` / `saved` | `exportJSON()` before, `exportJSONUnchecked()` after |
 
 - `focus` is absent for the whole creature.
@@ -41,6 +43,11 @@ of which 5,086 come out the same. TypeScript threw on 62 more, and 68 differ onl
 in the last digits of a number, or in how a constant's value is shared between its
 bias and its weight. The other 784 are of the kinds the module docs list, or drew
 again for a weight below 1e-7.
+
+The repairs were picked from 6,000, of which 5,351 come out the same, and 427 more
+do but took a different number of draws. TypeScript threw on 41 of the other 222,
+21 differ only in the last digits of a number, and the rest are of the kinds the
+module docs list.
 
 Only runs that agree are kept, and `tests/mutate.rs` pins each difference by hand.
 

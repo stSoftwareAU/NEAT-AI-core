@@ -1,5 +1,7 @@
 //! One mutation of a whole creature, across the WASM boundary (NEAT-AI#4453).
 //!
+//! [`crate::mutate_turn_json()`] replaces this. It goes once NEAT-AI calls that.
+//!
 //! # Request
 //!
 //! ```json
@@ -69,6 +71,7 @@ struct Response {
 /// Mutate the request's creature.
 ///
 /// `random` answers a number in `[0, 1)`, or why it could not.
+#[deprecated(note = "use `mutate_turn_json`; to be deleted for NEAT-AI#4453")]
 #[must_use]
 pub fn mutate_creature_json(request: &str, random: impl FnMut() -> Result<f64, String>) -> String {
     let response = mutate(request, random).unwrap_or_else(|error| Response {

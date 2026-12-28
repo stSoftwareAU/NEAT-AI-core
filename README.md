@@ -2293,9 +2293,16 @@ done. `AddNeuron` adds a neuron between two others, and `SubNeuron` and
 `Creature::mutate_with` takes `MutationOptions`, which tune them. Where these
 differ from the TypeScript on purpose is listed at the top of `mutate.rs`.
 
-Over the WASM boundary it is `mutate_creature(request, random) -> response`
-(`mutate_json.rs`), where `random` is the host's own `() => number`.
-`neat-core/tests/mutate.rs` replays recorded TypeScript mutations.
+`Creature::repair` then makes every neuron one that can be computed: it removes
+what feeds nothing, connects what hears nothing, and can leave the creature
+running only forward.
+
+Over the WASM boundary `mutate_creature_turn(request, random) -> response`
+(`mutate_turn_json.rs`) gives a creature its whole turn, every mutation and the
+repair, because copying a large creature costs far more than changing it. `random`
+is the host's own `() => number`. `mutate_creature` makes one mutation, and goes
+once NEAT-AI calls the other. `neat-core/tests/mutate.rs` replays recorded
+TypeScript mutations and repairs.
 
 ## Related Repositories
 
