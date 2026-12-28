@@ -9,8 +9,8 @@ one of them (NEAT-AI#4453).
 |---|---|
 | Source repository | [`stSoftwareAU/NEAT-AI`](https://github.com/stSoftwareAU/NEAT-AI) |
 | Commit | `16ae08b` (9.1.106) |
-| `removals.json` | `new SubSelfCon(creature).mutate(focus)`, and `SubBackCon` |
-| `additions.json` | `new AddSelfCon(creature, options).mutate(focus)`, and `AddBackCon`, `AddConnection`, `AddSkipConnection` |
+| `removals.json` | `new SubSelfCon(creature).mutate(focus)` |
+| `additions.json` | `new AddSelfCon(creature, options).mutate(focus)`, and `AddConnection`, `AddSkipConnection` |
 | `values.json` | `new ModWeight(creature, options).mutate(focus)`, and `ModBias`, `ModActivation`, `SwapNeurons` |
 | `neurons.json` | `new AddNeuron(creature, options).mutate(focus)`, and `SubNeuron`, `SubConnection` |
 | `repairs.json` | `creature.fix({ forwardOnly })`, at `7e48991` (9.1.107), after one to three random cuts, zeroed weights or changes of squash |
@@ -48,6 +48,10 @@ The repairs were picked from 6,000, of which 5,351 come out the same, and 427 mo
 do but took a different number of draws. TypeScript threw on 41 of the other 222,
 21 differ only in the last digits of a number, and the rest are of the kinds the
 module docs list.
+
+`SubBackCon` and `AddBackCon` took and made forward connections (NEAT-AI#4464,
+NEAT-AI#4466), so their runs are gone from the first two files, though the counts
+above include them.
 
 Only runs that agree are kept, and `tests/mutate.rs` pins each difference by hand.
 
