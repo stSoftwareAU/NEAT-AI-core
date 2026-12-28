@@ -5,6 +5,10 @@ wasm64 build lane (b, #297) and the data-offload lane (c, #298) are needed at
 all. Method-first per the performance workflow (#177/#1428): measure, don't
 guess.
 
+> **The harness was deleted in Issue #1089.** The question below is answered, no
+> check ran the harness, and Deno is leaving this repository. To run it again,
+> take it from the history: `git show v0.48.4:tests/perf/learn_oome_repro.ts`.
+
 ## Question
 
 Production learn jobs were scaled down to fit a ~4 GB ceiling even though the
@@ -29,9 +33,8 @@ are unambiguous in the log text — that is what makes the attribution decidable
 
 ## Evidence (captured locally, Deno 2.9.0 / V8 14.9, 24 GB host)
 
-Reproduced with the committed harness
-[`tests/perf/learn_oome_repro.ts`](../../tests/perf/learn_oome_repro.ts) and its
-tests. Both probes — `Deno.memoryUsage()` **and**
+Reproduced with the harness
+`tests/perf/learn_oome_repro.ts` and its tests. Both probes — `Deno.memoryUsage()` **and**
 `WebAssembly.Memory.buffer.byteLength` — are captured together, because
 NEAT-AI#3410 shows a single-probe MemoryMonitor misreads the limit.
 

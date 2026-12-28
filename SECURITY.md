@@ -270,7 +270,7 @@ What *is* controlled is the blast radius, and it is pinned rather than assumed:
   `tinytemplate` and `alloca` through `criterion`), so `cargo deny check` — run
   by `quality.sh` and the CI `deny` job — **fails the build** the moment a
   second path into any of them appears.
-- `tests/cargo_orphan_containment_test.ts` fails if that policy is dropped from
+- `neat-core/tests/cargo_orphan_containment.rs` fails if that policy is dropped from
   `deny.toml`, if `Cargo.lock` grows a new dependent of any of them, or if
   `criterion` stops being a dev-dependency.
 
