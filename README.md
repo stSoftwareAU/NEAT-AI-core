@@ -2276,7 +2276,7 @@ recorded run makes the same choice every time.
 
 ```rust
 let mutation = creature.mutate(MutationOperator::SubSelfConnection, None, &mut || rng.random())?;
-// Some(Mutation { site }) says which neuron changed; None says nothing could be
+// Some(mutation) says which neuron changed; None says nothing could be
 ```
 
 `SubSelfConnection` removes a neuron's connection to itself, and
@@ -2284,7 +2284,11 @@ let mutation = creature.mutate(MutationOperator::SubSelfConnection, None, &mut |
 ends can spare. `AddSelfConnection` and `AddBackConnection` add what those two
 remove. `AddConnection` adds one from any neuron to a later one, and
 `AddSkipConnection` one around the longest run of neurons in single file.
-`Creature::mutate_with` takes `MutationOptions`, which tune them. The other
+`ModifyWeight` and `ModifyBias` move one number a random step, and one beyond its
+limit back towards it. `ModifySquash` gives a neuron another squash, and
+`SwapNeurons` swaps the squash and bias of two. Both fit the neurons'
+connections to what they now compute, and change nothing where that cannot be
+done. `Creature::mutate_with` takes `MutationOptions`, which tune them. The other
 operators follow, one step at a time. Where these differ from the TypeScript on
 purpose is listed at the top of `mutate.rs`.
 

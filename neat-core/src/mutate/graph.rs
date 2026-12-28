@@ -43,11 +43,7 @@ impl<'a> Graph<'a> {
         let Some(names) = names else {
             return Ok(vec![true; self.size]);
         };
-        let mut queue = Vec::with_capacity(names.len());
-        for name in names {
-            let index = (0..self.size).find(|&i| Creature::wire_uuid(self.structure, i) == *name);
-            queue.push(index.ok_or_else(|| MutationError::UnknownFocus(name.clone()))?);
-        }
+        let mut queue = resolve(self.structure, names)?;
         queue.extend(self.self_connected());
         let mut found = vec![false; self.size];
         while let Some(index) = queue.pop() {
@@ -101,4 +97,18 @@ impl<'a> Graph<'a> {
     pub(super) fn is_output(&self, index: usize) -> bool {
         index >= self.first_output()
     }
+}
+
+/// The indices of the neurons called `names`, in that order.
+pub(super) fn resolve(
+    structure: &CreatureExport,
+    names: &[String],
+) -> Result<Vec<usize>, MutationError> {
+    let size = structure.input + structure.neurons.len();
+    let find = |name: &String| {
+        (0..size)
+            .find(|&index| Creature::wire_uuid(structure, index) == *name)
+            .ok_or_else(|| MutationError::UnknownFocus(name.clone()))
+    };
+    names.iter().map(find).collect()
 }

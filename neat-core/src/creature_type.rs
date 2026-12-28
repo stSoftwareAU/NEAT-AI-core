@@ -455,6 +455,12 @@ impl Creature {
         Ok(())
     }
 
+    /// Set the squash of the neuron at `place`, whose connections already suit it
+    /// or are about to.
+    pub(crate) fn set_squash(&mut self, place: usize, squash: &str) {
+        self.structure.neurons[place].squash = Some(squash.to_owned());
+    }
+
     /// Remove one synapse and what the memetic record says of it, answering
     /// whether there was one.
     pub fn disconnect(&mut self, from: &str, to: &str, role: SynapseType) -> bool {

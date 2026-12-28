@@ -8,8 +8,8 @@
 //!
 //! `operator` is a [`MutationOperator`] by its wire name, and `creature` what
 //! [`Creature`] reads. `focus` may be absent, for the whole creature, and
-//! `options`, a [`MutationOptions`], for the defaults. The random numbers come from a callback: how many an operator takes depends on what it
-//! finds.
+//! `options`, a [`MutationOptions`], for the defaults. The random numbers come from
+//! a callback: how many an operator takes depends on what it finds.
 //!
 //! # Response
 //!
@@ -21,7 +21,11 @@
 //! ```
 //!
 //! `site` is left out when the change removed the neuron it was made at, and
-//! `creature` when nothing changed. A creature that cannot be read fails as in
+//! `creature` when nothing changed. A `resquash` such as
+//! `{ "role": { "layer": "mid", "fanIn": "low" }, "squash": "TANH" }` is there when
+//! the options hold a `squashEffect` and `MOD_SQUASH` made a change.
+//!
+//! A creature that cannot be read fails as in
 //! [`crate::creature_round_trip_json()`]. A mutation that cannot be tried is an
 //! `AssertionError` with the text of its [`crate::MutationError`], or of what the
 //! callback threw. This never panics.
@@ -33,7 +37,7 @@ use crate::creature_load::CreatureLoadError;
 use crate::creature_round_trip_json::{assertion, failure};
 use crate::creature_type::Creature;
 use crate::creature_validate_json::ValidationFailureJson;
-use crate::mutate::{MutationOperator, MutationOptions};
+use crate::mutate::{MutationOperator, MutationOptions, Resquash};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +58,8 @@ struct Response {
     changed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     site: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resquash: Option<Resquash>,
     #[serde(skip_serializing_if = "Option::is_none")]
     creature: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,6 +114,7 @@ fn mutate(
         ok: true,
         changed: Some(true),
         site: mutation.site,
+        resquash: mutation.resquash,
         creature: Some(RawValue::from_string(text).map_err(malformed)?),
         failure: None,
     })

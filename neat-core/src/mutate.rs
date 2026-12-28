@@ -50,24 +50,41 @@
 //! - **A draw of exactly 0.5 gives a new weight of 1e-7.** TypeScript threw.
 //! - **A `StdInverse` neuron becomes the constant it was computing.** TypeScript
 //!   stored `1/bias` in double precision, which the forward pass never used.
+//! - **A frozen neuron is never picked for a new bias or squash.** `ModBias`,
+//!   `ModSquash` and `SwapNeurons` guessed it, and gave up or changed it anyway.
+//! - **A squash the connections cannot carry is not given.** TypeScript connected
+//!   the neuron at random, or made it a `TANH` or `IDENTITY`, in its repair.
+//! - **A `MINIMUM` or `MAXIMUM` of one value is an `IDENTITY` from the start,**
+//!   and [`Resquash`] says so. TypeScript's repair did that after the squash was
+//!   recorded.
+//! - **A [`SquashEffect`] offers each squash once, and only those allowed.**
+//!   TypeScript counted a squash again for every alias, and offered `SOFTMAX`,
+//!   which is a `LOGISTIC` here.
+//! - **A draw next to 1 picks the last neuron.** `ModBias` and `ModSquash` threw.
 
 use std::fmt;
 
 use serde::Deserialize;
 
-use crate::creature::{CreatureError, CreatureExport};
+use crate::creature::CreatureError;
 use crate::creature_type::Creature;
 use crate::creature_validate::ValidationFailure;
 use crate::frozen_topology::{FrozenCheck, check_frozen_structure};
-use crate::synapse_type::SynapseType;
+use crate::prune_cleanup::CleanupError;
 
 use connect::random_weight;
 use graph::{Edge, Graph};
 
+pub use squash::{FanIn, LayerBucket, NeuronRole, RoleEffect, SquashEffect};
+pub use values::Regularisation;
+
 mod connect;
+mod find;
 mod graph;
 mod remove;
 mod serial_run;
+mod squash;
+mod values;
 
 /// A kind of change. The wire names are NEAT-AI's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -95,6 +112,18 @@ pub enum MutationOperator {
     /// its first neuron to one its last feeds (NEAT-AI#3973).
     #[serde(rename = "ADD_SKIP_CONN")]
     AddSkipConnection,
+    /// Change the weight of a connection.
+    #[serde(rename = "MOD_WEIGHT")]
+    ModifyWeight,
+    /// Change the bias of a neuron.
+    #[serde(rename = "MOD_BIAS")]
+    ModifyBias,
+    /// Give a neuron another squash.
+    #[serde(rename = "MOD_SQUASH")]
+    ModifySquash,
+    /// Swap the squash and bias of two hidden neurons.
+    #[serde(rename = "SWAP_NODES")]
+    SwapNeurons,
 }
 
 /// What tunes the operators. The wire names are NEAT-AI's own.
@@ -108,6 +137,22 @@ pub struct MutationOptions {
     /// The fewest hidden neurons in single file that `AddSkipConnection` goes
     /// around. At least 2.
     pub skip_min_run_length: usize,
+    /// What `ModifyWeight` holds weights to.
+    pub weight_regularisation: Regularisation,
+    /// What `ModifyBias` holds biases to.
+    pub bias_regularisation: Regularisation,
+    /// The squashes `ModifySquash` draws from, by the name to write, and how often
+    /// it draws each against the others. `None` is NEAT-AI's own mix.
+    pub squash_weights: Option<Vec<(String, f64)>>,
+    /// Whether `ModifySquash` leaves outputs alone (NEAT-AI#3797).
+    pub keep_output_squash: bool,
+    /// How much of the time `ModifySquash` draws again, once, when it would put a
+    /// squash that blocks the gradient in a long serial run (NEAT-AI#3974).
+    pub deep_chain_squash_bias: f64,
+    /// The fewest hidden neurons in single file that make a long run. At least 2.
+    pub deep_chain_min_length: usize,
+    /// What earlier changes of squash did. `None` draws by `squash_weights`.
+    pub squash_effect: Option<SquashEffect>,
 }
 
 impl Default for MutationOptions {
@@ -115,15 +160,64 @@ impl Default for MutationOptions {
         Self {
             structural_weight_scale: 1.0,
             skip_min_run_length: 4,
+            weight_regularisation: Regularisation::default(),
+            bias_regularisation: Regularisation::default(),
+            squash_weights: None,
+            keep_output_squash: false,
+            deep_chain_squash_bias: 0.0,
+            deep_chain_min_length: 4,
+            squash_effect: None,
         }
+    }
+}
+
+impl MutationOptions {
+    fn check(&self) -> Result<(), MutationError> {
+        let refuse = |message| Err(MutationError::BadOption(message));
+        let scale = self.structural_weight_scale;
+        if !scale.is_finite() || scale <= 0.0 {
+            return refuse(format!(
+                "structuralWeightScale must be a finite number greater than zero, was {scale}"
+            ));
+        }
+        for (name, length) in [
+            ("skipMinRunLength", self.skip_min_run_length),
+            ("deepChainMinLength", self.deep_chain_min_length),
+        ] {
+            if length < 2 {
+                return refuse(format!("{name} must be at least 2, was {length}"));
+            }
+        }
+        let bias = self.deep_chain_squash_bias;
+        if !(0.0..=1.0).contains(&bias) {
+            return refuse(format!(
+                "deepChainSquashBias must be between 0 and 1, was {bias}"
+            ));
+        }
+        self.weight_regularisation.check("weightRegularisation")?;
+        self.bias_regularisation.check("biasRegularisation")
     }
 }
 
 /// A change that was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Mutation {
     /// The UUID of the neuron it was made at. `None` when the change removed it.
     pub site: Option<String>,
+    /// What to record once the creature is scored, when `ModifySquash` was given
+    /// a [`SquashEffect`].
+    pub resquash: Option<Resquash>,
+}
+
+/// A neuron given another squash.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
+pub struct Resquash {
+    /// The role the neuron had.
+    pub role: NeuronRole,
+    /// The name of its new squash.
+    pub squash: String,
 }
 
 /// Why a mutation could not be tried.
@@ -140,6 +234,9 @@ pub enum MutationError {
     BadOption(String),
     /// The creature would not take the change.
     Refused(ValidationFailure),
+    /// The connections of a neuron that was an `IF` could not be made one a
+    /// source.
+    Repair(CleanupError),
 }
 
 impl fmt::Display for MutationError {
@@ -152,6 +249,7 @@ impl fmt::Display for MutationError {
             Self::Creature(error) => error.fmt(f),
             Self::BadOption(message) => f.write_str(message),
             Self::Refused(failure) => failure.fmt(f),
+            Self::Repair(error) => error.fmt(f),
         }
     }
 }
@@ -161,6 +259,7 @@ impl std::error::Error for MutationError {
         match self {
             Self::Creature(error) => Some(error),
             Self::Refused(failure) => Some(failure),
+            Self::Repair(error) => Some(error),
             Self::BadDraw(_) | Self::UnknownFocus(_) | Self::BadOption(_) => None,
         }
     }
@@ -202,77 +301,108 @@ impl Creature {
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<Mutation>, MutationError> {
         options.check()?;
-        let graph = Graph::new(self.structure());
-        let in_focus = graph.focus(focus)?;
-        let narrowed = focus.map(|_| &in_focus[..]);
-        let edge = match operator {
+        let narrow = focus.is_some();
+        match operator {
             MutationOperator::SubSelfConnection => {
-                pick(&graph.removable_self_connections(&in_focus), random)?.copied()
+                self.cut(focus, random, |graph, focus, random| {
+                    Ok(pick(&graph.removable_self_connections(focus), random)?.copied())
+                })
             }
             MutationOperator::SubBackConnection => {
-                pick(&graph.back_connections(&in_focus), random)?.copied()
+                self.cut(focus, random, |graph, focus, random| {
+                    Ok(pick(&graph.back_connections(focus), random)?.copied())
+                })
             }
             MutationOperator::AddSelfConnection => {
-                pick(&graph.self_connectable(&in_focus), random)?.copied()
+                self.join(focus, 1.0, random, |graph, focus, random| {
+                    Ok(pick(&graph.self_connectable(focus), random)?.copied())
+                })
             }
-            MutationOperator::AddBackConnection => graph.new_back_connection(&in_focus, random)?,
-            MutationOperator::AddConnection => graph.new_connection(narrowed, random)?,
+            MutationOperator::AddBackConnection => {
+                self.join(focus, 1.0, random, |graph, focus, random| {
+                    graph.new_back_connection(focus, random)
+                })
+            }
+            MutationOperator::AddConnection => {
+                let scale = options.structural_weight_scale;
+                self.join(focus, scale, random, |graph, focus, random| {
+                    graph.new_connection(narrow.then_some(focus), random)
+                })
+            }
             MutationOperator::AddSkipConnection => {
-                graph.best_bypass(narrowed, options.skip_min_run_length)
+                let scale = options.structural_weight_scale;
+                self.join(focus, scale, random, |graph, focus, _| {
+                    Ok(graph.best_bypass(narrow.then_some(focus), options.skip_min_run_length))
+                })
             }
-        };
-        let Some(edge) = edge else {
-            return Ok(None);
-        };
-        match operator {
-            MutationOperator::SubSelfConnection | MutationOperator::SubBackConnection => {
-                let changed = graph.without(edge)?;
-                self.take(edge, changed)
+            MutationOperator::ModifyWeight => {
+                self.modify_weight(focus, &options.weight_regularisation, random)
             }
-            MutationOperator::AddSelfConnection
-            | MutationOperator::AddBackConnection
-            | MutationOperator::AddConnection
-            | MutationOperator::AddSkipConnection => {
-                let weight = random_weight(options.weight_scale(operator), random)?;
-                let role = graph.new_role(edge.1, random)?;
-                self.add(edge, role, weight)
+            MutationOperator::ModifyBias => {
+                self.modify_bias(focus, &options.bias_regularisation, random)
             }
+            MutationOperator::ModifySquash => self.modify_squash(focus, options, random),
+            MutationOperator::SwapNeurons => self.swap_neurons(focus, random),
         }
     }
 
-    /// Take `changed`, which `edge` was taken from, unless something frozen
-    /// would not survive it.
-    fn take(
+    /// Remove the connection `choose` answers, unless something frozen would not
+    /// survive it.
+    fn cut(
         &mut self,
-        edge: Edge,
-        changed: CreatureExport,
+        focus: Option<&[String]>,
+        random: &mut dyn FnMut() -> f64,
+        choose: impl Fn(&Graph<'_>, &[bool], &mut dyn FnMut() -> f64) -> ChosenEdge,
     ) -> Result<Option<Mutation>, MutationError> {
+        let graph = Graph::new(self.structure());
+        let Some(edge) = choose(&graph, &graph.focus(focus)?, random)? else {
+            return Ok(None);
+        };
+        let changed = graph.without(edge)?;
         if check_frozen_structure(self.structure(), &changed, FrozenCheck::default()).is_err() {
             return Ok(None);
         }
         let site = Self::wire_uuid(self.structure(), edge.1);
         self.replace_structure(changed);
-        self.clear_memetic();
         let survives = self.structure().neurons.iter().any(|n| n.uuid == site);
-        Ok(Some(Mutation {
-            site: survives.then_some(site),
-        }))
+        let mut mutation = self.changed_at(site);
+        mutation.site = mutation.site.filter(|_| survives);
+        Ok(Some(mutation))
     }
 
-    fn add(
+    /// Add the connection `choose` answers, with a weight between plus and minus
+    /// half of `scale`.
+    fn join(
         &mut self,
-        (from, to): Edge,
-        role: SynapseType,
-        weight: f64,
+        focus: Option<&[String]>,
+        scale: f64,
+        random: &mut dyn FnMut() -> f64,
+        choose: impl Fn(&Graph<'_>, &[bool], &mut dyn FnMut() -> f64) -> ChosenEdge,
     ) -> Result<Option<Mutation>, MutationError> {
+        let graph = Graph::new(self.structure());
+        let Some((from, to)) = choose(&graph, &graph.focus(focus)?, random)? else {
+            return Ok(None);
+        };
+        let weight = random_weight(scale, random)?;
+        let role = graph.new_role(to, random)?;
         let from = Self::wire_uuid(self.structure(), from);
         let site = Self::wire_uuid(self.structure(), to);
         self.connect(&from, &site, role, weight)
             .map_err(MutationError::Refused)?;
+        Ok(Some(self.changed_at(site)))
+    }
+
+    /// A change has been made at the neuron called `site`.
+    fn changed_at(&mut self, site: String) -> Mutation {
         self.clear_memetic();
-        Ok(Some(Mutation { site: Some(site) }))
+        Mutation {
+            site: Some(site),
+            resquash: None,
+        }
     }
 }
+
+type ChosenEdge = Result<Option<Edge>, MutationError>;
 
 /// The next random number.
 fn draw(random: &mut dyn FnMut() -> f64) -> Result<f64, MutationError> {

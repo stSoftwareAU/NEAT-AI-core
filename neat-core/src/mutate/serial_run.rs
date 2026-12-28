@@ -58,7 +58,7 @@ fn hidden_part(graph: &Graph<'_>, mut members: Vec<usize>, mut end_depth: usize)
 /// How deep each neuron is: 0 for an input or a constant, and one more than the
 /// deepest hidden neuron for every output. Self-connections, and what an output
 /// feeds, do not count.
-fn depths(graph: &Graph<'_>) -> Vec<usize> {
+pub(super) fn depths(graph: &Graph<'_>) -> Vec<usize> {
     let hidden = |index: usize| !graph.is_source_only(index) && !graph.is_output(index);
     let counts = |from: usize, to: usize| from != to && !graph.is_output(from);
     let mut waiting = vec![0_usize; graph.size];
