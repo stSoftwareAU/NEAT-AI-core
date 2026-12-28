@@ -27,3 +27,12 @@ TypeScript scored saturation in `f64` where core uses `f32`, and native `f32`
 transcendental functions round differently from the wasm ones. Those are the only
 two differences: with core's saturation score patched into the TypeScript, the
 wasm build agreed with it to the last bit on those 21,000 creatures.
+
+## Changed since the capture
+
+#1103 corrected core's Mish slope, which the recorder divides by. The entries it
+moved, 24 in 9 creatures that all have a Mish neuron, were replaced. In eight of
+them the first Mish neuron's error changed by exactly the old slope over the
+true one, and the others follow from it. In `Mish-2-82` an output sits at an
+input of 23, where the old slope was almost 0 and the output got no error; it
+now gets the full -17.19, and the walk reaches one more neuron.

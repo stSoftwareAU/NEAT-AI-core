@@ -16,8 +16,9 @@
 //! does not: the slope is negative, so a target only the rising piece reaches
 //! (any target `≥ 0`) gets a step down the tail, away from it, and the slope
 //! vanishes exponentially (super-exponentially for GELU), so the step is the
-//! ±100 clamp, or 0 once the slope underflows. In the tail the squash is log-linear rather than linear, so no
-//! threshold on the slope makes the first-order step right there.
+//! ±100 clamp, or 0 once the slope underflows. In the tail the squash is
+//! log-linear rather than linear, so no threshold on the slope makes the
+//! first-order step right there.
 //!
 //! So for `x < x_min` the error is computed exactly, as `x* − x` with `x*` the
 //! preimage of the target:
