@@ -45,7 +45,7 @@ use crate::js_json::{JsonObject, JsonValue};
 use crate::prune_cleanup::{CleanupError, cleanup_orphaned_neurons};
 
 /// The version a creature that names none is saved as.
-const DEFAULT_SEMANTIC_VERSION: &str = "4.0.0";
+pub(crate) const DEFAULT_SEMANTIC_VERSION: &str = "4.0.0";
 /// `MAX_CREATURE_NEURONS` in NEAT-AI: the widest `input` or `output` read.
 const MAX_SHAPE_COUNT: f64 = 1_000_000.0;
 /// `MAX_SAFE_WEIGHT_BIAS` in NEAT-AI.

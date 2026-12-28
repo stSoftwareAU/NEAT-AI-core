@@ -2374,6 +2374,29 @@ as numbers, `from, to, weight` by position, beside the JSON of the names. A `leg
 never given to the father. `neat-core/tests/father_alignment.rs` replays the
 TypeScript's recorded answers.
 
+### Making a child of two parents (NEAT-AI#4479)
+
+`Creature::breed` (`neat-core/src/crossover.rs`) crosses a mother and a father, who
+should first have her names. Each neuron comes from one of them, with all that it
+hears. Parents less alike than `genetic_compatibility_threshold` are grafted: his
+neurons take the places of those of hers they are most like. Below
+`inter_species_crossover_threshold` too, a piece of the father is planted in the
+mother, or his weights are blended into hers.
+
+```rust
+let child = mother.breed(&father, &options, &mut random, &mut fresh_uuid)?;
+```
+
+The answer is `None` when the parents have no child this time: it would be a copy of
+one of them, no neuron order fits both, or something frozen would be lost. The
+caller gives the random numbers and the UUIDs of new neurons. A `legacy-neuron-…`
+name in both parents is two neurons, and when both reach the child one gets a new
+UUID. The child has no memetic record, which stays the caller's to make.
+
+Over the WASM boundary `breed(request, random, uuid) -> response`
+(`breed_json.rs`) makes a child in one call. `neat-core/tests/crossover.rs` replays
+the TypeScript's 90 recorded children, draw for draw.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.
