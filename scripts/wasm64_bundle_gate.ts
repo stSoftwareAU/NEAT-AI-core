@@ -80,6 +80,7 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "training_config",
   "gradient_depth",
   "genetic_compatibility",
+  "father_renames",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -116,6 +117,7 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "training_config",
   "gradient_depth",
   "genetic_compatibility",
+  "father_renames",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

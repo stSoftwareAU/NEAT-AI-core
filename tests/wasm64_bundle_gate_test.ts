@@ -308,8 +308,8 @@ Deno.test("required surface includes the training setup NEAT-AI calls", () => {
 });
 
 Deno.test("required surface includes the breeding rules NEAT-AI calls", () => {
-  // NEAT-AI#4454: NEAT-AI keeps no distance between parents of its own.
-  for (const name of ["genetic_compatibility"]) {
+  // NEAT-AI#4454: NEAT-AI neither compares nor aligns parents itself.
+  for (const name of ["genetic_compatibility", "father_renames"]) {
     assert(
       REQUIRED_WASM_EXPORTS.includes(name),
       `${name} must be gated in wasm`,

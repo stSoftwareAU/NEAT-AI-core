@@ -27,6 +27,7 @@ use crate::creature_validate_packed::creature_validate_packed;
 use crate::depth::Wiring;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
+use crate::father_alignment::father_renames_indexed;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
 use crate::genetic_distance::genetic_compatibility_json;
@@ -599,6 +600,28 @@ pub fn wasm_training_config(options: &str, random: &RandomCallback) -> String {
 #[wasm_bindgen(js_name = genetic_compatibility)]
 pub fn wasm_genetic_compatibility(mother: &str, father: &str) -> Result<f64, JsValue> {
     genetic_compatibility_json(mother, father).map_err(|error| JsValue::from_str(&error))
+}
+
+/// JS `father_renames(mother: string, mother_synapses: Float64Array, father:
+/// string, father_synapses: Float64Array, location_threshold: number) -> string`,
+/// each parent as [`father_renames_indexed`] has it; throws when one cannot be
+/// read.
+#[wasm_bindgen(js_name = father_renames)]
+pub fn wasm_father_renames(
+    mother: &str,
+    mother_synapses: &[f64],
+    father: &str,
+    father_synapses: &[f64],
+    location_threshold: f64,
+) -> Result<String, JsValue> {
+    father_renames_indexed(
+        mother,
+        mother_synapses,
+        father,
+        father_synapses,
+        location_threshold,
+    )
+    .map_err(|error| JsValue::from_str(&error))
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.
