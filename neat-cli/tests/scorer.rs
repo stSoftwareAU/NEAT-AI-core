@@ -123,6 +123,7 @@ mod stub {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
 
     const OK_JSON: &str =
         r#"{"baseline":{"score":0.9,"error":0.1},"candidate":{"score":0.95,"error":0.05}}"#;
@@ -135,7 +136,13 @@ mod stub {
 for d in "$prev" "$last"; do
   [ -d "$d" ] || { echo "rust_scorer: $d is not a directory" >&2; exit 2; }
 done"#;
-        std::fs::write(&path, format!("#!/bin/sh\n{guard}\n{body}\n")).unwrap();
+        // `cp` writes the file that is run. If this process did, a test that
+        // forks meanwhile would hold it open for writing, and Linux refuses to
+        // run such a file ("Text file busy", Issue #1098).
+        let source = dir.join("scorer.txt");
+        std::fs::write(&source, format!("#!/bin/sh\n{guard}\n{body}\n")).unwrap();
+        let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
+        assert!(copied.success(), "cp: {copied}");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
