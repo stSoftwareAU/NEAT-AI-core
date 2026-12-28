@@ -2,8 +2,9 @@
 //! random draws, apart from the differences its docs list (NEAT-AI#4453).
 
 use neat_core::MutationOperator::{
-    AddBackConnection, AddConnection, AddSelfConnection, AddSkipConnection, ModifyBias,
-    ModifySquash, ModifyWeight, SubBackConnection, SubSelfConnection, SwapNeurons,
+    AddBackConnection, AddConnection, AddNeuron, AddSelfConnection, AddSkipConnection, ModifyBias,
+    ModifySquash, ModifyWeight, SubBackConnection, SubConnection, SubNeuron, SubSelfConnection,
+    SwapNeurons,
 };
 use neat_core::{
     Creature, MutationError, MutationOperator, MutationOptions, NeuronRole, SquashEffect,
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 const REMOVALS: &str = include_str!("fixtures/mutate/removals.json");
 const ADDITIONS: &str = include_str!("fixtures/mutate/additions.json");
 const VALUES: &str = include_str!("fixtures/mutate/values.json");
+const NEURONS: &str = include_str!("fixtures/mutate/neurons.json");
 
 fn recorded() -> Vec<Value> {
     serde_json::from_str(REMOVALS).unwrap()
@@ -105,10 +107,11 @@ fn replay(cases: &str) {
             continue;
         };
         let fields = got.as_object_mut().unwrap();
-        let site = fields.remove("site").expect(&label);
-        // `ModWeight` and `ModBias` kept no site in TypeScript.
-        if let Some(want) = case.get("site") {
-            assert_eq!(site, *want, "{label}");
+        let site = fields.remove("site");
+        if ["MOD_WEIGHT", "MOD_BIAS"].contains(&case["operator"].as_str().unwrap()) {
+            assert!(site.is_some(), "TypeScript kept none: {label}");
+        } else {
+            assert_eq!(site.as_ref(), case.get("site"), "{label}");
         }
         let resquash = fields.remove("resquash");
         let recorded =
@@ -116,14 +119,12 @@ fn replay(cases: &str) {
         assert_eq!(resquash.is_some(), recorded, "{label}");
         if let Some(resquash) = resquash {
             let neurons = saved["neurons"].as_array().unwrap();
-            let changed = neurons.iter().find(|n| n["uuid"] == site).unwrap();
+            let changed = neurons.iter().find(|n| Some(&n["uuid"]) == site.as_ref());
+            let changed = changed.expect(&label);
             assert_eq!(resquash["squash"], changed["squash"], "{label}");
         }
-        assert_eq!(
-            got,
-            json!({ "ok": true, "changed": true, "creature": saved }),
-            "{label}"
-        );
+        assert_same_creature(&got["creature"], saved, &label);
+        assert_eq!(got["changed"], true, "{label}");
     }
 }
 
@@ -135,6 +136,41 @@ fn every_recorded_addition_comes_out_as_in_typescript() {
 #[test]
 fn every_recorded_change_of_value_comes_out_as_in_typescript() {
     replay(VALUES);
+}
+
+#[test]
+fn every_recorded_neuron_added_or_removed_comes_out_as_in_typescript() {
+    replay(NEURONS);
+}
+
+/// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
+#[test]
+fn the_recorded_neurons_added_or_removed_cover_every_outcome() {
+    let cases: Vec<Value> = serde_json::from_str(NEURONS).unwrap();
+    let count = |operator: &str, matches: &dyn Fn(&Value) -> bool| {
+        let of = cases.iter().filter(|case| case["operator"] == operator);
+        of.filter(|case| matches(case)).count()
+    };
+    let changed = |c: &Value| c.get("saved").is_some();
+    let size = |creature: &Value| creature["neurons"].as_array().unwrap().len();
+    for operator in ["ADD_NODE", "SUB_NODE", "SUB_CONN"] {
+        assert!(count(operator, &changed) > 10, "{operator}");
+        let focused = |c: &Value| changed(c) && c.get("focus").is_some();
+        assert!(count(operator, &focused) > 3, "{operator}");
+        let cascade = |c: &Value| changed(c) && size(&c["saved"]) + 1 < size(&c["input"]);
+        assert!(operator == "ADD_NODE" || count(operator, &cascade) > 3);
+    }
+    let graced = |c: &Value| c["saved"].to_string().contains("newborn-grace");
+    assert!(count("ADD_NODE", &graced) > 3);
+    for operator in ["SUB_NODE", "SUB_CONN"] {
+        assert!(count(operator, &|c| !changed(c)) > 3, "{operator}");
+        let constants = |creature: &Value| {
+            let neurons = creature["neurons"].as_array().unwrap().iter();
+            neurons.filter(|n| n["type"] == "constant").count()
+        };
+        let settled = |c: &Value| changed(c) && constants(&c["saved"]) > constants(&c["input"]);
+        assert!(count(operator, &settled) > 1, "{operator}");
+    }
 }
 
 /// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
@@ -471,6 +507,9 @@ fn an_operator_goes_by_neat_ais_name() {
     assert_eq!(named("MOD_BIAS"), ModifyBias);
     assert_eq!(named("MOD_SQUASH"), ModifySquash);
     assert_eq!(named("SWAP_NODES"), SwapNeurons);
+    assert_eq!(named("ADD_NODE"), AddNeuron);
+    assert_eq!(named("SUB_NODE"), SubNeuron);
+    assert_eq!(named("SUB_CONN"), SubConnection);
 }
 
 /// The edges of `creature` that `mutated` adds to it.
@@ -859,4 +898,141 @@ fn a_new_squash_ends_a_graft_and_the_memetic_record() {
     assert_eq!(saved.get("memetic"), None);
     let kept = json!([{ "name": "origin", "value": "b" }]);
     assert_eq!(saved["neurons"][1]["tags"], kept);
+}
+
+/// `creature` with a neuron of `squash` added after its first hidden neuron and
+/// fed by its input. `rest` picks the neuron it feeds, both weights, and what
+/// the connections need.
+fn add_neuron(
+    creature: &Value,
+    squash: &str,
+    focus: Option<&[String]>,
+    rest: &[f64],
+) -> (Option<String>, Creature) {
+    let mut creature = load(creature);
+    let mut options = MutationOptions::default();
+    options.squash_weights = Some(vec![(squash.to_owned(), 1.0)]);
+    // Its bias, squash, four parts of its UUID, its place, and what feeds it.
+    let draws = [&[0.5, 0.0, 0.0, 0.25, 0.5, 0.75, 0.5, 0.0], rest].concat();
+    let mutation = creature.mutate_with(AddNeuron, focus, &options, &mut answers(&draws));
+    (mutation.unwrap().map(|m| m.site.unwrap()), creature)
+}
+
+/// What [`add_neuron`] calls its neuron.
+const NEW: &str = "00000000-4000-4000-8000-0000c0000000";
+
+#[test]
+fn a_new_neuron_is_named_by_the_draws_and_never_by_a_name_in_use() {
+    let (site, once) = add_neuron(&chain(), "TANH", None, &[0.0, 0.9, 0.9]);
+    assert_eq!(site.as_deref(), Some(NEW));
+
+    let taken: Value = serde_json::from_str(&once.to_json().unwrap()).unwrap();
+    let mut creature = load(&taken);
+    let again = [
+        &[0.5, 0.0, 0.0, 0.25, 0.5, 0.75][..],
+        &[0.0; 4],
+        &[0.0, 0.0, 0.0, 0.9, 0.9],
+    ]
+    .concat();
+    let mutation = creature.mutate(AddNeuron, None, &mut answers(&again));
+    let site = mutation.unwrap().unwrap().site;
+    let expected = "00000000-0000-4000-8000-000000000000";
+    assert_eq!(site.as_deref(), Some(expected));
+}
+
+#[test]
+fn a_new_neuron_feeds_a_later_one_that_can_take_it() {
+    // The first target is the new neuron itself, as in TypeScript.
+    let fed = |creature: &Value, focus: Option<&[String]>, rest: &[f64]| {
+        let (_, mutated) = add_neuron(creature, "TANH", focus, rest);
+        let feeds = |edge: &String| edge.strip_prefix(&format!("{NEW}>")).map(str::to_owned);
+        edges(&mutated).iter().find_map(feeds).unwrap()
+    };
+    assert_eq!(fed(&chain(), None, &[0.0, 0.9, 0.9]), "b");
+
+    let mut frozen = chain();
+    frozen["neurons"][1]["frozen"] = json!(true);
+    assert_eq!(fed(&frozen, None, &[0.0, 0.9, 0.9]), "output-0");
+
+    // The focus is `output-0`, wherever the new neuron moves it to.
+    let focus = ["output-0".to_owned()];
+    assert_eq!(fed(&chain(), Some(&focus), &[0.0, 0.9, 0.9]), "output-0");
+}
+
+#[test]
+fn a_new_neuron_gives_an_if_a_role() {
+    let creature = creature(
+        &[
+            ("a", "hidden", "TANH"),
+            ("b", "hidden", "IF"),
+            ("output-0", "output", "IDENTITY"),
+        ],
+        &[
+            "input-0>a",
+            "input-0>b:condition",
+            "a>b:negative",
+            "a>b:positive",
+            "b>output-0",
+        ],
+    );
+    let (_, mutated) = add_neuron(&creature, "TANH", None, &[0.0, 0.9, 0.9, 0.0]);
+    let mut synapses = mutated.structure().synapses.iter();
+    let new = synapses.find(|s| s.from_uuid == NEW).unwrap();
+    assert_eq!(new.to_uuid, "b");
+    assert!(new.synapse_type.is_some());
+}
+
+#[test]
+fn a_new_neuron_is_what_its_one_connection_can_carry() {
+    for aggregate in ["MINIMUM", "MAXIMUM"] {
+        let (site, mutated) = add_neuron(&chain(), aggregate, None, &[0.0, 0.9, 0.9]);
+        assert_eq!(
+            squash(&mutated, &site.unwrap()).as_deref(),
+            Some("IDENTITY")
+        );
+    }
+    // Only the input and `a` come before it, and an `IF` needs three.
+    let rest = [&[0.0, 0.9, 0.9][..], &[0.0; 40]].concat();
+    let (site, mutated) = add_neuron(&chain(), "IF", None, &rest);
+    assert_eq!(
+        squash(&mutated, &site.unwrap()).as_deref(),
+        Some("IDENTITY")
+    );
+}
+
+#[test]
+fn an_if_that_loses_a_role_with_a_neuron_is_an_identity_wherever_it_stands() {
+    // TypeScript passed over the first two after one input.
+    let creature = creature(
+        &[
+            ("a", "hidden", "TANH"),
+            ("b", "hidden", "IF"),
+            ("output-0", "output", "IDENTITY"),
+        ],
+        &[
+            "input-0>a",
+            "input-0>b:condition",
+            "input-0>b:positive",
+            "a>b:negative",
+            "b>output-0",
+        ],
+    );
+    let mut mutated = load(&creature);
+    let mutation = mutated.mutate(SubNeuron, None, &mut || 0.0);
+    assert_eq!(mutation.unwrap().unwrap().site, None, "`a` is gone");
+    assert_eq!(squash(&mutated, "b").as_deref(), Some("IDENTITY"));
+    assert_eq!(edges(&mutated), ["input-0>b", "b>output-0"]);
+}
+
+#[test]
+fn a_neuron_or_connection_a_frozen_part_needs_is_left() {
+    let mut frozen = chain();
+    frozen["neurons"][1]["frozen"] = json!(true);
+    for (operator, draw) in [(SubNeuron, 0.0), (SubConnection, 0.6)] {
+        let mut creature = load(&frozen);
+        let before = creature.to_json().unwrap();
+        let mutation = creature.mutate(operator, None, &mut || draw);
+        assert_eq!(mutation.unwrap(), None, "{operator:?}");
+        assert_eq!(creature.to_json().unwrap(), before);
+    }
 }

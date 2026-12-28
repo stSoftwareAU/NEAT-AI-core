@@ -455,6 +455,12 @@ impl Creature {
         Ok(())
     }
 
+    /// List a new neuron at `place`, before it is connected to anything.
+    pub(crate) fn insert_neuron(&mut self, place: usize, neuron: NeuronExport) {
+        self.structure.neurons.insert(place, neuron);
+        self.neuron_extras.insert(place, Extras::default());
+    }
+
     /// Set the squash of the neuron at `place`, whose connections already suit it
     /// or are about to.
     pub(crate) fn set_squash(&mut self, place: usize, squash: &str) {

@@ -8,8 +8,6 @@ use crate::creature::{CreatureExport, NeuronExport};
 
 /// How often [`Find::guess`] guesses.
 const GUESSES: usize = 12;
-/// The guess from which it takes a neuron that is out of focus.
-const RELAXED: usize = 6;
 
 /// The neurons of a creature that an operator may change: not an input, a
 /// constant or frozen.
@@ -51,20 +49,41 @@ impl<'a> Find<'a> {
             .filter(|&index| self.may_change(index) && self.focuses_on(index))
     }
 
-    /// A neuron at random from `range`, or `None` when no guess finds one.
-    ///
-    /// A focus is a preference here: a small one may never be guessed.
+    /// A neuron to change, at random from `range`, or `None` when no guess finds
+    /// one.
     pub(super) fn guess(
         &self,
         range: Range<usize>,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<usize>, MutationError> {
+        self.guess_where(range, GUESSES, |index| self.may_change(index), random)
+    }
+
+    /// A neuron to remove, at random: like [`Self::guess`], but a constant will
+    /// do, and it guesses for longer.
+    pub(super) fn guess_removable(
+        &self,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Option<usize>, MutationError> {
+        let may_go = |index| !self.neuron(index).is_frozen();
+        self.guess_where(self.not_outputs(), 2 * GUESSES, may_go, random)
+    }
+
+    /// A focus is a preference here, for the first half of the guesses: a small
+    /// one may never be guessed.
+    fn guess_where(
+        &self,
+        range: Range<usize>,
+        guesses: usize,
+        allowed: impl Fn(usize) -> bool,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Option<usize>, MutationError> {
         if range.is_empty() {
             return Ok(None);
         }
-        for guess in 0..GUESSES {
+        for guess in 0..guesses {
             let index = range.start + (draw(random)? * range.len() as f64) as usize;
-            if self.may_change(index) && (guess >= RELAXED || self.focuses_on(index)) {
+            if allowed(index) && (guess >= guesses / 2 || self.focuses_on(index)) {
                 return Ok(Some(index));
             }
         }
