@@ -337,10 +337,11 @@ pub(crate) fn number_text(value: f64) -> String {
 
 /// Append a number to `out`, as `JSON.stringify` writes it.
 ///
-/// Both languages print the shortest digits that read back as the same value,
-/// so only the layout differs: JavaScript uses an exponent from `1e21` up and
-/// below `1e-6`, writes its sign, and has no negative zero. A value JSON has no
-/// number for becomes `null`.
+/// Both languages print the shortest digits that read back as the same value.
+/// They differ in the last digit of a tie ([`even_last_digit`]) and in layout:
+/// JavaScript uses an exponent from `1e21` up and below `1e-6`, writes its
+/// sign, and has no negative zero. A value JSON has no number for becomes
+/// `null`.
 pub fn write_number(value: f64, out: &mut String) {
     if !value.is_finite() {
         out.push_str("null");
@@ -351,9 +352,9 @@ pub fn write_number(value: f64, out: &mut String) {
         out.push('0');
     } else if (1e-6..1e21).contains(&magnitude) {
         // Rust's `Display` never uses an exponent and prints no `.0`.
-        out.push_str(&value.to_string());
+        out.push_str(&even_last_digit(value, value.to_string()));
     } else {
-        let text = format!("{value:e}");
+        let text = even_last_digit(value, format!("{value:e}"));
         match text.split_once('e') {
             Some((digits, exponent)) if !exponent.starts_with('-') => {
                 out.push_str(digits);
@@ -362,6 +363,51 @@ pub fn write_number(value: f64, out: &mut String) {
             }
             _ => out.push_str(&text),
         }
+    }
+}
+
+/// `text`, the shortest decimal Rust finds for `value`, with JavaScript's
+/// choice of last digit.
+///
+/// Two decimals of the same length can be equally close to a number. JavaScript
+/// then takes the one that ends in an even digit, and Rust the larger one.
+fn even_last_digit(value: f64, text: String) -> String {
+    // Shorter decimals are too far apart for two of them to be this close.
+    const SHORTEST_TIE: usize = 16;
+    let mantissa = text
+        .split_once('e')
+        .map_or(text.as_str(), |(digits, _)| digits);
+    let mantissa = mantissa.trim_end_matches('0');
+    let count = mantissa
+        .trim_start_matches(['-', '0', '.'])
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .count();
+    let last = mantissa.len() - 1;
+    let digit = text.as_bytes()[last];
+    if count < SHORTEST_TIE || digit % 2 == 0 {
+        return text;
+    }
+    // Halfway between two decimals means exactly one more digit, a 5. No `f64`
+    // has more than 767 digits, so the second look is exact.
+    let halfway = |precision: usize| {
+        let exact = format!("{:.precision$e}", value.abs());
+        exact.split_once('e').is_some_and(|(digits, _)| {
+            let digits = digits.trim_end_matches('0');
+            digits.len() == count + 2 && digits.ends_with('5')
+        })
+    };
+    if !(halfway(count + 8) && halfway(767)) {
+        return text;
+    }
+    let mut even = text.clone();
+    even.replace_range(last..=last, char::from(digit - 1).encode_utf8(&mut [0; 4]));
+    // Below a power of two the numbers are closer together, so the lower
+    // decimal can belong to the number before.
+    if even.parse() == Ok(value) {
+        even
+    } else {
+        text
     }
 }
 
