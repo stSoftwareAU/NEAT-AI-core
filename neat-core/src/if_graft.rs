@@ -1235,19 +1235,26 @@ fn build_grafted(
 /// `usize::MAX` has no representable index and sorts last, as an unknown
 /// endpoint does, rather than overflowing (Issue #1035).
 pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
-    let CreatureExport {
-        neurons,
-        synapses,
-        input,
-        ..
-    } = creature;
-    let input = *input;
+    let keys = canonical_synapse_keys(creature);
+    let mut rows: Vec<_> = keys.into_iter().zip(creature.synapses.drain(..)).collect();
+    rows.sort_by_key(|(key, _)| *key);
+    creature
+        .synapses
+        .extend(rows.into_iter().map(|(_, synapse)| synapse));
+}
+
+/// The `(from index, to index, role)` key of each synapse, in list order.
+///
+/// Sorting by it is [`sort_synapses_canonically`]; a caller that must move
+/// other data with the synapses (NEAT-AI#4452) sorts by the same key.
+pub(crate) fn canonical_synapse_keys(creature: &CreatureExport) -> Vec<(usize, usize, u8)> {
+    let input = creature.input;
     // Listed neurons only; later duplicates overwrite earlier ones, as in
     // `index_map`. The width is unvalidated here, so `input + j` can pass
     // `usize::MAX` (Issue #1035); saturating puts such a neuron last, with the
     // unknown endpoints, instead of panicking or wrapping onto a real input.
-    let mut map: HashMap<&str, usize> = HashMap::with_capacity(neurons.len());
-    for (j, neuron) in neurons.iter().enumerate() {
+    let mut map: HashMap<&str, usize> = HashMap::with_capacity(creature.neurons.len());
+    for (j, neuron) in creature.neurons.iter().enumerate() {
         map.insert(neuron.uuid.as_str(), input.saturating_add(j));
     }
     let resolve = |uuid: &str| -> usize {
@@ -1257,13 +1264,12 @@ pub fn sort_synapses_canonically(creature: &mut CreatureExport) {
                 .unwrap_or(usize::MAX)
         })
     };
-    synapses.sort_by_cached_key(|s| {
-        (
-            resolve(&s.from_uuid),
-            resolve(&s.to_uuid),
-            parse_synapse_type(s.synapse_type.as_deref()) as u8,
-        )
-    });
+    let role = |synapse: &SynapseExport| parse_synapse_type(synapse.synapse_type.as_deref()) as u8;
+    creature
+        .synapses
+        .iter()
+        .map(|s| (resolve(&s.from_uuid), resolve(&s.to_uuid), role(s)))
+        .collect()
 }
 
 /// Graft a sequence of `IF` nodes, each able to reference the ones before it.

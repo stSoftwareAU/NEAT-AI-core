@@ -979,20 +979,8 @@ impl NeuronView<'_> {
 }
 
 /// Render a number the way JavaScript's template interpolation does.
-///
-/// Only the non-finite cases are reachable from the rules that call it (a
-/// finite bias breaks none of them), but an integral value must still print as
-/// `3` rather than Rust's `3`-with-no-fraction guarantee slipping to `3.0`.
 fn number_text(value: Option<f64>) -> String {
-    match value {
-        None => "undefined".to_string(),
-        Some(value) if value.is_nan() => "NaN".to_string(),
-        Some(value) if value.is_infinite() => {
-            if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
-        }
-        Some(value) if value.fract() == 0.0 && value.abs() < 1e21 => format!("{}", value as i128),
-        Some(value) => format!("{value}"),
-    }
+    value.map_or_else(|| "undefined".to_owned(), crate::js_json::number_text)
 }
 
 /// The runtime id NEAT-AI's loader gives a neuron that exports none.
@@ -1003,7 +991,7 @@ fn number_text(value: Option<f64>) -> String {
 /// `None` when there is no UUID to hash — TypeScript falls back to a
 /// process-global counter there, which no other process can reproduce, so the
 /// neuron reaches the walk with no id at all and rule 4 reports it.
-fn derived_neuron_id(uuid: &str) -> Option<i64> {
+pub(crate) fn derived_neuron_id(uuid: &str) -> Option<i64> {
     if uuid.is_empty() {
         return None;
     }

@@ -17,6 +17,7 @@
 use wasm_bindgen::prelude::*;
 
 use crate::compact_creature_json::compact_creature_json;
+use crate::creature_round_trip_json::creature_round_trip_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
 use crate::derivative::apply_derivative;
@@ -271,6 +272,17 @@ pub fn wasm_magnitude_cost() -> f64 {
 #[wasm_bindgen(js_name = creature_validate)]
 pub fn wasm_creature_validate(request: &str) -> String {
     creature_validate_json(request)
+}
+
+// ---------------------------------------------------------------------------
+// Whole-creature load and save (NEAT-AI#4452). The request, the response and
+// why it cannot panic are in `creature_round_trip_json`.
+// ---------------------------------------------------------------------------
+
+/// JS `creature_round_trip(request: string) -> string`.
+#[wasm_bindgen(js_name = creature_round_trip)]
+pub fn wasm_creature_round_trip(request: &str) -> String {
+    creature_round_trip_json(request)
 }
 
 // ---------------------------------------------------------------------------
