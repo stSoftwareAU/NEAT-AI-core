@@ -111,6 +111,7 @@ pub mod mutate;
 pub mod mutate_turn_json;
 pub mod network;
 pub mod parallel_scoring;
+pub mod parent_choice;
 pub mod propagate_layout;
 pub mod prune_cleanup;
 pub mod prune_corpus_if;

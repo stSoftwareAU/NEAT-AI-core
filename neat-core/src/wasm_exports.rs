@@ -14,6 +14,8 @@
 
 #![cfg(target_family = "wasm")]
 
+use std::cell::RefCell;
+
 use wasm_bindgen::prelude::*;
 
 use crate::breed_json::{BredChild, breed_json};
@@ -34,6 +36,11 @@ use crate::fused_error::apply_fused_error_distribution;
 use crate::genetic_distance::genetic_compatibility_json;
 use crate::gradient_depth::gradient_depth_json;
 use crate::mutate_turn_json::mutate_turn_json;
+use crate::parent_choice::{
+    AdvantageOptions, AdvantageShaping, FitnessRanking, ParentChoiceError, TournamentBounds,
+    group_relative_advantages, most_diverse, shared_fitness, soft_compatibility_gate,
+    tournament_size,
+};
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
 use crate::record_attribution::{RecordTopology, RecordTopologyInput};
@@ -421,6 +428,16 @@ extern "C" {
     #[wasm_bindgen(method, structural, catch, js_name = call)]
     fn call_uuid(this: &UuidCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
 
+    /// A JS `(position: number) => number`: how alike a candidate and the mother are.
+    #[wasm_bindgen(typescript_type = "(position: number) => number")]
+    pub type CompatibilityCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_compatibility(
+        this: &CompatibilityCallback,
+        this_arg: &JsValue,
+        position: u32,
+    ) -> Result<JsValue, JsValue>;
+
     /// Whatever a callback threw, read for its `message`.
     type ThrownError;
     ///
@@ -672,6 +689,205 @@ pub fn wasm_father_renames(
         location_threshold,
     )
     .map_err(|error| JsValue::from_str(&error))
+}
+
+// ---------------------------------------------------------------------------
+// Choosing parents (NEAT-AI#4480), as `parent_choice` has it. A candidate is its
+// position, a missing score or answer is NaN, and no species is negative. What a
+// callback throws is thrown again as it was; any other error is a string.
+// ---------------------------------------------------------------------------
+
+/// What a callback threw, kept until the choice that asked has stopped.
+#[derive(Default)]
+struct Thrown(RefCell<Option<JsValue>>);
+
+impl Thrown {
+    /// A callback's number. Without one it is NaN, which no choice goes on with.
+    fn number(&self, answer: Result<JsValue, JsValue>) -> f64 {
+        match answer {
+            Ok(value) => value.as_f64().unwrap_or(f64::NAN),
+            Err(thrown) => {
+                self.0.replace(Some(thrown));
+                f64::NAN
+            }
+        }
+    }
+
+    fn draw(&self, random: &RandomCallback) -> f64 {
+        self.number(random.call_random(&JsValue::UNDEFINED))
+    }
+
+    fn compatibility(&self, compatibility: &CompatibilityCallback, position: usize) -> f64 {
+        self.number(compatibility.call_compatibility(&JsValue::UNDEFINED, position as u32))
+    }
+
+    fn position(self, chosen: Result<usize, ParentChoiceError>) -> Result<u32, JsValue> {
+        chosen.map(|position| position as u32).map_err(|error| {
+            let thrown = self.0.into_inner();
+            thrown.unwrap_or_else(|| JsValue::from_str(&error.to_string()))
+        })
+    }
+}
+
+/// JS `new FitnessRanking(scores: Float64Array)`: candidates ranked once, to
+/// choose many parents from.
+#[wasm_bindgen(js_name = FitnessRanking)]
+pub struct WasmFitnessRanking(FitnessRanking);
+
+#[wasm_bindgen(js_class = FitnessRanking)]
+impl WasmFitnessRanking {
+    /// Rank them; throws when there are none.
+    #[wasm_bindgen(constructor)]
+    pub fn new(scores: &[f64]) -> Result<WasmFitnessRanking, JsValue> {
+        let ranking =
+            FitnessRanking::new(scores).map_err(|error| JsValue::from_str(&error.to_string()))?;
+        Ok(Self(ranking))
+    }
+
+    /// The candidates, best first.
+    pub fn order(&self) -> Vec<u32> {
+        let order = self.0.order().iter();
+        order.map(|&position| position as u32).collect()
+    }
+
+    /// See [`FitnessRanking::total`].
+    pub fn total(&self) -> f64 {
+        self.0.total()
+    }
+
+    /// See [`FitnessRanking::min`].
+    pub fn min(&self) -> f64 {
+        self.0.min()
+    }
+
+    /// See [`FitnessRanking::adjusted_total`].
+    pub fn adjusted_total(&self) -> f64 {
+        self.0.adjusted_total()
+    }
+
+    /// See [`FitnessRanking::power`].
+    pub fn power(&self, power: f64, random: &RandomCallback) -> Result<u32, JsValue> {
+        let thrown = Thrown::default();
+        let chosen = self.0.power(power, &mut || thrown.draw(random));
+        thrown.position(chosen)
+    }
+
+    /// See [`FitnessRanking::fitness_proportionate`].
+    pub fn fitness_proportionate(&self, random: &RandomCallback) -> Result<u32, JsValue> {
+        let thrown = Thrown::default();
+        let chosen = self.0.fitness_proportionate(&mut || thrown.draw(random));
+        thrown.position(chosen)
+    }
+
+    /// See [`FitnessRanking::tournament`].
+    pub fn tournament(
+        &self,
+        size: u32,
+        probability: f64,
+        random: &RandomCallback,
+    ) -> Result<u32, JsValue> {
+        let thrown = Thrown::default();
+        let mut draw = || thrown.draw(random);
+        let chosen = self.0.tournament(size as usize, probability, &mut draw);
+        thrown.position(chosen)
+    }
+}
+
+/// JS `tournament_size(population, min_size?, exponent?, cap_fraction?) -> number`.
+#[wasm_bindgen(js_name = tournament_size)]
+pub fn wasm_tournament_size(
+    population: u32,
+    min_size: Option<u32>,
+    exponent: Option<f64>,
+    cap_fraction: Option<f64>,
+) -> u32 {
+    let default = TournamentBounds::default();
+    let bounds = TournamentBounds {
+        min_size: min_size.map_or(default.min_size, |size| size as usize),
+        exponent: exponent.unwrap_or(default.exponent),
+        cap_fraction: cap_fraction.unwrap_or(default.cap_fraction),
+    };
+    tournament_size(population as usize, &bounds) as u32
+}
+
+/// JS `shared_fitness(scores: Float64Array, species: Int32Array) -> Float64Array`;
+/// throws when one is longer.
+#[wasm_bindgen(js_name = shared_fitness)]
+pub fn wasm_shared_fitness(scores: &[f64], species: &[i32]) -> Result<Vec<f64>, JsValue> {
+    or_nan(shared_fitness(scores, &species_or_none(species)))
+}
+
+/// JS `group_relative_advantages(scores: Float64Array, species: Int32Array,
+/// centred_rank: boolean, min_cohort_size?, eps?, clip?) -> Float64Array`; throws
+/// when one array is longer. A centred rank has no `eps` or `clip`.
+#[wasm_bindgen(js_name = group_relative_advantages)]
+pub fn wasm_group_relative_advantages(
+    scores: &[f64],
+    species: &[i32],
+    centred_rank: bool,
+    min_cohort_size: Option<u32>,
+    eps: Option<f64>,
+    clip: Option<f64>,
+) -> Result<Vec<f64>, JsValue> {
+    let mut options = AdvantageOptions::default();
+    if let Some(size) = min_cohort_size {
+        options.min_cohort_size = size as usize;
+    }
+    if centred_rank {
+        options.shaping = AdvantageShaping::CentredRank;
+    } else if let AdvantageShaping::ZScore { eps: e, clip: c } = &mut options.shaping {
+        *e = eps.unwrap_or(*e);
+        *c = clip.unwrap_or(*c);
+    }
+    let species = species_or_none(species);
+    or_nan(group_relative_advantages(scores, &species, &options))
+}
+
+fn species_or_none(species: &[i32]) -> Vec<Option<usize>> {
+    species
+        .iter()
+        .map(|&key| usize::try_from(key).ok())
+        .collect()
+}
+
+fn or_nan(answers: Result<Vec<Option<f64>>, ParentChoiceError>) -> Result<Vec<f64>, JsValue> {
+    match answers {
+        Ok(answers) => Ok(answers.iter().map(|a| a.unwrap_or(f64::NAN)).collect()),
+        Err(error) => Err(JsValue::from_str(&error.to_string())),
+    }
+}
+
+/// JS `soft_compatibility_gate(count, power, max_draws, random, compatibility) ->
+/// number`.
+#[wasm_bindgen(js_name = soft_compatibility_gate)]
+pub fn wasm_soft_compatibility_gate(
+    count: u32,
+    power: f64,
+    max_draws: u32,
+    random: &RandomCallback,
+    compatibility: &CompatibilityCallback,
+) -> Result<u32, JsValue> {
+    let thrown = Thrown::default();
+    let chosen = soft_compatibility_gate(
+        count as usize,
+        power,
+        max_draws as usize,
+        &mut || thrown.draw(random),
+        &mut |position| thrown.compatibility(compatibility, position),
+    );
+    thrown.position(chosen)
+}
+
+/// JS `most_diverse(count, compatibility) -> number`.
+#[wasm_bindgen(js_name = most_diverse)]
+pub fn wasm_most_diverse(
+    count: u32,
+    compatibility: &CompatibilityCallback,
+) -> Result<u32, JsValue> {
+    let thrown = Thrown::default();
+    let mut compare = |position| thrown.compatibility(compatibility, position);
+    let chosen = most_diverse(count as usize, &mut compare);
+    thrown.position(chosen)
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.

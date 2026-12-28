@@ -2398,6 +2398,30 @@ creatures go in and out as JSON, and their many plain synapses as numbers beside
 which halves the time for large parents. `neat-core/tests/crossover.rs` replays
 the TypeScript's 90 recorded children, draw for draw.
 
+### Choosing the parents (NEAT-AI#4480)
+
+`parent_choice` (`neat-core/src/parent_choice.rs`) works on numbers, never on
+creatures. A candidate is its position in the caller's order, and so is the answer.
+
+```rust
+let ranking = FitnessRanking::new(&scores)?;
+let size = tournament_size(scores.len(), &TournamentBounds::default());
+let mother = ranking.tournament(size, 0.5, &mut random)?;
+```
+
+- `FitnessRanking` ranks the candidates once and chooses many times: `power` by
+  rank, `fitness_proportionate` by score, `tournament` from a few drawn at random.
+- `shared_fitness` and `group_relative_advantages` make the scores to rank by when
+  a species should not win by its size, or is measured against its own members.
+- `soft_compatibility_gate` and `most_diverse` choose a father by how alike he and
+  the mother are. They ask the caller about one candidate at a time, because
+  comparing large creatures is slow.
+
+The caller gives the random numbers. A power of 0 or less chooses the last
+candidate, where the TypeScript chose nobody. The WASM exports have the same names.
+`neat-core/tests/parent_choice.rs` replays the TypeScript's 89 recorded answers,
+draw for draw.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.
