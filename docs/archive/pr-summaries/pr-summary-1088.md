@@ -27,10 +27,10 @@ Part of #1088
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed Develop@3fe6baaea42d — since
-  2026-12-27T02:35:14Z (issue opened) — NOT verified: `markdown-lint.yml` is named
-  without a directory and is not a file at the root of Develop, so it was not
-  checked. Classification: **actionable** after direct GitHub API checks found
-  no subsequent commits for the checker, tests, actual workflow path,
+  2026-12-27T02:35:14Z (issue opened) — NOT verified: `markdown-lint.yml` is
+  named without a directory and is not a file at the root of Develop, so it was
+  not checked. Classification: **actionable** after direct GitHub API checks
+  found no subsequent commits for the checker, tests, actual workflow path,
   `quality.sh` or `INTENT.md`; the checkout has no `INTENT.md`.
 - Executor instructions explicitly prohibit delegation, so independent reviewer
   agents were not dispatched. Review findings below are self-assessed, with no
@@ -40,8 +40,8 @@ Part of #1088
 
 - CLI/workflow change; no visual surface changed.
 - Original baseline: 14 TypeScript tests passed. Both implementations returned
-  the identical 396 Markdown paths and zero findings before retirement, so
-  there were no finding paths or line numbers to list. Both CLIs exited 0 with
+  the identical 396 Markdown paths and zero findings before retirement, so there
+  were no finding paths or line numbers to list. Both CLIs exited 0 with
   `check-mermaid: all Mermaid blocks passed`.
 - An additional temporary differential comparison of 281 fence/type/entity,
   precedence, whitespace and newline cases returned identical blocks, findings
@@ -50,8 +50,8 @@ Part of #1088
 - The actual workflow command returned exit 1 for a broken sequence message,
   naming `./bad.md:1 (sequenceDiagram): Line 2:` and `unescaped ';'`. Replacing
   the semicolon with an em dash returned exit 0 and the success message.
-- Issue provenance checked: #1088 — Port the Mermaid check to Python;
-  #1086 — Move the scripts of NEAT-AI-core off Deno.
+- Issue provenance checked: #1088 — Port the Mermaid check to Python; #1086 —
+  Move the scripts of NEAT-AI-core off Deno.
 
 ```mermaid
 flowchart LR
@@ -66,15 +66,16 @@ flowchart LR
 
 Self-assessed; independent review was not run because delegation was prohibited.
 
-- **met** — Every case in `tests/check_mermaid_test.ts` passes against the Python.
-  — evidence: all 14 original tests pass through `tests/check_mermaid_bridge.ts`.
-- **met** — Both report the same files and lines on this repository.
-  — evidence: identical 396-path corpus and empty findings; 281 differential
-  cases also preserve finding lines and diagnostic text.
+- **met** — Every case in `tests/check_mermaid_test.ts` passes against the
+  Python. — evidence: all 14 original tests pass through
+  `tests/check_mermaid_bridge.ts`.
+- **met** — Both report the same files and lines on this repository. — evidence:
+  identical 396-path corpus and empty findings; 281 differential cases also
+  preserve finding lines and diagnostic text.
 - **partial** — Port the script and its tests, using only the Python standard
-  library. — evidence: `scripts/check_mermaid.py`; reason: the required first
-  PR moves logic only. The second PR must port all 14 cases to `unittest`,
-  remove the TypeScript tests/bridge and remove workflow Deno setup/cache steps.
+  library. — evidence: `scripts/check_mermaid.py`; reason: the required first PR
+  moves logic only. The second PR must port all 14 cases to `unittest`, remove
+  the TypeScript tests/bridge and remove workflow Deno setup/cache steps.
 
 ## Standards Review
 
@@ -101,8 +102,8 @@ Australian English, documentation references and staged-path safety.
   whitespace variants pass; missing, conditional, ignored-failure, old-runtime
   and shell-masked scans are rejected.
 - Corpus comparison covered the repository Markdown, including the PR archive;
-  no parity false positives or false negatives were observed. This preserves
-  the existing scan exclusions and narrow structural validation contract.
+  no parity false positives or false negatives were observed. This preserves the
+  existing scan exclusions and narrow structural validation contract.
 - `deno lint` and `deno fmt --check` on the two test transport files passed.
 - `./quality.sh < /dev/null` — passed, including shell tests, TypeScript checks,
   Mermaid/parity checks, codespell, both lockfile audits, Rust workspace tests,
