@@ -41,11 +41,13 @@ local_re = re.compile(r"^\./")
 failures = []
 files = sorted(glob.glob(os.path.join(workflows_dir, "*.yml")))
 assert files, f"no workflow files found in {workflows_dir}"
+files += glob.glob(os.path.join(workflows_dir, "..", "actions", "*", "action.yml"))
 
 for path in files:
     with open(path) as fh:
         data = yaml.safe_load(fh)
-    jobs = data.get("jobs", {}) or {}
+    # A composite action's steps sit under `runs` and run with the same secrets.
+    jobs = data.get("jobs") or {"composite action": data["runs"]}
     for job_name, job in jobs.items():
         # Reusable workflow call (uses at the job level) — only flag if external.
         job_uses = job.get("uses") if isinstance(job, dict) else None

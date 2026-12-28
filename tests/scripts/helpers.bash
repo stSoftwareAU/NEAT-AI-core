@@ -183,7 +183,7 @@ PY
 # extract_step <workflow> <name-substring> <outdir> — write the run: body of the
 # first step whose name contains <name-substring> to <outdir>/step.sh, and the
 # argv GitHub would launch it with to <outdir>/shell.cmd, so a test can execute
-# the real script under the real shell.
+# the real script under the real shell. <workflow> may be a composite action.
 extract_step() {
   python3 - "$1" "$2" "$3" <<'PY'
 import os
@@ -204,7 +204,7 @@ def declared_shell(step, job):
     return None
 
 
-for job in (data.get("jobs") or {}).values():
+for job in [*(data.get("jobs") or {}).values(), data.get("runs") or {}]:
     for step in job.get("steps") or []:
         if needle not in (step.get("name") or "") or "run" not in step:
             continue
