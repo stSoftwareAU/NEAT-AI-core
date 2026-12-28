@@ -198,7 +198,8 @@ sha_re = re.compile(r"^[A-Za-z0-9_.\-/]+@[0-9a-f]{40}$")
 for job in data["jobs"].values():
     for step in job.get("steps", []):
         uses = step.get("uses")
-        if uses is None:
+        # A `./` action is this repository's own, at the commit under test.
+        if uses is None or uses.startswith("./"):
             continue
         assert sha_re.match(uses), f"action not SHA-pinned: {uses}"
 PY
