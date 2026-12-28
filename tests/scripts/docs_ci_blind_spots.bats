@@ -144,7 +144,7 @@ PY
 @test "the Mermaid gate is repo-owned and runs unconditionally" {
   # Premise: the gate script lives here, and neither the CI step nor the
   # quality.sh call is guarded by a condition.
-  [ -f "${REPO_ROOT}/scripts/check_mermaid.ts" ]
+  [ -f "${REPO_ROOT}/scripts/check_mermaid.py" ]
 
   run python3 - "${WORKFLOWS}/markdown-lint.yml" <<'PY'
 import sys
@@ -156,9 +156,9 @@ steps = [
     s
     for job in (data.get("jobs") or {}).values()
     for s in job.get("steps") or []
-    if "check_mermaid.ts" in (s.get("run") or "")
+    if "check_mermaid.py" in (s.get("run") or "")
 ]
-assert steps, "markdown-lint.yml never runs scripts/check_mermaid.ts"
+assert steps, "markdown-lint.yml never runs scripts/check_mermaid.py"
 guarded = [s.get("name") for s in steps if s.get("if")]
 assert not guarded, f"Mermaid steps carry an if: guard: {guarded}"
 PY
@@ -170,11 +170,11 @@ PY
 import sys
 
 for line in open(sys.argv[1], encoding="utf-8").read().splitlines():
-    if "check_mermaid.ts" in line and not line.lstrip().startswith("#"):
+    if "check_mermaid.py" in line and not line.lstrip().startswith("#"):
         assert line == line.lstrip(), f"conditionally nested invocation: {line!r}"
         break
 else:
-    sys.exit("quality.sh never runs scripts/check_mermaid.ts")
+    sys.exit("quality.sh never runs scripts/check_mermaid.py")
 PY
   [ "$status" -eq 0 ]
 }
@@ -212,7 +212,7 @@ PY
   local section="$output"
 
   printf '%s\n' "$section" | grep -Eqi 'repo-owned and unconditional'
-  printf '%s\n' "$section" | grep -q 'check_mermaid\.ts'
+  printf '%s\n' "$section" | grep -q 'check_mermaid\.py'
   printf '%s\n' "$section" | grep -Eqi 'timeout-minutes.*(caller|reusable)'
   printf '%s\n' "$section" | grep -q 'security\.yml'
 }

@@ -4,7 +4,7 @@
 // Markdown text and asserts on observable outcomes — the findings returned,
 // their messages, and the exit status of a whole-tree scan. No source greps.
 //
-// Run: deno test --allow-read tests/check_mermaid_test.ts
+// Run: deno test --allow-read --allow-write --allow-run=python3 tests/check_mermaid_test.ts
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
@@ -12,7 +12,7 @@ import {
   checkTree,
   extractMermaidBlocks,
   formatFinding,
-} from "../scripts/check_mermaid.ts";
+} from "./check_mermaid_bridge.ts";
 
 const REPO_ROOT = new URL("..", import.meta.url).pathname;
 

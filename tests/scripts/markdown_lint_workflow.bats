@@ -23,6 +23,7 @@ setup() {
   export PYTHONPATH="${BATS_TEST_TMPDIR}${PYTHONPATH:+:$PYTHONPATH}"
   cat >"${BATS_TEST_TMPDIR}/lint_steps.py" <<PY
 import os
+import shlex
 import yaml
 
 ROOT = "${REPO_ROOT}"
@@ -39,6 +40,18 @@ def lint_steps(path):
         else:
             out.append(step)
     return out
+
+
+def mermaid_step(steps):
+    matches = [s for s in steps if s.get("name") == "Validate Mermaid blocks"]
+    assert len(matches) == 1, "Validate Mermaid blocks step missing or duplicated"
+    step = matches[0]
+    assert "if" not in step, "Mermaid validation is conditional"
+    assert not step.get("continue-on-error"), "Mermaid failure is ignored"
+    assert shlex.split(step["run"]) == [
+        "python3", "scripts/check_mermaid.py", ".", "<", "/dev/null"
+    ], "Mermaid validation must run Python unconditionally and propagate failure"
+    return step
 PY
 }
 
@@ -167,16 +180,80 @@ PY
 import yaml
 data = yaml.safe_load(open("$WORKFLOW"))
 steps = data["jobs"]["markdownlint"]["steps"]
-mermaid = [s for s in steps if s.get("name") == "Validate Mermaid blocks"]
-assert mermaid, "Validate Mermaid blocks step missing"
-step = mermaid[0]
-assert "if" not in step, f"Mermaid validation is conditional: {step}"
-assert "scripts/check_mermaid.ts" in step["run"], step["run"]
+from lint_steps import mermaid_step
+mermaid_step(steps)
 # No step may reference a module owned by another repository.
 for s in steps:
     assert "worker/deno/mod.ts" not in str(s.get("run", "")), s
     assert "worker/deno/mod.ts" not in str(s.get("if", "")), s
 PY
+  [ "$status" -eq 0 ]
+}
+
+@test "Mermaid workflow contract accepts multiline commands and rejects skipped or masked scans" {
+  require_python3
+  run python3 - <<'PY'
+import yaml
+from lint_steps import mermaid_step
+
+for command in [
+    "python3 scripts/check_mermaid.py . < /dev/null",
+    "python3  scripts/check_mermaid.py  .  < /dev/null\n",
+]:
+    step = {"name": "Validate Mermaid blocks", "run": command}
+    assert mermaid_step([step]) == step
+steps = yaml.safe_load("""- name: Validate Mermaid blocks
+  run: |
+    python3 scripts/check_mermaid.py . < /dev/null
+""")
+assert mermaid_step(steps) == steps[0]
+base = steps[0]
+for bad in [
+    [],
+    [dict(base, **{"if": "false"})],
+    [dict(base, **{"continue-on-error": True})],
+    [dict(base, run="deno run --allow-read scripts/check_mermaid.ts .")],
+    [dict(base, run=base["run"].strip() + " || true")],
+]:
+    try:
+        mermaid_step(bad)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError(f"unsafe Mermaid step accepted: {bad}")
+PY
+  [ "$status" -eq 0 ]
+}
+
+@test "the workflow Mermaid command fails on broken Markdown and accepts repaired Markdown" {
+  require_python3
+  run python3 - "$WORKFLOW" "$REPO_ROOT" "$BATS_TEST_TMPDIR" <<'PY'
+import pathlib
+import shutil
+import subprocess
+import sys
+import yaml
+from lint_steps import mermaid_step
+
+workflow, root, temp = map(pathlib.Path, sys.argv[1:])
+steps = yaml.safe_load(workflow.read_text())["jobs"]["markdownlint"]["steps"]
+command = mermaid_step(steps)["run"]
+(temp / "scripts").mkdir()
+shutil.copy(root / "scripts/check_mermaid.py", temp / "scripts/check_mermaid.py")
+doc = temp / "bad.md"
+doc.write_text("```mermaid\nsequenceDiagram\n    A->>B: one; two\n```\n")
+bad = subprocess.run(command, shell=True, cwd=temp, capture_output=True, text=True)
+assert bad.returncode == 1, bad
+assert "[mermaid] ./bad.md:1 (sequenceDiagram): Line 2:" in bad.stderr, bad.stderr
+assert "message text contains unescaped ';'" in bad.stderr, bad.stderr
+assert "check-mermaid: FAILED — 1 Mermaid problem(s) found." in bad.stderr, bad.stderr
+doc.write_text(doc.read_text().replace("one; two", "one — two"))
+good = subprocess.run(command, shell=True, cwd=temp, capture_output=True, text=True)
+assert good.returncode == 0, good
+assert good.stdout == "check-mermaid: all Mermaid blocks passed\n", good.stdout
+assert good.stderr == "", good.stderr
+PY
+  echo "$output"
   [ "$status" -eq 0 ]
 }
 
@@ -199,16 +276,17 @@ PY
 # Behavioural check: the committed gate must actually reject a broken diagram
 # and accept the current tree.
 @test "repo-owned Mermaid gate rejects a broken diagram and passes the tree" {
-  if ! command -v deno &>/dev/null; then
-    skip "deno required for the Mermaid gate"
-  fi
+  require_python3
   TMP="$(mktemp -d)"
   printf '```mermaid\nsequenceDiagram\n    A->>B: one; two\n```\n' > "$TMP/bad.md"
-  run deno run --allow-read "${REPO_ROOT}/scripts/check_mermaid.ts" "$TMP"
+  run python3 "${REPO_ROOT}/scripts/check_mermaid.py" "$TMP"
   rm -rf "$TMP"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bad.md:1 (sequenceDiagram): Line 2:"* ]]
+  [[ "$output" == *"message text contains unescaped ';'"* ]]
+  [[ "$output" == *"check-mermaid: FAILED — 1 Mermaid problem(s) found."* ]]
 
-  run deno run --allow-read "${REPO_ROOT}/scripts/check_mermaid.ts" "$REPO_ROOT"
+  run python3 "${REPO_ROOT}/scripts/check_mermaid.py" "$REPO_ROOT"
   [ "$status" -eq 0 ]
 }
 

@@ -53,7 +53,7 @@ jobs:
       # self-skipped on a `worker/deno/mod.ts` probe for a module that never
       # exists in this repository, so a broken diagram (pr-summary-334) rode
       # straight through the gate. This repository commits and owns its own
-      # gate (`scripts/check_mermaid.ts`) — no cross-repo coupling.
+      # gate (`scripts/check_mermaid.py`) — no cross-repo coupling.
       - name: Install Deno
         # denoland/setup-deno@v2.0.5
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
@@ -69,6 +69,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-deno-
       - name: Test the Mermaid gate
-        run: deno test --allow-read --allow-write tests/check_mermaid_test.ts < /dev/null
+        run: deno test --allow-read --allow-write --allow-run=python3 tests/check_mermaid_test.ts < /dev/null
       - name: Validate Mermaid blocks
-        run: deno run --allow-read scripts/check_mermaid.ts . < /dev/null
+        run: python3 scripts/check_mermaid.py . < /dev/null
