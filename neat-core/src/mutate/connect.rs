@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 
 use super::graph::{Edge, Graph};
 use super::serial_run::serial_runs;
-use super::{MutationError, MutationOperator, MutationOptions, draw, pick};
+use super::{MutationError, draw, pick};
 use crate::creature::{is_if_squash, parse_squash_name};
 use crate::creature_load::MAX_WEIGHT_BIAS;
 use crate::squash::SquashType;
@@ -14,6 +14,12 @@ use crate::synapse_type::SynapseType;
 const GUESSES: usize = 20;
 /// The unit a new weight is a multiple of, and the least it can be.
 const PLANK: f64 = 0.000_000_1;
+/// What an `IF` hears.
+pub(super) const IF_ROLES: [SynapseType; 3] = [
+    SynapseType::Condition,
+    SynapseType::Negative,
+    SynapseType::Positive,
+];
 
 impl Graph<'_> {
     /// The neurons a self-connection can be added to.
@@ -132,16 +138,15 @@ impl Graph<'_> {
         index: usize,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<SynapseType, MutationError> {
-        const ROLES: [SynapseType; 3] = [
-            SynapseType::Condition,
-            SynapseType::Negative,
-            SynapseType::Positive,
-        ];
         if !is_if_squash(self.neuron(index).squash.as_deref()) {
             return Ok(SynapseType::Standard);
         }
-        Ok(ROLES[(draw(random)? * 3.0) as usize])
+        any_if_role(random)
     }
+}
+
+pub(super) fn any_if_role(random: &mut dyn FnMut() -> f64) -> Result<SynapseType, MutationError> {
+    Ok(IF_ROLES[(draw(random)? * IF_ROLES.len() as f64) as usize])
 }
 
 /// One of what `candidates` lists. It is run through twice and never stored,
@@ -168,32 +173,4 @@ pub(super) fn random_weight(
     Ok(weight
         .copysign(raw)
         .clamp(-MAX_WEIGHT_BIAS, MAX_WEIGHT_BIAS))
-}
-
-impl MutationOptions {
-    /// Only the two operators NEAT-AI scales are scaled.
-    pub(super) fn weight_scale(&self, operator: MutationOperator) -> f64 {
-        match operator {
-            MutationOperator::AddConnection | MutationOperator::AddSkipConnection => {
-                self.structural_weight_scale
-            }
-            _ => 1.0,
-        }
-    }
-
-    pub(super) fn check(&self) -> Result<(), MutationError> {
-        let scale = self.structural_weight_scale;
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(MutationError::BadOption(format!(
-                "structuralWeightScale must be a finite number greater than zero, was {scale}"
-            )));
-        }
-        if self.skip_min_run_length < 2 {
-            return Err(MutationError::BadOption(format!(
-                "skipMinRunLength must be at least 2, was {}",
-                self.skip_min_run_length
-            )));
-        }
-        Ok(())
-    }
 }

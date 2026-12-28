@@ -2,14 +2,18 @@
 //! random draws, apart from the differences its docs list (NEAT-AI#4453).
 
 use neat_core::MutationOperator::{
-    AddBackConnection, AddConnection, AddSelfConnection, AddSkipConnection, SubBackConnection,
-    SubSelfConnection,
+    AddBackConnection, AddConnection, AddSelfConnection, AddSkipConnection, ModifyBias,
+    ModifySquash, ModifyWeight, SubBackConnection, SubSelfConnection, SwapNeurons,
 };
-use neat_core::{Creature, MutationError, MutationOperator, MutationOptions, mutate_creature_json};
+use neat_core::{
+    Creature, MutationError, MutationOperator, MutationOptions, NeuronRole, SquashEffect,
+    mutate_creature_json,
+};
 use serde_json::{Value, json};
 
 const REMOVALS: &str = include_str!("fixtures/mutate/removals.json");
 const ADDITIONS: &str = include_str!("fixtures/mutate/additions.json");
+const VALUES: &str = include_str!("fixtures/mutate/values.json");
 
 fn recorded() -> Vec<Value> {
     serde_json::from_str(REMOVALS).unwrap()
@@ -75,9 +79,10 @@ fn every_recorded_removal_comes_out_as_in_typescript() {
     }
 }
 
-#[test]
-fn every_recorded_addition_comes_out_as_in_typescript() {
-    for (index, case) in additions().iter().enumerate() {
+/// Hold `mutate_creature_json` to what each of `cases` records.
+fn replay(cases: &str) {
+    let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+    for (index, case) in cases.iter().enumerate() {
         let label = format!("case {index}\n{case}");
         let draws = case["draws"].as_array().unwrap().iter();
         let draws: Vec<f64> = draws.map(|draw| draw.as_f64().unwrap()).collect();
@@ -93,16 +98,97 @@ fn every_recorded_addition_comes_out_as_in_typescript() {
             used += 1;
             Ok(next())
         });
-        let got: Value = serde_json::from_str(&response).unwrap();
-        let mut want = json!({ "ok": true, "changed": false });
-        if let Some(saved) = case.get("saved") {
-            want = json!({
-                "ok": true, "changed": true, "site": case["site"], "creature": saved,
-            });
-        }
-        assert_eq!(got, want, "{label}");
+        let mut got: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(used, draws.len(), "{label}");
+        let Some(saved) = case.get("saved") else {
+            assert_eq!(got, json!({ "ok": true, "changed": false }), "{label}");
+            continue;
+        };
+        let fields = got.as_object_mut().unwrap();
+        let site = fields.remove("site").expect(&label);
+        // `ModWeight` and `ModBias` kept no site in TypeScript.
+        if let Some(want) = case.get("site") {
+            assert_eq!(site, *want, "{label}");
+        }
+        let resquash = fields.remove("resquash");
+        let recorded =
+            case["operator"] == "MOD_SQUASH" && !case["options"]["squashEffect"].is_null();
+        assert_eq!(resquash.is_some(), recorded, "{label}");
+        if let Some(resquash) = resquash {
+            let neurons = saved["neurons"].as_array().unwrap();
+            let changed = neurons.iter().find(|n| n["uuid"] == site).unwrap();
+            assert_eq!(resquash["squash"], changed["squash"], "{label}");
+        }
+        assert_eq!(
+            got,
+            json!({ "ok": true, "changed": true, "creature": saved }),
+            "{label}"
+        );
     }
+}
+
+#[test]
+fn every_recorded_addition_comes_out_as_in_typescript() {
+    replay(ADDITIONS);
+}
+
+#[test]
+fn every_recorded_change_of_value_comes_out_as_in_typescript() {
+    replay(VALUES);
+}
+
+/// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
+#[test]
+fn the_recorded_changes_of_value_cover_every_outcome() {
+    let cases: Vec<Value> = serde_json::from_str(VALUES).unwrap();
+    let count = |operator: &str, matches: &dyn Fn(&Value) -> bool| {
+        let of = cases.iter().filter(|case| case["operator"] == operator);
+        of.filter(|case| matches(case)).count()
+    };
+    let changed = |c: &Value| c.get("saved").is_some();
+    for operator in ["MOD_WEIGHT", "MOD_BIAS", "MOD_SQUASH", "SWAP_NODES"] {
+        assert!(count(operator, &changed) > 10, "{operator}");
+        let focused = |c: &Value| changed(c) && c.get("focus").is_some();
+        assert!(count(operator, &focused) > 3, "{operator}");
+        let tuned = |c: &Value| changed(c) && c.get("options").is_some();
+        assert!(operator == "SWAP_NODES" || count(operator, &tuned) > 3);
+    }
+    for operator in ["MOD_WEIGHT", "MOD_SQUASH", "SWAP_NODES"] {
+        assert!(count(operator, &|c| !changed(c)) > 3, "{operator}");
+    }
+
+    // A value beyond its limit that comes a decade nearer.
+    let largest = |list: &Value, field: &str| {
+        let values = list.as_array().unwrap().iter();
+        values.fold(0.0_f64, |most, v| {
+            most.max(v[field].as_f64().unwrap().abs())
+        })
+    };
+    for (operator, list, field) in [
+        ("MOD_WEIGHT", "synapses", "weight"),
+        ("MOD_BIAS", "neurons", "bias"),
+    ] {
+        let walked = |c: &Value| {
+            changed(c)
+                && largest(&c["saved"][list], field) < largest(&c["input"][list], field) / 2.0
+        };
+        assert!(count(operator, &walked) > 1, "{operator}");
+    }
+
+    let ifs = |creature: &Value| {
+        let neurons = creature["neurons"].as_array().unwrap().iter();
+        neurons.filter(|n| n["squash"] == "IF").count()
+    };
+    let changes = |c: &Value| changed(c).then(|| (ifs(&c["input"]), ifs(&c["saved"])));
+    let becomes = |c: &Value| changes(c).is_some_and(|(before, after)| before < after);
+    let leaves = |c: &Value| changes(c).is_some_and(|(before, after)| before > after);
+    let swaps = |c: &Value| changes(c).is_some_and(|(b, a)| b == a && b > 0);
+    assert!(count("MOD_SQUASH", &becomes) > 0, "a neuron made an IF");
+    assert!(
+        count("MOD_SQUASH", &leaves) > 1,
+        "an IF made something else"
+    );
+    assert!(count("SWAP_NODES", &swaps) > 3, "an IF swapped");
 }
 
 /// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
@@ -381,6 +467,10 @@ fn an_operator_goes_by_neat_ais_name() {
     assert_eq!(named("ADD_BACK_CONN"), AddBackConnection);
     assert_eq!(named("ADD_CONN"), AddConnection);
     assert_eq!(named("ADD_SKIP_CONN"), AddSkipConnection);
+    assert_eq!(named("MOD_WEIGHT"), ModifyWeight);
+    assert_eq!(named("MOD_BIAS"), ModifyBias);
+    assert_eq!(named("MOD_SQUASH"), ModifySquash);
+    assert_eq!(named("SWAP_NODES"), SwapNeurons);
 }
 
 /// The edges of `creature` that `mutated` adds to it.
@@ -557,4 +647,216 @@ fn an_option_out_of_range_is_an_error() {
         true
     );
     assert_eq!(refuses(json!({ "other": 1 }))["malformed"], true);
+    for (options, message) in [
+        (
+            json!({ "deepChainMinLength": 1 }),
+            "deepChainMinLength must be at least 2, was 1",
+        ),
+        (
+            json!({ "deepChainSquashBias": 1.5 }),
+            "deepChainSquashBias must be between 0 and 1, was 1.5",
+        ),
+        (
+            json!({ "weightRegularisation": { "l2Strength": -1 } }),
+            "weightRegularisation.l2Strength must be between 0 and 1, was -1",
+        ),
+        (
+            json!({ "biasRegularisation": { "maxAbsolute": 0 } }),
+            "biasRegularisation.maxAbsolute must be a finite number greater than zero",
+        ),
+        (
+            json!({ "weightRegularisation": { "maxChange": -1 } }),
+            "weightRegularisation.maxChange must be a finite number of zero or more",
+        ),
+    ] {
+        assert_eq!(refuses(options)["message"], message);
+    }
+}
+
+#[test]
+fn a_step_that_may_be_nothing_changes_nothing() {
+    for still in [
+        json!({ "maxChange": 0 }),
+        json!({ "smallChangeScale": 0, "l2Strength": 0 }),
+    ] {
+        let options = json!({ "weightRegularisation": still, "biasRegularisation": still });
+        let options: MutationOptions = serde_json::from_value(options).unwrap();
+        for operator in [ModifyWeight, ModifyBias] {
+            let mutation = load(&chain()).mutate_with(operator, None, &options, &mut || 0.7);
+            assert!(mutation.unwrap().is_none(), "{operator:?} {still}");
+        }
+    }
+}
+
+#[test]
+fn a_squash_that_cannot_be_drawn_is_an_error() {
+    let refuses = |weights: Value| {
+        let request = json!({
+            "operator": "MOD_SQUASH", "creature": chain(), "options": { "squashWeights": weights },
+        });
+        let response = mutate_creature_json(&request.to_string(), || Ok(0.5));
+        let response: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["ok"], false, "{response}");
+        response["failure"]["message"].clone()
+    };
+    assert_eq!(
+        refuses(json!([["TANH", 0]])),
+        "squashWeights: 'TANH' must weigh a finite number greater than zero, was 0"
+    );
+    let unknown = refuses(json!([["NOPE", 1]]));
+    assert!(unknown.as_str().unwrap().contains("NOPE"), "{unknown}");
+}
+
+/// `creature` with its squash changed at the second neuron, `b`, to one of
+/// `squashes`, and what became of `b`.
+fn resquash_b(
+    creature: &Value,
+    squashes: &[&str],
+    draws: &[f64],
+) -> (Option<Option<String>>, Creature) {
+    let mut creature = load(creature);
+    let mut options = MutationOptions::default();
+    let weights = squashes.iter().map(|name| ((*name).to_owned(), 1.0));
+    options.squash_weights = Some(weights.collect());
+    options.squash_effect = Some(SquashEffect::default());
+    // The second of three neurons.
+    let draws = [&[0.5], draws].concat();
+    let mutation = creature.mutate_with(ModifySquash, None, &options, &mut answers(&draws));
+    let mutation = mutation.unwrap();
+    if let Some(mutation) = &mutation {
+        assert_eq!(mutation.site.as_deref(), Some("b"));
+    }
+    (
+        mutation.map(|m| m.resquash.map(|resquash| resquash.squash)),
+        creature,
+    )
+}
+
+fn squash(creature: &Creature, uuid: &str) -> Option<String> {
+    let mut neurons = creature.structure().neurons.iter();
+    neurons.find(|n| n.uuid == uuid).unwrap().squash.clone()
+}
+
+#[test]
+fn an_aggregate_of_one_value_is_an_identity() {
+    let mut curved = chain();
+    curved["neurons"][1]["squash"] = json!("TANH");
+    for aggregate in ["MINIMUM", "MAXIMUM"] {
+        let (changed, creature) = resquash_b(&curved, &[aggregate], &[0.0]);
+        assert_eq!(changed, Some(Some("IDENTITY".to_owned())), "{aggregate}");
+        assert_eq!(squash(&creature, "b").as_deref(), Some("IDENTITY"));
+        let (changed, creature) = resquash_b(&chain(), &[aggregate], &[0.0]);
+        assert_eq!(changed, None, "it was one already");
+        assert_eq!(
+            creature.to_json().unwrap(),
+            load(&chain()).to_json().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_squash_the_connections_cannot_carry_is_not_given() {
+    // `b` can hear `a` and `input-0`, and an `IF` needs three.
+    let draws = [&[0.0, 0.0, 0.7][..], &[0.0; 12]].concat();
+    let (changed, after) = resquash_b(&chain(), &["IF"], &draws);
+    assert_eq!(changed, None);
+    assert_eq!(after.to_json().unwrap(), load(&chain()).to_json().unwrap());
+
+    // `b` hears nothing but itself.
+    let deaf = creature(
+        &[
+            ("a", "hidden", "TANH"),
+            ("b", "hidden", "TANH"),
+            ("output-0", "output", "IDENTITY"),
+        ],
+        &["input-0>a", "a>output-0", "b>b", "b>output-0"],
+    );
+    let (changed, after) = resquash_b(&deaf, &["MAXIMUM"], &[0.0]);
+    assert_eq!(changed, None);
+    assert_eq!(after.to_json().unwrap(), load(&deaf).to_json().unwrap());
+}
+
+#[test]
+fn a_frozen_neuron_or_connection_keeps_its_value() {
+    let mut frozen = chain();
+    for place in [0, 1] {
+        frozen["neurons"][place]["frozen"] = json!(true);
+    }
+    // Any neuron but the output is frozen, so the guesses find that one or none.
+    for (operator, draws) in [
+        (ModifyBias, vec![0.0; 12]),
+        (ModifySquash, vec![0.5; 12]),
+        (SwapNeurons, vec![0.5; 12]),
+    ] {
+        let mut creature = load(&frozen);
+        let mutation = creature.mutate(operator, None, &mut answers(&draws));
+        assert_eq!(mutation.unwrap(), None, "{operator:?}");
+    }
+    let mut creature = load(&frozen);
+    let mutation = creature.mutate(ModifyBias, None, &mut answers(&[0.0, 0.99, 0.9, 0.5]));
+    assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("output-0"));
+
+    let mut bound = chain();
+    for synapse in bound["synapses"].as_array_mut().unwrap() {
+        synapse["frozen"] = json!(synapse["toUUID"] != "b");
+    }
+    let mut creature = load(&bound);
+    let mutation = creature.mutate(ModifyWeight, None, &mut answers(&[0.99, 0.9, 0.5]));
+    assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_draw_next_to_one_picks_the_last_neuron() {
+    const LAST: f64 = 1.0 - f64::EPSILON / 2.0;
+    let mut creature = load(&chain());
+    let mutation = creature.mutate(ModifyBias, None, &mut answers(&[LAST, LAST, 0.5]));
+    assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("output-0"));
+}
+
+#[test]
+fn a_record_is_leant_on_once_it_is_full_and_only_for_what_may_be_given() {
+    let role: NeuronRole =
+        serde_json::from_value(json!({ "layer": "output-adjacent", "fanIn": "low" })).unwrap();
+    // `SINE` has done best, and may not be given here.
+    let effect = |samples: u32| -> SquashEffect {
+        serde_json::from_value(json!({
+            "minSamples": 5, "explorationWeight": 0.25,
+            "roles": [{
+                "role": role, "sampleCount": samples,
+                "ema": { "SINE": 9.0, "Mish": 1.0, "TANH": -1.0 },
+            }],
+        }))
+        .unwrap()
+    };
+    let given = |samples: u32, draws: &[f64]| {
+        let mut creature = load(&chain());
+        let mut options = MutationOptions::default();
+        let weights = ["TANH", "Mish", "ELU"].map(|name| (name.to_owned(), 1.0));
+        options.squash_weights = Some(weights.to_vec());
+        options.squash_effect = Some(effect(samples));
+        let mutation = creature.mutate_with(ModifySquash, None, &options, &mut answers(draws));
+        let resquash = mutation.unwrap().unwrap().resquash.unwrap();
+        assert_eq!(resquash.role, role);
+        resquash.squash
+    };
+    // The neuron, whether to explore, and the squash.
+    assert_eq!(given(5, &[0.5, 0.25, 0.001]), "Mish");
+    assert_eq!(given(5, &[0.5, 0.25, 0.999]), "Mish");
+    assert_eq!(given(5, &[0.5, 0.24, 0.999]), "ELU", "explored");
+    assert_eq!(given(4, &[0.5, 0.999]), "ELU", "too few to lean on");
+}
+
+#[test]
+fn a_new_squash_ends_a_graft_and_the_memetic_record() {
+    let mut grafted = chain();
+    grafted["memetic"] = json!({ "generation": 1, "score": 1, "weights": {}, "biases": {} });
+    grafted["neurons"][1]["tags"] = json!([
+        { "name": "CRISPR", "value": "x" }, { "name": "origin", "value": "b" },
+    ]);
+    let (changed, creature) = resquash_b(&grafted, &["TANH"], &[0.0]);
+    assert!(changed.is_some());
+    let saved: Value = serde_json::from_str(&creature.to_json().unwrap()).unwrap();
+    assert_eq!(saved.get("memetic"), None);
+    let kept = json!([{ "name": "origin", "value": "b" }]);
+    assert_eq!(saved["neurons"][1]["tags"], kept);
 }
