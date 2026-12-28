@@ -37,7 +37,7 @@ multiple-versions = "warn"
 # `cargo deny check bans` the moment a second path appears, which is the only
 # way a dev-only, Windows-only crate could reach the shipped library or the wasm
 # bundle. Delete both entries once criterion drops page_size, or page_size
-# migrates to `windows-sys`; `tests/cargo_orphan_containment_test.ts` is what
+# migrates to `windows-sys`; `neat-core/tests/cargo_orphan_containment.rs` is what
 # reports the shape changing.
 # Issue #677 — the same containment for `tinytemplate` (1.2.1, 2021-03-04;
 # "Project dead?" and an unanswered CVE report still open upstream), which
