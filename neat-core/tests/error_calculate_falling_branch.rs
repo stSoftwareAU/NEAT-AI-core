@@ -298,13 +298,15 @@ fn falling_branch_target_below_the_minimum_steps_to_the_minimum() {
 /// The rising branch keeps its first-order step `Δa / f'(x)`: values pinned
 /// from the pre-change implementation (Develop at c93d6ed), e.g. Swish at
 /// x = 1 towards squash(2): (1.761594 − 0.731059) / 0.927671 = 1.110885.
+/// Mish divides by its true slope since #1103: at x = 1 towards squash(2),
+/// (1.943959 − 0.865098) / 1.049036 = 1.028430.
 #[test]
 fn rising_branch_keeps_the_first_order_step() {
     let cases: [(SquashType, f32, f32, f32); 6] = [
         (SquashType::Swish, 1.0, 2.0, 1.110_885_1),
         (SquashType::Swish, -1.0, -0.5, 1.108_415_1),
-        (SquashType::Mish, 1.0, 2.0, 1.145_912_9),
-        (SquashType::Mish, -1.0, -0.5, 1.311_304_9),
+        (SquashType::Mish, 1.0, 2.0, 1.028_430_2),
+        (SquashType::Mish, -1.0, -0.5, 1.395_849_6),
         (SquashType::Gelu, 1.0, 2.0, 1.028_109_6),
         (SquashType::Gelu, -0.5, 0.0, 1.163_280_4),
     ];
