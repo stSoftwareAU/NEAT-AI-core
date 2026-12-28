@@ -10,7 +10,10 @@
 //! assert_eq!(genetic_compatibility(["a", "b"], ["b", "c", "d"]), 0.5);
 //! ```
 
+use std::borrow::Cow;
 use std::collections::HashSet;
+
+use serde::Deserialize;
 
 use crate::creature_load::is_placeholder_uuid;
 use crate::creature_type::Creature;
@@ -45,15 +48,19 @@ pub fn genetic_compatibility<'a>(
 /// # Errors
 /// Which parent is not an array of strings, and where.
 pub fn genetic_compatibility_json(mother: &str, father: &str) -> Result<f64, String> {
-    let read = |parent: &str, json: &str| {
-        serde_json::from_str::<Vec<String>>(json)
-            .map_err(|error| format!("the {parent}'s hidden neurons: {error}"))
-    };
     let (mother, father) = (read("mother", mother)?, read("father", father)?);
     Ok(genetic_compatibility(
-        mother.iter().map(String::as_str),
-        father.iter().map(String::as_str),
+        mother.iter().map(|uuid| &*uuid.0),
+        father.iter().map(|uuid| &*uuid.0),
     ))
+}
+
+/// A UUID, copied out of the JSON only when it has an escape in it.
+#[derive(Deserialize)]
+struct Uuid<'a>(#[serde(borrow)] Cow<'a, str>);
+
+fn read<'a>(parent: &str, json: &'a str) -> Result<Vec<Uuid<'a>>, String> {
+    serde_json::from_str(json).map_err(|error| format!("the {parent}'s hidden neurons: {error}"))
 }
 
 impl Creature {
