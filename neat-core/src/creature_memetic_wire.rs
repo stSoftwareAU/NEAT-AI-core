@@ -30,8 +30,18 @@ pub(crate) struct MemeticGraph<'a> {
     pub(crate) pairs: &'a HashSet<(i64, i64)>,
 }
 
-/// Bring `record` to the canonical wire shape for the creature `graph` describes,
-/// and count the references dropped because the creature has no such structure.
+/// A memetic record in the canonical wire shape, and what that left behind.
+pub(crate) struct CanonicalMemetic {
+    pub(crate) record: JsonObject,
+    /// References dropped because the creature has no such structure.
+    pub(crate) pruned: usize,
+    /// The first weight that the wire shape has no place for, as validation
+    /// refuses it. A load that does not validate drops it, as TypeScript does.
+    pub(crate) dropped: Option<ValidationFailure>,
+}
+
+/// Bring `record` to the canonical wire shape for the creature `graph`
+/// describes.
 ///
 /// # Errors
 /// [`reason::MEMETIC`] when a snapshot's `biases` or `weights`, or an ancestor
@@ -39,7 +49,7 @@ pub(crate) struct MemeticGraph<'a> {
 pub(crate) fn canonical_memetic(
     record: &JsonObject,
     graph: &MemeticGraph<'_>,
-) -> Result<(JsonObject, usize), ValidationFailure> {
+) -> Result<CanonicalMemetic, ValidationFailure> {
     let mut record = record.clone();
     truncate_ancestry(&mut record, MAX_ANCESTRY_DEPTH);
     if needs_conversion(&record, graph) {
@@ -52,8 +62,36 @@ pub(crate) fn canonical_memetic(
             pruned += prune_snapshot(ancestor, graph);
         }
     }
+    let dropped = unwritable_weight(&record);
     write_tree(&mut record, graph, "memetic")?;
-    Ok((record, pruned))
+    Ok(CanonicalMemetic {
+        record,
+        pruned,
+        dropped,
+    })
+}
+
+/// The first weight of a pruned map that is no weight at all, in the words
+/// `creature_validate` has for it.
+fn unwritable_weight(record: &JsonObject) -> Option<ValidationFailure> {
+    let refuse = |message| Some(ValidationFailure::validation(reason::MEMETIC, message));
+    let mut weights: Vec<_> = record.get("weights")?.as_object()?.iter().collect();
+    // The order the validator reads them in, so both name the same one.
+    weights.sort_unstable_by_key(|(from, _)| *from);
+    for (from, entries) in weights {
+        let Some(entries) = entries.as_array() else {
+            return refuse(format!("Synapse with id {from} has invalid weights."));
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            if matches!(member(entry, "weight"), None | Some(JsonValue::Null)) {
+                let to = member(entry, "toId").map(JsonValue::display_text)?;
+                return refuse(format!(
+                    "Memetic from id {from} to id {to} has invalid weight at index {index}."
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// The snapshot's ancestors, when it has a list of them.

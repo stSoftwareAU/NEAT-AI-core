@@ -363,6 +363,8 @@ struct Loader<'a> {
     synapses: &'a [JsonValue],
     creature: Creature,
     report: LoadReport,
+    /// The memetic weight that did not survive reading, for validation to refuse.
+    dropped_memetic: Option<ValidationFailure>,
     /// The index of the neuron each name in the file means, observations aside.
     by_uuid: HashMap<String, usize>,
     /// The same for runtime ids, by the bits of the number.
@@ -405,6 +407,7 @@ impl<'a> Loader<'a> {
                 memetic: None,
             },
             report: LoadReport::default(),
+            dropped_memetic: None,
             by_uuid: HashMap::with_capacity(neurons.len()),
             by_id: HashMap::with_capacity(neurons.len()),
         })
@@ -425,6 +428,9 @@ impl<'a> Loader<'a> {
         self.order_neurons()?;
         if self.options.validate {
             self.creature.validate(&ValidateOptions::default())?;
+            if let Some(failure) = self.dropped_memetic {
+                return Err(failure.into());
+            }
         }
         Ok((self.creature, self.report))
     }
@@ -672,7 +678,7 @@ impl<'a> Loader<'a> {
         let mut parts = vec![
             format!("i{}", structure.input),
             format!("o{}", structure.output),
-            format!("fo:{}", u8::from(structure.forward_only)),
+            format!("fo:{}", u8::from(structure.forward_only)), // codespell:ignore fo
             format!("n{}", self.neurons.len()),
         ];
         for neuron in self.neurons.iter().filter_map(JsonValue::as_object) {
@@ -805,9 +811,10 @@ impl<'a> Loader<'a> {
             label: &label,
             pairs: &pairs,
         };
-        let (record, pruned) = canonical_memetic(record, &graph)?;
-        self.report.pruned_memetic = pruned;
-        self.creature.memetic = Some(record);
+        let canonical = canonical_memetic(record, &graph)?;
+        self.report.pruned_memetic = canonical.pruned;
+        self.creature.memetic = Some(canonical.record);
+        self.dropped_memetic = canonical.dropped;
         Ok(())
     }
 

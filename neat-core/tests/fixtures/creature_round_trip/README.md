@@ -1,6 +1,6 @@
 # Load and save, as NEAT-AI does it
 
-`mutated.json` records what NEAT-AI's TypeScript does with 127 creatures: the
+`mutated.json` records what NEAT-AI's TypeScript does with 131 creatures: the
 bytes it saves, or the class, reason and message it refuses with. Each is one of
 NEAT-AI's own test creatures after one to three random changes, named in
 `mutations`. `neat-core/tests/creature_round_trip.rs` holds this crate's

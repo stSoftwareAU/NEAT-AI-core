@@ -27,7 +27,7 @@ fn plain(creature: &str) -> Result<String, Value> {
 #[test]
 fn every_recorded_creature_saves_or_fails_as_in_typescript() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
-    assert_eq!(cases.len(), 127, "the corpus lost a case");
+    assert_eq!(cases.len(), 131, "the corpus lost a case");
     for (index, case) in cases.iter().enumerate() {
         let input = case["input"].as_str().unwrap();
         let label = format!("case {index} {}\n{input}", case["mutations"]);
