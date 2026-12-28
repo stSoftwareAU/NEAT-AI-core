@@ -2235,6 +2235,39 @@ read JavaScript object identity or the host filesystem. The failure's
 `neuronIndex` / `synapseIndex` is what lets NEAT-AI run those against the same
 neuron the shared rules stopped on.
 
+### The whole creature (NEAT-AI#4452)
+
+`CreatureExport` is what the arithmetic needs. A creature on disk holds more:
+its own tags, tags on its synapses, a training trace, a memetic record in the
+order the file chose. `Creature` (`neat-core/src/creature_type.rs`) is all of
+it, and is the type the steps of NEAT-AI#4449 move onto.
+
+```rust
+let mut creature = Creature::from_json(&text)?;          // or Creature::load, with options and a report
+creature.set_weight("input-0", "output-0", SynapseType::Standard, 0.5)?;
+creature.tags_mut().set("approach", "trained");
+creature.validate(&ValidateOptions::default())?;         // the same rules as creature_validate
+let pruned = cleanup_orphaned_neurons(creature.structure())?;
+creature.replace_structure(pruned.creature);             // tags, traces and memetic follow their neurons
+let text = creature.to_json()?;                          // or to_trace_json, with the training trace
+```
+
+- **Neurons are named by UUID** in every call and everything saved. No index and
+  no runtime id leaves the type.
+- **What is saved is what `JSON.stringify(creature.exportJSON())` prints** in
+  NEAT-AI, byte for byte. `js_json` holds JavaScript's number and key-order
+  rules, which `serde_json` does not follow.
+- **Loading does what NEAT-AI's `fromJSON` does**: old files are brought up to
+  date, weights are clamped, duplicate synapses are merged, and a forward-only
+  creature is repaired. `LoadReport` counts what changed. The few places where
+  the two differ on purpose are listed at the top of `creature_load.rs`.
+
+Over the WASM boundary it is `creature_round_trip(request) -> response`
+(`creature_round_trip_json.rs`): a creature in, the same creature or the reason
+it was refused out. `neat-core/tests/creature_round_trip.rs` replays recorded
+TypeScript answers, and NEAT-AI's parity gate runs both languages over its own
+fixtures.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.

@@ -69,6 +69,10 @@ pub mod condition_quantise;
 #[cfg(not(target_family = "wasm"))]
 pub mod corpus;
 pub mod creature;
+pub mod creature_load;
+mod creature_memetic_wire;
+pub mod creature_round_trip_json;
+pub mod creature_type;
 pub mod creature_validate;
 pub mod creature_validate_json;
 pub mod creature_validate_packed;
@@ -92,6 +96,7 @@ pub mod if_graft;
 // Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
 pub mod incumbent;
+pub mod js_json;
 pub mod loss;
 pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
@@ -149,6 +154,12 @@ pub use creature::{
     squash_name_from, synapse_type_name_from, validate_creature_width,
     validate_no_duplicate_synapses,
 };
+// NEAT-AI#4452 — the whole creature: load, check, change and save with nothing lost.
+pub use creature_load::{CreatureLoadError, LoadOptions, LoadReport};
+pub use creature_round_trip_json::creature_round_trip_json;
+pub use creature_type::{Creature, Tags};
+pub use js_json::{JsonObject, JsonValue};
+
 // Issue #559 — the shared creature-validation contract.
 pub use creature_validate::{
     FailureClass, ValidateOptions, ValidationFailure, ValidationStats, creature_validate,
