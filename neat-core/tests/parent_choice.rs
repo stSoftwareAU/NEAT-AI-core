@@ -236,6 +236,39 @@ fn refuses_species_that_do_not_go_with_the_scores() {
     );
 }
 
+fn advantages(scores: &[f64], shaping: AdvantageShaping) -> Vec<f64> {
+    let options = AdvantageOptions {
+        shaping,
+        ..AdvantageOptions::default()
+    };
+    let species = vec![Some(0); scores.len()];
+    let advantages = group_relative_advantages(scores, &species, &options).unwrap();
+    advantages.into_iter().map(Option::unwrap).collect()
+}
+
+/// A score measured against others does not change when all of them move by as much.
+#[test]
+fn an_advantage_is_only_over_the_others() {
+    let scores = [1.5, 2.0, 3.5, 4.0, 6.0];
+    let raised = scores.map(|score| score + 1000.0);
+    let shaping = AdvantageShaping::default();
+    let pairs = advantages(&scores, shaping).into_iter();
+    for (a, b) in pairs.zip(advantages(&raised, shaping)) {
+        assert!((a - b).abs() < 1e-9, "{a} {b}");
+    }
+}
+
+/// One freak score moves nobody else, and the ranks cancel out.
+#[test]
+fn a_centred_rank_is_only_the_order() {
+    let ranks = |scores: &[f64]| advantages(scores, AdvantageShaping::CentredRank);
+    let plain = ranks(&[1.0, 2.0, 3.0, 4.0, 5.0]);
+    assert_eq!(plain, [-0.5, -0.25, 0.0, 0.25, 0.5]);
+    assert_eq!(ranks(&[1.0, 2.0, 3.0, 4.0, 1e9]), plain);
+    let tied: f64 = ranks(&[3.0, 9.0, -2.0, 7.0, 7.0, 0.0]).iter().sum();
+    assert!(tied.abs() < 1e-12, "{tied}");
+}
+
 /// The gate compares only whom it draws, and stops at the one it accepts.
 #[test]
 fn compares_no_more_than_it_must() {
