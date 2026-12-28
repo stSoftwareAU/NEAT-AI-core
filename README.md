@@ -2499,7 +2499,7 @@ runbook, and the mandatory `cargo audit` re-check) lives in
 ### JSR (Deno) dependencies
 
 The two channels above cover **Cargo**. The `.ts` gates in this repository
-(`typescript-gate`, the Mermaid gate, the wasm64 smoke tests) pull a second
+(`typescript-gate`, the wasm64 smoke tests) pull a second
 ecosystem — **JSR** — and it gets the same two defences, expressed in Deno's own
 tooling rather than in `bump-deps.sh` (Issue #603):
 
