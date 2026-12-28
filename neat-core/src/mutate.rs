@@ -98,15 +98,17 @@ use serde::Deserialize;
 use crate::creature::{CreatureError, parse_synapse_type};
 use crate::creature_type::Creature;
 use crate::creature_validate::ValidationFailure;
+use crate::depth::Edge;
 use crate::frozen_topology::{FrozenCheck, check_frozen_structure};
 use crate::prune_cleanup::{CleanupError, SynapseKey};
 use crate::prune_neuron::PruneError;
 use crate::prune_synapse::prune_synapse;
 
 use connect::random_weight;
-use graph::{Edge, Graph};
+use graph::Graph;
 
-pub use squash::{FanIn, LayerBucket, NeuronRole, RoleEffect, SquashEffect};
+pub use crate::depth::LayerBucket;
+pub use squash::{FanIn, NeuronRole, RoleEffect, SquashEffect};
 pub use values::Regularisation;
 
 mod connect;
