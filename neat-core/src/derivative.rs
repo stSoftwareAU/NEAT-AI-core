@@ -111,28 +111,13 @@ pub fn apply_derivative(squash_type: SquashType, x: f32) -> f32 {
             sigmoid * (1.0 + x * (1.0 - sigmoid))
         }
 
-        // f(x) = x * tanh(ln(1 + exp(x)))
-        // f'(x) = exp(x) * omega / delta^2
-        // where omega = 4*e^(2x) + 4*e^x*x + e^(2x)*x^2 + 2*e^x*x^2 + 2*x^3 + 4*e^x + 4*x + 6
-        //       delta = 2 + 2*e^x + e^(2x)
+        // f(x) = x * t, where t = tanh(ln(1 + exp(x)))
+        // f'(x) = t + x * (1 - t^2) * sigmoid(x)
         SquashType::Mish => {
-            let e_x = x.exp();
-            let e_2x = (2.0 * x).exp();
-            let x2 = x * x;
-            let x3 = x2 * x;
-
-            let omega = 4.0 * e_2x
-                + 4.0 * e_x * x
-                + e_2x * x2
-                + 2.0 * e_x * x2
-                + 2.0 * x3
-                + 4.0 * e_x
-                + 4.0 * x
-                + 6.0;
-            let delta = 2.0 + 2.0 * e_x + e_2x;
-            let raw = e_x * omega / (delta * delta);
-
-            if raw.is_finite() { raw.max(0.0) } else { 0.0 }
+            let t = (1.0 + x.exp()).ln().tanh();
+            let sigmoid = 1.0 / (1.0 + (-x).exp());
+            let slope = t + x * (1.0 - t * t) * sigmoid;
+            if slope.is_finite() { slope } else { 0.0 }
         }
 
         // f(x) = 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 * x^3)))

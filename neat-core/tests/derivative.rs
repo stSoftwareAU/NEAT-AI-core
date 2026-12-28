@@ -1,7 +1,7 @@
 //! Derivative tests (moved from `src/derivative.rs`).
 
 use neat_core::squash::LEAKY_RELU_ALPHA;
-use neat_core::{SquashType, apply_derivative};
+use neat_core::{SquashType, apply_derivative, apply_squash};
 
 #[test]
 fn test_derivative_identity() {
@@ -135,4 +135,118 @@ fn bent_identity_derivative_survives_square_overflow() {
         assert_eq!(apply_derivative(SquashType::BentIdentity, x), 1.5);
         assert_eq!(apply_derivative(SquashType::BentIdentity, -x), 0.5);
     }
+}
+
+/// The slope of core's own forward pass at `x`, by central difference.
+fn measured_slope(squash: SquashType, x: f32) -> f64 {
+    let (below, above) = (x - 1.0 / 64.0, x + 1.0 / 64.0);
+    let rise = f64::from(apply_squash(squash, above)) - f64::from(apply_squash(squash, below));
+    rise / (f64::from(above) - f64::from(below))
+}
+
+#[test]
+fn mish_slope_matches_its_own_forward_pass() {
+    // The slopes were worked out from `x * tanh(ln(1 + exp(x)))` in f64.
+    for (x, expected) in [
+        (-5.0, -0.026_747_5),
+        (-2.0, -0.108_355),
+        (0.0, 0.6),
+        (1.0, 1.049_036_3),
+        (3.0, 1.021_107),
+        (5.0, 1.000_800_3),
+        (1000.0, 1.0),
+        (-1000.0, 0.0),
+        (f32::MAX, 1.0),
+        (f32::MIN, 0.0),
+    ] {
+        let slope = apply_derivative(SquashType::Mish, x);
+        assert!(
+            (slope - expected).abs() < 1e-6,
+            "x={x}: slope {slope}, expected {expected}"
+        );
+    }
+    for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(apply_derivative(SquashType::Mish, x), 0.0);
+    }
+}
+
+/// Every smooth squash, against a numerical derivative of its forward pass.
+/// Where core changes a slope on purpose, the change is named here.
+#[test]
+fn smooth_slopes_match_their_own_forward_pass() {
+    let smooth = [
+        SquashType::Identity,
+        SquashType::Selu,
+        SquashType::Elu,
+        SquashType::Logistic,
+        SquashType::Tanh,
+        SquashType::Softsign,
+        SquashType::Softplus,
+        SquashType::Swish,
+        SquashType::Mish,
+        SquashType::Gelu,
+        SquashType::Sine,
+        SquashType::Cosine,
+        SquashType::Tan,
+        SquashType::ArcTan,
+        SquashType::Gaussian,
+        SquashType::BentIdentity,
+        SquashType::BipolarSigmoid,
+        SquashType::Complement,
+        SquashType::Square,
+        SquashType::Cube,
+        SquashType::Sqrt,
+        SquashType::Exponential,
+        SquashType::LogSigmoid,
+        SquashType::Isru,
+    ];
+    for squash in smooth {
+        for step in -160_i16..=160 {
+            let x = f32::from(step) / 8.0;
+            let skipped = match squash {
+                // The slope, or how fast it changes, jumps at 0.
+                SquashType::Selu | SquashType::Elu | SquashType::Softsign => x == 0.0,
+                // Flat below 0, and too steep to measure just above it.
+                SquashType::Sqrt => x < 0.5,
+                // Too steep to measure near an asymptote.
+                SquashType::Tan => x.cos().abs() < 0.7,
+                _ => false,
+            };
+            if skipped {
+                continue;
+            }
+            let measured = measured_slope(squash, x);
+            let expected = match squash {
+                // Capped at 50, so that a gradient cannot explode.
+                SquashType::Exponential => measured.min(50.0),
+                // Never below 1e-6, so that a gradient cannot vanish.
+                SquashType::LogSigmoid => measured.max(1e-6),
+                _ => measured,
+            };
+            let slope = f64::from(apply_derivative(squash, x));
+            let tolerance = 1e-3 * (1.0 + expected.abs());
+            assert!(
+                (slope - expected).abs() < tolerance,
+                "{squash:?} x={x}: slope {slope}, measured {expected}"
+            );
+        }
+    }
+}
+
+/// The caps and floors outside the range above, and the two slopes that are
+/// deliberately not the derivative of the forward pass.
+#[test]
+fn deliberate_slope_exceptions() {
+    // Capped at 1000 near an asymptote.
+    assert_eq!(
+        apply_derivative(SquashType::Tan, std::f32::consts::FRAC_PI_2),
+        1000.0
+    );
+    // Cut to 0 once it is below 1e-12.
+    assert_eq!(apply_derivative(SquashType::Exponential, -28.0), 0.0);
+    // A small slope around the step, whose true slope is 0 or undefined.
+    assert_eq!(apply_derivative(SquashType::Step, 0.005), 0.01);
+    assert_eq!(apply_derivative(SquashType::Step, 0.02), 0.0);
+    // The slope of `1 / (1 + |x|)`, though the forward pass is `1 / x`.
+    assert_eq!(apply_derivative(SquashType::StdInverse, 1.0), -0.25);
 }

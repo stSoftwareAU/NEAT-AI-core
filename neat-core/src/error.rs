@@ -199,9 +199,8 @@ pub fn apply_calculate_error(
             clamp_error(error)
         }
 
-        // Mish: exact preimage on the falling piece, where the derivative is
-        // clamped to 0; derivative (no fallback per JS implementation) on the
-        // rising piece
+        // Mish: exact preimage on the falling piece; derivative (no fallback
+        // per JS implementation) on the rising piece
         SquashType::Mish => {
             if NonMonotone::Mish.on_falling_branch(current_value, target_activation) {
                 let error =
