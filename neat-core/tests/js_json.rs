@@ -31,6 +31,21 @@ fn numbers_are_written_as_javascript_writes_them() {
 }
 
 #[test]
+fn a_tie_between_two_shortest_numbers_ends_in_an_even_digit() {
+    for want in [
+        "2.8208999633789062",
+        "-2.8208999633789062",
+        // With an exponent.
+        "8.344650268554688e-7",
+        "2.9802322387695312e-8",
+        // The even one of the pair, 5.960464477539062e-8, is another number.
+        "5.960464477539063e-8",
+    ] {
+        assert_eq!(rewritten(want), want);
+    }
+}
+
+#[test]
 fn keys_that_look_like_indices_come_first() {
     assert_eq!(
         rewritten(r#"{"b":1,"10":2,"a":3,"2":4,"01":5,"-1":6,"4294967294":7,"4294967295":8}"#),
