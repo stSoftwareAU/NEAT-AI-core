@@ -105,7 +105,7 @@ TOML
   ! grep -q 'v0.15.9' "${CONSUMER}/Cargo.toml"
   # The git URL beside it is untouched.
   grep -q 'git = "https://github.com/stSoftwareAU/NEAT-AI-core"' "${CONSUMER}/Cargo.toml"
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
+  [ "$(cat "$FAMILY_PINS_SHIM_LOG")" = "update --workspace" ]
 }
 
 @test "a pre-release tag is never what a pin is moved onto" {
@@ -196,8 +196,7 @@ TOML
   grep -q 'tag = "v0.16.0"' "${CONSUMER}/app/Cargo.toml"
   grep -q 'tag = "v1.2.0"' "${CONSUMER}/app/Cargo.toml"
   [[ "$output" == *"app/Cargo.toml"* ]]
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
-  grep -q '^update --package rebase$' "$FAMILY_PINS_SHIM_LOG"
+  [ "$(cat "$FAMILY_PINS_SHIM_LOG")" = "update --workspace" ]
 }
 
 @test "the dependency-table form of a pin moves too" {
@@ -215,7 +214,7 @@ TOML
   [ "$status" -eq 0 ]
   grep -q '^tag = "v0.16.0"$' "${CONSUMER}/Cargo.toml"
   grep -q '^default-features = false$' "${CONSUMER}/Cargo.toml"
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
+  [ "$(cat "$FAMILY_PINS_SHIM_LOG")" = "update --workspace" ]
 }
 
 @test "a commented-out pin is left exactly as it is" {
@@ -264,6 +263,29 @@ TOML
   [[ "$output" == *"spread over several lines"* ]]
 }
 
+@test "two crates from one release move together when another pin locks one of them older" {
+  write_consumer <<'TOML'
+[package]
+name = "fixture-consumer"
+version = "0.1.0"
+
+[dependencies]
+neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.9" }
+neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.10" }
+TOML
+  # Cargo's answer to a crate name that Cargo.lock carries at two releases.
+  cat >"${SHIM_DIR}/cargo" <<'SHIM'
+#!/usr/bin/env bash
+if [ "$2" = "--package" ]; then
+  echo "error: specification \`$3\` is ambiguous" >&2
+  exit 101
+fi
+SHIM
+  run_pins
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'tag = "v0.16.0"' "${CONSUMER}/Cargo.toml")" -eq 2 ]
+}
+
 @test "a failing cargo update fails the run rather than reporting a moved pin" {
   write_consumer <<'TOML'
 [package]
@@ -275,7 +297,7 @@ neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15
 TOML
   run_pins FAMILY_PINS_SHIM_UPDATE_FAILS=1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cargo update --package neat-core failed"* ]]
+  [[ "$output" == *"cargo update --workspace failed"* ]]
 }
 
 @test "--manifest scans exactly the manifest named" {
