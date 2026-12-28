@@ -2268,6 +2268,26 @@ it was refused out. `neat-core/tests/creature_round_trip.rs` replays recorded
 TypeScript answers, and NEAT-AI's parity gate runs both languages over its own
 fixtures.
 
+### One random change (NEAT-AI#4453)
+
+`Creature::mutate` (`neat-core/src/mutate.rs`) makes one of NEAT-AI's random
+changes to a creature. The caller supplies the random numbers, so a seeded or
+recorded run makes the same choice every time.
+
+```rust
+let mutation = creature.mutate(MutationOperator::SubSelfConnection, None, &mut || rng.random())?;
+// Some(Mutation { site }) says which neuron changed; None says nothing could be
+```
+
+`SubSelfConnection` removes a neuron's connection to itself, and
+`SubBackConnection` a connection from an earlier neuron to a later one that both
+ends can spare. The other operators follow, one step at a time. Where these
+differ from the TypeScript on purpose is listed at the top of `mutate.rs`.
+
+Over the WASM boundary it is `mutate_creature(request, random) -> response`
+(`mutate_json.rs`), where `random` is the host's own `() => number`.
+`neat-core/tests/mutate.rs` replays recorded TypeScript mutations.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.

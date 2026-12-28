@@ -100,6 +100,8 @@ pub mod js_json;
 pub mod loss;
 pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
+pub mod mutate;
+pub mod mutate_json;
 pub mod network;
 pub mod parallel_scoring;
 pub mod propagate_layout;
@@ -159,6 +161,9 @@ pub use creature_load::{CreatureLoadError, LoadOptions, LoadReport};
 pub use creature_round_trip_json::creature_round_trip_json;
 pub use creature_type::{Creature, Tags};
 pub use js_json::{JsonObject, JsonValue};
+// NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
+pub use mutate::{Mutation, MutationError, MutationOperator};
+pub use mutate_json::mutate_creature_json;
 
 // Issue #559 — the shared creature-validation contract.
 pub use creature_validate::{

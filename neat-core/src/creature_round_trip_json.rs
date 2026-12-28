@@ -101,25 +101,28 @@ fn round_trip(request: &str) -> Result<Response, CreatureLoadError> {
     })
 }
 
-fn failure(error: CreatureLoadError) -> ValidationFailureJson {
-    let unclassed = |class: &str, reason: &str, message, malformed| ValidationFailureJson {
-        class: class.to_owned(),
-        reason: reason.to_owned(),
+/// A creature that could not be read, as a response says it.
+pub(crate) fn failure(error: CreatureLoadError) -> ValidationFailureJson {
+    match error {
+        CreatureLoadError::Invalid(failure) => failure.into(),
+        CreatureLoadError::UnresolvedEndpoint(message) => assertion(message),
+        CreatureLoadError::Malformed(message) => ValidationFailureJson {
+            class: "ValidationError".to_owned(),
+            reason: reason::OTHER.to_owned(),
+            malformed: true,
+            ..assertion(format!("{MALFORMED_REQUEST} {message}"))
+        },
+    }
+}
+
+/// A failure NEAT-AI throws as a plain `AssertionError`, with no reason of its own.
+pub(crate) fn assertion(message: String) -> ValidationFailureJson {
+    ValidationFailureJson {
+        class: "AssertionError".to_owned(),
+        reason: String::new(),
         message,
         neuron_index: None,
         synapse_index: None,
-        malformed,
-    };
-    match error {
-        CreatureLoadError::Invalid(failure) => failure.into(),
-        CreatureLoadError::UnresolvedEndpoint(message) => {
-            unclassed("AssertionError", "", message, false)
-        }
-        CreatureLoadError::Malformed(message) => unclassed(
-            "ValidationError",
-            reason::OTHER,
-            format!("{MALFORMED_REQUEST} {message}"),
-            true,
-        ),
+        malformed: false,
     }
 }
