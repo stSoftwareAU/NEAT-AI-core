@@ -17,6 +17,10 @@
 use wasm_bindgen::prelude::*;
 
 use crate::compact_creature_json::compact_creature_json;
+use crate::cost::{
+    cost_facts_json, cost_record_error, finalise_mean, is_better_champion, output_squash_for_cost,
+    should_stop_early,
+};
 use crate::creature_round_trip_json::creature_round_trip_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
@@ -604,6 +608,54 @@ pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, J
 #[wasm_bindgen(js_name = validate_output_weights)]
 pub fn wasm_validate_output_weights(weights: &[f32], outputs: u32) -> String {
     validate_output_weights_json(weights, outputs as usize)
+}
+
+// ---------------------------------------------------------------------------
+// The cost contract (NEAT-AI#4487): `crate::cost`, renamed for JS.
+//
+// Every one takes the cost's name. Only `cost_record_error` needs a cost core
+// knows; the others answer for a caller's own cost too.
+// ---------------------------------------------------------------------------
+
+/// JS `cost_facts(cost_name: string) -> string`: [`cost_facts_json`].
+#[wasm_bindgen(js_name = cost_facts)]
+pub fn wasm_cost_facts(cost_name: &str) -> String {
+    cost_facts_json(cost_name)
+}
+
+/// JS `cost_record_error(cost_name, targets: Float32Array, outputs: Float32Array)
+/// -> number`; throws when core cannot score the record.
+#[wasm_bindgen(js_name = cost_record_error)]
+pub fn wasm_cost_record_error(
+    cost_name: &str,
+    targets: &[f32],
+    outputs: &[f32],
+) -> Result<f64, JsError> {
+    cost_record_error(cost_name, targets, outputs).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// JS `cost_finalise_mean(cost_name, error_sum, record_count) -> number`.
+#[wasm_bindgen(js_name = cost_finalise_mean)]
+pub fn wasm_cost_finalise_mean(cost_name: &str, error_sum: f64, record_count: f64) -> f64 {
+    finalise_mean(cost_name, error_sum, record_count)
+}
+
+/// JS `cost_output_squash(cost_name, outputs) -> string | undefined`.
+#[wasm_bindgen(js_name = cost_output_squash)]
+pub fn wasm_cost_output_squash(cost_name: &str, outputs: f64) -> Option<String> {
+    output_squash_for_cost(cost_name, outputs).map(str::to_string)
+}
+
+/// JS `cost_should_stop_early(error, target_error, cost_name) -> boolean`.
+#[wasm_bindgen(js_name = cost_should_stop_early)]
+pub fn wasm_cost_should_stop_early(error: f64, target_error: f64, cost_name: &str) -> bool {
+    should_stop_early(error, target_error, cost_name)
+}
+
+/// JS `is_better_champion(candidate_score, best_score) -> boolean`.
+#[wasm_bindgen(js_name = is_better_champion)]
+pub fn wasm_is_better_champion(candidate_score: f64, best_score: f64) -> bool {
+    is_better_champion(candidate_score, best_score)
 }
 
 // ---------------------------------------------------------------------------

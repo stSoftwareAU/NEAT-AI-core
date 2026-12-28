@@ -67,6 +67,12 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "sum_magnitude_penalties",
   "calculate_score",
   "magnitude_cost",
+  "cost_facts",
+  "cost_record_error",
+  "cost_finalise_mean",
+  "cost_output_squash",
+  "cost_should_stop_early",
+  "is_better_champion",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -90,6 +96,12 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "sum_magnitude_penalties",
   "calculate_score",
   "magnitude_cost",
+  "cost_facts",
+  "cost_record_error",
+  "cost_finalise_mean",
+  "cost_output_squash",
+  "cost_should_stop_early",
+  "is_better_champion",
 ];
 
 /** Parsed limits of the first memory declared in a module. */
