@@ -29,6 +29,7 @@ use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
+use crate::genetic_distance::genetic_compatibility_json;
 use crate::gradient_depth::gradient_depth_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
@@ -591,6 +592,13 @@ pub fn wasm_gradient_depth(creature: &str, samples: &[f32], limit: Option<u32>) 
 #[wasm_bindgen(js_name = training_config)]
 pub fn wasm_training_config(options: &str, random: &RandomCallback) -> String {
     training_config_json(options, || next_random(random))
+}
+
+/// JS `genetic_compatibility(mother: string, father: string) -> number`, each a
+/// JSON array of hidden neurons' UUIDs; throws when one is not.
+#[wasm_bindgen(js_name = genetic_compatibility)]
+pub fn wasm_genetic_compatibility(mother: &str, father: &str) -> Result<f64, JsValue> {
+    genetic_compatibility_json(mother, father).map_err(|error| JsValue::from_str(&error))
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.

@@ -938,6 +938,18 @@ fn id_key(id: f64) -> u64 {
     (id + 0.0).to_bits()
 }
 
+/// How the UUID starts that a neuron from a file older than UUIDs is given.
+const PLACEHOLDER_UUID: &str = "legacy-neuron-";
+
+/// Whether a UUID was made up for a neuron from a file older than UUIDs.
+///
+/// It says where the neuron was in that file, or the id it had there, so two
+/// files that have nothing to do with each other can hold the same one.
+#[must_use]
+pub fn is_placeholder_uuid(uuid: &str) -> bool {
+    uuid.starts_with(PLACEHOLDER_UUID)
+}
+
 /// The runtime id and the UUID of a hidden or constant neuron.
 ///
 /// Files older than neuron UUIDs get one from the runtime id they carry, or
@@ -955,8 +967,8 @@ fn structural_identity(
         .filter(|id| STRUCTURAL_IDS.contains(id));
     let uuid = match (uuid.filter(|uuid| !uuid.is_empty()), kept, supplied) {
         (Some(uuid), _, _) => uuid.to_owned(),
-        (None, Some(id), _) => format!("legacy-neuron-{id}"),
-        (None, None, None) => format!("legacy-neuron-at-{index}"),
+        (None, Some(id), _) => format!("{PLACEHOLDER_UUID}{id}"),
+        (None, None, None) => format!("{PLACEHOLDER_UUID}at-{index}"),
         (None, None, Some(_)) => {
             return Err(topology(
                 reason::INVALID_STATE,

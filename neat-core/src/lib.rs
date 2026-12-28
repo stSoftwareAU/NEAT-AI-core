@@ -94,6 +94,7 @@ pub mod fixtures;
 pub mod frozen_json;
 pub mod frozen_topology;
 pub mod fused_error;
+pub mod genetic_distance;
 pub mod gradient_depth;
 pub mod if_graft;
 // Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
@@ -179,6 +180,8 @@ pub use training_config::{
     GradientOrthogonalisation, TrainingConfig, TrainingConfigError, TrainingOptions,
     training_config_json,
 };
+// NEAT-AI#4477 — how alike two parents are.
+pub use genetic_distance::genetic_compatibility;
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
     FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,

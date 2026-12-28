@@ -2337,6 +2337,23 @@ Over the WASM boundary these are `neuron_depths`, `serial_chains`, `layer_bucket
 `gradient_depth`. `neat-core/tests/training_support.rs` and
 `neat-core/tests/gradient_depth.rs` replay the TypeScript's recorded answers.
 
+### How alike two parents are (NEAT-AI#4477)
+
+`genetic_distance::genetic_compatibility` (`neat-core/src/genetic_distance.rs`) is
+the share of the smaller parent's hidden neurons that the other one has too, from
+0 to 1. A neuron is shared when it has the same UUID in both. A
+`legacy-neuron-…` name never is: it is made up for a neuron from a file older
+than UUIDs, so two unrelated files can both hold it. NEAT-AI's TypeScript counted
+such a match.
+
+```rust
+let alike = mother.genetic_compatibility(&father);
+```
+
+Over the WASM boundary this is `genetic_compatibility`, which takes each parent's
+hidden UUIDs as a JSON array. `neat-core/tests/genetic_distance.rs` replays the
+TypeScript's recorded answers.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.
