@@ -61,6 +61,9 @@ invocation. Validate refreshed copies in the sync job: a `GITHUB_TOKEN` push
 does not start a second CI run. Run targeted tests and that repository's bounded
 foreground quality gate before recording adoption.
 
+NEAT-AI-Lamarck needs none of this any more: it removed its Deno tooling in
+NEAT-AI-Lamarck#362, so the copy check no longer expects the pair there.
+
 ## Acceptance evidence
 
 ### A Deno upgrade is one change in core, carried by family-sync
