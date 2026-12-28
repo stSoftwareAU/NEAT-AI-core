@@ -1,14 +1,22 @@
 //! `Creature::mutate` makes the change NEAT-AI's TypeScript made with the same
 //! random draws, apart from the differences its docs list (NEAT-AI#4453).
 
-use neat_core::MutationOperator::{SubBackConnection, SubSelfConnection};
-use neat_core::{Creature, MutationError, MutationOperator, mutate_creature_json};
+use neat_core::MutationOperator::{
+    AddBackConnection, AddConnection, AddSelfConnection, AddSkipConnection, SubBackConnection,
+    SubSelfConnection,
+};
+use neat_core::{Creature, MutationError, MutationOperator, MutationOptions, mutate_creature_json};
 use serde_json::{Value, json};
 
 const REMOVALS: &str = include_str!("fixtures/mutate/removals.json");
+const ADDITIONS: &str = include_str!("fixtures/mutate/additions.json");
 
 fn recorded() -> Vec<Value> {
     serde_json::from_str(REMOVALS).unwrap()
+}
+
+fn additions() -> Vec<Value> {
+    serde_json::from_str(ADDITIONS).unwrap()
 }
 
 /// What `mutate_creature_json` answers, and how many draws it took.
@@ -20,6 +28,12 @@ fn mutate(operator: &str, creature: &Value, focus: &Value, draw: f64) -> (Value,
         Ok(draw)
     });
     (serde_json::from_str(&response).unwrap(), used)
+}
+
+/// A random source that answers `draws` in turn, and panics when asked for more.
+fn answers(draws: &[f64]) -> impl FnMut() -> f64 + '_ {
+    let mut draws = draws.iter();
+    move || *draws.next().expect("no more draws than were recorded")
 }
 
 /// Compare two creatures, allowing a constant's bias the last few digits of an
@@ -59,6 +73,66 @@ fn every_recorded_removal_comes_out_as_in_typescript() {
         };
         assert_eq!(&got["site"], site, "{label}");
     }
+}
+
+#[test]
+fn every_recorded_addition_comes_out_as_in_typescript() {
+    for (index, case) in additions().iter().enumerate() {
+        let label = format!("case {index}\n{case}");
+        let draws = case["draws"].as_array().unwrap().iter();
+        let draws: Vec<f64> = draws.map(|draw| draw.as_f64().unwrap()).collect();
+        let mut request = json!({ "operator": case["operator"], "creature": case["input"] });
+        for key in ["focus", "options"] {
+            if let Some(value) = case.get(key) {
+                request[key] = value.clone();
+            }
+        }
+        let mut used = 0;
+        let mut next = answers(&draws);
+        let response = mutate_creature_json(&request.to_string(), || {
+            used += 1;
+            Ok(next())
+        });
+        let got: Value = serde_json::from_str(&response).unwrap();
+        let mut want = json!({ "ok": true, "changed": false });
+        if let Some(saved) = case.get("saved") {
+            want = json!({
+                "ok": true, "changed": true, "site": case["site"], "creature": saved,
+            });
+        }
+        assert_eq!(got, want, "{label}");
+        assert_eq!(used, draws.len(), "{label}");
+    }
+}
+
+/// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
+#[test]
+fn the_recorded_additions_cover_every_outcome() {
+    let cases = additions();
+    let count = |operator: &str, matches: &dyn Fn(&Value) -> bool| {
+        let of = cases.iter().filter(|case| case["operator"] == operator);
+        of.filter(|case| matches(case)).count()
+    };
+    let changed = |c: &Value| c.get("saved").is_some();
+    let draws = |c: &Value| c["draws"].as_array().unwrap().len();
+    for operator in [
+        "ADD_SELF_CONN",
+        "ADD_BACK_CONN",
+        "ADD_CONN",
+        "ADD_SKIP_CONN",
+    ] {
+        assert!(count(operator, &changed) > 5, "{operator}");
+        assert!(count(operator, &|c| !changed(c)) > 5, "{operator}");
+        let focused = |c: &Value| changed(c) && c.get("focus").is_some();
+        assert!(count(operator, &focused) > 1, "{operator}");
+        let tuned = |c: &Value| changed(c) && c.get("options").is_some();
+        assert!(count(operator, &tuned) > 1, "{operator}");
+    }
+    let guesses = 40;
+    let listed = |c: &Value| draws(c) == guesses + 2;
+    assert!(count("ADD_CONN", &listed) > 0, "every guess was taken");
+    let guessed_again = |c: &Value| changed(c) && (5..guesses).contains(&draws(c));
+    assert!(count("ADD_CONN", &guessed_again) > 1);
 }
 
 /// Every outcome is in the recorded set, so a thinner one cannot pass unnoticed.
@@ -303,4 +377,184 @@ fn an_operator_goes_by_neat_ais_name() {
     let named = |name: &str| serde_json::from_value::<MutationOperator>(json!(name)).unwrap();
     assert_eq!(named("SUB_SELF_CONN"), SubSelfConnection);
     assert_eq!(named("SUB_BACK_CONN"), SubBackConnection);
+    assert_eq!(named("ADD_SELF_CONN"), AddSelfConnection);
+    assert_eq!(named("ADD_BACK_CONN"), AddBackConnection);
+    assert_eq!(named("ADD_CONN"), AddConnection);
+    assert_eq!(named("ADD_SKIP_CONN"), AddSkipConnection);
+}
+
+/// The edges of `creature` that `mutated` adds to it.
+fn added(creature: &Value, mutated: &Creature) -> Vec<String> {
+    let before = edges(&load(creature));
+    let after = edges(mutated).into_iter();
+    after.filter(|edge| !before.contains(edge)).collect()
+}
+
+#[test]
+fn a_frozen_neuron_is_never_given_a_connection() {
+    let mut frozen = chain();
+    for place in [0, 2] {
+        frozen["neurons"][place]["frozen"] = json!(true);
+    }
+    // Only `b` may take one, from `input-0`, or from itself.
+    for (operator, draws, want) in [
+        (AddSelfConnection, &[0.9, 0.7][..], &["b>b"][..]),
+        (AddConnection, &[0.0, 0.0, 0.7], &["input-0>b"]),
+        (AddBackConnection, &[], &[]),
+        (AddSkipConnection, &[], &[]),
+    ] {
+        let mut creature = load(&frozen);
+        let options = &mut MutationOptions::default();
+        options.skip_min_run_length = 2;
+        let mutation = creature.mutate_with(operator, None, options, &mut answers(draws));
+        assert_eq!(mutation.unwrap().is_some(), !want.is_empty());
+        assert_eq!(added(&frozen, &creature), want, "{operator:?}");
+    }
+}
+
+#[test]
+fn a_connection_into_an_if_takes_one_of_its_roles() {
+    let choice = creature(
+        &[("a", "hidden", "TANH"), ("output-0", "output", "IF")],
+        &[
+            "input-0>a",
+            "a>output-0:condition",
+            "a>output-0:negative",
+            "a>output-0:positive",
+        ],
+    );
+    for (draw, role) in [(0.0, "condition"), (0.5, "negative"), (0.99, "positive")] {
+        let mut creature = load(&choice);
+        // The target, the source, the weight and the role.
+        let draws = [0.9, 0.0, 0.7, draw];
+        let mutation = creature.mutate(AddConnection, None, &mut answers(&draws));
+        assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("output-0"));
+        let synapses = &creature.structure().synapses;
+        let new = synapses
+            .iter()
+            .find(|s| s.from_uuid == "input-0" && s.to_uuid == "output-0");
+        assert_eq!(new.unwrap().synapse_type.as_deref(), Some(role));
+    }
+}
+
+#[test]
+fn a_neuron_that_takes_no_self_connection_is_not_given_one() {
+    for squash in ["MINIMUM", "MAXIMUM", "IF"] {
+        let mut chain = chain();
+        chain["neurons"][0]["squash"] = json!(squash);
+        if squash == "IF" {
+            let synapses = chain["synapses"].as_array_mut().unwrap();
+            synapses.remove(0);
+            for role in ["condition", "negative", "positive"] {
+                synapses.push(json!({
+                    "weight": 1, "fromUUID": "input-0", "toUUID": "a", "type": role,
+                }));
+            }
+        }
+        let mut creature = load(&chain);
+        let mutation = creature.mutate(AddSelfConnection, None, &mut answers(&[0.0, 0.7]));
+        assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("b"));
+    }
+}
+
+#[test]
+fn a_new_weight_is_never_zero() {
+    let weight = |draw: f64, scale: f64| {
+        let mut creature = load(&chain());
+        let mut options = MutationOptions::default();
+        options.structural_weight_scale = scale;
+        let draws = [0.5, 0.0, draw];
+        let mut random = answers(&draws);
+        let mutation = creature.mutate_with(AddConnection, None, &options, &mut random);
+        assert_eq!(mutation.unwrap().unwrap().site.as_deref(), Some("b"));
+        let synapses = &creature.structure().synapses;
+        let new = synapses
+            .iter()
+            .find(|s| s.from_uuid == "input-0" && s.to_uuid == "b");
+        new.unwrap().weight
+    };
+    assert_eq!(weight(0.5, 1.0), 1e-7);
+    assert_eq!(weight(0.0, 1.0), -0.5);
+    assert_eq!(weight(0.75, 1e-12), 1e-7);
+    assert_eq!(weight(0.25, 1e-12), -1e-7);
+    assert_eq!(weight(0.75, 1e300), 9_007_199_254_740_991.0);
+}
+
+/// Two runs in single file: `a > b > c`, then two neurons side by side, then
+/// `d > e > f` and the output.
+fn two_runs() -> Value {
+    let hidden = ["a", "b", "c", "x", "y", "d", "e", "f"].map(|uuid| (uuid, "hidden", "TANH"));
+    let mut neurons = hidden.to_vec();
+    neurons.push(("output-0", "output", "IDENTITY"));
+    creature(
+        &neurons,
+        &[
+            "input-0>a",
+            "a>b",
+            "b>c",
+            "c>x",
+            "c>y",
+            "x>d",
+            "y>d",
+            "d>e",
+            "e>f",
+            "f>output-0",
+        ],
+    )
+}
+
+#[test]
+fn a_bypass_goes_round_the_longest_run_then_the_deepest() {
+    let bypass = |creature: &Value, focus: Option<&str>, least: usize| {
+        let focus = focus.map(|uuid| [uuid.to_owned()]);
+        let focus = focus.as_ref().map(|names| &names[..]);
+        let mut mutated = load(creature);
+        let mut options = MutationOptions::default();
+        options.skip_min_run_length = least;
+        let mutation = mutated.mutate_with(AddSkipConnection, focus, &options, &mut || 0.7);
+        let added = added(creature, &mutated);
+        assert_eq!(mutation.unwrap().is_some(), !added.is_empty());
+        added
+    };
+    let alike = two_runs();
+    assert_eq!(bypass(&alike, None, 3), ["d>output-0"], "the deeper");
+    assert_eq!(bypass(&alike, None, 4), [""; 0], "neither is that long");
+    // Everything `a` feeds is in focus, so the choice is as without one.
+    assert_eq!(bypass(&alike, Some("a"), 3), ["d>output-0"]);
+    assert_eq!(bypass(&alike, Some("output-0"), 3), ["d>output-0"]);
+
+    let mut longer = two_runs();
+    let synapses = longer["synapses"].as_array_mut().unwrap();
+    synapses.retain(|s| s["toUUID"] != "f" && s["fromUUID"] != "f");
+    synapses.push(json!({ "weight": 1, "fromUUID": "e", "toUUID": "output-0" }));
+    longer["neurons"].as_array_mut().unwrap().remove(7);
+    assert_eq!(bypass(&longer, None, 2), ["a>x"], "the longer");
+    // `a` is out of focus, and `d` is in it.
+    assert_eq!(bypass(&longer, Some("d"), 2), ["d>output-0"]);
+}
+
+#[test]
+fn an_option_out_of_range_is_an_error() {
+    let refuses = |options: Value| {
+        let request = json!({
+            "operator": "ADD_CONN", "creature": chain(), "options": options,
+        });
+        let response = mutate_creature_json(&request.to_string(), || Ok(0.5));
+        let response: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["ok"], false, "{response}");
+        response["failure"].clone()
+    };
+    assert_eq!(
+        refuses(json!({ "structuralWeightScale": 0 }))["message"],
+        "structuralWeightScale must be a finite number greater than zero, was 0"
+    );
+    assert_eq!(
+        refuses(json!({ "skipMinRunLength": 1 }))["message"],
+        "skipMinRunLength must be at least 2, was 1"
+    );
+    assert_eq!(
+        refuses(json!({ "skipMinRunLength": 2.5 }))["malformed"],
+        true
+    );
+    assert_eq!(refuses(json!({ "other": 1 }))["malformed"], true);
 }

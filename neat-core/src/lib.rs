@@ -162,7 +162,7 @@ pub use creature_round_trip_json::creature_round_trip_json;
 pub use creature_type::{Creature, Tags};
 pub use js_json::{JsonObject, JsonValue};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
-pub use mutate::{Mutation, MutationError, MutationOperator};
+pub use mutate::{Mutation, MutationError, MutationOperator, MutationOptions};
 pub use mutate_json::mutate_creature_json;
 
 // Issue #559 — the shared creature-validation contract.

@@ -7,8 +7,8 @@
 //! ```
 //!
 //! `operator` is a [`MutationOperator`] by its wire name, and `creature` what
-//! [`Creature`] reads. `focus` may be absent, for the whole creature. The random
-//! numbers come from a callback: how many an operator takes depends on what it
+//! [`Creature`] reads. `focus` may be absent, for the whole creature, and
+//! `options`, a [`MutationOptions`], for the defaults. The random numbers come from a callback: how many an operator takes depends on what it
 //! finds.
 //!
 //! # Response
@@ -33,7 +33,7 @@ use crate::creature_load::CreatureLoadError;
 use crate::creature_round_trip_json::{assertion, failure};
 use crate::creature_type::Creature;
 use crate::creature_validate_json::ValidationFailureJson;
-use crate::mutate::MutationOperator;
+use crate::mutate::{MutationOperator, MutationOptions};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +43,8 @@ struct Request<'a> {
     creature: &'a RawValue,
     #[serde(default)]
     focus: Option<Vec<String>>,
+    #[serde(default)]
+    options: MutationOptions,
 }
 
 #[derive(Default, Serialize)]
@@ -86,7 +88,12 @@ fn mutate(
             f64::NAN
         })
     };
-    let mutation = creature.mutate(request.operator, request.focus.as_deref(), &mut draw);
+    let mutation = creature.mutate_with(
+        request.operator,
+        request.focus.as_deref(),
+        &request.options,
+        &mut draw,
+    );
     let mutation =
         mutation.map_err(|error| assertion(thrown.unwrap_or_else(|| error.to_string())))?;
     let Some(mutation) = mutation else {
