@@ -442,8 +442,9 @@ the inline form and the `[dependencies.<name>]` table form both — resolves
 that repository's newest **released** `v<major>.<minor>.<patch>` tag with
 `git ls-remote --tags` (the family repositories are public, so no credential is
 needed), rewrites the pin when the remote carries a newer release, and runs
-`cargo update --package <dep>` so `Cargo.lock` follows. One stderr line is
-printed per pin moved and nothing is written to stdout.
+`cargo update --workspace` once so `Cargo.lock` follows and every other package
+stays where it is. One stderr line is printed per pin moved and nothing is
+written to stdout.
 
 A workflow that bumps crates another way passes its old lockfile to
 `./scripts/family-pins.sh --hold-fresh <old Cargo.lock>`, which applies the same
@@ -467,7 +468,7 @@ flowchart TD
     E --> G{"newer than the pin?"}
     G -- "no" --> D
     G -- "yes" --> H["rewrite the tag,<br/>one stderr line per pin moved"]
-    H --> I["cargo update --package dep<br/>so Cargo.lock follows"]
+    H --> I["cargo update --workspace<br/>so Cargo.lock follows"]
 ```
 
 `tests/scripts/family_pins.bats` is the gate. It runs the real script against

@@ -32,7 +32,8 @@
 #   that locked version — silently ignoring the override — whenever the
 #   candidate's version differs. That is every PR here, because
 #   `version-increment` bumps the workspace version before this gate runs, so
-#   each patched consumer is re-locked with `cargo update --package neat-core`:
+#   each patched consumer is re-locked with `cargo update --package neat-core`,
+#   naming the version too when its lockfile holds more than one:
 #   that moves the one package onto the override and leaves every other version
 #   the consumer committed exactly as it is.
 #
@@ -121,7 +122,7 @@ inject_core_patch() {
     echo "❌ $entry: its root manifest already declares a [patch] for neat-core — this gate cannot prove which core it compiled"
     return 1
   fi
-  local metadata packages package
+  local metadata packages package version versions
   local -a package_args=()
   # Cargo's own manifest reader handles aliases and dependency tables. --no-deps
   # does not resolve/build the release, which may lack the API being introduced.
@@ -150,7 +151,20 @@ print("\n".join(sorted(names)))
         return 1
       fi
       printf '%s = { path = "%s/%s" }\n' "$package" "$CORE" "$package" >>"$manifest"
-      package_args+=(--package "$package")
+      # A consumer whose siblings pin an older core locks two of them, and cargo
+      # refuses the bare name as ambiguous, so each locked version is named.
+      versions=""
+      if [[ -f "$dir/Cargo.lock" ]]; then
+        versions="$(awk -F'"' -v name="$package" \
+          '/^name = /{found = $2 == name} /^version = / && found {print $2}' "$dir/Cargo.lock")"
+      fi
+      if [[ "$versions" == *$'\n'* ]]; then
+        while IFS= read -r version; do
+          package_args+=(--package "$package@$version")
+        done <<<"$versions"
+      else
+        package_args+=(--package "$package")
+      fi
     done <<<"$packages"
     count=$((count + 1))
   done <<<"$urls"
