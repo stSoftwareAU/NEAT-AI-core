@@ -48,8 +48,10 @@ pub struct SyntheticConnections {
 
 /// The connections `creature` lacks between each depth and the next.
 ///
-/// Not into a frozen neuron, nor into an `IF`, `MINIMUM` or `MAXIMUM`. A neuron that lacks more than `max_per_target` is given that many,
-/// spread evenly over them; 0 is no limit.
+/// Not into a frozen neuron, nor into an `IF`, `MINIMUM` or `MAXIMUM`, nor one a
+/// forward-only creature forbids: it goes by the order of its neurons, which
+/// need not be the order of their depths. A neuron that lacks more than
+/// `max_per_target` is given that many, spread evenly over them; 0 is no limit.
 #[must_use]
 pub fn synthetic_connections(creature: &Creature, max_per_target: usize) -> SyntheticConnections {
     let structure = creature.structure();
@@ -63,7 +65,10 @@ pub fn synthetic_connections(creature: &Creature, max_per_target: usize) -> Synt
             neuron.is_some_and(takes_any_source)
         });
         for &to in targets {
-            let lacking = depths[0].iter().filter(|&&from| !wiring.connects(from, to));
+            let lacking = depths[0].iter().filter(|&&from| {
+                let allowed = !structure.forward_only || from < to;
+                allowed && !wiring.connects(from, to)
+            });
             let lacking: Vec<Edge> = lacking.map(|&from| (from, to)).collect();
             if max_per_target == 0 || lacking.len() <= max_per_target {
                 chosen.edges.extend(lacking);
