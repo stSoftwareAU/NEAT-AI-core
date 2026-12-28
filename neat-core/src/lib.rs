@@ -94,6 +94,7 @@ pub mod fixtures;
 pub mod frozen_json;
 pub mod frozen_topology;
 pub mod fused_error;
+pub mod gradient_depth;
 pub mod if_graft;
 // Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
@@ -167,6 +168,10 @@ pub use creature_type::{Creature, Tags};
 pub use js_json::{JsonObject, JsonValue};
 // NEAT-AI#4488 — how deep each neuron is, and what a training run is set up with.
 pub use depth::{LayerBucket, SerialChain, Wiring, WiringError};
+pub use gradient_depth::{
+    GradientDepthBucket, GradientDepthError, GradientDepthProfile, SerialChainProfile,
+    ZeroGradientCause, gradient_depth_json, probe_gradient_depth,
+};
 pub use synthetic_connections::{
     SyntheticConnections, synthetic_connections, synthetic_connections_json, untrained_connections,
 };

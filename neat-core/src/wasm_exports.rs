@@ -29,6 +29,7 @@ use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
+use crate::gradient_depth::gradient_depth_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
@@ -578,6 +579,12 @@ pub fn wasm_synthetic_connections(request: &str) -> String {
 pub fn wasm_untrained_connections(weights: &[f64], threshold: Option<f64>) -> Vec<u32> {
     let untrained = untrained_connections(weights, threshold.unwrap_or(UNTRAINED_THRESHOLD));
     untrained.into_iter().map(|index| index as u32).collect()
+}
+
+/// JS `gradient_depth(creature: string, samples: Float32Array, limit?) -> string`.
+#[wasm_bindgen(js_name = gradient_depth)]
+pub fn wasm_gradient_depth(creature: &str, samples: &[f32], limit: Option<u32>) -> String {
+    gradient_depth_json(creature, samples, limit.map(|limit| limit as usize))
 }
 
 /// JS `training_config(options: string, random: () => number) -> string`.
