@@ -98,20 +98,26 @@ def env_blocks(data):
         for i, step in enumerate(job.get("steps", []) or []):
             if isinstance(step, dict):
                 yield f"job={job_name} step={i}", step.get("env") or {}
+    # A composite action: the Semgrep image lives in one (Issue #1106).
+    for i, step in enumerate((data.get("runs") or {}).get("steps") or []):
+        yield f"step={i}", step.get("env") or {}
 
 failures = []
 checked = 0
-for path in sorted(glob.glob(os.path.join(workflows_dir, "*.yml"))):
+actions = os.path.join(workflows_dir, "..", "actions", "*", "action.yml")
+for path in sorted(glob.glob(os.path.join(workflows_dir, "*.yml")) + glob.glob(actions)):
     with open(path) as fh:
         data = yaml.safe_load(fh)
     for where, env in env_blocks(data):
         for key, value in env.items():
             if not key.endswith("_IMAGE") or not isinstance(value, str):
                 continue
+            if value.startswith("${{"):
+                continue  # another step's pin, checked where it is written
             checked += 1
             if not digest_re.match(value):
                 failures.append(
-                    f"{os.path.basename(path)} {where} {key}={value}"
+                    f"{os.path.relpath(path, workflows_dir)} {where} {key}={value}"
                 )
 
 if failures:
