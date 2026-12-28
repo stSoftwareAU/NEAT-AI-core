@@ -105,7 +105,7 @@ TOML
   ! grep -q 'v0.15.9' "${CONSUMER}/Cargo.toml"
   # The git URL beside it is untouched.
   grep -q 'git = "https://github.com/stSoftwareAU/NEAT-AI-core"' "${CONSUMER}/Cargo.toml"
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
+  grep -q '^update --workspace$' "$FAMILY_PINS_SHIM_LOG"
 }
 
 @test "a pre-release tag is never what a pin is moved onto" {
@@ -196,8 +196,9 @@ TOML
   grep -q 'tag = "v0.16.0"' "${CONSUMER}/app/Cargo.toml"
   grep -q 'tag = "v1.2.0"' "${CONSUMER}/app/Cargo.toml"
   [[ "$output" == *"app/Cargo.toml"* ]]
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
-  grep -q '^update --package rebase$' "$FAMILY_PINS_SHIM_LOG"
+  # One update for every pin that moved, so none is resolved against a manifest
+  # the others have already left behind.
+  [ "$(cat "$FAMILY_PINS_SHIM_LOG")" = "update --workspace" ]
 }
 
 @test "the dependency-table form of a pin moves too" {
@@ -215,7 +216,7 @@ TOML
   [ "$status" -eq 0 ]
   grep -q '^tag = "v0.16.0"$' "${CONSUMER}/Cargo.toml"
   grep -q '^default-features = false$' "${CONSUMER}/Cargo.toml"
-  grep -q '^update --package neat-core$' "$FAMILY_PINS_SHIM_LOG"
+  grep -q '^update --workspace$' "$FAMILY_PINS_SHIM_LOG"
 }
 
 @test "a commented-out pin is left exactly as it is" {
@@ -275,7 +276,61 @@ neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15
 TOML
   run_pins FAMILY_PINS_SHIM_UPDATE_FAILS=1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cargo update --package neat-core failed"* ]]
+  [[ "$output" == *"cargo update --workspace failed"* ]]
+}
+
+# publish_crate <repository> <crate> <version> [<dependency line>] — a commit and
+# tag v<version> of a real crate, added to the repository's fixture remote.
+publish_crate() {
+  local src="${WORK}/sources/$1"
+  mkdir -p "$src/src"
+  printf 'pub fn it() {}\n' >"$src/src/lib.rs"
+  printf '[package]\nname = "%s"\nversion = "%s"\nedition = "2021"\n\n[dependencies]\n%s\n' \
+    "$2" "$3" "${4-}" >"$src/Cargo.toml"
+  [ -d "$src/.git" ] || git init -q "$src"
+  git -C "$src" add -A
+  git -C "$src" -c user.email=fixture@example.com -c user.name=fixture \
+    commit -q -m "release $3"
+  git -C "$src" tag "v$3"
+  [ -d "${REMOTES}/$1" ] || git init -q --bare "${REMOTES}/$1"
+  git -C "$src" push -q "${REMOTES}/$1" HEAD:refs/heads/main "v$3"
+}
+
+@test "Cargo.lock follows when a sibling's release still pins an older neat-core" {
+  rm "${SHIM_DIR}/cargo"
+  hash -r
+  command -v cargo >/dev/null || skip "cargo is required to resolve the fixture consumer"
+  # Forests' shape: it pins core and Rebase, and Rebase's newest release pins the
+  # core before the newest. Once the lockfile holds both cores, a
+  # `cargo update --package neat-core` is refused as ambiguous.
+  export CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_HOME="${WORK}/cargo-home"
+  rm -rf "${REMOTES}/NEAT-AI-core" "${REMOTES}/NEAT-AI-Rebase" "${WORK}/sources"
+  core_at() {
+    printf 'neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v%s" }' "$1"
+  }
+  publish_crate NEAT-AI-core neat-core 1.0.0
+  publish_crate NEAT-AI-core neat-core 1.1.0
+  publish_crate NEAT-AI-core neat-core 1.2.0
+  publish_crate NEAT-AI-Rebase neat-ai-rebase 0.1.0 "$(core_at 1.0.0)"
+  publish_crate NEAT-AI-Rebase neat-ai-rebase 0.1.1 "$(core_at 1.1.0)"
+  mkdir -p "${CONSUMER}/src"
+  : >"${CONSUMER}/src/lib.rs"
+  write_consumer <<TOML
+[package]
+name = "fixture-consumer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+neat-ai-rebase = { git = "https://github.com/stSoftwareAU/NEAT-AI-Rebase", tag = "v0.1.0" }
+$(core_at 1.0.0)
+TOML
+  (cd "$CONSUMER" && cargo generate-lockfile)
+  run_pins
+  [ "$status" -eq 0 ]
+  (cd "$CONSUMER" && cargo metadata --locked --offline --format-version 1 >/dev/null)
+  [ "$(grep -A1 '^name = "neat-core"$' "${CONSUMER}/Cargo.lock" | grep '^version' | sort)" = \
+    "$(printf 'version = "1.1.0"\nversion = "1.2.0"')" ]
 }
 
 @test "--manifest scans exactly the manifest named" {

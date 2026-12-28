@@ -56,9 +56,11 @@ fn mix(state: &mut u64, bytes: &[u8]) {
 
 /// Compute the corpus identity and record count without reading every byte.
 ///
+/// This is the family's one corpus identity: call it rather than keeping a
+/// formula of your own, so that tools agree on "same corpus" (Issue #1107).
+///
 /// Identity covers the widths, each file name, length, and its first/last 64
-/// bytes, matching the NEAT-AI-Lamarck / Forests convention so caches built by
-/// either tool agree on "same corpus".
+/// bytes. A change in the middle of a file that keeps its length is **missed**.
 ///
 /// # Errors
 ///

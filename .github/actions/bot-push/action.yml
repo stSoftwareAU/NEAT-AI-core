@@ -1,0 +1,186 @@
+# Issue #1105 — the one commit-and-push step for the NEAT-AI family's bot jobs.
+# A job that bumped a version, formatted code or refreshed a shared file ends
+# with this action instead of its own `git commit` and `git push`:
+#
+#   - uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@<core commit SHA>  # NEAT-AI-core Develop <date>
+#     with:
+#       branch: ${{ github.event.pull_request.head.ref }}
+#       commit-message: "chore: apply rustfmt fixes"
+#       app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+#       app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+#       push-pat: ${{ secrets.ACTIONS_PUSH }}
+#
+# Callers pin a core commit SHA, as they do for `markdown-lint` (Issue #1079).
+# Core runs it from its own checkout. A composite action cannot read `secrets`,
+# so callers pass them, and they check out with `persist-credentials: false`:
+# a credential left in .git/config would be sent beside this one.
+#
+# What it keeps true, so no caller has to:
+#   - git and base64 run from absolute paths, every git call disables hooks, and
+#     no repository script runs while the token is in the environment;
+#   - the token reaches git only as a per-command `extraheader`, never on disk,
+#     and its base64 form is masked in the log;
+#   - a caller that ran scripts can hand its change over as a patch from a job
+#     without the token, and only the paths it names are applied;
+#   - a head branch deleted while the job ran is a notice, but an unreachable
+#     origin or a refused push is an error, never reported as success;
+#   - the commit is rebased onto whatever landed while the job ran, so another
+#     push is neither clobbered nor forced over.
+#
+# tests/scripts/bot_push_action.bats runs the script below against real
+# repositories and holds it to these rules.
+name: NEAT-AI family bot push
+description: >-
+  Commit a bot job's changes and push them to a pull request's branch, with the
+  push App's token, else ACTIONS_PUSH, else GITHUB_TOKEN.
+
+inputs:
+  branch:
+    description: The branch to push to (the pull request's head ref).
+    required: true
+  commit-message:
+    description: The full commit message (subject, blank line, optional body).
+    required: true
+  add-paths:
+    description: >-
+      Whitespace-separated paths or git pathspecs to commit; "." takes new files
+      too. Empty commits every tracked modification. Paths holding a space are
+      not supported.
+    required: false
+    default: ""
+  patch-artifact:
+    description: >-
+      Name of an artifact holding one `change.patch`, made by the job that ran
+      the scripts. Only its parts under add-paths are applied and committed, and
+      none of it is run. Empty commits the working tree.
+    required: false
+    default: ""
+  app-client-id:
+    description: The push App's client id. Empty skips the App token.
+    required: false
+    default: ""
+  app-private-key:
+    description: The push App's private key. Empty skips the App token.
+    required: false
+    default: ""
+  push-pat:
+    description: The ACTIONS_PUSH token, used when no App token was minted.
+    required: false
+    default: ""
+  allow-github-token:
+    description: >-
+      "true" falls back to GITHUB_TOKEN, whose pushes start no new workflow run.
+      "false" fails instead, except on a run Dependabot started: GitHub withholds
+      Actions secrets there, so the change is left out with a warning.
+    required: false
+    default: "true"
+
+outputs:
+  pushed:
+    description: '"true" when a commit reached the branch.'
+    value: ${{ steps.push.outputs.pushed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the patch to commit
+      if: inputs.patch-artifact != ''
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      with:
+        name: ${{ inputs.patch-artifact }}
+        path: ${{ runner.temp }}/${{ inputs.patch-artifact }}
+
+    - name: Mint repo-scoped push token
+      id: push-token
+      if: inputs.app-client-id != '' && inputs.app-private-key != ''
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        repositories: ${{ github.event.repository.name }}
+        permission-contents: write
+
+    - name: Commit and push
+      id: push
+      shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
+        COMMIT_MESSAGE: ${{ inputs.commit-message }}
+        ADD_PATHS: ${{ inputs.add-paths }}
+        PATCH_FILE: ${{ inputs.patch-artifact != '' && format('{0}/{1}/change.patch', runner.temp, inputs.patch-artifact) || '' }}
+        PUSH_TOKEN: ${{ steps.push-token.outputs.token || inputs.push-pat }}
+        FALLBACK_TOKEN: ${{ inputs.allow-github-token == 'true' && github.token || '' }}
+      run: |
+        set -euo pipefail
+        # Every git call runs with repository hooks off, so nothing the branch
+        # installs can run beside the token.
+        git_c() { /usr/bin/git -c core.hooksPath=/dev/null "$@"; }
+        echo "pushed=false" >>"$GITHUB_OUTPUT"
+
+        paths=()
+        read -r -d '' -a paths <<<"$ADD_PATHS" || true
+        if [ -n "$PATCH_FILE" ]; then
+          if [ "${#paths[@]}" -eq 0 ]; then
+            echo "::error::a patch needs 'add-paths' naming what it may change"
+            exit 1
+          fi
+          git_c apply --index "${paths[@]/#/--include=}" "$PATCH_FILE"
+        elif [ "${#paths[@]}" -gt 0 ]; then
+          git_c add -- "${paths[@]}"
+        else
+          git_c add -u
+        fi
+        if git_c diff --cached --quiet; then
+          if [ -n "$PATCH_FILE" ]; then
+            echo "::error::the patch changes nothing under 'add-paths' ($ADD_PATHS)"
+            exit 1
+          fi
+          echo "::notice::nothing to commit; '$BRANCH' is left as it is"
+          exit 0
+        fi
+
+        token="$PUSH_TOKEN"
+        if [ -z "$token" ] && [ -n "$FALLBACK_TOKEN" ]; then
+          echo "::warning::this push uses GITHUB_TOKEN, which starts no new workflow run; the branch's next push checks it"
+          token="$FALLBACK_TOKEN"
+        fi
+        if [ -z "$token" ]; then
+          git_c diff --cached --stat
+          if [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then
+            echo "::warning title=Change not pushed::GitHub withholds Actions secrets from runs Dependabot starts, so the change above cannot be pushed. The checks that follow see the branch as Dependabot wrote it."
+            exit 0
+          fi
+          echo "::error title=No push credential::no App token and no ACTIONS_PUSH for '$GITHUB_ACTOR', so the change above cannot be pushed"
+          exit 1
+        fi
+        # GitHub masks the token itself, not its base64 form.
+        auth="$(printf 'x-access-token:%s' "$token" | /usr/bin/base64 -w0)"
+        echo "::add-mask::${auth}"
+        remote_c() { git_c -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" "$@"; }
+
+        git_c config user.name "github-actions[bot]"
+        git_c config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git_c commit -m "$COMMIT_MESSAGE"
+
+        # `--exit-code` returns 2 when no ref matches and something else when
+        # origin cannot be reached or refuses us. Only the first means the
+        # branch is gone.
+        found=0
+        remote_c ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null || found=$?
+        if [ "$found" -eq 2 ]; then
+          echo "::notice::head branch '$BRANCH' no longer exists; skipping the push"
+          exit 0
+        fi
+        if [ "$found" -ne 0 ]; then
+          echo "::error::could not reach origin to look up '$BRANCH' (git ls-remote exit $found)"
+          exit 1
+        fi
+        # --autostash keeps a change outside add-paths from blocking the rebase.
+        remote_c fetch --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+        if ! git_c rebase --autostash "refs/remotes/origin/${BRANCH}"; then
+          git_c rebase --abort || echo "::warning::could not abort the conflicted rebase"
+          echo "::error::could not rebase the bot commit onto '$BRANCH': the branch changed the same files; resolve them there and push again"
+          exit 1
+        fi
+        remote_c push origin "HEAD:refs/heads/$BRANCH"
+        echo "pushed=true" >>"$GITHUB_OUTPUT"

@@ -1,0 +1,66 @@
+# Weekly check that the NEAT-AI family still shares one copy of its shared code
+# (Issue #1104). The four checks are read-only and need every sibling checked
+# out, so no pull request runs them: a sibling's leftover or new copy is found
+# here instead, and the run fails.
+name: Family DRY checks
+
+on:
+  schedule:
+    # Mondays, ahead of the 06:00 dependency-update slot.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  family-dry:
+    name: Shared code has one home
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # shallow clones and text scans; no build
+    steps:
+      - name: Checkout
+        # actions/checkout@v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: Develop
+          persist-credentials: false
+
+      # The siblings are public, so the clones need no credential. The list
+      # comes from the checks themselves, so a repository added to one of them
+      # is cloned here without an edit.
+      - name: Clone the family at Develop
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/family"
+          for check in backprop-ownership cancel-log-ownership \
+            incumbent-scorer-ownership family-script-copies; do
+            bash "scripts/check-$check.sh" --list-checkouts
+          done | sort -u >"$RUNNER_TEMP/family.txt"
+          while IFS= read -r repo; do
+            git clone --quiet --depth 1 --branch Develop \
+              "https://github.com/stSoftwareAU/$repo.git" "$RUNNER_TEMP/family/$repo"
+          done <"$RUNNER_TEMP/family.txt"
+
+      # Each check runs even when an earlier one failed, so one run lists
+      # everything there is to fix.
+      - name: Check back propagation ownership
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/check-backprop-ownership.sh --workspace "$RUNNER_TEMP/family"
+
+      - name: Check cancel and log ownership
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/check-cancel-log-ownership.sh --workspace "$RUNNER_TEMP/family"
+
+      - name: Check incumbent and scorer ownership
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/check-incumbent-scorer-ownership.sh --workspace "$RUNNER_TEMP/family"
+
+      - name: Check the shared script copies
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/check-family-script-copies.sh --workspace "$RUNNER_TEMP/family"

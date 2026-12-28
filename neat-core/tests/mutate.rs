@@ -1,19 +1,14 @@
 //! `Creature::mutate` makes the change NEAT-AI's TypeScript made with the same
 //! random draws, apart from the differences its docs list (NEAT-AI#4453).
 
-#![allow(
-    deprecated,
-    reason = "`mutate_creature_json` is held to its answers until NEAT-AI#4453 deletes it"
-)]
-
 use neat_core::MutationOperator::{
     AddBackConnection, AddConnection, AddNeuron, AddSelfConnection, AddSkipConnection, ModifyBias,
     ModifySquash, ModifyWeight, SubBackConnection, SubConnection, SubNeuron, SubSelfConnection,
     SwapNeurons,
 };
 use neat_core::{
-    Creature, MutationError, MutationOperator, MutationOptions, NeuronRole, SquashEffect,
-    mutate_creature_json, mutate_turn_json,
+    CompactOptions, Creature, MutationError, MutationOperator, MutationOptions, NeuronRole,
+    SquashEffect, compact_creature, mutate_turn_json,
 };
 use serde_json::{Value, json};
 
@@ -31,15 +26,34 @@ fn additions() -> Vec<Value> {
     serde_json::from_str(ADDITIONS).unwrap()
 }
 
-/// What `mutate_creature_json` answers, and how many draws it took.
+/// What a turn of one mutation answers, with what became of it beside the rest.
+/// `request` holds the mutation, its creature and its options in one object.
+fn take(mut request: Value, random: impl FnMut() -> Result<f64, String>) -> Value {
+    let one = request.as_object_mut().unwrap();
+    let creature = one.remove("creature");
+    let options = one.remove("options").unwrap_or_else(|| json!({}));
+    let turn = json!({ "creature": creature, "options": options, "mutations": [request] });
+    let response = mutate_turn_json(&turn.to_string(), random);
+    let mut response: Value = serde_json::from_str(&response).unwrap();
+    let fields = response.as_object_mut().unwrap();
+    if let Some(made) = fields.remove("mutations") {
+        fields.extend(made[0].as_object().unwrap().clone());
+    }
+    response
+}
+
+/// What [`take`] answers, and how many draws it took.
 fn mutate(operator: &str, creature: &Value, focus: &Value, draw: f64) -> (Value, u64) {
-    let request = json!({ "operator": operator, "creature": creature, "focus": focus });
+    let mut request = json!({ "operator": operator, "creature": creature });
+    if !focus.is_null() {
+        request["focus"] = focus.clone();
+    }
     let mut used = 0;
-    let response = mutate_creature_json(&request.to_string(), || {
+    let response = take(request, || {
         used += 1;
         Ok(draw)
     });
-    (serde_json::from_str(&response).unwrap(), used)
+    (response, used)
 }
 
 /// A random source that answers `draws` in turn, and panics when asked for more.
@@ -87,7 +101,7 @@ fn every_recorded_removal_comes_out_as_in_typescript() {
     }
 }
 
-/// Hold `mutate_creature_json` to what each of `cases` records.
+/// Hold a mutation to what each of `cases` records.
 fn replay(cases: &str) {
     let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
     for (index, case) in cases.iter().enumerate() {
@@ -102,11 +116,10 @@ fn replay(cases: &str) {
         }
         let mut used = 0;
         let mut next = answers(&draws);
-        let response = mutate_creature_json(&request.to_string(), || {
+        let mut got = take(request, || {
             used += 1;
             Ok(next())
         });
-        let mut got: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(used, draws.len(), "{label}");
         let Some(saved) = case.get("saved") else {
             assert_eq!(got, json!({ "ok": true, "changed": false }), "{label}");
@@ -535,8 +548,7 @@ fn what_cannot_be_tried_is_an_error_and_changes_nothing() {
 #[test]
 fn a_failure_crosses_the_boundary_with_its_reason() {
     let fails = |request: Value, draw: Result<f64, String>| {
-        let response = mutate_creature_json(&request.to_string(), || draw.clone());
-        let response: Value = serde_json::from_str(&response).unwrap();
+        let response = take(request, || draw.clone());
         assert_eq!(response["ok"], false, "{response}");
         assert_eq!(response.get("creature"), None);
         response["failure"].clone()
@@ -734,6 +746,40 @@ fn a_bypass_goes_round_the_longest_run_then_the_deepest() {
     assert_eq!(bypass(&longer, None, 2), ["a>x"], "the longer");
     // `a` is out of focus, and `d` is in it.
     assert_eq!(bypass(&longer, Some("d"), 2), ["d>output-0"]);
+
+    // `f` feeds the run it ends, which is not what the run feeds.
+    let mut looped = two_runs();
+    let synapses = looped["synapses"].as_array_mut().unwrap();
+    synapses.push(json!({ "weight": 1, "fromUUID": "f", "toUUID": "e" }));
+    assert_eq!(bypass(&looped, None, 3), ["d>output-0"]);
+}
+
+#[test]
+fn a_bypass_costs_its_run_no_neuron_when_the_creature_is_compacted() {
+    let mut relays = two_runs();
+    for neuron in relays["neurons"].as_array_mut().unwrap() {
+        neuron["squash"] = json!("IDENTITY");
+    }
+    let mut bypassed = load(&relays);
+    let mutation = bypassed.mutate(AddSkipConnection, None, &mut || 0.7);
+    assert!(mutation.unwrap().is_none(), "the least is four by default");
+    let mut options = MutationOptions::default();
+    options.skip_min_run_length = 3;
+    let mutation = bypassed.mutate_with(AddSkipConnection, None, &options, &mut || 0.7);
+    assert!(mutation.unwrap().is_some());
+
+    let kept = |creature: &Creature| {
+        let report = compact_creature(creature.structure(), &CompactOptions::default()).unwrap();
+        let neurons = report.creature.neurons.into_iter();
+        neurons.map(|n| n.uuid).collect::<Vec<_>>()
+    };
+    let without = kept(&load(&relays));
+    let with = kept(&bypassed);
+    assert!(without.len() < load(&relays).structure().neurons.len());
+    assert!(
+        without.iter().all(|uuid| with.contains(uuid)),
+        "{without:?} {with:?}"
+    );
 }
 
 #[test]
@@ -742,8 +788,7 @@ fn an_option_out_of_range_is_an_error() {
         let request = json!({
             "operator": "ADD_CONN", "creature": chain(), "options": options,
         });
-        let response = mutate_creature_json(&request.to_string(), || Ok(0.5));
-        let response: Value = serde_json::from_str(&response).unwrap();
+        let response = take(request, || Ok(0.5));
         assert_eq!(response["ok"], false, "{response}");
         response["failure"].clone()
     };
@@ -807,8 +852,7 @@ fn a_squash_that_cannot_be_drawn_is_an_error() {
         let request = json!({
             "operator": "MOD_SQUASH", "creature": chain(), "options": { "squashWeights": weights },
         });
-        let response = mutate_creature_json(&request.to_string(), || Ok(0.5));
-        let response: Value = serde_json::from_str(&response).unwrap();
+        let response = take(request, || Ok(0.5));
         assert_eq!(response["ok"], false, "{response}");
         response["failure"]["message"].clone()
     };
@@ -1031,6 +1075,25 @@ fn a_new_neuron_feeds_a_later_one_that_can_take_it() {
     // The focus is `output-0`, wherever the new neuron moves it to.
     let focus = ["output-0".to_owned()];
     assert_eq!(fed(&chain(), Some(&focus), &[0.0, 0.9, 0.9]), "output-0");
+}
+
+#[test]
+fn only_what_a_new_neuron_feeds_hears_it_at_a_reduced_scale() {
+    let weights = |scale: f64| {
+        let mut creature = load(&chain());
+        let mut options = MutationOptions::default();
+        options.squash_weights = Some(vec![("TANH".to_owned(), 1.0)]);
+        options.structural_weight_scale = scale;
+        let draws = [0.5, 0.0, 0.0, 0.25, 0.5, 0.75, 0.5, 0.0, 0.0, 0.75, 0.75];
+        let mutation = creature.mutate_with(AddNeuron, None, &options, &mut answers(&draws));
+        assert!(mutation.unwrap().is_some());
+        let synapses = &creature.structure().synapses;
+        let inward = synapses.iter().find(|s| s.to_uuid == NEW).unwrap();
+        let outward = synapses.iter().find(|s| s.from_uuid == NEW).unwrap();
+        (inward.weight, outward.weight)
+    };
+    assert_eq!(weights(1.0), (0.25, 0.25));
+    assert_eq!(weights(0.5), (0.25, 0.125));
 }
 
 #[test]
