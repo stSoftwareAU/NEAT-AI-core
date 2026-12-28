@@ -72,6 +72,13 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "cost_output_squash",
   "cost_should_stop_early",
   "is_better_champion",
+  "neuron_depths",
+  "serial_chains",
+  "layer_bucket",
+  "synthetic_connections",
+  "untrained_connections",
+  "training_config",
+  "gradient_depth",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -100,6 +107,13 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "cost_output_squash",
   "cost_should_stop_early",
   "is_better_champion",
+  "neuron_depths",
+  "serial_chains",
+  "layer_bucket",
+  "synthetic_connections",
+  "untrained_connections",
+  "training_config",
+  "gradient_depth",
 ];
 
 /** Parsed limits of the first memory declared in a module. */

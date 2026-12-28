@@ -2308,6 +2308,35 @@ repair, because copying a large creature costs far more than changing it. `rando
 is the host's own `() => number`. `neat-core/tests/mutate.rs` replays recorded
 TypeScript mutations and repairs.
 
+### Setting a training run up (NEAT-AI#4488)
+
+`depth::Wiring` (`neat-core/src/depth.rs`) is which neurons feed which, by index.
+From it come each neuron's depth, which is its longest path from an input, the
+serial chains, where one neuron after another is alone at its depth, and whether
+a neuron is near the inputs, near the outputs or between them.
+
+```rust
+let wiring = Wiring::from(&creature);
+let depths = wiring.depths();
+let chains = wiring.serial_chains();
+```
+
+`synthetic_connections` chooses the connections a creature lacks between one depth
+and the next, for training to try at weight 0, and `untrained_connections` says
+which of them it left there. `TrainingConfig` fills in the settings NEAT-AI's
+training options leave out, and `TrainingOptions::from_json` refuses an option
+NEAT-AI no longer has.
+
+`probe_gradient_depth` measures how much gradient reaches the hidden neurons of
+each depth, and of the longest serial chain, and counts what stopped it where it is 0:
+a flat squash, a lost `MINIMUM` or `MAXIMUM`, an `IF`, a weight of 0. It changes
+nothing and draws no random number, and no trainer calls it.
+
+Over the WASM boundary these are `neuron_depths`, `serial_chains`, `layer_bucket`,
+`synthetic_connections`, `untrained_connections`, `training_config` and
+`gradient_depth`. `neat-core/tests/training_support.rs` and
+`neat-core/tests/gradient_depth.rs` replay the TypeScript's recorded answers.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.

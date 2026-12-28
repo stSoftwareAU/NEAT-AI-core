@@ -2,11 +2,12 @@
 
 use std::cmp::Reverse;
 
-use super::graph::{Edge, Graph};
+use super::graph::Graph;
 use super::serial_run::serial_runs;
 use super::{MutationError, draw, pick};
 use crate::creature::{is_if_squash, parse_squash_name};
 use crate::creature_load::MAX_WEIGHT_BIAS;
+use crate::depth::Edge;
 use crate::squash::SquashType;
 use crate::synapse_type::SynapseType;
 

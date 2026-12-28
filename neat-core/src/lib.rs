@@ -79,6 +79,7 @@ pub mod creature_validate_json;
 pub mod creature_validate_packed;
 pub mod creature_validate_runtime;
 pub mod decision_tree;
+pub mod depth;
 pub mod derivative;
 pub mod discovery_compensation;
 pub mod discovery_compensation_wire;
@@ -93,6 +94,7 @@ pub mod fixtures;
 pub mod frozen_json;
 pub mod frozen_topology;
 pub mod fused_error;
+pub mod gradient_depth;
 pub mod if_graft;
 // Issue #999 — incumbent loading, checksum and creature equivalence; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
@@ -128,12 +130,14 @@ mod squash_profile;
 pub mod squash_simd;
 pub mod squash_trial;
 pub mod synapse_type;
+pub mod synthetic_connections;
 pub mod target_removal;
 pub mod topological_backprop;
 pub mod topology_export;
 pub mod topology_invariants;
 pub mod topology_ops;
 pub mod training_bin_stream;
+pub mod training_config;
 pub mod training_data;
 pub mod training_state;
 pub mod unsquash;
@@ -162,10 +166,23 @@ pub use creature_load::{CreatureLoadError, LoadOptions, LoadReport};
 pub use creature_round_trip_json::creature_round_trip_json;
 pub use creature_type::{Creature, Tags};
 pub use js_json::{JsonObject, JsonValue};
+// NEAT-AI#4488 — how deep each neuron is, and what a training run is set up with.
+pub use depth::{LayerBucket, SerialChain, Wiring, WiringError};
+pub use gradient_depth::{
+    GradientDepthBucket, GradientDepthError, GradientDepthProfile, SerialChainProfile,
+    ZeroGradientCause, gradient_depth_json, probe_gradient_depth,
+};
+pub use synthetic_connections::{
+    SyntheticConnections, synthetic_connections, synthetic_connections_json, untrained_connections,
+};
+pub use training_config::{
+    GradientOrthogonalisation, TrainingConfig, TrainingConfigError, TrainingOptions,
+    training_config_json,
+};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
-    FanIn, LayerBucket, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole,
-    Regularisation, Resquash, RoleEffect, SquashEffect,
+    FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,
+    Resquash, RoleEffect, SquashEffect,
 };
 pub use mutate_turn_json::mutate_turn_json;
 
