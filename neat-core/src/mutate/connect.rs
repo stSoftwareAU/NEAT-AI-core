@@ -48,17 +48,19 @@ impl Graph<'_> {
             .collect()
     }
 
-    /// One of the connections that could run from an earlier neuron to a later
-    /// one, neither an input and both in focus.
+    /// One of the connections that could run from a neuron that is not an output
+    /// to an earlier one that is not an input, both in focus.
     pub(super) fn new_back_connection(
         &self,
         in_focus: &[bool],
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<Edge>, MutationError> {
-        let input = self.structure.input;
-        let sources = |to| input..self.first_output().min(to);
+        if self.structure.forward_only {
+            return Ok(None);
+        }
+        let sources = |to| to + 1..self.first_output();
         choose(random, || {
-            (input..self.size)
+            (self.structure.input..self.first_output())
                 .filter(|&to| in_focus[to] && self.takes_edges(to))
                 .flat_map(move |to| sources(to).map(move |from| (from, to)))
                 .filter(|&(from, to)| in_focus[from] && !self.connects(from, to))
