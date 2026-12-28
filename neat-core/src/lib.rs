@@ -20,6 +20,7 @@
 pub mod accumulate;
 pub mod backprop_signal;
 pub mod batch_scoring;
+pub mod breed_json;
 pub mod compact_aggregate_dominance;
 pub mod compact_aggressive_prune;
 pub mod compact_backward_synapse;
@@ -78,6 +79,7 @@ pub mod creature_validate;
 pub mod creature_validate_json;
 pub mod creature_validate_packed;
 pub mod creature_validate_runtime;
+pub mod crossover;
 pub mod decision_tree;
 pub mod depth;
 pub mod derivative;
@@ -156,6 +158,7 @@ pub mod wasm_exports;
 pub mod wasm_arch;
 
 // Re-export key types for convenience
+pub use breed_json::{BredChild, breed_json};
 pub use creature::{
     CreatureError, CreatureExport, MemeticExport, MemeticWeightExport, MemeticWeightRowExport,
     MemeticWeights, NeuronExport, SynapseExport, compile_creature, creature_to_json,

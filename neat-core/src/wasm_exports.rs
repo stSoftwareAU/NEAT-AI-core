@@ -16,6 +16,7 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::breed_json::{BredChild, breed_json};
 use crate::compact_creature_json::compact_creature_json;
 use crate::cost::{
     cost_facts_json, cost_record_error, finalise_mean, is_better_champion, output_squash_for_cost,
@@ -414,6 +415,12 @@ extern "C" {
     #[wasm_bindgen(method, structural, catch, js_name = call)]
     fn call_random(this: &RandomCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
 
+    /// A JS `() => string` source of UUIDs.
+    #[wasm_bindgen(typescript_type = "() => string")]
+    pub type UuidCallback;
+    #[wasm_bindgen(method, structural, catch, js_name = call)]
+    fn call_uuid(this: &UuidCallback, this_arg: &JsValue) -> Result<JsValue, JsValue>;
+
     /// Whatever a callback threw, read for its `message`.
     type ThrownError;
     ///
@@ -507,6 +514,49 @@ fn next_random(random: &RandomCallback) -> Result<f64, String> {
             .ok_or_else(|| "the random source did not return a number".to_owned()),
         Err(thrown) => Err(thrown_text(&thrown)),
     }
+}
+
+/// What `breed` answers. JS reads `json` first: `synapses()` gives the numbers
+/// away, and this with them. A caller that does not want these calls `free()`.
+#[wasm_bindgen(js_name = BredChild)]
+pub struct WasmBredChild(BredChild);
+
+#[wasm_bindgen(js_class = BredChild)]
+impl WasmBredChild {
+    #[wasm_bindgen(getter)]
+    pub fn json(&self) -> String {
+        self.0.json.clone()
+    }
+
+    pub fn synapses(self) -> Vec<f64> {
+        self.0.synapses
+    }
+}
+
+/// JS `breed(request: string, mother_synapses: Float64Array, father_synapses:
+/// Float64Array, random: () => number, uuid: () => string) -> BredChild`: the child
+/// of two parents (NEAT-AI#4479). The request, the numbers, the response and why it
+/// cannot panic are in `breed_json`.
+#[wasm_bindgen(js_name = breed)]
+pub fn wasm_breed(
+    request: &str,
+    mother_synapses: &[f64],
+    father_synapses: &[f64],
+    random: &RandomCallback,
+    uuid: &UuidCallback,
+) -> WasmBredChild {
+    WasmBredChild(breed_json(
+        request,
+        mother_synapses,
+        father_synapses,
+        || next_random(random),
+        || match uuid.call_uuid(&JsValue::UNDEFINED) {
+            Ok(value) => value
+                .as_string()
+                .ok_or_else(|| "the source of UUIDs did not return a string".to_owned()),
+            Err(thrown) => Err(thrown_text(&thrown)),
+        },
+    ))
 }
 
 // ---------------------------------------------------------------------------

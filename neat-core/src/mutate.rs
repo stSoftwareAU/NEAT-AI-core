@@ -104,7 +104,7 @@ use crate::prune_cleanup::{CleanupError, SynapseKey};
 use crate::prune_neuron::PruneError;
 use crate::prune_synapse::prune_synapse;
 
-use connect::random_weight;
+pub(crate) use connect::random_weight;
 use graph::Graph;
 
 pub use crate::depth::LayerBucket;
@@ -499,7 +499,7 @@ impl Creature {
 type ChosenEdge = Result<Option<Edge>, MutationError>;
 
 /// The next random number.
-fn draw(random: &mut dyn FnMut() -> f64) -> Result<f64, MutationError> {
+pub(crate) fn draw(random: &mut dyn FnMut() -> f64) -> Result<f64, MutationError> {
     let draw = random();
     if (0.0..1.0).contains(&draw) {
         Ok(draw)

@@ -170,7 +170,7 @@ fn choose<I: Iterator<Item = Edge>>(
 }
 
 /// A weight between plus and minus half of `scale`, never zero.
-pub(super) fn random_weight(
+pub(crate) fn random_weight(
     scale: f64,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<f64, MutationError> {
