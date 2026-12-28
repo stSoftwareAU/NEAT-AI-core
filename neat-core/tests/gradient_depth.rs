@@ -175,6 +175,25 @@ fn a_saturated_squash_stops_the_gradient_and_is_named() -> Result<(), Box<dyn Er
 }
 
 #[test]
+fn a_squash_too_steep_for_a_number_carries_nothing_when_nothing_arrived()
+-> Result<(), Box<dyn Error>> {
+    // The slope of Cube at 1e20 is more than an f32 holds, and STEP is flat.
+    let edges = [
+        (0, 1, 1.0, ""),
+        (1, 2, 1.0, ""),
+        (2, 3, 1.0, ""),
+        (3, 4, 1.0, ""),
+    ];
+    let creature = creature(1, &["IDENTITY", "Cube", "STEP"], &edges);
+    let profile = probe(&creature, &[1e20])?;
+    assert_eq!(
+        blamed(&profile.buckets[0]),
+        [(ZeroGradientCause::DownstreamZero, 1)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_close_runner_up_is_given_a_little() -> Result<(), Box<dyn Error>> {
     for (squash, sign) in [("MINIMUM", 1.0), ("MAXIMUM", -1.0)] {
         let edges = [

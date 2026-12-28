@@ -283,8 +283,13 @@ pub fn probe_gradient_depth(
             neuron.route(&walk.connections, network.activations(), &mut routes);
         }
         for &index in &walk.hidden {
+            // Where nothing arrived there is nothing to carry back, however steep
+            // the squash there.
             let carried = walk.deeper[index].iter().map(|&connection| {
-                gradients[walk.connections[connection].to] * routes[connection].unwrap_or(0.0)
+                match gradients[walk.connections[connection].to] {
+                    0.0 => 0.0,
+                    gradient => gradient * routes[connection].unwrap_or(0.0),
+                }
             });
             let gradient: f64 = carried.sum();
             if !gradient.is_finite() {
