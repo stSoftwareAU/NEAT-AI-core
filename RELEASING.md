@@ -230,6 +230,17 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.50.0` — Mish has its true slope (Issue #1103)
+
+- **`apply_derivative` answers the slope of core's own Mish**, negative part
+  included. It was wrong at most inputs, and 0 wherever the true slope is
+  negative. Training results change for creatures with Mish neurons.
+
+No name or signature changed.
+
+**Migration** — none for a caller that only passes the slope on. One that relied
+on Mish's slope never being negative must handle that now.
+
 ### `0.49.0` — `mutate_creature` and the outlier exports are deleted (NEAT-AI#4453)
 
 - **`mutate_creature_json`** (deprecated in `0.48.2`) and its JS export

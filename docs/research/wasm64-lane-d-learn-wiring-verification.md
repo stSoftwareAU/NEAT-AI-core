@@ -12,8 +12,13 @@ host in the downstream production training system.
 > done, and the milestone and its upstream adoption issue both closed with the
 > seven `training_data_*` exports unbound. The authoritative record is
 > [README.md § Training-data offload (WASM linear memory) — removed, Issue #415](../../README.md#training-data-offload-wasm-linear-memory--removed-issue-415).
-> The lane (d) verification content below — the `learn_flags_wiring.ts`
-> invariants and the RAM-aware selection table — is unaffected and still current.
+> The lane (d) verification content below is unaffected.
+>
+> **The acceptance model was deleted in Issue #1089.** `learn_flags_wiring.ts`
+> was a copy of the downstream formula that only its own tests read, so a change
+> downstream could never turn it red. The downstream system's own tests check the
+> real selector. The copy is in the history:
+> `git show v0.48.4:tests/perf/learn_flags_wiring.ts`.
 
 ## Purpose
 
@@ -71,10 +76,8 @@ training system on `Develop`:
 ## Verified: RAM-aware selection (lock-step with downstream)
 
 The neat-core acceptance model
-[`tests/perf/learn_flags_wiring.ts`](../../tests/perf/learn_flags_wiring.ts)
-re-derives the downstream selection and is asserted by
-[`tests/perf/learn_flags_wiring_test.ts`](../../tests/perf/learn_flags_wiring_test.ts)
-(13 "what" tests). The model's numbers were cross-checked against the production
+`tests/perf/learn_flags_wiring.ts` re-derived the downstream selection and was
+asserted by `tests/perf/learn_flags_wiring_test.ts` (13 "what" tests). The model's numbers were cross-checked against the production
 **real** memory-calc helper (Deno 2.9.0 host):
 
 | Host (total / available) | `--max-old-space-size` (model) | production selector | Heap + 1536 headroom ≤ total? |
@@ -86,7 +89,7 @@ re-derives the downstream selection and is asserted by
 | 64 GB / 65536 MB | **24576** (capped) | 24576 | 26112 ≤ 65536 ✓ |
 | 2 GB / 2048 MB | **1536** (floor) | 1536 | — (below the 4 GB support tier) |
 
-Invariants the tests pin — the acceptance criterion *"flags are RAM-aware (no
+Invariants the tests pinned — the acceptance criterion *"flags are RAM-aware (no
 regression / new OOME on smaller hosts)"*:
 
 - **Budget-fit:** on every supported tier (4/8/16/32/64 GB) the selected heap
@@ -99,9 +102,7 @@ regression / new OOME on smaller hosts)"*:
   marker; a clean or already-marked exit stays silent.
 
 The authoritative CI gate for the production selector remains the downstream
-system's own memory-calc heap-size / host-floor tests; this model is the
-neat-core-side lock-step check so a downstream formula drift is visible from the
-milestone repo too.
+system's own memory-calc heap-size / host-floor tests.
 
 ## 8 GB-host end-to-end status
 
@@ -123,10 +124,7 @@ milestone repo too.
 ## Reproduce
 
 ```bash
-# neat-core acceptance model (this repo)
-deno test tests/perf/learn_flags_wiring_test.ts
-
-# cross-check against the downstream real selector (in a production checkout)
+# the downstream real selector (in a production checkout)
 bash -c 'source <shared memory-calc helper>
   get_total_memory_gb(){ echo 8; }; get_available_memory_mb(){ echo 8192; }
   get_max_heap_size'   # → 4326
