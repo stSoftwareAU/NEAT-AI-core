@@ -16,10 +16,10 @@
 # a credential left in .git/config would be sent beside this one.
 #
 # What it keeps true, so no caller has to:
-#   - git and base64 run from absolute paths, every git call disables hooks, and
+#   - git runs from its absolute path, every git call disables hooks, and
 #     no repository script runs while the token is in the environment;
-#   - the token reaches git only as a per-command `extraheader`, never on disk,
-#     and its base64 form is masked in the log;
+#   - the token reaches git only through a per-command credential helper, over a
+#     pipe: never in git's arguments, on disk or in the log (NEAT-AI#4400);
 #   - a caller that ran scripts can hand its change over as a patch from a job
 #     without the token, and only the paths it names are applied;
 #   - a head branch deleted while the job ran is a notice, but an unreachable
@@ -153,10 +153,15 @@ runs:
           echo "::error title=No push credential::no App token and no ACTIONS_PUSH for '$GITHUB_ACTOR', so the change above cannot be pushed"
           exit 1
         fi
-        # GitHub masks the token itself, not its base64 form.
-        auth="$(printf 'x-access-token:%s' "$token" | /usr/bin/base64 -w0)"
-        echo "::add-mask::${auth}"
-        remote_c() { git_c -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" "$@"; }
+        # git asks this helper for the token over a pipe, so it is never in git's
+        # arguments, which every process on the runner can read. The empty
+        # helper drops any already configured, which could store the token.
+        # shellcheck disable=SC2016  # the helper expands the variable, not this script
+        remote_c() {
+          BOT_PUSH_TOKEN="$token" git_c -c credential.helper= \
+            -c credential.https://github.com/.helper='!f() { test "$1" = get || return 0; echo username=x-access-token; echo "password=$BOT_PUSH_TOKEN"; }; f' \
+            "$@"
+        }
 
         git_c config user.name "github-actions[bot]"
         git_c config user.email "41898282+github-actions[bot]@users.noreply.github.com"

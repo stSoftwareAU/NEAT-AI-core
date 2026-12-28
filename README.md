@@ -2746,6 +2746,10 @@ crate shares the rewrite without changing either parser contract. The normal
 quality gate builds an isolated consumer and checks midpoint parsing, and checks
 that the rewrite package's resolved dependency graph remains empty.
 
+It also holds the squash maths (`squash`) and the matching slopes
+(`derivative::apply_derivative`), so Discovery can use core's formulas instead of
+its own. `neat-core` re-exports both under their existing paths.
+
 ### Shared CLI cancellation and logging (Issue #998)
 
 `neat-cli` is a native-only workspace crate holding the one copy of the
