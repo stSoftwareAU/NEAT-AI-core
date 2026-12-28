@@ -87,11 +87,11 @@ make_family() {
 
 @test "a stale Deno pin is refused until it matches core" {
   make_family
-  local pin="$FAMILY/NEAT-AI-Lamarck/.deno-version"
+  local pin="$FAMILY/NEAT-AI-Refinery/.deno-version"
   printf '2.9.8\n' > "$pin"
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/.deno-version (working tree)"* ]]
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Refinery/.deno-version (working tree)"* ]]
   cp "$CORE/.deno-version" "$pin"
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 0 ]
@@ -100,12 +100,12 @@ make_family() {
 
 @test "a stale Deno checker is refused until it matches core" {
   make_family
-  local checker="$FAMILY/NEAT-AI-Lamarck/scripts/check-deno-pin.sh"
+  local checker="$FAMILY/NEAT-AI-Refinery/scripts/check-deno-pin.sh"
   cp "$CORE/scripts/check-deno-pin.sh" "$checker"
   drift_one_byte "$checker"
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/scripts/check-deno-pin.sh (working tree)"* ]]
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Refinery/scripts/check-deno-pin.sh (working tree)"* ]]
   cp "$CORE/scripts/check-deno-pin.sh" "$checker"
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 0 ]
@@ -127,15 +127,15 @@ make_family() {
 
 @test "a committed stale Deno pin is refused even after an uncommitted refresh" {
   make_family
-  local pin="$FAMILY/NEAT-AI-Lamarck/.deno-version"
+  local pin="$FAMILY/NEAT-AI-Refinery/.deno-version"
   printf '2.9.8\n' > "$pin"
-  commit_all NEAT-AI-Lamarck stale-pin
+  commit_all NEAT-AI-Refinery stale-pin
   cp "$CORE/.deno-version" "$pin"
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Lamarck/.deno-version (HEAD)"* ]]
-  [[ "$output" != *"differing copy NEAT-AI-Lamarck/.deno-version (working tree)"* ]]
-  commit_all NEAT-AI-Lamarck refresh-pin
+  [[ "$output" == *"BLOCKED differing copy NEAT-AI-Refinery/.deno-version (HEAD)"* ]]
+  [[ "$output" != *"differing copy NEAT-AI-Refinery/.deno-version (working tree)"* ]]
+  commit_all NEAT-AI-Refinery refresh-pin
   run bash "$GUARD" --workspace "$FAMILY"
   [ "$status" -eq 0 ]
   [[ "$output" == *"PASS: every expected copy matches NEAT-AI-core byte for byte"* ]]

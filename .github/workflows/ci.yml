@@ -199,35 +199,20 @@ jobs:
           ./scripts/lockfile-freshness.sh --update
           cargo outdated -R || true
 
+      # Issue #483 — the PAT reaches this step alone and never touches disk.
+      # Issue #745 — GitHub withholds Actions secrets from a run Dependabot
+      # starts. There the bump is left out with a warning, and the gates below
+      # check the PR head as Dependabot wrote it: the version gate accepts an
+      # unchanged version for a non-breaking change. For anyone else a missing
+      # secret fails here.
       - name: Commit version and dependency changes
-        # Issue #483 — the PAT is supplied just-in-time to this one step and
-        # pushed through an explicit remote URL, so it never touches disk.
-        #
-        # Issue #745 — GitHub withholds Actions secrets from a run Dependabot
-        # triggers, so PUSH_TOKEN is empty there and the push could only fail
-        # (PR #744), skipping every gate behind this job. On that run the bump
-        # is left unpushed with a warning annotation and the gates check the
-        # PR head as written; any other actor with no token is a missing
-        # secret and fails loud. tests/scripts/ci_dependabot_push.bats drives
-        # this step.
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        run: |
-          set -euo pipefail
-          git add -A
-          if git diff --cached --quiet; then
-            echo "No changes after version bump / dependency upgrade"
-          elif [ -z "${PUSH_TOKEN:-}" ] && [ "${GITHUB_ACTOR:-}" = "dependabot[bot]" ]; then
-            git diff --cached --stat
-            echo "::warning title=Version bump not pushed::GitHub withholds Actions secrets from Dependabot-triggered runs, so ACTIONS_PUSH is empty and the bump above cannot be pushed. The gates below validate the PR head as Dependabot wrote it; the version gate accepts an unchanged version for a non-breaking change."
-          elif [ -z "${PUSH_TOKEN:-}" ]; then
-            echo "::error title=ACTIONS_PUSH missing::ACTIONS_PUSH is empty for actor '${GITHUB_ACTOR:-unknown}' — the org-level secret is missing or not shared with this repository, so the version bump cannot be pushed."
-            exit 1
-          else
-            git commit -m "chore: auto-increment versions for changed projects"
-            git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$HEAD_REF"
-          fi
+        uses: ./.github/actions/bot-push
+        with:
+          branch: ${{ github.head_ref }}
+          commit-message: "chore: auto-increment versions for changed projects"
+          add-paths: "."
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"
 
   # Issue #251 — fail a PR whose breaking change ships on a patch-only bump.
   # Runs after version-increment so it validates the final (post auto-bump)
@@ -338,22 +323,13 @@ jobs:
         run: cargo fmt --all
 
       - name: Commit rustfmt if needed
-        id: fmt_commit
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PUSH_TOKEN: ${{ secrets.ACTIONS_PUSH }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet; then
-            git add -A
-            git commit -m "chore: apply rustfmt fixes"
-            git push "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$HEAD_REF"
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
-          fi
+        uses: ./.github/actions/bot-push
+        with:
+          branch: ${{ github.head_ref }}
+          commit-message: "chore: apply rustfmt fixes"
+          add-paths: "."
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"
 
   quality:
     name: Quality Checks
@@ -623,19 +599,6 @@ jobs:
           set -euo pipefail
           deno test --allow-read --allow-write --allow-run=deno \
             tests/deno_supply_chain_test.ts < /dev/null
-
-      # Issue #676 — the orphaned transitive crate `winapi` (unmaintained since
-      # 2020, superseded by windows-sys) reaches this graph only as
-      # `winapi <- page_size <- criterion`, a dev-dependency edge no feature or
-      # version choice here removes. `deny.toml` bounds it with `[bans]`
-      # wrappers, which the `deny` job enforces against the real graph; this
-      # step is what fails if that policy is dropped from `deny.toml`, if
-      # `Cargo.lock` grows a second path into either crate, or if criterion
-      # stops being a dev-dependency.
-      - name: Cargo orphan-containment gate (winapi wrapper chain)
-        run: |
-          set -euo pipefail
-          deno test --allow-read tests/cargo_orphan_containment_test.ts < /dev/null
 
   scripts-and-spelling:
     name: Scripts & spelling

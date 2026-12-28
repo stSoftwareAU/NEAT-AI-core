@@ -421,6 +421,43 @@ TOML
   [[ "$output" != *"was not used in the crate graph"* ]]
 }
 
+@test "a consumer that locks two core releases is re-locked onto the candidate for both" {
+  command -v cargo >/dev/null || skip "cargo is required to compile the fixture consumer"
+  use_local_family_remotes
+  # Forests' shape: it pins the newest core release and a Rebase release that
+  # still pins the one before, so its Cargo.lock names both and a bare
+  # `cargo update --package neat-core` is refused as ambiguous.
+  write_candidate_core 0.16.0
+  publish_released_core 0.15.9
+  sed -i.bak 's/0\.15\.9/0.15.10/' "$WORK/released/neat-core/Cargo.toml"
+  git -C "$WORK/released" -c user.email=fixture@example.com -c user.name=fixture \
+    commit -q -a -m next
+  git -C "$WORK/released" tag v0.15.10
+  git -C "$WORK/released" push -q "$WORK/remotes/NEAT-AI-core" HEAD:main v0.15.10
+  mkdir -p "$WORK/rebase/src"
+  cat >"$WORK/rebase/Cargo.toml" <<'TOML'
+[package]
+name = "neat-ai-rebase"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.9" }
+TOML
+  printf 'pub fn grafted() -> u32 { neat_core::candidate_only() }\n' >"$WORK/rebase/src/lib.rs"
+  make_bare_repo "$WORK/remotes/NEAT-AI-Rebase" main "$WORK/rebase" v0.1.0
+  PIN_DEP_LINE='neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.15.10" }
+neat-ai-rebase = { git = "https://github.com/stSoftwareAU/NEAT-AI-Rebase", tag = "v0.1.0" }'
+  APP_BODY='pub fn go() -> u32 { neat_core::candidate_only() + neat_ai_rebase::grafted() }'
+  PIN_COMMIT_LOCK=1
+  export PIN_DEP_LINE APP_BODY PIN_COMMIT_LOCK
+  publish_pinned_consumer
+  [ "$(grep -c '^name = "neat-core"$' "$WORK/pinned/Cargo.lock")" -eq 2 ]
+  run "$SCRIPT" --registry "$REGISTRY" --core "$WORK/candidate"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"✅ stSoftwareAU/Pinned compiles against this core"* ]]
+}
+
 @test "a --core path carrying a quote is refused rather than written into a [patch] string" {
   # The candidate path is interpolated into a TOML string; a quote in it would
   # produce a manifest cargo reads as something else entirely.

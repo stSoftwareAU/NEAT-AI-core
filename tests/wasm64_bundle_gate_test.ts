@@ -234,18 +234,11 @@ Deno.test("required surface includes both typed compaction transports", () => {
   }
 });
 
-Deno.test("required surface includes the outlier repair NEAT-AI calls", () => {
-  // NEAT-AI#4340: ModWeight and ModBias step outliers only through these.
-  for (const name of ["shrink_outlier", "pick_outlier"]) {
-    assert(
-      REQUIRED_WASM_EXPORTS.includes(name),
-      `${name} must be gated in wasm`,
-    );
-    assert(
-      REQUIRED_GLUE_EXPORTS.includes(name),
-      `${name} must be gated in glue`,
-    );
-  }
+Deno.test("required surface includes the mutation turn NEAT-AI calls", () => {
+  // NEAT-AI#4453: every mutation NEAT-AI makes goes through this.
+  const name = "mutate_creature_turn";
+  assert(REQUIRED_WASM_EXPORTS.includes(name), `${name} must be gated in wasm`);
+  assert(REQUIRED_GLUE_EXPORTS.includes(name), `${name} must be gated in glue`);
 });
 
 Deno.test("required surface includes the error recorder NEAT-AI calls", () => {

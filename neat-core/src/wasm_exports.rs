@@ -28,9 +28,6 @@ use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
-use crate::magnitude_outlier_repair::{pick_outlier, shrink_outlier};
-#[allow(deprecated)]
-use crate::mutate_json::mutate_creature_json;
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::prune_json::{prune_neuron_json, prune_synapse_json};
 use crate::range::{apply_get_range, apply_limit_range, apply_validate_range};
@@ -488,14 +485,6 @@ pub fn wasm_score_verified_prune(
 // response and why it cannot panic are in `mutate_turn_json`.
 // ---------------------------------------------------------------------------
 
-/// JS `mutate_creature(request: string, random: () => number) -> string`, which
-/// `mutate_creature_turn` replaces. It goes for NEAT-AI#4453, once NEAT-AI calls that.
-#[wasm_bindgen(js_name = mutate_creature)]
-#[allow(deprecated)]
-pub fn wasm_mutate_creature(request: &str, random: &RandomCallback) -> String {
-    mutate_creature_json(request, || next_random(random))
-}
-
 /// JS `mutate_creature_turn(request: string, random: () => number) -> string`: every
 /// mutation of a creature's turn, and the repair after them, in one copy of it.
 #[wasm_bindgen(js_name = mutate_creature_turn)]
@@ -566,29 +555,6 @@ pub fn wasm_apply_remove_neuron_compensation_rows(
         delta_weight,
     )
     .map_err(|error| JsValue::from_str(&error))
-}
-
-// ---------------------------------------------------------------------------
-// shrink_outlier / pick_outlier — graduated magnitude repair (NEAT-AI#4340).
-//
-// The decade step and the decade-weighted pick are
-// `crate::magnitude_outlier_repair`; these shims rename them for JS and turn a
-// refusal into a thrown error carrying its message, so NEAT-AI's ModWeight and
-// ModBias keep no copy of the maths.
-// ---------------------------------------------------------------------------
-
-/// JS `shrink_outlier(value, limit) -> number`; throws on a refusal.
-#[wasm_bindgen(js_name = shrink_outlier)]
-pub fn wasm_shrink_outlier(value: f64, limit: f64) -> Result<f64, JsValue> {
-    shrink_outlier(value, limit).map_err(|error| JsValue::from_str(&error.to_string()))
-}
-
-/// JS `pick_outlier(values: Float64Array, limit, draw) -> number`; throws on a refusal.
-#[wasm_bindgen(js_name = pick_outlier)]
-pub fn wasm_pick_outlier(values: &[f64], limit: f64, draw: f64) -> Result<u32, JsValue> {
-    let index =
-        pick_outlier(values, limit, draw).map_err(|error| JsValue::from_str(&error.to_string()))?;
-    u32::try_from(index).map_err(|_| JsValue::from_str("outlier index does not fit in u32"))
 }
 
 // ---------------------------------------------------------------------------
