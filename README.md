@@ -2288,9 +2288,10 @@ remove. `AddConnection` adds one from any neuron to a later one, and
 limit back towards it. `ModifySquash` gives a neuron another squash, and
 `SwapNeurons` swaps the squash and bias of two. Both fit the neurons'
 connections to what they now compute, and change nothing where that cannot be
-done. `Creature::mutate_with` takes `MutationOptions`, which tune them. The other
-operators follow, one step at a time. Where these differ from the TypeScript on
-purpose is listed at the top of `mutate.rs`.
+done. `AddNeuron` adds a neuron between two others, and `SubNeuron` and
+`SubConnection` take a neuron or a connection away, with whatever that strands.
+`Creature::mutate_with` takes `MutationOptions`, which tune them. Where these
+differ from the TypeScript on purpose is listed at the top of `mutate.rs`.
 
 Over the WASM boundary it is `mutate_creature(request, random) -> response`
 (`mutate_json.rs`), where `random` is the host's own `() => number`.

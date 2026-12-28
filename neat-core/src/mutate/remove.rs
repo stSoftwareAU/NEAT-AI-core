@@ -1,11 +1,13 @@
-//! The operators that take one connection away.
+//! What the operators that take a connection or a neuron away leave behind.
+
+use std::collections::HashSet;
 
 use super::MutationError;
 use super::graph::{Edge, Graph};
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
-use crate::creature::{CreatureError, CreatureExport, parse_squash_name};
+use crate::creature::{CreatureError, CreatureExport, NeuronExport, parse_squash_name};
 use crate::creature_type::Creature;
-use crate::if_graft::sort_synapses_canonically;
+use crate::if_graft::{canonical_synapse_keys, sort_synapses_canonically};
 use crate::prune_cleanup::zero_inward_activation;
 use crate::squash::aggregate_squash_patterns;
 
@@ -61,6 +63,34 @@ impl Graph<'_> {
         let kept = from < self.structure.input || self.neuron(from).neuron_type == "output";
         if from != to && !feeds && !kept {
             remove_with_orphan_cascade(&mut creature, &from_uuid);
+        }
+        sort_synapses_canonically(&mut creature);
+        Ok(creature)
+    }
+
+    /// The rows of the connections that run from any neuron to a later one, with
+    /// either end in focus.
+    pub(super) fn forward_connections(&self, in_focus: &[bool]) -> Vec<usize> {
+        let keys = canonical_synapse_keys(self.structure).into_iter();
+        keys.enumerate()
+            .filter(|&(_, (from, to, _))| from < to && (in_focus[from] || in_focus[to]))
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    /// The creature with the neuron at `index` gone, and what that strands seen
+    /// to, as in [`Self::without`].
+    pub(super) fn without_neuron(&self, index: usize) -> Result<CreatureExport, MutationError> {
+        let mut creature = self.structure.clone();
+        remove_with_orphan_cascade(&mut creature, &self.neuron(index).uuid);
+        let heard: HashSet<String> = creature
+            .synapses
+            .iter()
+            .map(|s| s.to_uuid.clone())
+            .collect();
+        let deaf = |n: &NeuronExport| n.neuron_type == "hidden" && !heard.contains(&n.uuid);
+        while let Some(place) = creature.neurons.iter().rposition(deaf) {
+            become_constant(&mut creature, place)?;
         }
         sort_synapses_canonically(&mut creature);
         Ok(creature)

@@ -167,13 +167,13 @@ impl Creature {
         let role = effect.map(|effect| self.role(index, effect));
         let record = effect.zip(role);
 
-        let mut new = choices.draw(old, record, random)?;
+        let mut new = choices.draw(Some(old), record, random)?;
         if options.deep_chain_squash_bias > 0.0
             && new.is_some_and(|new| blocks_gradient(new.squash))
             && self.run_length(index) >= options.deep_chain_min_length
             && draw(random)? < options.deep_chain_squash_bias
         {
-            new = choices.draw(old, record, random)?;
+            new = choices.draw(Some(old), record, random)?;
         }
         let Some(new) = new else {
             return Ok(None);
@@ -262,7 +262,7 @@ impl Creature {
     ///
     /// Only an `IF` hears roles, one at least of each. No aggregate hears itself,
     /// and a minimum or maximum of one value is an identity.
-    fn carry<'a>(
+    pub(super) fn carry<'a>(
         &mut self,
         uuid: &str,
         mut name: &'a str,
@@ -394,16 +394,16 @@ impl Creature {
 
 /// A squash a neuron may be given.
 #[derive(Clone, Copy)]
-struct Choice<'a> {
-    name: &'a str,
+pub(super) struct Choice<'a> {
+    pub(super) name: &'a str,
     squash: SquashType,
     weight: f64,
 }
 
-struct Choices<'a>(Vec<Choice<'a>>);
+pub(super) struct Choices<'a>(Vec<Choice<'a>>);
 
 impl<'a> Choices<'a> {
-    fn new(options: &'a MutationOptions) -> Result<Self, MutationError> {
+    pub(super) fn new(options: &'a MutationOptions) -> Result<Self, MutationError> {
         let weights: Vec<(&str, f64)> = match &options.squash_weights {
             Some(weights) => weights.iter().map(|(name, w)| (&**name, *w)).collect(),
             None => DEFAULT_WEIGHTS.to_vec(),
@@ -430,13 +430,14 @@ impl<'a> Choices<'a> {
     }
 
     /// Any but `old`: by `record` once it holds enough, and otherwise by weight.
-    fn draw(
+    pub(super) fn draw(
         &self,
-        old: SquashType,
+        old: Option<SquashType>,
         record: Option<(&SquashEffect, NeuronRole)>,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<Choice<'a>>, MutationError> {
-        let others = || self.0.iter().copied().filter(|choice| choice.squash != old);
+        let differs = |choice: &Choice<'_>| Some(choice.squash) != old;
+        let others = || self.0.iter().copied().filter(differs);
         if let Some((effect, role)) = record {
             let own = effect.roles.iter().find(|own| own.role == role);
             if let Some(own) = own.filter(|own| own.sample_count >= effect.min_samples)

@@ -33,8 +33,9 @@
 //!
 //! # Where this and the TypeScript it replaces differ
 //!
-//! - **A frozen creature is left alone, not refused.** `SubBackCon` threw when
-//!   the neuron it would strand could not be removed for a frozen neighbour.
+//! - **A frozen creature is left alone, not refused.** `SubBackCon` and
+//!   `SubNeuron` threw when what they would strand could not be removed for a
+//!   frozen neighbour.
 //! - **`SubBackCon` clears away the source it stranded.** When the target became
 //!   a constant, TypeScript looked for the source at its old index, found another
 //!   neuron, and left the source behind feeding nothing.
@@ -42,7 +43,8 @@
 //!   roles it does so in. TypeScript counted an `IF`'s roles as outward
 //!   connections, and left it feeding nothing.
 //! - **A frozen neuron is never picked to hear a new connection.** `AddSelfCon`,
-//!   `AddBackCon` and `AddSkipConnection` could pick one, and then undid it.
+//!   `AddBackCon`, `AddSkipConnection` and `AddNeuron` could pick one, and then
+//!   undid it.
 //! - **A new connection into an `IF` has a role from the start,** any of the
 //!   three. TypeScript added it without one, and its repair then drew the role.
 //! - **`AddSelfCon` passes over `IF`, `MINIMUM` and `MAXIMUM` neurons.**
@@ -60,17 +62,30 @@
 //! - **A [`SquashEffect`] offers each squash once, and only those allowed.**
 //!   TypeScript counted a squash again for every alias, and offered `SOFTMAX`,
 //!   which is a `LOGISTIC` here.
-//! - **A draw next to 1 picks the last neuron.** `ModBias` and `ModSquash` threw.
+//! - **A draw next to 1 picks the last neuron.** `ModBias`, `ModSquash` and
+//!   `SubNeuron` threw.
+//! - **The draws name the neuron `AddNeuron` adds.** TypeScript asked the platform
+//!   for its UUID, so a recorded run named it anew each time.
+//! - **That neuron always feeds another.** Unless told to go only forward,
+//!   TypeScript could give it nothing to feed but itself.
+//! - **A focus stays on the neurons it names.** `AddNeuron` in TypeScript went by
+//!   position, and the new neuron moved each later one along by one.
+//! - **An `IF` that `SubNeuron` leaves short of a role is an `IDENTITY` wherever it
+//!   stands.** TypeScript passed over the first three positions, inputs included.
+//! - **`SubNeuron` names no site,** the neuron being gone. TypeScript named the one
+//!   that took its place.
 
 use std::fmt;
 
 use serde::Deserialize;
 
-use crate::creature::CreatureError;
+use crate::creature::{CreatureError, parse_synapse_type};
 use crate::creature_type::Creature;
 use crate::creature_validate::ValidationFailure;
 use crate::frozen_topology::{FrozenCheck, check_frozen_structure};
-use crate::prune_cleanup::CleanupError;
+use crate::prune_cleanup::{CleanupError, SynapseKey};
+use crate::prune_neuron::PruneError;
+use crate::prune_synapse::prune_synapse;
 
 use connect::random_weight;
 use graph::{Edge, Graph};
@@ -81,6 +96,7 @@ pub use values::Regularisation;
 mod connect;
 mod find;
 mod graph;
+mod neurons;
 mod remove;
 mod serial_run;
 mod squash;
@@ -124,6 +140,16 @@ pub enum MutationOperator {
     /// Swap the squash and bias of two hidden neurons.
     #[serde(rename = "SWAP_NODES")]
     SwapNeurons,
+    /// Add a hidden neuron, between any neuron and a later one.
+    #[serde(rename = "ADD_NODE")]
+    AddNeuron,
+    /// Remove a hidden or constant neuron.
+    #[serde(rename = "SUB_NODE")]
+    SubNeuron,
+    /// Remove one connection from any neuron to a later one, by
+    /// [`prune_synapse()`], which rewrites what that decides.
+    #[serde(rename = "SUB_CONN")]
+    SubConnection,
 }
 
 /// What tunes the operators. The wire names are NEAT-AI's own.
@@ -132,8 +158,12 @@ pub enum MutationOperator {
 #[non_exhaustive]
 pub struct MutationOptions {
     /// The range of the weight `AddConnection` and `AddSkipConnection` give a new
-    /// connection: 1 is from -0.5 to 0.5 (NEAT-AI#3970).
+    /// connection, and `AddNeuron` the one from its new neuron: 1 is from -0.5 to
+    /// 0.5 (NEAT-AI#3970).
     pub structural_weight_scale: f64,
+    /// How many rounds of compaction leave alone a neuron `AddNeuron` adds
+    /// (NEAT-AI#3970).
+    pub structural_newborn_grace_rounds: u32,
     /// The fewest hidden neurons in single file that `AddSkipConnection` goes
     /// around. At least 2.
     pub skip_min_run_length: usize,
@@ -159,6 +189,7 @@ impl Default for MutationOptions {
     fn default() -> Self {
         Self {
             structural_weight_scale: 1.0,
+            structural_newborn_grace_rounds: 0,
             skip_min_run_length: 4,
             weight_regularisation: Regularisation::default(),
             bias_regularisation: Regularisation::default(),
@@ -237,6 +268,8 @@ pub enum MutationError {
     /// The connections of a neuron that was an `IF` could not be made one a
     /// source.
     Repair(CleanupError),
+    /// What was left without a connection could not be made whole.
+    Prune(PruneError),
 }
 
 impl fmt::Display for MutationError {
@@ -250,6 +283,7 @@ impl fmt::Display for MutationError {
             Self::BadOption(message) => f.write_str(message),
             Self::Refused(failure) => failure.fmt(f),
             Self::Repair(error) => error.fmt(f),
+            Self::Prune(error) => error.fmt(f),
         }
     }
 }
@@ -260,6 +294,7 @@ impl std::error::Error for MutationError {
             Self::Creature(error) => Some(error),
             Self::Refused(failure) => Some(failure),
             Self::Repair(error) => Some(error),
+            Self::Prune(error) => Some(error),
             Self::BadDraw(_) | Self::UnknownFocus(_) | Self::BadOption(_) => None,
         }
     }
@@ -343,6 +378,9 @@ impl Creature {
             }
             MutationOperator::ModifySquash => self.modify_squash(focus, options, random),
             MutationOperator::SwapNeurons => self.swap_neurons(focus, random),
+            MutationOperator::AddNeuron => self.add_neuron(focus, options, random),
+            MutationOperator::SubNeuron => self.remove_neuron(focus, random),
+            MutationOperator::SubConnection => self.prune_connection(focus, random),
         }
     }
 
@@ -358,16 +396,56 @@ impl Creature {
         let Some(edge) = choose(&graph, &graph.focus(focus)?, random)? else {
             return Ok(None);
         };
-        let changed = graph.without(edge)?;
-        if check_frozen_structure(self.structure(), &changed, FrozenCheck::default()).is_err() {
-            return Ok(None);
-        }
         let site = Self::wire_uuid(self.structure(), edge.1);
-        self.replace_structure(changed);
+        let mut changed = self.clone();
+        changed.replace_structure(graph.without(edge)?);
+        Ok(self.become_unless_frozen(changed, site))
+    }
+
+    /// Take a change that removed something, made at the neuron called `site`,
+    /// unless something frozen did not survive it.
+    fn become_unless_frozen(&mut self, changed: Self, site: String) -> Option<Mutation> {
+        let check = FrozenCheck::default();
+        if check_frozen_structure(self.structure(), changed.structure(), check).is_err() {
+            return None;
+        }
+        *self = changed;
         let survives = self.structure().neurons.iter().any(|n| n.uuid == site);
         let mut mutation = self.changed_at(site);
         mutation.site = mutation.site.filter(|_| survives);
-        Ok(Some(mutation))
+        Some(mutation)
+    }
+
+    /// Remove one connection from any neuron to a later one, and rewrite what
+    /// that decides.
+    fn prune_connection(
+        &mut self,
+        focus: Option<&[String]>,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Option<Mutation>, MutationError> {
+        let graph = Graph::new(self.structure());
+        let rows = graph.forward_connections(&graph.focus(focus)?);
+        let Some(&row) = pick(&rows, random)? else {
+            return Ok(None);
+        };
+        let synapse = &self.structure().synapses[row];
+        let key = SynapseKey {
+            from_uuid: synapse.from_uuid.clone(),
+            to_uuid: synapse.to_uuid.clone(),
+            role: parse_synapse_type(synapse.synapse_type.as_deref()),
+        };
+        let pruned = match prune_synapse(self.structure(), &key, None) {
+            Ok(pruned) => pruned.creature,
+            Err(
+                PruneError::Frozen { .. }
+                | PruneError::FrozenSynapse { .. }
+                | PruneError::FrozenTopology(_),
+            ) => return Ok(None),
+            Err(error) => return Err(MutationError::Prune(error)),
+        };
+        let mut changed = self.clone();
+        changed.replace_structure(pruned);
+        Ok(self.become_unless_frozen(changed, key.to_uuid))
     }
 
     /// Add the connection `choose` answers, with a weight between plus and minus

@@ -128,7 +128,7 @@ impl Graph<'_> {
 
     /// Whether a connection may be added to `index`. A frozen neuron keeps the
     /// ones it has.
-    fn takes_edges(&self, index: usize) -> bool {
+    pub(super) fn takes_edges(&self, index: usize) -> bool {
         !self.is_source_only(index) && !self.neuron(index).is_frozen()
     }
 
