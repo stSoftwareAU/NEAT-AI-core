@@ -182,32 +182,64 @@ outcome() { tail -1 "$WORK/outputs"; }
   [ ! -e "$REPO/.git/rebase-merge" ]
 }
 
-@test "no hook runs, and the encoded token is masked before git can print it" {
+@test "no hook runs, and the token is in no argument, output or git file" {
   for hook in pre-commit commit-msg pre-rebase pre-push; do
     printf '#!/bin/sh\necho "%s ran" >>"%s/hooks.log"\n' "$hook" "$WORK" >"$REPO/.git/hooks/$hook"
     chmod +x "$REPO/.git/hooks/$hook"
   done
   echo changed >"$REPO/tracked.txt"
-  run push
+  run push PUSH_TOKEN=secret-token GIT_TRACE2_EVENT="$WORK/trace.json"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ ! -e "$WORK/hooks.log" ]
-  encoded="$(printf 'x-access-token:tok' | base64 -w0)"
-  [ "$(grep -c "$encoded" <<<"$output")" -eq 1 ]
-  [[ "$output" == *"::add-mask::$encoded"* ]]
-  run grep -r "$encoded" "$REPO/.git"
-  [ "$status" -eq 1 ]
+  # The trace holds the arguments of every git process the script started.
+  grep -q '"push","origin"' "$WORK/trace.json"
+  printf '%s\n' "$output" >"$WORK/printed"
+  encoded="$(printf 'x-access-token:secret-token' | base64 -w0)"
+  run grep -rlF -e secret-token -e "$encoded" "$WORK/trace.json" "$WORK/printed" "$REPO/.git"
+  [ "$status" -eq 1 ] || { echo "the token is in: $output" >&2; return 1; }
 }
 
-@test "an earlier step cannot swap git or base64 through PATH" {
+@test "git gets the token for github.com and for no other host" {
+  echo changed >"$REPO/tracked.txt"
+  run push GIT_TRACE2_EVENT="$WORK/trace.json"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # Ask git itself which credential the push's own options would send.
+  run python3 - "$WORK/trace.json" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+starts = [e["argv"] for e in map(json.loads, open(sys.argv[1])) if e["event"] == "start"]
+(push,) = [a for a in starts if "push" in a and "origin" in a]
+options = push[1:push.index("push")]
+
+
+def credential(host):
+    return subprocess.run(
+        ["git", *options, "credential", "fill"],
+        input=f"protocol=https\nhost={host}\n\n",
+        env={**os.environ, "BOT_PUSH_TOKEN": "tok", "GIT_TERMINAL_PROMPT": "0"},
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+
+
+answer = credential("github.com")
+assert "username=x-access-token" in answer and "password=tok" in answer, answer
+assert credential("example.com") == []
+PY
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "an earlier step cannot swap git through PATH" {
   mkdir "$WORK/bin"
-  for tool in git base64; do
-    printf '#!/bin/sh\necho "%s" >>"%s/swapped.log"\nexit 1\n' "$tool" "$WORK" >"$WORK/bin/$tool"
-    chmod +x "$WORK/bin/$tool"
-  done
+  printf '#!/bin/sh\ntouch "%s/swapped"\nexit 1\n' "$WORK" >"$WORK/bin/git"
+  chmod +x "$WORK/bin/git"
   echo changed >"$REPO/tracked.txt"
   run push PATH="$WORK/bin:$PATH"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ ! -e "$WORK/swapped.log" ]
+  [ ! -e "$WORK/swapped" ]
 }
 
 @test "GITHUB_TOKEN is the last resort, and says it starts no checks" {
