@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# Tests for the Semgrep GitHub Actions workflow.
+# Tests for the Semgrep GitHub Actions workflow, and for the composite action it
+# and the other family repositories run (Issue #1106).
 #
 # Issue #330 — milestone sub-issue PRs target a shared `milestone/<slug>`
 # branch. GitHub branch-filter globs treat `*` as "any chars except /", so a
@@ -18,6 +19,7 @@ load helpers
 setup() {
   REPO_ROOT="${BATS_TEST_DIRNAME}/../.."
   WF="${REPO_ROOT}/.github/workflows/semgrep.yml"
+  ACTION="${REPO_ROOT}/.github/actions/semgrep/action.yml"
 }
 
 @test "semgrep.yml exists and is valid YAML" {
@@ -38,18 +40,21 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
-@test "semgrep.yml runs the semgrep scan on pull requests" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
+@test "semgrep.yml scans its own checkout through the shared action" {
+  require_python3
+  run python3 - "$WF" <<'PY'
+import sys
+
 import yaml
-data = yaml.safe_load(open("$WF"))
-job = data["jobs"]["semgrep"]
-runs = [s.get("run", "") for s in job["steps"]]
-assert any("semgrep" in r for r in runs), runs
+
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["semgrep"]
+checkout, scan = job["steps"]
+assert checkout["uses"].startswith("actions/checkout@"), checkout
+assert scan == {"uses": "./.github/actions/semgrep", "with": {"checkout": "false"}}, scan
+# A job-level image is pulled with a backoff nobody can tune (PR #393).
+assert "container" not in job, job["container"]
 PY
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
 # --- PR #393: registry-pull resilience -------------------------------------
@@ -103,10 +108,9 @@ STUB
 # environment the step reads. $1 = docker failures before success, $2 = pipx
 # exit status.
 setup_obtain_step() {
-  extract_step "$WF" "Obtain semgrep" "$BATS_TEST_TMPDIR"
+  extract_step "$ACTION" "Obtain semgrep" "$BATS_TEST_TMPDIR"
   make_stubs "$1" "${2:-0}"
-  export SEMGREP_IMAGE="semgrep/semgrep@sha256:$(printf 'a%.0s' {1..64})"
-  export SEMGREP_VERSION="1.170.1"
+  export SEMGREP_IMAGE="semgrep/semgrep:1.2.3@sha256:$(printf 'a%.0s' {1..64})"
 }
 
 @test "pull step retries a failing registry and succeeds once the pull works" {
@@ -138,7 +142,7 @@ setup_obtain_step() {
   [ "$status" -eq 0 ]
   [ "$(cat "${BATS_TEST_TMPDIR}/calls")" -eq 5 ]
   # The fallback must pin the same version the digest pins — never floating.
-  grep -q 'semgrep==1.170.1' "${BATS_TEST_TMPDIR}/pipx_args"
+  grep -qx 'pipx install semgrep==1.2.3' "${BATS_TEST_TMPDIR}/pipx_args"
   grep -q '^mode=pypi$' "$GITHUB_OUTPUT"
 }
 
@@ -155,120 +159,98 @@ setup_obtain_step() {
   ! grep -q '^mode=' "$GITHUB_OUTPUT"
 }
 
-@test "the PyPI fallback version tracks the digest-pinned image version" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
-import re, yaml
-env = yaml.safe_load(open("$WF")).get("env") or {}
-version = str(env.get("SEMGREP_VERSION", ""))
-assert re.fullmatch(r"\d+\.\d+\.\d+", version), version
-# The image pin carries the version in a comment; both must name the same one.
-text = open("$WF").read()
-assert f"semgrep/semgrep:{version}" in text, (
-    f"SEMGREP_VERSION {version} does not match the digest pin's version comment"
-)
-PY
-  [ "$status" -eq 0 ]
-}
+# Issue #716 — a bare digest is immutable but untrackable: an updater resolves
+# the release tag and rewrites the digest beside it. The PyPI fallback reads its
+# version from the same tag, so the two can never differ.
+@test "the image is pinned by release tag and digest, in one place" {
+  require_python3
+  run python3 - "$ACTION" "$WF" <<'PY'
+import re
+import sys
 
-# Issue #716 — a bare `@sha256:` digest is immutable but untrackable:
-# Renovate/Dependabot resolve version bumps from the release tag and rewrite the
-# digest beside it, so a pin with no tag freezes forever. The tag must sit in the
-# ref itself (not just a comment), and it must equal SEMGREP_VERSION so the
-# fallback and the container scan the same release.
-@test "SEMGREP_IMAGE pin carries its release tag beside the digest" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
-import re, yaml
-env = yaml.safe_load(open("$WF")).get("env") or {}
-image = env.get("SEMGREP_IMAGE", "")
-version = str(env.get("SEMGREP_VERSION", ""))
-m = re.fullmatch(r"([A-Za-z0-9_.\-/]+):([^@]+)@sha256:([0-9a-f]{64})", image)
-assert m, (
-    f"SEMGREP_IMAGE must be <image>:<tag>@sha256:<digest> so an updater can "
-    f"resolve a bump against it, got {image!r}"
-)
-assert m.group(2) == version, (
-    f"SEMGREP_IMAGE tag {m.group(2)!r} does not match SEMGREP_VERSION {version!r}"
-)
-PY
-  [ "$status" -eq 0 ]
-}
-
-@test "semgrep.yml has no job-level container, so the pull backoff is ours" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
 import yaml
-job = yaml.safe_load(open("$WF"))["jobs"]["semgrep"]
-assert not job.get("container"), (
-    "a job-level container: is pulled at job init with a fixed ~3s x3 backoff "
-    "that cannot be tuned; PR #393 moved the pull into a step for that reason"
-)
+
+action, workflow = (open(path).read() for path in sys.argv[1:])
+steps = yaml.safe_load(action)["runs"]["steps"]
+(obtain,) = [s for s in steps if s.get("id") == "obtain"]
+image = obtain["env"]["SEMGREP_IMAGE"]
+assert re.fullmatch(r"semgrep/semgrep:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", image), image
+assert len(re.findall(r"\d+\.\d+\.\d+@sha256", action + workflow)) == 1
 PY
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
 
-@test "the scan runs semgrep inside the digest-pinned image" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
-import re, yaml
-data = yaml.safe_load(open("$WF"))
-image = (data.get("env") or {}).get("SEMGREP_IMAGE", "")
-assert re.fullmatch(r"[A-Za-z0-9_.\-/:]+@sha256:[0-9a-f]{64}", image), image
-
-steps = data["jobs"]["semgrep"]["steps"]
-scan = [s for s in steps if s.get("name") == "Semgrep scan"]
-assert scan, [s.get("name") for s in steps]
-run = scan[0]["run"]
-assert "semgrep ci --config p/default" in run, run
-assert "\$SEMGREP_IMAGE" in run, "scan must use the pinned ref, not a tag"
-PY
-  [ "$status" -eq 0 ]
+# run_scan <mode> [NAME=VALUE…] — run the real scan step with `docker` and
+# `semgrep` replaced by programs that record what they were asked to do. The
+# stand-in container runs its command here, so the inner script is tested too.
+run_scan() {
+  local mode="$1"
+  shift
+  extract_step "$ACTION" "Semgrep scan" "$BATS_TEST_TMPDIR"
+  mkdir -p "${BATS_TEST_TMPDIR}/bin" "${BATS_TEST_TMPDIR}/home"
+  cat >"${BATS_TEST_TMPDIR}/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+while [ "$1" != "the-image" ]; do echo "docker $1"; shift; done
+shift
+env -u GITHUB_ACTIONS "$@"
+STUB
+  cat >"${BATS_TEST_TMPDIR}/bin/semgrep" <<'STUB'
+#!/usr/bin/env bash
+printf 'semgrep %s\n' "$*"
+echo "github=${GITHUB_ACTIONS:-unset}"
+exit "${SEMGREP_EXIT:-0}"
+STUB
+  chmod +x "${BATS_TEST_TMPDIR}/bin/docker" "${BATS_TEST_TMPDIR}/bin/semgrep"
+  run env HOME="${BATS_TEST_TMPDIR}/home" PATH="${BATS_TEST_TMPDIR}/bin:$PATH" \
+    GITHUB_ACTIONS=true GITHUB_WORKSPACE=/checkout SEMGREP_IMAGE=the-image \
+    SEMGREP_MODE="$mode" CONFIGS=p/default EXCLUDE_RULES="" "$@" \
+    bash --noprofile --norc -eo pipefail "${BATS_TEST_TMPDIR}/step.sh"
 }
 
-# `semgrep ci` exits 0 by default when Semgrep itself fails (NEAT-AI#4425).
-@test "every semgrep ci call fails the job when semgrep itself fails" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
-import re, yaml
-data = yaml.safe_load(open("$WF"))
-# Shell comments are dropped, so prose naming the command does not count.
-lines = [
-    line
-    for job in data["jobs"].values()
-    for step in job.get("steps", [])
-    for line in step.get("run", "").splitlines()
-    if not line.lstrip().startswith("#")
-]
-calls = [line for line in lines if re.search(r"semgrep ci\b", line)]
-assert len(calls) == 2, calls
-for call in calls:
-    assert "--no-suppress-errors" in call, call
-PY
-  [ "$status" -eq 0 ]
+@test "the container and the PyPI release run the same whole-repository scan" {
+  require_python3
+  for mode in docker pypi; do
+    run_scan "$mode" CONFIGS=$'p/default\np/security-audit' EXCLUDE_RULES="one.rule another.rule"
+    [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+    [[ "$output" == *"semgrep ci --no-suppress-errors --config=p/default --config=p/security-audit --exclude-rule=one.rule --exclude-rule=another.rule"* ]]
+    [[ "$output" == *"github=unset"* ]]
+  done
+}
+
+@test "the container scans the checkout" {
+  require_python3
+  run_scan docker
+  [[ "$output" == *"docker /checkout:/src"* ]] || { echo "$output" >&2; return 1; }
+}
+
+@test "a finding, or a Semgrep that fails, fails the job either way" {
+  require_python3
+  for mode in docker pypi; do
+    run_scan "$mode" SEMGREP_EXIT=2
+    [ "$status" -eq 2 ] || { echo "$mode: $status $output" >&2; return 1; }
+  done
+}
+
+@test "a scan with no rule set fails instead of passing" {
+  require_python3
+  run_scan docker CONFIGS=" "
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no Semgrep rule set given"* ]]
 }
 
 # `semgrep ci` refuses `--config` when SEMGREP_APP_TOKEN is set, then exits
 # without scanning (NEAT-AI#4403).
-@test "semgrep.yml never puts SEMGREP_APP_TOKEN in scope" {
-  if ! command -v python3 &>/dev/null; then
-    skip "python3 required for YAML parsing"
-  fi
-  run python3 - <<PY
-import json, yaml
+@test "neither the workflow nor the action puts SEMGREP_APP_TOKEN in scope" {
+  require_python3
+  run python3 - "$WF" "$ACTION" <<'PY'
+import json
+import sys
+
+import yaml
+
 # Parsed, so the comment naming the token does not count.
-data = yaml.safe_load(open("$WF"))
-assert "SEMGREP_APP_TOKEN" not in json.dumps(data, default=str)
+for path in sys.argv[1:]:
+    assert "SEMGREP_APP_TOKEN" not in json.dumps(yaml.safe_load(open(path)), default=str), path
 PY
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }
