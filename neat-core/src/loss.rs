@@ -198,6 +198,84 @@ pub fn mse_record(targets: &[f32], outputs: &[f32]) -> f64 {
     sq_sum * inv_outputs
 }
 
+/// The smallest value the logarithmic and relative losses take a logarithm of,
+/// or divide by.
+const LOSS_EPSILON: f64 = 1e-15;
+
+/// `value`, or `floor` when it is below it. NaN stays NaN, where `f64::max`
+/// would quietly answer `floor` and score a damaged record as a good one.
+fn at_least(value: f64, floor: f64) -> f64 {
+    if value < floor { floor } else { value }
+}
+
+/// Sum of `loss(target, output)` over a record's outputs, in output order.
+fn sum_over_outputs(targets: &[f32], outputs: &[f32], loss: impl Fn(f64, f64) -> f64) -> f64 {
+    let mut sum: f64 = 0.0;
+    for (t, o) in targets.iter().zip(outputs.iter()) {
+        sum += loss(f64::from(*t), f64::from(*o));
+    }
+    sum
+}
+
+/// `sum` times one over the number of outputs, and `0.0` when there are none.
+fn mean_over_outputs(sum: f64, outputs: &[f32]) -> f64 {
+    if outputs.is_empty() {
+        return 0.0;
+    }
+    sum * (1.0 / (outputs.len() as f64))
+}
+
+/// Per-record MAE: the mean over a record's outputs of `|target - output|`.
+///
+/// Pairs and divides as [`mse_record`] does.
+pub fn mae_record(targets: &[f32], outputs: &[f32]) -> f64 {
+    let mut sum: f64 = 0.0;
+    for (t, o) in targets.iter().zip(outputs.iter()) {
+        sum += f64::from(*t - *o).abs();
+    }
+    mean_over_outputs(sum, outputs)
+}
+
+/// Per-record MAPE: the mean over a record's outputs of
+/// `|(output - target) / max(target, 1e-15)|`.
+///
+/// Only the divisor is floored, so an output that equals its target costs
+/// nothing, a target of zero included.
+pub fn mape_record(targets: &[f32], outputs: &[f32]) -> f64 {
+    let sum = sum_over_outputs(targets, outputs, |t, o| {
+        ((o - t) / at_least(t, LOSS_EPSILON)).abs()
+    });
+    mean_over_outputs(sum, outputs)
+}
+
+/// Per-record MSLE: the sum over a record's outputs of
+/// `ln(max(target, 1e-15)) - ln(max(output, 1e-15))`.
+///
+/// It is neither squared nor averaged over the outputs, and so can be negative:
+/// that is the loss NEAT-AI has always given this name.
+pub fn msle_record(targets: &[f32], outputs: &[f32]) -> f64 {
+    sum_over_outputs(targets, outputs, |t, o| {
+        at_least(t, LOSS_EPSILON).ln() - at_least(o, LOSS_EPSILON).ln()
+    })
+}
+
+/// Per-record hinge loss: the sum over a record's outputs of
+/// `max(0, 1 - target * output)`, not averaged.
+pub fn hinge_record(targets: &[f32], outputs: &[f32]) -> f64 {
+    sum_over_outputs(targets, outputs, |t, o| at_least(1.0 - t * o, 0.0))
+}
+
+/// Per-record cross entropy: the mean over a record's outputs of
+/// `-(t * ln(o) + (1 - t) * ln(1 - o))`, with `o` kept in
+/// `[1e-15, 1 - 1e-15]` so neither logarithm is of zero.
+pub fn cross_entropy_record(targets: &[f32], outputs: &[f32]) -> f64 {
+    let sum = sum_over_outputs(targets, outputs, |t, o| {
+        let o = o.clamp(LOSS_EPSILON, 1.0 - LOSS_EPSILON);
+        -(t * o.ln() + (1.0 - t) * (1.0 - o).ln())
+    });
+    mean_over_outputs(sum, outputs)
+}
+
 /// Fused activate + MSE (Mean Squared Error) calculation for batch scoring.
 ///
 /// This is a scoring fast-path designed to minimise JS/WASM boundary crossings:
@@ -494,7 +572,7 @@ fn interleaved_error_sum<const R: usize>(
 /// Like `mse_sum_batch_packed`, this processes a batch of `[inputs..., targets...]` records
 /// in a single WASM call, returning the sum of per-record MAE errors.
 ///
-/// MAE formula per record: (1/n) * Σ|target - output|
+/// MAE formula per record ([`mae_record`]): (1/n) * Σ|target - output|
 ///
 /// # Arguments
 /// * `network` - The compiled network to activate
@@ -514,25 +592,12 @@ pub fn mae_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        0.0
-    };
-
-    packed_record_scan(network, config, |targets, outputs| {
-        // Per-record MAE = mean(|target - output|)
-        let mut abs_sum: f64 = 0.0;
-        for (t, o) in targets.iter().zip(outputs.iter()) {
-            abs_sum += ((*t - *o) as f64).abs();
-        }
-        abs_sum * inv_outputs
-    })
+    packed_record_scan(network, config, mae_record)
 }
 
 /// Fused activate + Cross Entropy calculation for batch scoring.
 ///
-/// Cross Entropy formula per record: -(1/n) * Σ(t * log(o) + (1-t) * log(1-o))
+/// Cross Entropy formula per record ([`cross_entropy_record`]): -(1/n) * Σ(t * log(o) + (1-t) * log(1-o))
 /// Output values are clamped to [1e-15, 1-1e-15] to prevent log(0).
 ///
 /// # Arguments
@@ -553,30 +618,12 @@ pub fn cross_entropy_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        0.0
-    };
-
-    const EPSILON: f64 = 1e-15;
-
-    packed_record_scan(network, config, |targets, outputs| {
-        // Per-record Cross Entropy = -(1/n) * Σ(t * log(o) + (1-t) * log(1-o))
-        let mut ce_sum: f64 = 0.0;
-        for (t, o_raw) in targets.iter().zip(outputs.iter()) {
-            let t = *t as f64;
-            // Clamp to [epsilon, 1-epsilon] to prevent log(0)
-            let o = (*o_raw as f64).clamp(EPSILON, 1.0 - EPSILON);
-            ce_sum -= t * o.ln() + (1.0 - t) * (1.0 - o).ln();
-        }
-        ce_sum * inv_outputs
-    })
+    packed_record_scan(network, config, cross_entropy_record)
 }
 
 /// Fused activate + MAPE (Mean Absolute Percentage Error) calculation for batch scoring.
 ///
-/// MAPE formula per record: (1/n) * Σ|(output - target) / max(target, ε)|
+/// MAPE formula per record ([`mape_record`]): (1/n) * Σ|(output - target) / max(target, ε)|
 ///
 /// # Arguments
 /// * `network` - The compiled network to activate
@@ -596,28 +643,12 @@ pub fn mape_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    let inv_outputs: f64 = if num_outputs > 0 {
-        1.0 / (num_outputs as f64)
-    } else {
-        0.0
-    };
-
-    const EPSILON: f64 = 1e-15;
-
-    packed_record_scan(network, config, |targets, outputs| {
-        // Per-record MAPE = (1/n) * Σ|(output - target) / max(target, ε)|
-        let mut mape_sum: f64 = 0.0;
-        for (t, o) in targets.iter().zip(outputs.iter()) {
-            let t = (*t as f64).max(EPSILON);
-            mape_sum += ((*o as f64 - t) / t).abs();
-        }
-        mape_sum * inv_outputs
-    })
+    packed_record_scan(network, config, mape_record)
 }
 
 /// Fused activate + MSLE (Mean Squared Logarithmic Error) calculation for batch scoring.
 ///
-/// MSLE formula per record: Σ(log(max(target, ε)) - log(max(output, ε)))
+/// MSLE formula per record ([`msle_record`]): Σ(log(max(target, ε)) - log(max(output, ε)))
 /// Note: Unlike MSE/MAE, MSLE does NOT divide by number of outputs per record.
 ///
 /// # Arguments
@@ -638,24 +669,12 @@ pub fn msle_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    const EPSILON: f64 = 1e-15;
-
-    packed_record_scan(network, config, |targets, outputs| {
-        // Per-record MSLE = Σ(log(max(target, ε)) - log(max(output, ε)))
-        // Note: No averaging per record to match JS implementation
-        let mut msle_sum: f64 = 0.0;
-        for (t, o) in targets.iter().zip(outputs.iter()) {
-            let t = (*t as f64).max(EPSILON);
-            let o = (*o as f64).max(EPSILON);
-            msle_sum += t.ln() - o.ln();
-        }
-        msle_sum
-    })
+    packed_record_scan(network, config, msle_record)
 }
 
 /// Fused activate + Hinge Loss calculation for batch scoring.
 ///
-/// Hinge formula per record: Σmax(0, 1 - target * output)
+/// Hinge formula per record ([`hinge_record`]): Σmax(0, 1 - target * output)
 /// Note: Unlike MSE/MAE, Hinge does NOT divide by number of outputs per record.
 ///
 /// # Arguments
@@ -676,15 +695,7 @@ pub fn hinge_sum_batch_packed(
     forward_only: bool,
 ) -> f64 {
     let config = RecordScanConfig::new(records, input_size, num_outputs, forward_only);
-    packed_record_scan(network, config, |targets, outputs| {
-        // Per-record Hinge = Σmax(0, 1 - target * output)
-        // Note: No averaging per record to match JS implementation
-        let mut hinge_sum: f64 = 0.0;
-        for (t, o) in targets.iter().zip(outputs.iter()) {
-            hinge_sum += (1.0 - (*t as f64) * (*o as f64)).max(0.0);
-        }
-        hinge_sum
-    })
+    packed_record_scan(network, config, hinge_record)
 }
 
 /// Fused activate + Categorical Error (argmax misclassification) for batch scoring.

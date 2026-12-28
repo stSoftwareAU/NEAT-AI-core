@@ -68,6 +68,7 @@ pub mod condition_quantise;
 // Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
 #[cfg(not(target_family = "wasm"))]
 pub mod corpus;
+pub mod cost;
 pub mod creature;
 pub mod creature_load;
 mod creature_memetic_wire;
@@ -377,6 +378,8 @@ pub use accumulate::{
 pub use backprop_signal::{
     BackpropConfig, BiasSignal, LearningRateStrategy, LearningSignal, WeightSignal,
 };
+// NEAT-AI#4487 — the one cost contract: names, tasks, dataset figures, stopping.
+pub use cost::{CostError, CostKind, TaskDescriptor};
 pub use derivative::apply_derivative;
 #[allow(deprecated)]
 // Issue #930 phase 1: the legacy sentinel entry point stays re-exported until the consumers migrate.
@@ -395,9 +398,10 @@ pub use fused_error::{
     apply_fused_error_distribution_counted,
 };
 pub use loss::{
-    categorical_error_sum_batch_packed, cross_entropy_sum_batch_packed, hinge_sum_batch_packed,
-    mae_sum_batch_packed, mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record,
-    mse_sum_batch_packed, msle_sum_batch_packed,
+    categorical_error_sum_batch_packed, cross_entropy_record, cross_entropy_sum_batch_packed,
+    hinge_record, hinge_sum_batch_packed, mae_record, mae_sum_batch_packed, mape_record,
+    mape_sum_batch_packed, mse_mean_record, mse_mean_streaming, mse_record, mse_sum_batch_packed,
+    msle_record, msle_sum_batch_packed,
 };
 pub use propagate_layout::{
     NeuronTemplate, PropagateLayout, SparseSelection, SynapseTemplate, select_sparse,
