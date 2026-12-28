@@ -2354,6 +2354,26 @@ Over the WASM boundary this is `genetic_compatibility`, which takes each parent'
 hidden UUIDs as a JSON array. `neat-core/tests/genetic_distance.rs` replays the
 TypeScript's recorded answers.
 
+### Giving a father his mother's names (NEAT-AI#4478)
+
+Crossover pairs neurons by UUID, and parents that grew apart can hold the same
+neuron under two names. `Creature::aligned_to` gives a father neuron the UUID of
+the mother neuron it matches. When the parents share too few hidden neurons, the
+match is by location: the same number of steps from the same input, output or
+shared neuron, the same sign of the strongest incoming weight, and the same rank
+by it. After that, hidden neurons with the same connections match.
+
+```rust
+let aligned = father.aligned_to(&mother, 0.2);
+```
+
+`father_renames` gives only the pairs of names. Over the WASM boundary that is
+all `father_renames(mother, father, location_threshold)` answers with, as
+`[["his","hers"]]`: the caller has the father, and copying him back costs more
+than matching him. A `legacy-neuron-…` name is not shared here either, and is
+never given to the father. `neat-core/tests/father_alignment.rs` replays the
+TypeScript's recorded answers.
+
 ## Related Repositories
 
 The NEAT-AI project is split across seven public repositories. Each focuses on one concern and composes with the others as shown below.

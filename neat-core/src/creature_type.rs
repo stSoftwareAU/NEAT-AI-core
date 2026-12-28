@@ -466,6 +466,25 @@ impl Creature {
         self.neuron_extras.insert(place, Extras::default());
     }
 
+    /// Give neurons the UUIDs that `renames` has for theirs, wherever they are named
+    /// but in the memetic record, which the caller has dropped.
+    pub(crate) fn rename_neurons(&mut self, renames: &HashMap<&str, &str>) {
+        let rename = |uuid: &mut String| {
+            let new = renames.get(uuid.as_str());
+            new.map(|new| (*new).clone_into(uuid)).is_some()
+        };
+        for neuron in &mut self.structure.neurons {
+            if rename(&mut neuron.uuid) {
+                // The id was made from the old UUID.
+                neuron.id = None;
+            }
+        }
+        for synapse in &mut self.structure.synapses {
+            rename(&mut synapse.from_uuid);
+            rename(&mut synapse.to_uuid);
+        }
+    }
+
     /// Set the squash of the neuron at `place`, whose connections already suit it
     /// or are about to.
     pub(crate) fn set_squash(&mut self, place: usize, squash: &str) {

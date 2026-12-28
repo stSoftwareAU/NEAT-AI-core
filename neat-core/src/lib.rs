@@ -87,6 +87,7 @@ pub mod elastic_distribution;
 pub mod error;
 // stSoftwareAU/NEAT-AI#4296 — exact value-space error past the minimum of Swish, Mish and GELU.
 mod falling_branch;
+pub mod father_alignment;
 pub mod float_format;
 // Issue #999 — shared creature-JSON test builders, behind `test-fixtures`.
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -180,6 +181,8 @@ pub use training_config::{
     GradientOrthogonalisation, TrainingConfig, TrainingConfigError, TrainingOptions,
     training_config_json,
 };
+// NEAT-AI#4478 — the father neurons that take a mother neuron's name.
+pub use father_alignment::father_renames;
 // NEAT-AI#4477 — how alike two parents are.
 pub use genetic_distance::genetic_compatibility;
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
