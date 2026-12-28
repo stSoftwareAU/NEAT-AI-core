@@ -20,6 +20,7 @@ use crate::compact_creature_json::compact_creature_json;
 use crate::creature_round_trip_json::creature_round_trip_json;
 use crate::creature_validate_json::creature_validate_json;
 use crate::creature_validate_packed::creature_validate_packed;
+use crate::depth::Wiring;
 use crate::derivative::apply_derivative;
 use crate::error::apply_calculate_error;
 use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
@@ -34,6 +35,10 @@ use crate::record_attribution::{RecordTopology, RecordTopologyInput};
 use crate::safe_zone::{apply_safe_zone_adjustment, apply_safe_zone_adjustment_batch};
 use crate::score_scan::{compute_score_components, scan_max_bias, scan_max_weight};
 use crate::squash::{SquashType, apply_squash};
+use crate::synthetic_connections::{
+    UNTRAINED_THRESHOLD, synthetic_connections_json, untrained_connections,
+};
+use crate::training_config::training_config_json;
 use crate::unsquash::apply_unsquash;
 use crate::weighted_mse::validate_output_weights_json;
 
@@ -506,6 +511,86 @@ fn next_random(random: &RandomCallback) -> Result<f64, String> {
             .ok_or_else(|| "the random source did not return a number".to_owned()),
         Err(thrown) => Err(thrown_text(&thrown)),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Depth and training setup (NEAT-AI#4488).
+//
+// The three on depth run once a mutation, so they take columns, not a creature:
+// `source_only`, 1 for an input or a constant; how many of the last neurons are
+// outputs; and the ends of each connection. They throw when these do not make a
+// `crate::depth::Wiring`.
+// ---------------------------------------------------------------------------
+
+fn wiring(source_only: &[u8], outputs: u32, from: &[u32], to: &[u32]) -> Result<Wiring, JsError> {
+    Wiring::from_columns(source_only, outputs, from, to).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// JS `neuron_depths(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array) -> Uint32Array`.
+#[wasm_bindgen(js_name = neuron_depths)]
+pub fn wasm_neuron_depths(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+) -> Result<Vec<u32>, JsError> {
+    let depths = wiring(source_only, outputs, from, to)?.depths();
+    Ok(depths.into_iter().map(|depth| depth as u32).collect())
+}
+
+/// JS `serial_chains(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array) -> Uint32Array`: for each chain, its first depth, how many
+/// members it has, and those.
+#[wasm_bindgen(js_name = serial_chains)]
+pub fn wasm_serial_chains(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+) -> Result<Vec<u32>, JsError> {
+    let chains = wiring(source_only, outputs, from, to)?.serial_chains();
+    let flat = chains
+        .into_iter()
+        .flat_map(|chain| [vec![chain.start_depth, chain.members.len()], chain.members].concat());
+    Ok(flat.map(|number| number as u32).collect())
+}
+
+/// JS `layer_bucket(source_only: Uint8Array, outputs, from: Uint32Array,
+/// to: Uint32Array, index) -> string`; throws when there is no such neuron.
+#[wasm_bindgen(js_name = layer_bucket)]
+pub fn wasm_layer_bucket(
+    source_only: &[u8],
+    outputs: u32,
+    from: &[u32],
+    to: &[u32],
+    index: u32,
+) -> Result<String, JsError> {
+    let wiring = wiring(source_only, outputs, from, to)?;
+    let index = index as usize;
+    if index >= wiring.neurons() {
+        return Err(JsError::new(&format!("there is no neuron {index}")));
+    }
+    Ok(wiring.layer_bucket(index).name().to_owned())
+}
+
+/// JS `synthetic_connections(request: string) -> string`.
+#[wasm_bindgen(js_name = synthetic_connections)]
+pub fn wasm_synthetic_connections(request: &str) -> String {
+    synthetic_connections_json(request)
+}
+
+/// JS `untrained_connections(weights: Float64Array, threshold?) -> Uint32Array`.
+#[wasm_bindgen(js_name = untrained_connections)]
+pub fn wasm_untrained_connections(weights: &[f64], threshold: Option<f64>) -> Vec<u32> {
+    let untrained = untrained_connections(weights, threshold.unwrap_or(UNTRAINED_THRESHOLD));
+    untrained.into_iter().map(|index| index as u32).collect()
+}
+
+/// JS `training_config(options: string, random: () => number) -> string`.
+#[wasm_bindgen(js_name = training_config)]
+pub fn wasm_training_config(options: &str, random: &RandomCallback) -> String {
+    training_config_json(options, || next_random(random))
 }
 
 /// Check duplicate endpoint keys with the canonical ingestion grouping policy.

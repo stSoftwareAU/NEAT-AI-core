@@ -67,6 +67,12 @@ export const REQUIRED_WASM_EXPORTS: string[] = [
   "sum_magnitude_penalties",
   "calculate_score",
   "magnitude_cost",
+  "neuron_depths",
+  "serial_chains",
+  "layer_bucket",
+  "synthetic_connections",
+  "untrained_connections",
+  "training_config",
 ];
 
 /** Bindings the generated glue must re-export for the same surface. */
@@ -90,6 +96,12 @@ export const REQUIRED_GLUE_EXPORTS: string[] = [
   "sum_magnitude_penalties",
   "calculate_score",
   "magnitude_cost",
+  "neuron_depths",
+  "serial_chains",
+  "layer_bucket",
+  "synthetic_connections",
+  "untrained_connections",
+  "training_config",
 ];
 
 /** Parsed limits of the first memory declared in a module. */
