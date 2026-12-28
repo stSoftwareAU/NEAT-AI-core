@@ -235,6 +235,32 @@ fn the_connections_to_try_are_the_ones_typescript_chose() {
     }
 }
 
+/// A forward-only creature goes by the order of its neurons, which need not be
+/// the order of their depths (NEAT-AI#4523).
+#[test]
+fn a_forward_only_creature_is_given_no_connection_backwards() {
+    // Hidden 1, 2 and 4 hear the input. Hidden 3 hears 1, so it is deeper than 4.
+    let creature = |forward_only: bool| {
+        creature(&json!({
+            "input": 1, "output": 1, "forwardOnly": forward_only,
+            "neurons": [
+                ["hidden", "TANH"], ["hidden", "TANH"], ["hidden", "TANH"], ["hidden", "TANH"],
+                ["output", "IDENTITY"],
+            ],
+            "edges": [[0, 1], [0, 2], [0, 4], [1, 3], [2, 5], [3, 5], [4, 5]],
+        }))
+    };
+    let chosen = |forward_only: bool, limit| {
+        let chosen = synthetic_connections(&creature(forward_only), limit);
+        (chosen.edges, chosen.skipped)
+    };
+    assert_eq!(chosen(false, 0), (vec![(2, 3), (4, 3)], 0));
+    assert_eq!(chosen(true, 0), (vec![(2, 3)], 0));
+    // One that cannot be made is not one the limit kept out.
+    assert_eq!(chosen(false, 1), (vec![(2, 3)], 1));
+    assert_eq!(chosen(true, 1), (vec![(2, 3)], 0));
+}
+
 #[test]
 fn a_request_for_connections_that_cannot_be_read_says_why() {
     let row = &recorded("creatures")[1];
