@@ -2301,8 +2301,7 @@ running only forward.
 Over the WASM boundary `mutate_creature_turn(request, random) -> response`
 (`mutate_turn_json.rs`) gives a creature its whole turn, every mutation and the
 repair, because copying a large creature costs far more than changing it. `random`
-is the host's own `() => number`. `mutate_creature` makes one mutation, and goes
-once NEAT-AI calls the other. `neat-core/tests/mutate.rs` replays recorded
+is the host's own `() => number`. `neat-core/tests/mutate.rs` replays recorded
 TypeScript mutations and repairs.
 
 ## Related Repositories
