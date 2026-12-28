@@ -230,6 +230,25 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.49.0` — `mutate_creature` and the outlier exports are deleted (NEAT-AI#4453)
+
+- **`mutate_creature_json`** (deprecated in `0.48.2`) and its JS export
+  `mutate_creature` are deleted, with the module `mutate_json`.
+- **`shrink_outlier` and `pick_outlier`** are no longer JS exports. The Rust
+  functions stay: `Creature::mutate` calls them.
+
+Only NEAT-AI called these, and it calls `mutate_creature_turn` since its 9.1.111.
+
+**Migration** — send the mutation as a turn of one, in `mutate_turn_json` or the
+JS `mutate_creature_turn`, and read what became of it from `mutations[0]`:
+
+```jsonc
+// Before
+{ "operator": "SUB_CONN", "focus": ["a"], "creature": {}, "options": {} }
+// After
+{ "mutations": [{ "operator": "SUB_CONN", "focus": ["a"] }], "creature": {}, "options": {} }
+```
+
 ### `0.47.0` — `CreatureError::DuplicateNeuronUuid` (Issue #1038)
 
 Two breaking counts, both on `compile_creature`'s UUID map:
