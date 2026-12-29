@@ -96,13 +96,21 @@ impl Tags {
 
     /// Set the tag called `name`, in its existing place or at the end.
     pub fn set(&mut self, name: &str, value: &str) {
-        let tag = JsonValue::Object(JsonObject::from_pairs([
-            ("name".to_owned(), JsonValue::String(name.to_owned())),
-            ("value".to_owned(), JsonValue::String(value.to_owned())),
-        ]));
+        let tag = tag(name, value);
         match self.place(name) {
             Some(place) => self.rows[place] = tag,
             None => self.rows.push(tag),
+        }
+    }
+
+    /// Add a tag unless there is one of that name with that value.
+    pub(crate) fn add(&mut self, name: &str, value: &str) {
+        let same = |tag: &JsonValue| {
+            let text = |key| tag.as_object()?.get(key)?.as_str();
+            text("name") == Some(name) && text("value") == Some(value)
+        };
+        if !self.rows.iter().any(same) {
+            self.rows.push(tag(name, value));
         }
     }
 
@@ -128,6 +136,13 @@ impl Tags {
             }
         }
     }
+}
+
+fn tag(name: &str, value: &str) -> JsonValue {
+    JsonValue::Object(JsonObject::from_pairs([
+        ("name".to_owned(), JsonValue::String(name.to_owned())),
+        ("value".to_owned(), JsonValue::String(value.to_owned())),
+    ]))
 }
 
 fn tag_name(tag: &JsonValue) -> Option<&str> {
@@ -231,6 +246,20 @@ impl Creature {
     #[must_use]
     pub const fn memetic(&self) -> Option<&JsonObject> {
         self.memetic.as_ref()
+    }
+
+    /// Take `record`, in the shape that [`Self::memetic`] gives, as what this
+    /// creature remembers. What names nothing here is left out.
+    ///
+    /// # Errors
+    /// [`reason::MEMETIC`] when the record is not of that shape. The creature is then
+    /// unchanged.
+    pub fn set_memetic(&mut self, record: JsonObject) -> Result<(), ValidationFailure> {
+        serde_json::from_value::<MemeticExport>(serde_json::Value::Object(record.to_serde()))
+            .map_err(|error| ValidationFailure::validation(reason::MEMETIC, error.to_string()))?;
+        self.memetic = Some(record);
+        self.prune_memetic();
+        Ok(())
     }
 
     /// Drop the memetic record.
