@@ -22,6 +22,13 @@
 //! mutation. That is a change of its own, as is anything else that reading the
 //! creature put right, such as a weight out of range.
 //!
+//! `remember` may be absent, and then the changed creature has no memetic record.
+//! With it, `{ "score": 0.5 }`, the creature inherits the record it had
+//! ([`Creature::inherit_memetic`]). When there is none that it can inherit, and there
+//! is a `score`, its own before the turn, a record is started from it
+//! ([`Creature::start_memetic`]). A creature that reading put right is not the one
+//! that had that score, so it remembers nothing.
+//!
 //! A neuron that an earlier mutation removed leaves the focus of the later ones,
 //! and a focus left empty is the whole creature, as one sent empty is.
 //!
@@ -63,6 +70,8 @@ struct Request {
     options: MutationOptions,
     #[serde(default)]
     repair: Option<Repair>,
+    #[serde(default)]
+    remember: Option<Remember>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +86,13 @@ struct Requested {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Repair {
     forward_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Remember {
+    #[serde(default)]
+    score: Option<f64>,
 }
 
 #[derive(Default, Serialize)]
@@ -133,6 +149,13 @@ fn mutate(
     let (mut creature, report) =
         Creature::load_value(&request.creature, &options).map_err(failure)?;
 
+    let sound = LoadReport {
+        pruned_memetic: 0,
+        ..report
+    } == LoadReport::default();
+    let remember = request.remember.as_ref().filter(|_| sound);
+    let before = remember.map(|remember| (creature.clone(), remember.score));
+
     let mut thrown = None;
     let mut draw = || {
         random().unwrap_or_else(|message| {
@@ -148,6 +171,15 @@ fn mutate(
     );
     let (changed, mutations) =
         turn.map_err(|error| assertion(thrown.unwrap_or_else(|| error.to_string())))?;
+    if changed {
+        creature.clear_memetic();
+        if let Some((before, score)) = &before
+            && !creature.inherit_memetic(before)
+            && let Some(score) = score
+        {
+            creature.start_memetic(before, *score);
+        }
+    }
     let creature = changed.then(|| creature.to_json()).transpose()?;
     Ok(Response {
         ok: true,

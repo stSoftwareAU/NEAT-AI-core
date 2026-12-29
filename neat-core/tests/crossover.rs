@@ -3,7 +3,9 @@
 //! `golden/crossover.md` says where the recorded children are from.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
+use neat_core::creature_validate::ValidateOptions;
 use neat_core::crossover::{BreedOptions, CrossoverError};
 use neat_core::{BredChild, Creature, breed_json};
 use serde_json::{Value, json};
@@ -48,7 +50,7 @@ fn breed(case: &Value) -> (Option<Value>, usize) {
 }
 
 /// Every child, and every random answer, is the one that NEAT-AI's TypeScript
-/// recorded. The memetic record is NEAT-AI's to make.
+/// recorded. The memetic record comes with [`breed_json`].
 #[test]
 fn makes_the_recorded_children() {
     let recorded: Value = serde_json::from_str(RECORDED).unwrap();
@@ -72,6 +74,105 @@ fn makes_the_recorded_children() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The neurons of `creature` by UUID, each with its type, bias, squash and
+/// whether it is frozen, and with the source and role of each synapse it hears.
+fn neurons_and_sources(creature: &Value) -> BTreeMap<&str, ([&Value; 4], BTreeSet<[&str; 2]>)> {
+    fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+        value[key].as_str().unwrap_or_default()
+    }
+    let neurons = creature["neurons"].as_array().unwrap().iter();
+    let mut heard: BTreeMap<_, _> = neurons
+        .map(|neuron| {
+            let parts = ["type", "bias", "squash", "frozen"].map(|key| &neuron[key]);
+            (text(neuron, "uuid"), (parts, BTreeSet::new()))
+        })
+        .collect();
+    for synapse in creature["synapses"].as_array().unwrap() {
+        let sources = &mut heard.get_mut(text(synapse, "toUUID")).unwrap().1;
+        sources.insert([text(synapse, "fromUUID"), text(synapse, "type")]);
+    }
+    heard
+}
+
+/// Whether `child` has what `parent` froze as the parent has it, tags aside. Unless
+/// `all`, a neuron or a synapse that the child does not have is no matter.
+fn keeps_frozen(child: &Value, parent: &Value, all: bool) -> bool {
+    let (hers, its) = (neurons_and_sources(parent), neurons_and_sources(child));
+    let ends = |synapse: &Value| ["fromUUID", "toUUID", "type"].map(|key| synapse[key].clone());
+    let synapses = child["synapses"].as_array().unwrap();
+    let neurons_kept = hers
+        .iter()
+        .filter(|(_, ([_, _, _, frozen], _))| **frozen == true)
+        .all(|(uuid, heard)| its.get(uuid).map_or(!all, |found| found == heard));
+    let synapses_kept = parent["synapses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|synapse| synapse["frozen"] == true)
+        .all(|frozen| {
+            let found = synapses.iter().find(|s| ends(s) == ends(frozen));
+            found.map_or(!all, |found| found == frozen)
+        });
+    neurons_kept && synapses_kept
+}
+
+/// The recorded children are of a few draws. These are of many: whatever they
+/// are, a child is whole, is no copy, and has what its parents froze.
+#[test]
+fn any_draws_make_a_whole_child_or_none() {
+    let recorded: Value = serde_json::from_str(RECORDED).unwrap();
+    // xorshift64, so that a failure can be made again.
+    let mut state = 4_482_u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let saved = |creature: &Creature| -> Value {
+        serde_json::from_str(&creature.to_json().unwrap()).unwrap()
+    };
+    let (mut children, mut next_uuid) = (0, 0);
+    for case in recorded["cases"].as_array().unwrap() {
+        let options: BreedOptions = serde_json::from_value(case["options"].clone()).unwrap();
+        let (mother, father) = (load(&case["mother"]), load(&case["father"]));
+        for (mother, father) in [(&mother, &father), (&father, &mother)] {
+            let parents = [saved(mother), saved(father)];
+            for run in 0..20 {
+                let context = format!("{}, run {run}", case["name"]);
+                let mut fresh = || {
+                    next_uuid += 1;
+                    format!("new-{next_uuid}")
+                };
+                let child = mother
+                    .breed(father, &options, &mut random, &mut fresh)
+                    .unwrap_or_else(|error| panic!("{context}: {error}"));
+                let Some(child) = child else { continue };
+                children += 1;
+                let child = saved(&child);
+                // Loading refuses a synapse to nowhere and a second neuron of one name.
+                let forward_only = child["forwardOnly"] == true;
+                let whole = ValidateOptions {
+                    forward_only,
+                    ..ValidateOptions::default()
+                };
+                let reloaded = Creature::from_json(&child.to_string()).unwrap();
+                reloaded
+                    .validate(&whole)
+                    .unwrap_or_else(|failure| panic!("{context}: {failure}"));
+                for (parent, all) in parents.iter().zip([true, false]) {
+                    assert_eq!(child["input"], parent["input"], "{context}");
+                    assert_eq!(child["output"], parent["output"], "{context}");
+                    assert!(keeps_frozen(&child, parent, all), "{context}: {child}");
+                    let same = |key: &str| child[key] == parent[key];
+                    assert!(!same("neurons") || !same("synapses"), "{context}: a copy");
+                }
+            }
+        }
+    }
+    assert!(children > 1_200, "only {children} children");
+}
+
 /// `a` with each number as JavaScript has it: one kind, so 1 is 1.0.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -88,7 +189,17 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Synapses go in and out as numbers without a change to the child.
+/// `answer` with the weights that its child remembers in one order, as the order
+/// says nothing.
+fn sorted(mut answer: Value) -> Value {
+    if let Some(Value::Array(rows)) = answer.pointer_mut("/creature/memetic/weights") {
+        rows.sort_by_key(|row| (row["fromUUID"].to_string(), row["toUUID"].to_string()));
+    }
+    answer
+}
+
+/// Synapses go in and out as numbers without a change to the child, and the child
+/// has the memetic record that NEAT-AI's TypeScript gave it.
 #[test]
 fn makes_the_recorded_children_from_numbers() {
     let recorded: Value = serde_json::from_str(RECORDED).unwrap();
@@ -111,11 +222,9 @@ fn makes_the_recorded_children_from_numbers() {
         );
         let mut expected = json!({ "ok": true });
         if let Some(child) = case["expected"].as_object() {
-            let mut child = child.clone();
-            child.remove("memetic");
-            expected["creature"] = child.into();
+            expected["creature"] = child.clone().into();
         }
-        let answer = whole(&answer);
+        let (answer, expected) = (sorted(whole(&answer)), sorted(expected));
         assert!(
             same(&answer, &expected),
             "{}:\n  made {answer}\n  not  {expected}",

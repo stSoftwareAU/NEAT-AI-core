@@ -18,7 +18,7 @@ use crate::creature_validate::{ValidationFailure, reason};
 use crate::js_json::{JsonObject, JsonValue, number_text};
 
 /// How many ancestors deep a record keeps, `DEFAULT_ANCESTRY_DEPTH` in NEAT-AI.
-const MAX_ANCESTRY_DEPTH: usize = 3;
+pub(crate) const MAX_ANCESTRY_DEPTH: usize = 3;
 
 /// What the record's references are checked against.
 pub(crate) struct MemeticGraph<'a> {

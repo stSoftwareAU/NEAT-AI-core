@@ -9,7 +9,9 @@ use neat_core::squash_trial::{
     classify_trial, squash_trial,
 };
 use neat_core::topology_invariants::IfFault;
-use neat_core::{CreatureExport, compile_creature, parse_creature_json};
+use neat_core::{
+    Creature, CreatureExport, SynapseType, ValidateOptions, compile_creature, parse_creature_json,
+};
 
 fn creature(json: &str) -> CreatureExport {
     parse_creature_json(json).expect("test fixture parses")
@@ -580,4 +582,86 @@ fn a_legacy_alias_may_still_change_to_a_different_squash() {
     assert_eq!(outputs(&parent, &[-2.0]), vec![0.0]);
     let tanh = outputs(&trial.creature, &[-2.0]);
     assert!((tanh[0] - (-2.0f32).tanh()).abs() < 1e-6, "{tanh:?}");
+}
+
+/// An `IF` that hears `input-0` twice, in a creature with something in every
+/// place that the export has no field for.
+const WHOLE: &str = r#"{"input":3,"output":1,
+"neurons":[
+  {"type":"hidden","uuid":"h-1","bias":0.5,"squash":"IF","tags":[{"name":"found","value":"here"}]},
+  {"type":"output","uuid":"output-0","bias":0,"squash":"TANH"}],
+"synapses":[
+  {"weight":0.25,"fromUUID":"input-0","toUUID":"h-1","type":"positive","tags":[{"name":"a","value":"1"}]},
+  {"weight":0.5,"fromUUID":"input-0","toUUID":"h-1","type":"condition","tags":[{"name":"a","value":"1"},{"name":"b","value":"2"}]},
+  {"weight":2,"fromUUID":"input-1","toUUID":"h-1","type":"negative","tags":[{"name":"c","value":"3"}]},
+  {"weight":1,"fromUUID":"h-1","toUUID":"output-0","tags":[{"name":"d","value":"4"}]}],
+"tags":[{"name":"score","value":"0.9"}],
+"memetic":{"generation":3,"score":0.5,"biases":{"h-1":0.1},"weights":[{"fromUUID":"input-0","toUUID":"h-1","weight":0.2}]}}"#;
+
+#[test]
+fn a_whole_creature_keeps_the_rest_when_a_neuron_leaves_if() {
+    let mut creature = Creature::from_json(WHOLE).expect("a valid creature");
+    let record = creature.memetic().cloned();
+    let previous = creature.substitute_squash("h-1", "GELU");
+    assert_eq!(previous.expect("it is allowed"), "IF");
+
+    let standard = SynapseType::Standard;
+    let rows = &creature.structure().synapses;
+    let into: Vec<_> = rows.iter().filter(|s| s.to_uuid == "h-1").collect();
+    assert_eq!(into.len(), 2);
+    assert!(into.iter().all(|s| s.synapse_type.is_none()));
+    assert_eq!(
+        (into[0].from_uuid.as_str(), into[0].weight),
+        ("input-0", 0.75)
+    );
+
+    let tags = |from, to, name| {
+        let tags = creature.synapse_tags(from, to, standard);
+        tags.expect("the synapse is there").get(name)
+    };
+    assert_eq!(tags("input-0", "h-1", "a"), Some("1"));
+    assert_eq!(tags("input-0", "h-1", "b"), Some("2"));
+    assert_eq!(tags("input-1", "h-1", "c"), Some("3"));
+    assert_eq!(tags("h-1", "output-0", "d"), Some("4"));
+    let both = creature.synapse_tags("input-0", "h-1", standard);
+    assert_eq!(both.expect("the merged synapse").as_slice().len(), 2);
+
+    let neuron = &creature.structure().neurons[0];
+    assert_eq!(neuron.squash.as_deref(), Some("GELU"));
+    assert_eq!(neuron.bias, 0.5);
+    let found = creature
+        .neuron_tags("h-1")
+        .and_then(|tags| tags.get("found"));
+    assert_eq!(found, Some("here"));
+    assert_eq!(creature.tags().get("score"), Some("0.9"));
+    assert_eq!(creature.memetic(), record.as_ref());
+    let forward_only = ValidateOptions {
+        forward_only: true,
+        ..ValidateOptions::default()
+    };
+    creature.validate(&forward_only).expect("it is still valid");
+}
+
+#[test]
+fn a_refused_substitution_leaves_the_whole_creature_alone() {
+    let whole = Creature::from_json(WHOLE).expect("a valid creature");
+    let mut creature = whole.clone();
+    let refused = creature.substitute_squash("output-0", "IF");
+    assert!(matches!(refused, Err(SquashTrialError::IfRoles { .. })));
+    assert_eq!(creature, whole);
+
+    // The marks on the creature itself count.
+    creature
+        .set_synapse_frozen("input-1", "h-1", SynapseType::Negative, true)
+        .expect("the synapse is there");
+    let refused = creature.substitute_squash("h-1", "GELU");
+    assert!(matches!(
+        refused,
+        Err(SquashTrialError::FrozenSynapse { .. })
+    ));
+    creature
+        .set_neuron_frozen("h-1", true)
+        .expect("the neuron is there");
+    let refused = creature.substitute_squash("h-1", "GELU");
+    assert!(matches!(refused, Err(SquashTrialError::Frozen { .. })));
 }

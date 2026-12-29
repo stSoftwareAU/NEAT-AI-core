@@ -1292,6 +1292,27 @@ fn an_if_is_given_the_roles_it_lacks_or_becomes_an_identity() {
     assert_eq!(squash(&short, "output-0").as_deref(), Some("IDENTITY"));
 }
 
+/// An `IF` adds up what it hears without a role and as `positive`, so one neuron
+/// heard both ways is one connection.
+#[test]
+fn a_repair_makes_one_connection_of_two_that_an_if_adds_up() {
+    let neurons = [("a", "hidden", "TANH"), ("output-0", "output", "IF")];
+    let wired = [
+        "input-0>a",
+        "input-0>output-0:condition",
+        "input-0>output-0:negative",
+        "a>output-0",
+        "a>output-0:positive",
+    ];
+    let mut creature = load(&creature(&neurons, &wired));
+    assert!(creature.repair(true, &mut || unreachable!()).unwrap());
+    let heard = &creature.structure().synapses[3..];
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!((&*heard[0].from_uuid, heard[0].weight), ("a", 0.5));
+    // Two roles that are not one stay two connections.
+    assert!(!creature.repair(true, &mut || unreachable!()).unwrap());
+}
+
 #[test]
 fn a_repair_that_would_lose_a_frozen_neuron_is_an_error() {
     let mut creature = chain();

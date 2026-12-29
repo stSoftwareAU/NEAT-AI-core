@@ -3,7 +3,7 @@
 //! # Request
 //!
 //! ```json
-//! { "mother": { "input": 1 }, "father": { "input": 1 },
+//! { "mother": { "input": 1 }, "father": { "input": 1 }, "motherScore": 0.5,
 //!     "options": { "geneticCompatibilityThreshold": 0.2, "forwardOnly": true } }
 //! ```
 //!
@@ -14,6 +14,11 @@
 //! and numbers are several times as fast. `options`, a [`BreedOptions`], may be
 //! absent, for the defaults. The random numbers and the UUIDs for new neurons come
 //! from two callbacks: how many a child takes depends on what its parents hold.
+//!
+//! The child inherits the memetic record of its mother, or of its father when she
+//! has none ([`Creature::inherit_memetic`]). When there is none that it can inherit,
+//! and there is a `motherScore`, one is started from her
+//! ([`Creature::start_memetic`]).
 //!
 //! # Response
 //!
@@ -42,10 +47,12 @@ use crate::crossover::{BreedOptions, CrossoverError};
 use crate::js_json::JsonValue;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Request {
     mother: JsonValue,
     father: JsonValue,
+    #[serde(default)]
+    mother_score: Option<f64>,
     #[serde(default)]
     options: BreedOptions,
 }
@@ -127,5 +134,18 @@ fn breed(
         CrossoverError::Invalid(invalid) => failure(CreatureLoadError::Invalid(invalid)),
         error => assertion(thrown.take().unwrap_or_else(|| error.to_string())),
     })?;
-    Ok(child.map(Creature::into_numbered_json).transpose()?)
+    let Some(mut child) = child else {
+        return Ok(None);
+    };
+    let remembers = if mother.memetic().is_some() {
+        &mother
+    } else {
+        &father
+    };
+    if !child.inherit_memetic(remembers)
+        && let Some(score) = request.mother_score
+    {
+        child.start_memetic(&mother, score);
+    }
+    Ok(Some(child.into_numbered_json()?))
 }
