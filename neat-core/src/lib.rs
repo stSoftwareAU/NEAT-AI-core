@@ -64,6 +64,7 @@ pub mod compact_traced_constants;
 pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
+mod compact_whole;
 pub mod compact_zero_weight;
 pub mod condition_quantise;
 // Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
@@ -295,6 +296,8 @@ pub use compact_zero_weight::{
 // Issue #967 — the narrow exact-zero finalisation mode behind the `exactZero`
 // compact ABI mode (NEAT-AI #4266).
 pub use compact_exact_zero::{ExactZeroFinalise, finalise_exact_zero};
+// NEAT-AI#4491 — both of the above on a whole creature.
+pub use compact_whole::SmallerCreatures;
 // Issue #777 — exact COMPLEMENT bypass from the safe compact pass.
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.

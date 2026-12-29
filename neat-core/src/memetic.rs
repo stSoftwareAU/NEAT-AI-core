@@ -6,6 +6,7 @@
 //!
 //! - [`Creature::inherit_memetic`] and [`Creature::start_memetic`] give one to a
 //!   creature that was just made from another.
+//! - [`Creature::set_memetic`] gives a creature a record made elsewhere.
 //! - [`Creature::restored`] puts back the creature a record describes.
 //! - [`memetic_momentum`] and [`next_ancestry`] serve fine-tuning.
 //!
