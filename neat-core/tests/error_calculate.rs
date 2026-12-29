@@ -1,5 +1,6 @@
 //! Error calculation tests (moved from `src/error.rs`).
 
+use neat_core::error::clamp_error;
 use neat_core::{SquashType, apply_calculate_error};
 
 #[test]
@@ -94,4 +95,24 @@ fn test_calculate_error_aggregate_functions() {
         0.0
     );
     assert_eq!(apply_calculate_error(SquashType::If, 0.5, 0.8, 0.5), 0.0);
+}
+
+#[test]
+fn an_error_is_held_between_minus_and_plus_one_hundred() {
+    for (error, expected) in [
+        (0.0, 0.0),
+        (1e-10, 1e-10),
+        (-42.5, -42.5),
+        (99.99, 99.99),
+        (100.0, 100.0),
+        (-100.0, -100.0),
+        (100.01, 100.0),
+        (-1e30, -100.0),
+        // An error that is no number, or endless, says nothing to learn from.
+        (f32::NAN, 0.0),
+        (f32::INFINITY, 0.0),
+        (f32::NEG_INFINITY, 0.0),
+    ] {
+        assert_eq!(clamp_error(error), expected, "{error}");
+    }
 }
