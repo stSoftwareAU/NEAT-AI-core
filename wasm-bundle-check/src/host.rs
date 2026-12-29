@@ -13,9 +13,6 @@ use wasmtime::{
     Module, Ref, Result, RootScope, Store, Val, ValType, bail, format_err,
 };
 
-/// The module name wasm-bindgen's `--target web` glue imports under.
-pub const GLUE_MODULE: &str = "./wasm_activation_bg.js";
-
 /// A callback handed to the bundle: `Err` is a thrown value.
 pub type Callback =
     Arc<dyn Fn(Option<&str>) -> std::result::Result<JsValue, JsValue> + Send + Sync>;

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use wasm_bundle_check::Fixtures;
 use wasm_bundle_check::arch_parity::{Fixture, Observations, compare};
 use wasm_bundle_check::golden::{
-    AnswerKind, DeadlineKind, FLOAT_TOLERANCE, ScorerSpec, callbacks, compare_answer,
-    normalise_answer, parse_compact, parse_prune, parse_score_verified, refuse_duplicate_names,
+    AnswerKind, CompactCase, DeadlineKind, ScorerSpec, callbacks, compare_answer, normalise_answer,
+    parse_compact, parse_prune, parse_score_verified, refuse_duplicate_names,
 };
 use wasm_bundle_check::host::JsValue;
 use wasm_bundle_check::surface::ExportLists;
@@ -59,12 +59,12 @@ fn compare_answer_reports_every_kind_of_difference() {
 
 #[test]
 fn floats_agree_within_the_tolerance_and_not_beyond_it() {
-    // Absolute below 1, relative above it.
-    for base in [0.5_f64, 1000.0] {
-        let slack = FLOAT_TOLERANCE * base.max(1.0);
-        let agree = |actual: f64| compare_answer(&json!(base), &json!(actual), "$").is_empty();
-        assert!(agree(base + slack * 0.9), "{base}");
-        assert!(!agree(base + slack * 1.1), "{base}");
+    // Absolute 1e-9 up to magnitude 1, relative above. The Deno suite
+    // (`tests/wasm_prune_parity_test.ts`) holds the same cases.
+    for (expected, within, beyond) in [(0.5, 0.9e-9, 1.1e-9), (1000.0, 0.9e-6, 1.1e-6)] {
+        let agree = |actual: f64| compare_answer(&json!(expected), &json!(actual), "$").is_empty();
+        assert!(agree(expected + within), "{expected} + {within}");
+        assert!(!agree(expected + beyond), "{expected} + {beyond}");
     }
 }
 
@@ -334,7 +334,18 @@ fn the_repository_fixtures_load_with_something_to_check() {
 
     let fixtures = Fixtures::load(&root).expect("they load");
 
-    assert!(!fixtures.prune.is_empty() && !fixtures.score_verified.is_empty());
-    assert!(!fixtures.compact.is_empty() && !fixtures.compact_unused.is_empty());
-    assert!(!fixtures.arch.records.is_empty());
+    // One named case per record, so that adding a case stays green.
+    let prune = |name: &str| fixtures.prune.iter().any(|c| c.name == name);
+    assert!(prune("cascade_orphan_feeders"));
+    let compact = |cases: &[CompactCase], name: &str| cases.iter().any(|c| c.name == name);
+    assert!(compact(&fixtures.compact, "safe/complement_bypass"));
+    assert!(compact(
+        &fixtures.compact_unused,
+        "traceDependent/newborn_no_grace"
+    ));
+    let scored = &fixtures.score_verified;
+    assert!(scored.iter().any(|c| c.name == "accept/every_tiny_edge"));
+    let arch = &fixtures.arch;
+    assert_eq!((arch.num_inputs, arch.num_outputs), (12, 3));
+    assert_eq!(arch.records.len(), 11);
 }

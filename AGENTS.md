@@ -1134,7 +1134,7 @@ because the corresponding failure is otherwise silent:
    activation/backprop surface must survive into **both** the `_bg.wasm` and
    the generated glue. A byte-size threshold cannot see a stripped glue.
 2. `scripts/check_wasm_arch_parity.ts` — the two bundles share every kernel, so
-   the committed fixture (`tests/wasm_arch_parity_fixture.ts`) must produce
+   the committed fixture (`tests/wasm_arch_parity_fixture.json`) must produce
    **bit-identical** `f32`/`f64` results across both. No tolerance: a tolerance
    would hide exactly the pointer-width slip this gate is for.
 3. `wasm-bundle-check/` (Issue #1090) — the two bundles again, in wasmtime, so

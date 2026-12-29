@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 use crate::host::{Bundle, Callback, JsValue};
 
 /// Slack on a float: `FLOAT_TOLERANCE · max(1, |native|)`.
-pub const FLOAT_TOLERANCE: f64 = 1e-9;
+// Twin of `FLOAT_TOLERANCE` in `scripts/check_wasm_prune_parity.ts`.
+const FLOAT_TOLERANCE: f64 = 1e-9;
 
 /// Which pruning entry point a case drives, and its answer.
 #[derive(Debug, Clone)]

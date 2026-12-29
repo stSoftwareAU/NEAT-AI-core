@@ -49,8 +49,9 @@ PY
 # Fail unless job $2 of workflow $1 runs the checker on the wasm32 and wasm64
 # packages, unconditionally, after both builds and before any Release.
 check_checker_runs() {
-  python3 - "$1" "$2" <<PY
-$(workflow_py)
+  {
+    workflow_py
+    cat <<'PY'
 pattern = re.compile(os.environ["RUN_RE"], re.M)
 found = [(i, m) for i, r in enumerate(runs) for m in pattern.finditer(r)]
 assert found, "no step runs the bundle checker on two packages"
@@ -71,12 +72,14 @@ if sys.argv[2] == "publish":
     assert release is not None, "no Release step in the publish job"
     assert index < release, "the checker runs after the Release is created"
 PY
+  } | python3 - "$1" "$2"
 }
 
 # Fail unless the publish job of workflow $1 still runs the Deno checks.
 check_deno_checks_remain() {
-  python3 - "$1" publish <<PY
-$(workflow_py)
+  {
+    workflow_py
+    cat <<'PY'
 lines = [" ".join(line.split()) for r in runs for line in r.splitlines()]
 wanted = ["check_wasm_arch_parity.ts parity/wasm32/pkg parity/wasm64/pkg"]
 for name, directory in (("prune", "prune-parity"), ("compact", "compact-parity")):
@@ -87,13 +90,15 @@ for want in wanted:
         f"the publish job no longer runs {want}"
     )
 PY
+  } | python3 - "$1" publish
 }
 
 # Fail unless the pull-request job of workflow $1 formats, lints and tests the
 # crate before it runs the checker.
 check_crate_tested() {
-  python3 - "$1" "$PR_JOB" <<PY
-$(workflow_py)
+  {
+    workflow_py
+    cat <<'PY'
 pattern = re.compile(os.environ["CRATE_RE"], re.M)
 runner = re.compile(os.environ["RUN_RE"], re.M)
 first_run = next((i for i, r in enumerate(runs) if runner.search(r)), len(runs))
@@ -106,6 +111,7 @@ done = {
 missing = {"fmt", "clippy", "test"} - done
 assert not missing, f"the pull-request job does not run cargo {sorted(missing)} on the crate"
 PY
+  } | python3 - "$1" "$PR_JOB"
 }
 
 # Fail unless the shell script $1 formats, lints and tests the crate.

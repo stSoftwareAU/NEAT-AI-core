@@ -56,13 +56,13 @@ pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-fn exports_list() -> Value {
+pub fn exports_list() -> Value {
     let text = std::fs::read_to_string(repo_root().join("scripts/wasm_bundle_exports.json"))
         .expect("the shared export list");
     serde_json::from_str(&text).expect("valid JSON")
 }
 
-fn names(list: &Value) -> Vec<String> {
+pub fn names(list: &Value) -> Vec<String> {
     list.as_array()
         .expect("a list")
         .iter()

@@ -67,6 +67,13 @@ impl Source {
                         lost = Some((i, why));
                         break;
                     }
+                    let body = &source[i + 1..end];
+                    // Blanking would hide a call from every check below. Nested
+                    // templates pair wrongly here, so any mention is refused.
+                    if quote == b'`' && body.contains("wasm.") {
+                        lost = Some((i, "a template names the module"));
+                        break;
+                    }
                     blank(&mut code, i + 1..end);
                     i = end + 1;
                 }

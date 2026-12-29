@@ -73,7 +73,8 @@ The glue check reads the text of the JavaScript. It requires that:
 - each module import has a glue definition with the right parameter count;
 - each `wasm.<name>` the glue uses is a module export, called with the right
   number of arguments;
-- a `wasm64` glue does not cut a pointer to 32 bits.
+- a `wasm64` glue has no `>>> 0` straight after a call whose name ends in
+  `malloc` or `realloc`.
 
 The `.d.ts` files are checked by neither.
 
@@ -86,6 +87,9 @@ The `.d.ts` files are checked by neither.
 - **V8 itself.** Its compiler, its choice of fused or unfused relaxed-SIMD
   multiply-add, its Memory64 support and limits, and the JavaScript
   `WebAssembly` API (`BigInt` `Memory.grow`).
+- **Other ways to cut a pointer.** `| 0`, `>>>= 0`, a `>>> 0` applied later to
+  a saved pointer, one on a call not named `malloc` or `realloc`, and typed-array
+  or `DataView` 32-bit reads of a pointer all pass the glue check.
 - **Real JavaScript values.** The score callback, thrown errors and throwing
   accessors are a Rust model of them.
 - **A V8 or Deno upgrade that breaks the bundle**

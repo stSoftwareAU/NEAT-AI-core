@@ -11,7 +11,7 @@
 // pointer-width change that silently perturbs a gather stride or a remainder.
 //
 // Both bundles are driven through the committed fixture in
-// `tests/wasm_arch_parity_fixture.ts`, and the comparison is on raw IEEE-754
+// `tests/wasm_arch_parity_fixture.json`, and the comparison is on raw IEEE-754
 // bit patterns, so a sign-of-zero or last-ulp difference fails loudly instead of
 // comparing equal.
 

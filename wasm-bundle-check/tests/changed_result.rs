@@ -4,7 +4,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{Answers, Package, fixtures, package, write};
+use common::{Answers, Package, exports_list, fixtures, names, package, write};
 use wasm_bundle_check::surface::Arch;
 use wasm_bundle_check::{ArchReport, Report, check_bundles};
 
@@ -22,8 +22,9 @@ fn an_unchanged_pair_passes_and_every_fixture_ran_on_both_arches() {
     )
     .expect("the unchanged pair passes");
 
+    let listed = exports_list();
     let ran = ArchReport {
-        exports: report.wasm32.exports,
+        exports: (names(&listed["wasm"]).len(), names(&listed["glue"]).len()),
         prune: 2,
         compact: 1,
         compact_unused: 1,

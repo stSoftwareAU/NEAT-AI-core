@@ -5,10 +5,10 @@ mod common;
 use std::sync::Arc;
 
 use common::{Answers, GLUE_MODULE, Package, fixtures, package, write};
-use wasm_bundle_check::check_bundles;
 use wasm_bundle_check::host::{Bundle, Callback, JsValue, coerce};
 use wasm_bundle_check::surface::Arch;
-use wasmtime::ValType;
+use wasm_bundle_check::{check_bundles, glue};
+use wasmtime::{Engine, Module, ValType};
 
 /// Failures of a pair in which only the `arch` bundle was edited.
 fn failures_after(arch: Arch, edit: impl Fn(&mut Package)) -> Vec<String> {
@@ -61,6 +61,84 @@ fn a_missing_wasm_export_is_named() {
 }
 
 #[test]
+fn a_wasm64_memory_that_cannot_pass_4_gib_is_refused() {
+    let failures = failures_after(Arch::Wasm64, |p| {
+        let from = "(memory (export \"memory\") i64 4)";
+        assert!(p.wat.contains(from), "the fixture declares {from:?}");
+        p.wat = p
+            .wat
+            .replace(from, "(memory (export \"memory\") i64 4 65536)");
+    });
+    assert_reported(&failures, "wasm64: surface: cannot use memory beyond 4 GiB");
+}
+
+#[test]
+fn an_import_that_is_not_a_function_is_refused() {
+    let wat = format!("(module (import \"{GLUE_MODULE}\" \"__wbg_memory\" (memory 1)))");
+    let bytes = wat::parse_str(wat).expect("valid WAT");
+    let module = Module::new(&Engine::default(), bytes).expect("compiles");
+
+    let failures = glue::check("", &module, Arch::Wasm32, &[]);
+
+    assert_reported(&failures, "import __wbg_memory is not a function");
+}
+
+#[test]
+fn a_network_the_bundle_refuses_is_reported() {
+    let failures = failures_after(Arch::Wasm32, |p| {
+        let ok = "(i32.const 7) (i32.const 0) (i32.const 0))";
+        let dealloc = "(func (export \"__externref_table_dealloc\"))";
+        assert!(p.wat.contains(ok), "the fixture builds a network");
+        // Answer "is an error", and take the thrown value back.
+        p.wat = p
+            .wat
+            .replace(ok, "(i32.const 7) (i32.const 0) (i32.const 1))")
+            .replace(dealloc, "");
+        p.wat.pop();
+        p.wat
+            .push_str("(func (export \"__externref_table_dealloc\") (param i32)))");
+    });
+    assert_reported(
+        &failures,
+        "wasm32: arch parity: compilednetwork_new refused the fixture",
+    );
+}
+
+#[test]
+fn an_answer_that_is_not_json_is_refused() {
+    type Change = fn(&mut Answers);
+    let table: [(Change, &str); 3] = [
+        (|a| a.prune_neuron = "nope".into(), "prune: p1"),
+        (|a| a.compact = "nope".into(), "compact: c1"),
+        (|a| a.score = "nope".into(), "score verified: s1"),
+    ];
+    for (change, case) in table {
+        let mut answers = Answers::default();
+        change(&mut answers);
+        let failures = failures_after(Arch::Wasm32, |p| *p = package(Arch::Wasm32, &answers));
+        assert_reported(
+            &failures,
+            &format!("wasm32: {case}: wasm answered something that is not JSON"),
+        );
+    }
+}
+
+#[test]
+fn a_prune_case_with_an_unknown_op_is_refused() {
+    let mut fixtures = fixtures();
+    fixtures.prune[0].op = "edge".into();
+    let pair = |a| write(&package(a, &Answers::default()));
+    let (d32, d64) = (pair(Arch::Wasm32), pair(Arch::Wasm64));
+
+    let failures = check_bundles(d32.path(), d64.path(), &fixtures).expect_err("refused");
+
+    assert_reported(
+        &failures,
+        "wasm32: prune: p1: op 'edge' names no entry point",
+    );
+}
+
+#[test]
 fn a_missing_parity_surface_is_named() {
     let failures = failures_after(Arch::Wasm32, |p| {
         p.wat = p
@@ -75,7 +153,7 @@ fn a_missing_parity_surface_is_named() {
 
 #[test]
 fn a_glue_that_disagrees_with_its_module_is_refused_naming_the_symbol() {
-    let table: [(&str, &str, &str); 6] = [
+    let table: [(&str, &str, &str); 8] = [
         (
             "export function squash() {}\n",
             "",
@@ -106,6 +184,16 @@ fn a_glue_that_disagrees_with_its_module_is_refused_naming_the_symbol() {
             "function other",
             "cannot read __wbg_get_imports",
         ),
+        (
+            "__wbindgen_init_externref_table: function()",
+            "__wbindgen_init_externref_table: other, unused: function()",
+            "cannot read the definition of __wbindgen_init_externref_table",
+        ),
+        (
+            "const table = wasm.__wbindgen_externrefs;",
+            "const table = wasm.__wbindgen_externrefs();",
+            "cannot check the call to wasm.__wbindgen_externrefs",
+        ),
     ];
     for (from, to, expected) in table {
         let failures = failures_after(Arch::Wasm32, |p| {
@@ -127,6 +215,15 @@ fn a_glue_the_reader_loses_its_place_in_is_refused() {
         ("const t = `left open;\n", "a string is never closed"),
         ("/* left open\n", "a comment is never closed"),
         ("const u = f(1;\n", "a bracket has no partner"),
+        (
+            "const v = `${wasm.__wbindgen_gone()}`;\n",
+            "a template names the module",
+        ),
+        // Backticks pair wrongly here, so no one body holds both `${` and `wasm.`.
+        (
+            "const w = `${f(`x`, wasm.__wbindgen_gone())}`;\n",
+            "a template names the module",
+        ),
     ];
     for (tail, expected) in table {
         let failures = failures_after(Arch::Wasm32, |p| p.glue.push_str(tail));
@@ -239,7 +336,11 @@ fn a_scalar_that_does_not_fit_its_declared_type_is_refused() {
         (4_294_967_296.0, ValType::I32),
         (f64::MAX, ValType::F32),
     ] {
-        assert!(coerce(value, &ty).is_err(), "{value} fitted {ty}");
+        let error = coerce(value, &ty).expect_err("refused");
+        assert_eq!(
+            error.to_string(),
+            format!("the value {value} does not fit a {ty}")
+        );
     }
     let pointer = coerce(4_294_967_295.0, &ValType::I32).expect("a u32 pointer fits");
     assert_eq!(pointer.i32(), Some(-1));
