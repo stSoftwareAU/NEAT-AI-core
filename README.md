@@ -52,6 +52,12 @@ This does **not** fix V8 exit-133 JS-heap aborts: that ceiling is the JS heap,
 not WASM linear memory, and `--max-old-space-size` remains its lever (lane (a),
 Issue #296).
 
+A second check of both bundles runs without Deno: `wasm-bundle-check/` loads
+them in wasmtime, in pull-request CI and before every publish, beside the Deno
+checks, and either one can refuse the bundle. It reads the generated glue but
+never runs it. What it covers, what it cannot see and why both run is in
+[`docs/research/wasm-bundle-check-without-deno.md`](docs/research/wasm-bundle-check-without-deno.md).
+
 ```mermaid
 flowchart TD
     S["neat-core sources<br/>cfg(target_family = &quot;wasm&quot;)"] --> A["wasm-pack<br/>wasm32"]
@@ -60,7 +66,8 @@ flowchart TD
     A --> G1["check_wasm64_bundle.ts<br/>memory type + export surface"]
     C --> G1
     G1 --> G2["check_wasm_arch_parity.ts<br/>bit-identical f32/f64"]
-    G2 --> R["Release wasm-bundle-&lt;sha&gt;<br/>wasm64 = pin · wasm32 = rollback"]
+    G2 --> G3["wasm-bundle-check<br/>wasmtime, no Deno"]
+    G3 --> R["Release wasm-bundle-&lt;sha&gt;<br/>wasm64 = pin · wasm32 = rollback"]
 ```
 
 Building locally:
@@ -122,7 +129,7 @@ see
 | `.github/workflows/ci.yml` | CI gate. Runs on **pull requests** and `workflow_dispatch` only — `Develop` is PR-only, so a push to it is the merge of an already-gated PR and re-running there duplicated the gating run (Issue #580). On pull requests the `quality` job — the full PR pipeline — runs the lint gate (`cargo clippy -D warnings`), which compiles the workspace; the `rust-gates` job carries the same lint gate plus the explicit compile/syntax gate (`cargo check --all-targets`) and is skipped on PRs rather than compiling the workspace twice (Issue #337), leaving `workflow_dispatch` as its on-demand lane. |
 | `.github/actions/` | The composite actions the whole family runs, each pinned by its callers to a commit here: `markdown-lint` (Issue #1060) and `bot-push`, which commits a bot job's changes and pushes them to a pull request's branch (Issue #1105). |
 | `bump-deps.sh` | Cargo dep refresh + advisory scan (`cargo deny check advisories`, falling back to `cargo audit`) + native/WASM build ([Vibe Coder](#glossary-vibe-coder) hook). Exits non-zero only when the tree it produced must not be kept — see [Dependency updates](#dependency-updates-two-channels). |
-| `.github/dependabot.yml` | Weekly Cargo **version-updates** channel for both lockfiles (7-day `cooldown`, 10-PR limit) — see [Dependency updates](#dependency-updates-two-channels). |
+| `.github/dependabot.yml` | Weekly Cargo **version-updates** channel for all three lockfiles (7-day `cooldown`, 10-PR limit) — see [Dependency updates](#dependency-updates-two-channels). |
 | `deno.json` | Deno/JSR supply-chain config (Issue #603): a 24h `minimumDependencyAge` release-age quarantine for external JSR/npm specifiers (internal `@stsoftware/*` scopes excluded, they bump at 0h), a **frozen** `deno.lock`, and the `imports` map holding the pinned version of every JSR dependency the `.ts` gates use (Issue #646) — see [JSR (Deno) dependencies](#jsr-deno-dependencies). |
 | `.github/workflows/family-dry.yml` | Weekly run of the three ownership checks and `check-family-script-copies.sh` against every sibling's `Develop` (Issue #1104). Fails when a sibling keeps or regains its own copy of shared code. Read-only. |
 | `.github/workflows/deno-outdated.yml` | Weekly JSR/Deno dependency-update PR (Issue #646) — `deno outdated --update --latest` under the `deno.json` quarantine, verified against the frozen lockfile before the PR is opened. The Deno counterpart of `upgrade-dependencies.yml`. |
@@ -1820,6 +1827,7 @@ entirely.
 | `neat-core/tests/prune_json.rs` | `cargo test` | the native ABI answers exactly what the native call answers, and still answers the record |
 | `tests/wasm_prune_parity_test.ts` | `quality.sh`, every PR | the record still covers the wire shapes, and the comparator still reports a difference when there is one |
 | `scripts/check_wasm_prune_parity.ts` | `wasm-bundle.yml`, both arches | the **published bytes** answer the same requests the same way |
+| `wasm-bundle-check/` | `ci.yml` and `wasm-bundle.yml`, both arches | the built modules answer the same record in wasmtime, without Deno |
 
 Parity is byte-exact where the representation allows: the keys present, the
 array lengths, every uuid, role, squash name, reason code, message, boolean and
@@ -1875,7 +1883,8 @@ The published bundle's `compact_creature` export is graded against the native
 answers by `scripts/check_wasm_compact_parity.ts`, run from `wasm-bundle.yml`
 against both arches over the golden records in
 `neat-core/tests/golden/compact_wasm_parity.json` and
-`compact_unused_wasm_parity.json`. The `score_verified_prune` export has its own gate,
+`compact_unused_wasm_parity.json`, and again, without Deno, by
+`wasm-bundle-check/`. The `score_verified_prune` export has its own gate,
 `scripts/check_wasm_score_verified_parity.ts`. See
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md#json-and-wasm).
 
@@ -1907,7 +1916,7 @@ result is not byte-identical to TypeScript for every creature, and no consumer
 has switched to it yet. The rule table and parity captures are in
 [`docs/research/compaction-native-api.md`](docs/research/compaction-native-api.md).
 
-**Score-verified pruning (Issue #895).** `score_verified_prune` (`neat-core/src/compact_score_verified.rs`) is a native Rust driver that takes a caller-owned scorer closure returning `CandidateScore { score, out_of_sample }` (higher is better). Its candidates are exactly what `aggressive_prune` would remove, ordered by `|weight|` with every `IF` `condition` edge last (the condition compares with zero, so a tiny change can flip the branch); `score_verified_prune_ranked` also takes caller-measured `SynapseContribution`s, nominating an edge only when its contribution is below the threshold too and ordering by contribution where given: `aggressive_prune` pins (never offers) frozen edges, non-finite weights and exact `0.0`/`-0.0` weights (those belong to the exact passes), untyped edges into an `IF`, and role-typed edges into a non-`IF` neuron. A `condition`/`positive`/`negative` edge into an `IF` is a candidate, but each `IF` role and each output keeps at least one inbound edge. The input is first compacted once with `CompactMode::Safe` and that creature is the baseline (and where candidates are nominated), so a score gain the Safe rewrite alone brings is never credited to a pruned batch. A batch is pruned with `aggressive_prune`, recursively compacted with `CompactMode::Safe` (the Issue #894 fixed point) and scored, and is accepted only on a strictly higher score than that like-for-like baseline (or the best so far) with no worse out-of-sample score. When nothing is accepted the input is returned unchanged as a `NoOp`. A rejected batch is bisected depth-first; there is no separate scoring budget, because the search costs at most `2n - 1` trial scores for `n` candidates and the caller's existing deadline bounds it in time. A `Changed` result always drops the memetic record, as every changing compaction does. A deadline or scorer error leaves the caller's tags untouched and returns no creature. The result is approximate and is never claimed exact. The same search is reachable over JSON as `score_verified_prune_json` (`neat-core/src/compact_score_verified_json.rs`), where the caller's scorer receives each trial creature as JSON and answers `{"score", "outOfSample"}`; it accepts an optional `contributions` array, and `score_verified_prune_json_until` takes the caller's deadline as an `expired` callback (an expired deadline answers `DEADLINE_EXCEEDED` with no creature); it is natively tested for parity with the Rust driver. WASM callers reach it as `score_verified_prune(request: string, scorer: (creature: string) => string, expired: () => boolean) -> string`, a thin shim in `wasm_exports.rs` over `score_verified_prune_json_until`: a non-string scorer return or a throw becomes `SCORER_FAILED`, and an `expired` callback that throws or answers a non-boolean stops the search as an expired deadline does (`DEADLINE_EXCEEDED`, no creature). `scripts/check_wasm_score_verified_parity.ts` replays `neat-core/tests/golden/score_verified_wasm_parity.json` against freshly built wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml` (every pull request, before merge). The `score_verified` bench group in `neat-core/benches/compact_creature.rs` times both the accept-everything path and a `*_one_harmful` case that forces bisection down to a single harmful edge.
+**Score-verified pruning (Issue #895).** `score_verified_prune` (`neat-core/src/compact_score_verified.rs`) is a native Rust driver that takes a caller-owned scorer closure returning `CandidateScore { score, out_of_sample }` (higher is better). Its candidates are exactly what `aggressive_prune` would remove, ordered by `|weight|` with every `IF` `condition` edge last (the condition compares with zero, so a tiny change can flip the branch); `score_verified_prune_ranked` also takes caller-measured `SynapseContribution`s, nominating an edge only when its contribution is below the threshold too and ordering by contribution where given: `aggressive_prune` pins (never offers) frozen edges, non-finite weights and exact `0.0`/`-0.0` weights (those belong to the exact passes), untyped edges into an `IF`, and role-typed edges into a non-`IF` neuron. A `condition`/`positive`/`negative` edge into an `IF` is a candidate, but each `IF` role and each output keeps at least one inbound edge. The input is first compacted once with `CompactMode::Safe` and that creature is the baseline (and where candidates are nominated), so a score gain the Safe rewrite alone brings is never credited to a pruned batch. A batch is pruned with `aggressive_prune`, recursively compacted with `CompactMode::Safe` (the Issue #894 fixed point) and scored, and is accepted only on a strictly higher score than that like-for-like baseline (or the best so far) with no worse out-of-sample score. When nothing is accepted the input is returned unchanged as a `NoOp`. A rejected batch is bisected depth-first; there is no separate scoring budget, because the search costs at most `2n - 1` trial scores for `n` candidates and the caller's existing deadline bounds it in time. A `Changed` result always drops the memetic record, as every changing compaction does. A deadline or scorer error leaves the caller's tags untouched and returns no creature. The result is approximate and is never claimed exact. The same search is reachable over JSON as `score_verified_prune_json` (`neat-core/src/compact_score_verified_json.rs`), where the caller's scorer receives each trial creature as JSON and answers `{"score", "outOfSample"}`; it accepts an optional `contributions` array, and `score_verified_prune_json_until` takes the caller's deadline as an `expired` callback (an expired deadline answers `DEADLINE_EXCEEDED` with no creature); it is natively tested for parity with the Rust driver. WASM callers reach it as `score_verified_prune(request: string, scorer: (creature: string) => string, expired: () => boolean) -> string`, a thin shim in `wasm_exports.rs` over `score_verified_prune_json_until`: a non-string scorer return or a throw becomes `SCORER_FAILED`, and an `expired` callback that throws or answers a non-boolean stops the search as an expired deadline does (`DEADLINE_EXCEEDED`, no creature). `scripts/check_wasm_score_verified_parity.ts` replays `neat-core/tests/golden/score_verified_wasm_parity.json` against freshly built wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml` (every pull request, before merge); `wasm-bundle-check/` replays it too, there and before publishing. The `score_verified` bench group in `neat-core/benches/compact_creature.rs` times both the accept-everything path and a `*_one_harmful` case that forces bisection down to a single harmful edge.
 
 **Smooth-synapse deletion candidates (Issue #917).** `propose_smooth_synapse_deletions` (`neat-core/src/compact_smooth_deletion.rs`) emits its own candidate class: one uncompensated synapse deletion per candidate. Core proposes; the caller scores, and core scans no corpus. A synapse is proposed only when it is untyped, its weight is finite and non-zero and outside the skipped band `SKIPPED_WEIGHT_BAND_LOW`..=`SKIPPED_WEIGHT_BAND_HIGH` (one-millionth to three-millionths, inclusive, the band that lost when scored as one sweep), its destination is a listed neuron with a smooth squash (neither aggregate nor discontinuous, so STEP, BIPOLAR, MINIMUM, MAXIMUM, IF, StdInverse, Exponential, LogSigmoid and TAN edges stay with the passes that own them), the destination keeps at least one other inward synapse, a hidden or constant source keeps at least one other outward synapse, neither the synapse nor the destination is frozen in the caller's `CompactionTags`, and the caller supplied a `SourceRange` for its source. A missing range means no proposal, because nothing is removed on weight alone; a NaN, infinite or negative range, or a source named twice, is refused. Candidates are ordered by `|weight|` times the caller-supplied source range, smallest first, with ties in synapse order. `delete_smooth_synapse` builds the trial: the creature minus exactly that one synapse, every neuron and bias unchanged, no compaction, and the memetic record dropped as every changing compaction does; it answers `None` when the candidate is no longer eligible on that creature. `score_smooth_synapse_deletions` is the optional driver: it scores the input as given, then each candidate in order in its own creature (never batched, since one losing edge in a batch hides a smaller edge that wins alone), and keeps a deletion only when the caller's score is strictly higher than the creature the synapse was removed from (out-of-sample no worse, the same rule `score_verified_prune` uses). A rejected candidate drops only itself. A deadline or scorer error returns no creature and leaves the caller's tags untouched. No JSON or WASM export exists yet.
 
@@ -2624,7 +2633,8 @@ bump:
 
 - **Dependabot version updates** — [`.github/dependabot.yml`](.github/dependabot.yml)
   configures one Cargo **version-updates** entry per lockfile — the workspace
-  root and the excluded `wasm-bench` harness (Issue #607) — each with
+  root, the excluded `wasm-bench` harness (Issue #607) and the excluded
+  `wasm-bundle-check` crate (Issue #1090) — each with
   `interval: weekly`, a 7-day `cooldown` (newly published crates are not
   proposed until they have aged), and `open-pull-requests-limit: 10`. They
   overlap the workflow above rather than replacing it; their PRs go through the
@@ -2642,8 +2652,9 @@ for what that setting does and how to enable it.
 Advisory *detection* is committed and verifiable: it lives in
 [`security.yml`](.github/workflows/security.yml) and the `ci.yml` `security`
 job (`cargo audit` / `rustsec/audit-check`), which fail the build on a
-`Cargo.lock` crate with a known advisory. Both committed lockfiles are in
-scope — the root one and `wasm-bench/Cargo.lock`; the per-lockfile wiring is
+`Cargo.lock` crate with a known advisory. All three committed lockfiles are in
+scope — the root one, `wasm-bench/Cargo.lock` and
+`wasm-bundle-check/Cargo.lock`; the per-lockfile wiring is
 tabulated in [`SECURITY.md`](SECURITY.md#supply-chain-audit-scope).
 
 When an actively-exploited advisory's fix is newer than the

@@ -20,24 +20,16 @@ import {
   buildParityInput,
   buildParityNetwork,
   buildParityRecords,
+  LOSS_ENTRY_POINTS,
   NUM_INPUTS,
   NUM_OUTPUTS,
   NUM_RECORDS,
   scalarBitPattern,
+  SQUASH_SWEEP,
 } from "../tests/wasm_arch_parity_fixture.ts";
 
 /** Named observations taken from one bundle, keyed identically across arches. */
 export type Observations = Map<string, string[]>;
-
-/** Loss entry points compared as f64 sums over the packed record batch. */
-const LOSS_ENTRY_POINTS = [
-  "mse_sum_batch_packed",
-  "mae_sum_batch_packed",
-  "msle_sum_batch_packed",
-  "hinge_sum_batch_packed",
-  "cross_entropy_sum_batch_packed",
-  "categorical_error_sum_batch_packed",
-] as const;
 
 // deno-lint-ignore no-explicit-any
 async function loadBundle(pkgDir: string): Promise<any> {
@@ -75,6 +67,7 @@ async function observe(pkgDir: string): Promise<Observations> {
     );
   }
 
+  // Loss entry points are compared as f64 sums over the packed record batch.
   const records = buildParityRecords();
   for (const name of LOSS_ENTRY_POINTS) {
     const sum = api[name](network, records, NUM_INPUTS, NUM_OUTPUTS, true);
@@ -84,8 +77,8 @@ async function observe(pkgDir: string): Promise<Observations> {
   // Squash/derivative tables: cheap, and they cover the scalar fall-through the
   // aggregate neurons above do not reach.
   const squashSweep: string[] = [];
-  for (const squashType of [0, 1, 6, 7, 13, 18, 27, 29]) {
-    for (const x of [-2.5, -0.125, 0, 0.125, 2.5]) {
+  for (const squashType of SQUASH_SWEEP.squashTypes) {
+    for (const x of SQUASH_SWEEP.values) {
       squashSweep.push(scalarBitPattern(api.squash(squashType, x)));
       squashSweep.push(scalarBitPattern(api.derivative(squashType, x)));
     }

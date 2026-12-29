@@ -5,7 +5,8 @@ members = ["neat-core", "neat-compact-f32", "neat-cli"]
 # Issue #509 - research-only WASM benchmark harness; excluded so the shipped
 # crate set (and therefore `quality.sh`, the version bump and `cargo deny`)
 # is unchanged.
-exclude = ["wasm-bench"]
+# Issue #1090 - embedded-runtime bundle checker, never shipped; excluded for the same reason.
+exclude = ["wasm-bench", "wasm-bundle-check"]
 resolver = "2"
 
 [workspace.package]

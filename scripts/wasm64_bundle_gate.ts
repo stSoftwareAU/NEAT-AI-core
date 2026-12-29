@@ -16,6 +16,11 @@
 // instead of publishing a broken bundle. This module holds no I/O so it can be
 // unit-tested against synthetic modules; `scripts/check_wasm64_bundle.ts` is
 // the CLI that reads a real `pkg/` directory and calls it.
+//
+// The required export lists live in `scripts/wasm_bundle_exports.json`, which
+// the Rust `wasm-bundle-check` reads too, so they have one owner.
+
+import requiredExports from "./wasm_bundle_exports.json" with { type: "json" };
 
 /** Bytes in one WASM page (64 KiB). */
 export const WASM_PAGE_BYTES = 64 * 1024;
@@ -38,111 +43,18 @@ export const MEMORY64_INDEX_FLAG = 0x04;
  * lifecycle and activation surface, the backprop entry points, and the squash
  * helpers and typed compaction transports. A bundle missing any of these is unusable regardless of how large
  * the `.wasm` blob is, which is what the byte-size threshold alone cannot see.
+ *
+ * Listed in `wasm_bundle_exports.json` (`wasm`); the Rust `wasm-bundle-check`
+ * reads the same file.
  */
-export const REQUIRED_WASM_EXPORTS: string[] = [
-  "memory",
-  "__wbindgen_malloc",
-  "__wbindgen_free",
-  "__wbg_compilednetwork_free",
-  "compilednetwork_new",
-  "compilednetwork_activate",
-  "compilednetwork_activate_into",
-  "compilednetwork_activate_and_trace",
-  "mse_sum_batch_packed",
-  "squash",
-  "unsquash",
-  "derivative",
-  "fold_traced_constants_indexed",
-  "has_duplicate_synapses_indexed",
-  "mutate_creature_turn",
-  "errorrecorder_new",
-  "errorrecorder_record",
-  "validate_output_weights",
-  "check_frozen_structure",
-  "refit_frozen",
-  "value_penalty",
-  "magnitude_penalty",
-  "mean_magnitude_penalty",
-  "sum_magnitude_penalties",
-  "calculate_score",
-  "magnitude_cost",
-  "cost_facts",
-  "cost_record_error",
-  "cost_finalise_mean",
-  "cost_output_squash",
-  "cost_should_stop_early",
-  "is_better_champion",
-  "neuron_depths",
-  "serial_chains",
-  "layer_bucket",
-  "synthetic_connections",
-  "untrained_connections",
-  "training_config",
-  "gradient_depth",
-  "genetic_compatibility",
-  "father_renames",
-  "breed",
-  "bredchild_json",
-  "bredchild_synapses",
-  "fitnessranking_new",
-  "fitnessranking_order",
-  "fitnessranking_total",
-  "fitnessranking_min",
-  "fitnessranking_adjusted_total",
-  "fitnessranking_power",
-  "fitnessranking_fitness_proportionate",
-  "fitnessranking_tournament",
-  "tournament_size",
-  "shared_fitness",
-  "group_relative_advantages",
-  "soft_compatibility_gate",
-  "most_diverse",
-];
+export const REQUIRED_WASM_EXPORTS: string[] = requiredExports.wasm;
 
-/** Bindings the generated glue must re-export for the same surface. */
-export const REQUIRED_GLUE_EXPORTS: string[] = [
-  "CompiledNetwork",
-  "mse_sum_batch_packed",
-  "squash",
-  "unsquash",
-  "derivative",
-  "fold_traced_constants_indexed",
-  "has_duplicate_synapses_indexed",
-  "mutate_creature_turn",
-  "ErrorRecorder",
-  "validate_output_weights",
-  "check_frozen_structure",
-  "refit_frozen",
-  "value_penalty",
-  "magnitude_penalty",
-  "mean_magnitude_penalty",
-  "sum_magnitude_penalties",
-  "calculate_score",
-  "magnitude_cost",
-  "cost_facts",
-  "cost_record_error",
-  "cost_finalise_mean",
-  "cost_output_squash",
-  "cost_should_stop_early",
-  "is_better_champion",
-  "neuron_depths",
-  "serial_chains",
-  "layer_bucket",
-  "synthetic_connections",
-  "untrained_connections",
-  "training_config",
-  "gradient_depth",
-  "genetic_compatibility",
-  "father_renames",
-  "breed",
-  "BredChild",
-  "FitnessRanking",
-  "tournament_size",
-  "shared_fitness",
-  "group_relative_advantages",
-  "soft_compatibility_gate",
-  "most_diverse",
-];
+/**
+ * Bindings the generated glue must re-export for the same surface. Listed in
+ * `wasm_bundle_exports.json` (`glue`); the Rust `wasm-bundle-check` reads the
+ * same file.
+ */
+export const REQUIRED_GLUE_EXPORTS: string[] = requiredExports.glue;
 
 /** Parsed limits of the first memory declared in a module. */
 export interface MemoryLimits {

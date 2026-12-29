@@ -39,3 +39,17 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "chore(deps)"
+
+  # The bundle checker (Issue #1090) is excluded from the workspace too, so it
+  # needs its own entry. Same cadence, cooldown, labels and prefix.
+  - package-ecosystem: "cargo"
+    directory: "/wasm-bundle-check"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore(deps)"

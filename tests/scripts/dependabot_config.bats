@@ -116,6 +116,23 @@ PY
   [ "$status" -eq 0 ]
 }
 
+# The bundle checker is excluded from the workspace in the same way (Issue #1090).
+@test "dependabot covers the excluded wasm-bundle-check crate directory" {
+  if ! command -v python3 &>/dev/null; then
+    skip "python3 required for YAML parsing"
+  fi
+  run python3 - <<PY
+import sys, yaml
+with open("$DEPENDABOT_FILE") as fh:
+    data = yaml.safe_load(fh)
+cargo = [u for u in (data.get("updates") or []) if u.get("package-ecosystem") == "cargo"]
+dirs = [u.get("directory") for u in cargo]
+assert "/wasm-bundle-check" in dirs, \
+    f"cargo ecosystem must also target '/wasm-bundle-check', got {dirs!r}"
+PY
+  [ "$status" -eq 0 ]
+}
+
 # Security-update PRs are raised independently of the version-update schedule,
 # but a bounded open-pull-requests-limit keeps the advisory fast-lane from
 # being throttled to the default of 5. Assert the cargo entry sets one.

@@ -6,6 +6,9 @@
 # carried a single `directory: "/"` entry. An advisory or a banned source
 # reaching a crate only the harness depends on was therefore invisible.
 #
+# Issue #1090 added `wasm-bundle-check`, excluded in the same way, so it is held
+# to the same rules.
+#
 # These are "what" tests: each one reads the commands the committed pipeline
 # would actually **execute** — a workflow's `run:` bodies, not its step names —
 # and the SECURITY.md scope statement is checked against that same wiring
@@ -42,6 +45,8 @@ setup() {
 
   WASM_BENCH_LOCK="wasm-bench/Cargo.lock"
   WASM_BENCH_MANIFEST="wasm-bench/Cargo.toml"
+  BUNDLE_CHECK_LOCK="wasm-bundle-check/Cargo.lock"
+  BUNDLE_CHECK_MANIFEST="wasm-bundle-check/Cargo.toml"
 }
 
 # The shell commands file $1 would actually execute, written to stdout: the
@@ -142,6 +147,12 @@ PY
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_LOCK"
 }
 
+@test "security.yml audits the wasm-bundle-check lockfile" {
+  run audited_lockfiles "$SECURITY_WORKFLOW"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_LOCK"
+}
+
 @test "security.yml still audits the root lockfile" {
   run audited_lockfiles "$SECURITY_WORKFLOW"
   [ "$status" -eq 0 ]
@@ -176,6 +187,12 @@ PY
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_MANIFEST"
 }
 
+@test "quality.sh runs cargo deny over the wasm-bundle-check manifest" {
+  run denied_manifests "$QUALITY"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_MANIFEST"
+}
+
 @test "quality.sh still runs cargo deny over the root manifest" {
   run denied_manifests "$QUALITY"
   [ "$status" -eq 0 ]
@@ -184,11 +201,12 @@ PY
 
 # quality.sh is the local gate; no workflow runs it (docs_pipeline_accuracy.bats
 # pins that), so the CI `quality` job has to make the same calls itself or the
-# wasm-bench graph is unchecked on every PR.
-@test "the CI quality job runs cargo deny over both manifests" {
+# excluded crates' graphs are unchecked on every PR.
+@test "the CI quality job runs cargo deny over every manifest" {
   run denied_manifests "$CI_WORKFLOW"
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_MANIFEST"
+  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_MANIFEST"
   printf '%s\n' "$output" | grep -Fxq "Cargo.toml"
 }
 

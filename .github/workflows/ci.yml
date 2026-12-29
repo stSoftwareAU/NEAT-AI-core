@@ -397,6 +397,10 @@ jobs:
       - name: cargo deny (wasm-bench)
         run: cargo deny --manifest-path wasm-bench/Cargo.toml check
 
+      # Issue #1090 — the bundle checker is outside the workspace too.
+      - name: cargo deny (wasm-bundle-check)
+        run: cargo deny --manifest-path wasm-bundle-check/Cargo.toml check
+
       # Issue #695 — every committed lockfile must still resolve against the
       # manifest beside it. version-increment re-locks the siblings its version
       # bump stales; this gate is what stops that silently regressing, and it
@@ -770,11 +774,14 @@ jobs:
   # the identity, integrity and delivery gates. The tool pins below are the
   # publish job's own: tests/scripts/wasm_bundle_score_verified_parity.bats
   # fails if they drift apart.
+  #
+  # Issue #1090 — the job also tests the Deno-free checker (wasm-bundle-check/)
+  # and runs it on the same two bundles. The job id and name are unchanged.
   wasm-score-verified-parity:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     name: native/WASM score-verified parity (wasm32 + wasm64 bundles)
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # two wasm release builds + two Deno replays
+    timeout-minutes: 45 # two wasm release builds, Deno replays, wasmtime checker
     needs: [version-increment]
     permissions:
       contents: read
@@ -797,6 +804,7 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
         with:
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
 
       - name: Install Rust nightly toolchain (for the wasm64 build-std lane)
         # dtolnay/rust-toolchain@stable
@@ -883,6 +891,17 @@ jobs:
           rm -rf "$asset" "wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
           wasm-bindgen --version
 
+      # Issue #1090 — the checker is outside the root workspace, so no other job
+      # lints or tests it. Tested before the slow bundle builds. `+stable`
+      # because the nightly install above is now the rustup default.
+      - name: Test the Deno-free bundle checker
+        run: |
+          set -euo pipefail
+          cargo +stable fmt --manifest-path wasm-bundle-check/Cargo.toml -- --check
+          cargo +stable clippy --locked --manifest-path wasm-bundle-check/Cargo.toml \
+            --all-targets -- -D warnings < /dev/null
+          cargo +stable test --locked --manifest-path wasm-bundle-check/Cargo.toml < /dev/null
+
       - name: Build the wasm32 and wasm64 bundles from the merge candidate
         run: |
           set -euo pipefail
@@ -905,6 +924,17 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/wasm_activation-wasm64-pkg.tar.gz" -C "$parity/wasm64"
           deno run --allow-read scripts/check_wasm_score_verified_parity.ts "$parity/wasm32/pkg"
           deno run --allow-read scripts/check_wasm_score_verified_parity.ts "$parity/wasm64/pkg"
+
+      # Issue #1090 — the same bundles, loaded by wasmtime instead of Deno.
+      - name: Check both bundles without Deno (wasmtime)
+        run: |
+          set -euo pipefail
+          parity="${RUNNER_TEMP}/rust-parity"
+          rm -rf "$parity" && mkdir -p "$parity/wasm32" "$parity/wasm64"
+          tar -xzf "${RUNNER_TEMP}/wasm_activation-pkg.tar.gz" -C "$parity/wasm32"
+          tar -xzf "${RUNNER_TEMP}/wasm_activation-wasm64-pkg.tar.gz" -C "$parity/wasm64"
+          cargo +stable run --locked --manifest-path wasm-bundle-check/Cargo.toml -- \
+            "$parity/wasm32/pkg" "$parity/wasm64/pkg"
 
   security:
     uses: ./.github/workflows/security.yml
