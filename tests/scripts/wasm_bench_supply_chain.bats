@@ -201,13 +201,53 @@ PY
 
 # quality.sh is the local gate; no workflow runs it (docs_pipeline_accuracy.bats
 # pins that), so the CI `quality` job has to make the same calls itself or the
-# excluded crates' graphs are unchecked on every PR.
-@test "the CI quality job runs cargo deny over every manifest" {
+# wasm-bench graph is unchecked on every PR.
+@test "the CI quality job runs cargo deny over both manifests" {
   run denied_manifests "$CI_WORKFLOW"
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_MANIFEST"
-  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_MANIFEST"
   printf '%s\n' "$output" | grep -Fxq "Cargo.toml"
+}
+
+# Issue #1090 — the bundle checker's graph is denied outside the `quality` job.
+# That job checks out `github.head_ref` ahead of a cache shared with the default
+# branch, where CodeQL refuses a new command as cache poisoning. The deny must
+# still block a merge, so it sits in a check the ruleset requires.
+@test "a required check with no head_ref checkout denies the wasm-bundle-check manifest" {
+  run python3 - "$CI_WORKFLOW" "${REPO_ROOT}/.github/rulesets/develop.json" \
+    "$BUNDLE_CHECK_MANIFEST" <<'PY'
+import json
+import os
+import re
+import sys
+
+import yaml
+
+workflow, ruleset, manifest = sys.argv[1:]
+deny = re.compile(os.environ["DENY_MANIFEST_RE"])
+required = {
+    check["context"]
+    for rule in json.load(open(ruleset))["rules"]
+    if rule["type"] == "required_status_checks"
+    for check in rule["parameters"]["required_status_checks"]
+}
+found = [
+    (job, step)
+    for job in yaml.safe_load(open(workflow))["jobs"].values()
+    for step in job.get("steps") or []
+    if manifest in deny.findall(str(step.get("run", "")))
+]
+assert found, f"no step runs cargo deny over {manifest}"
+for job, step in found:
+    name = job["name"]
+    assert name in required, f"{name!r} is not a required check"
+    assert "head_ref" not in yaml.safe_dump(job), f"{name!r} checks out head_ref"
+    assert "continue-on-error" not in job, f"{name!r} may fail"
+    for key in ("if", "continue-on-error"):
+        assert key not in step, f"the deny step sets {key}"
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
 }
 
 @test "the deny patterns accept the live commands and reject their near misses" {

@@ -397,10 +397,6 @@ jobs:
       - name: cargo deny (wasm-bench)
         run: cargo deny --manifest-path wasm-bench/Cargo.toml check
 
-      # Issue #1090 — the bundle checker is outside the workspace too.
-      - name: cargo deny (wasm-bundle-check)
-        run: cargo deny --manifest-path wasm-bundle-check/Cargo.toml check
-
       # Issue #695 — every committed lockfile must still resolve against the
       # manifest beside it. version-increment re-locks the siblings its version
       # bump stales; this gate is what stops that silently regressing, and it
@@ -677,6 +673,19 @@ jobs:
           set -euo pipefail
           cargo fetch --locked
           ./scripts/check-f32-rewrite-isolation.sh
+
+      # Issue #1090 — the bundle checker is outside the workspace too. Its deny
+      # runs here, not in `quality`: that job checks out `github.head_ref` ahead
+      # of a cache shared with the default branch, where CodeQL refuses a new
+      # command as cache poisoning. This job is also a required check.
+      - name: Install cargo-deny
+        # taiki-e/install-action@v2.79.2
+        uses: taiki-e/install-action@213ccc1a076163c093f914550b94feb90fab916d
+        with:
+          tool: cargo-deny
+
+      - name: cargo deny (wasm-bundle-check)
+        run: cargo deny --manifest-path wasm-bundle-check/Cargo.toml check
 
       - name: Run codespell
         # codespell-project/actions-codespell@v2.2

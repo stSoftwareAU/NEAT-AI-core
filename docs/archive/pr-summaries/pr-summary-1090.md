@@ -28,6 +28,10 @@ Closes #1090
 - The crate sits outside the root workspace, like `wasm-bench`, so `neat-core`
   and its consumers never depend on wasmtime. Its lockfile has its own audit,
   deny and Dependabot wiring.
+- The new lockfile's `cargo deny` runs in the `Scripts & spelling` job, not in
+  `Quality Checks`. The latter checks out `github.head_ref` ahead of a cache,
+  and CodeQL refused the new step there as cache poisoning (one high alert).
+  Both jobs are required checks on `Develop`, so the step still blocks a merge.
 - The export lists and the architecture fixture moved to JSON
   (`scripts/wasm_bundle_exports.json`, `tests/wasm_arch_parity_fixture.json`),
   read by both the Deno and the Rust checks. Neither has its own copy.
@@ -65,16 +69,14 @@ flowchart LR
     R --> P
 ```
 
-The real-bundle results come from an earlier run on this branch. The checker's
-`src/` has not changed since that run ended, but this container has no
-WebAssembly toolchain to repeat them.
-
-- **Real bundles pass.** On each of the two: 57 exports, 41 glue bindings, 27
-  pruning, 122 + 15 compaction and 15 score-verified cases. The two agree bit
-  for bit on 485 values.
+- **Real bundles pass.** Hosted CI ran the checker at `744dcfa` on bundles built
+  the way CI builds them (wasm-pack for wasm32, nightly for wasm64). On each of
+  the two: 57 exports, 41 glue bindings, 27 pruning, 122 + 15 compaction and 15
+  score-verified cases. The two agree bit for bit on 485 values.
 - **One changed result is refused.** One constant changed in the real wasm64
-  bundle gave exit 1, naming the three loss results it moved. This ran before
-  the review fixes, which did not touch how results are compared.
+  bundle gave exit 1, naming the three loss results it moved. This was an
+  earlier local run, before the review fixes, which did not touch how results
+  are compared.
 - **The wrong glue is refused.** The wasm32 glue packed with the wasm64 module
   is refused by name. Every Deno check in the publish job passes that package;
   only the score-verified replay, which runs on pull requests, fails on it.
@@ -121,7 +123,8 @@ Issues this diff cites as its reason:
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 These are from the last review. Its fixes came after both reviews, and change
-only tests, comments and one line of the record.
+only tests, comments and one line of the record. The later CodeQL fix moves one
+`ci.yml` step and adds one test.
 
 - **violation** — The `+stable` and no-redirect rules were written down but not
   checked — evidence: `tests/scripts/wasm_bundle_check_wiring.bats:24` — reason:
@@ -145,8 +148,10 @@ only tests, comments and one line of the record.
   and `cargo deny` pass.
 - `tests/scripts/wasm_bundle_check_wiring.bats`: 17 passed. Its `+stable` and
   redirect tests were seen to fail before the checks they cover were written.
-- `./quality.sh` stopped at its bats step: 991 passed, 19 failed. Every later
-  step was then run directly, and all pass.
+- `./quality.sh` stopped at its bats step. Every later step was then run
+  directly, and all passed. That was before the CodeQL fix, which changes only
+  `ci.yml`, one bats file and this summary.
+- `bats tests/scripts` after that fix: 992 passed, 19 failed.
   - The 19 fail in this container only. Its `[PRE_PUSH_BLOCKED]` hook refuses
     the pushes those tests make to throwaway local repositories: 17 in
     `tests/scripts/bot_push_action.bats`, one each in
@@ -158,25 +163,28 @@ only tests, comments and one line of the record.
   - `tests/scripts/quiet_cargo_test.bats` — counts workspace test commands only.
     The new crate's command cannot run on the suite's probe crate. The count of
     two and every test are unchanged.
-  - `tests/scripts/wasm_bench_supply_chain.bats` — "the CI quality job runs
-    cargo deny over both manifests" is now "...over every manifest". Its
-    assertions are kept and one is added. Two tests are added, for the new
-    lockfile's audit and its deny run.
+  - `tests/scripts/wasm_bench_supply_chain.bats` — no existing test changes.
+    Three are added for the new lockfile: its audit, its `quality.sh` deny run,
+    and its CI deny run in a required check with no `head_ref` checkout. The
+    last failed while the step was in `Quality Checks`.
   - `tests/wasm_arch_parity_test.ts`, `tests/wasm_prune_parity_test.ts` and
     `tests/scripts/dependabot_config.bats` — one test added to each.
 
 ## Merge verification
 
-Hosted CI is pending: it has not run this change or the edited workflows.
-`origin/Develop` was still at `b5dda65`, this branch's base, when last fetched
-at 17:14 UTC on 29 December 2026.
+Hosted CI ran `744dcfa`. The parity job, `Quality Checks`, `Scripts & spelling`
+(which runs all of `tests/scripts`, the 19 push tests included) and
+`security / security` (which audits the new lockfile) passed. The CodeQL results
+check failed on the alert above. CI has not yet run the fix for it.
+`origin/Develop` was still at `b5dda65`, this branch's base, when last checked
+at 17:36 UTC on 29 December 2026.
 
 ## Not done, and remaining risk
 
-- The checker has not seen a bundle built the way CI builds one.
-- `cargo audit` is not installed here, so the new lockfile's audit step has not
-  run. `cargo deny` found no advisories.
-- The 19 push tests run for the first time in hosted CI.
+- CodeQL is not installed here, so only the next hosted run can show the alert
+  is gone.
+- `wasm-bundle.yml` runs on push to `Develop` only, so its publish job has not
+  run with the new step.
 - wasmtime adds minutes to a cold build, in CI and in `quality.sh`.
 - The glue check catches a pointer cut to 32 bits only as `>>> 0` straight after
   a `malloc` or `realloc` call, and does not read `wasm["name"]`. The record
