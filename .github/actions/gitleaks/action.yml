@@ -1,0 +1,104 @@
+# Issue #1116 — the one scan for leaked secrets, and the one gitleaks version,
+# for the NEAT-AI family. Every family repository runs it from its own workflow:
+#
+#   jobs:
+#     gitleaks:                # keep the repository's existing job name
+#       runs-on: ubuntu-latest
+#       timeout-minutes: 10
+#       steps:
+#         - uses: stSoftwareAU/NEAT-AI-core/.github/actions/gitleaks@<core commit SHA>  # vX.Y.Z
+#
+# Each repository keeps its own allow-list. gitleaks reads `.gitleaks.toml` at
+# the root of the checkout, or the file that a `GITLEAKS_CONFIG` variable on the
+# job names. The file needs `useDefault = true` under `[extend]`: without it
+# gitleaks has no rules and passes everything, so the scan tries a made-up token
+# first.
+#
+# It is a composite action, as `semgrep` is (Issue #1106), so each repository
+# keeps its own job and required check name. Callers pin a core commit SHA
+# (Issue #1079), and Dependabot moves that pin, so a new version here is one
+# change. Core runs the action from its own checkout (`checkout: "false"`), so a
+# pull request that changes it is scanned by the changed action.
+#
+# This is the gitleaks program itself, which is free. `gitleaks/gitleaks-action`
+# needs an organisation licence (Issue #99).
+name: NEAT-AI family secret scan
+description: >-
+  Check out the calling repository with its history and scan its commits for
+  secrets with one pinned gitleaks. A secret fails the job, and so does a scan
+  that could not run. Secrets are not printed.
+
+inputs:
+  checkout:
+    description: >-
+      Check out the calling repository first. "false" scans what an earlier
+      step checked out, which must have its whole history.
+    required: false
+    default: "true"
+  base:
+    description: >-
+      Scan the commits after this one, up to the one checked out. The default is
+      the pull request's base. Empty, as it is without a pull request, scans
+      every commit.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.checkout == 'true'
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    # Outside the checkout, so the program is never scanned or committed.
+    - name: Install gitleaks
+      shell: bash
+      env:
+        # Change both together. The SHA-256 is that of the `linux_x64` archive
+        # in the release's `gitleaks_<version>_checksums.txt`.
+        GITLEAKS_VERSION: "8.30.1"
+        GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+        curl --proto '=https' --tlsv1.2 -fsSL \
+          --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 \
+          -o "$archive" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+        echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
+        tar -xzf "$archive" gitleaks
+        ./gitleaks version
+
+    # gitleaks finds nothing, and passes, when git cannot resolve the commits it
+    # is asked for. So look for them first.
+    - name: Scan for secrets
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+          echo "::error::The checkout is missing commits, so they cannot be scanned. Give actions/checkout fetch-depth: 0."
+          exit 1
+        fi
+        # Put together here, so that this file itself holds no token.
+        if printf 'ghp_%s\n' "aZ3kQ9xW7bT1mN5pR8vL2cY6dF4gH0jS9uE3" |
+          "$RUNNER_TEMP/gitleaks" stdin --redact --no-banner --log-level error; then
+          echo "::error::gitleaks missed a made-up GitHub token, so its configuration has no rules. Add useDefault = true under [extend]."
+          exit 1
+        fi
+        # By default git shows no changes for a merge, so a secret added while
+        # resolving one would be missed (NEAT-AI#4402).
+        commits="--diff-merges=first-parent"
+        if [ -n "$BASE" ]; then
+          if ! git rev-parse --quiet --verify "${BASE}^{commit}" >/dev/null; then
+            echo "::error::There is no commit $BASE to scan from."
+            exit 1
+          fi
+          commits+=" ${BASE}..HEAD"
+        fi
+        "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --exit-code 1 \
+          --log-opts="$commits" .
