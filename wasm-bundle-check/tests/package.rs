@@ -117,6 +117,29 @@ fn a_glue_that_disagrees_with_its_module_is_refused_naming_the_symbol() {
 }
 
 #[test]
+fn a_glue_the_reader_loses_its_place_in_is_refused() {
+    let table = [
+        // The quote in the regex would otherwise blank the bad call after it.
+        (
+            "const r = /'/;\nwasm.__wbindgen_gone();\n",
+            "a string does not end on its line",
+        ),
+        ("const t = `left open;\n", "a string is never closed"),
+        ("/* left open\n", "a comment is never closed"),
+        ("const u = f(1;\n", "a bracket has no partner"),
+    ];
+    for (tail, expected) in table {
+        let failures = failures_after(Arch::Wasm32, |p| p.glue.push_str(tail));
+        let glue = package(Arch::Wasm32, &Answers::default()).glue;
+        let line = glue.matches('\n').count() + 1;
+        assert_reported(
+            &failures,
+            &format!("wasm32: glue: line {line}: cannot read the glue: {expected}"),
+        );
+    }
+}
+
+#[test]
 fn a_glue_that_never_touches_the_module_is_refused() {
     let failures = failures_after(Arch::Wasm64, |p| p.glue = p.glue.replace("wasm.", "w_"));
     assert_reported(

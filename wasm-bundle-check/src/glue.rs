@@ -13,6 +13,8 @@ struct Source {
     code: Vec<u8>,
     /// For each opening bracket in `code`, the offset of its partner.
     close: HashMap<usize, usize>,
+    /// Where the reader first lost its place, and why.
+    lost: Option<(usize, &'static str)>,
 }
 
 fn blank(out: &mut [u8], range: std::ops::Range<usize>) {
@@ -28,13 +30,16 @@ impl Source {
         let bytes = source.as_bytes();
         let mut text = bytes.to_vec();
         let mut code = bytes.to_vec();
+        let mut lost = None;
         let mut i = 0;
         while i < bytes.len() {
             match (bytes[i], bytes.get(i + 1)) {
                 (b'/', Some(b'*')) => {
-                    let end = source[i + 2..]
-                        .find("*/")
-                        .map_or(bytes.len(), |p| i + p + 4);
+                    let Some(p) = source[i + 2..].find("*/") else {
+                        lost = Some((i, "a comment is never closed"));
+                        break;
+                    };
+                    let end = i + p + 4;
                     blank(&mut text, i..end);
                     blank(&mut code, i..end);
                     i = end;
@@ -48,9 +53,20 @@ impl Source {
                 (quote @ (b'"' | b'\'' | b'`'), _) => {
                     let mut end = i + 1;
                     while end < bytes.len() && bytes[end] != quote {
+                        if bytes[end] == b'\n' && quote != b'`' {
+                            break;
+                        }
                         end += if bytes[end] == b'\\' { 2 } else { 1 };
                     }
-                    let end = end.min(bytes.len());
+                    if bytes.get(end) != Some(&quote) {
+                        let why = if end < bytes.len() {
+                            "a string does not end on its line"
+                        } else {
+                            "a string is never closed"
+                        };
+                        lost = Some((i, why));
+                        break;
+                    }
                     blank(&mut code, i + 1..end);
                     i = end + 1;
                 }
@@ -59,18 +75,42 @@ impl Source {
         }
         let mut close = HashMap::new();
         let mut open = Vec::new();
+        let mut stray = None;
         for (at, b) in code.iter().enumerate() {
-            match b {
-                b'(' | b'[' | b'{' => open.push(at),
-                b')' | b']' | b'}' => {
-                    if let Some(from) = open.pop() {
-                        close.insert(from, at);
-                    }
+            let partner = match b {
+                b'(' | b'[' | b'{' => {
+                    open.push(at);
+                    continue;
                 }
-                _ => {}
+                b')' => b'(',
+                b']' => b'[',
+                b'}' => b'{',
+                _ => continue,
+            };
+            match open.pop() {
+                Some(from) if code[from] == partner => {
+                    close.insert(from, at);
+                }
+                _ => {
+                    stray = Some(at);
+                    break;
+                }
             }
         }
-        Self { text, code, close }
+        // A string or comment that lost the reader explains any stray bracket.
+        let stray = stray.or_else(|| open.first().copied());
+        let lost = lost.or_else(|| stray.map(|at| (at, "a bracket has no partner")));
+        Self {
+            text,
+            code,
+            close,
+            lost,
+        }
+    }
+
+    /// The line, counted from 1, that offset `at` is on.
+    fn line(&self, at: usize) -> usize {
+        self.code[..at].iter().filter(|b| **b == b'\n').count() + 1
     }
 
     fn skip_space(&self, mut at: usize) -> usize {
@@ -222,6 +262,13 @@ fn import_entries(source: &Source, module: &str) -> Option<HashMap<String, Optio
 /// Check the glue against the module it ships with. Every failure names a symbol.
 pub fn check(glue: &str, module: &Module, arch: Arch, required: &[String]) -> Vec<String> {
     let source = Source::new(glue);
+    if let Some((at, why)) = source.lost {
+        // Anything read past this point could be blanked, so nothing is passed.
+        return vec![format!(
+            "line {}: cannot read the glue: {why}",
+            source.line(at)
+        )];
+    }
     let mut failures = Vec::new();
 
     let bound = export_names(&source);
@@ -314,7 +361,7 @@ fn truncated_pointers(source: &Source, failures: &mut Vec<String>) {
         }
         let after = source.skip_space(close + 1);
         if code[after..].starts_with(b">>> 0") {
-            let line = code[..open].iter().filter(|b| **b == b'\n').count() + 1;
+            let line = source.line(open);
             failures.push(format!(
                 "line {line}: {name}(…) >>> 0 truncates a 64-bit pointer"
             ));

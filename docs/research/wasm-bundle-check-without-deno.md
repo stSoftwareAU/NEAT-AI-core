@@ -59,7 +59,7 @@ Every row is checked on both bundles unless it says otherwise.
 |---|---|---|
 | memory index type and required exports (`scripts/wasm_bundle_exports.json`, shared) | `scripts/check_wasm64_bundle.ts` | `surface.rs` |
 | `wasm64` memory grows past 4 GiB | `scripts/check_wasm64_bundle.ts` | `surface.rs` |
-| generated glue against the module | none; the glue is run instead | `glue.rs` |
+| generated glue against the module | required bindings only; the glue is run | `glue.rs` |
 | pruning golden record | `scripts/check_wasm_prune_parity.ts` | `golden.rs` |
 | compaction golden records (two) | `scripts/check_wasm_compact_parity.ts` | `golden.rs` |
 | score-verified golden record | `scripts/check_wasm_score_verified_parity.ts` (pull requests only) | `golden.rs` |
@@ -95,7 +95,10 @@ The `.d.ts` files are checked by neither.
 
 - A mismatch between glue and module in a binding no fixture calls: a wrong
   argument count or a missing import.
-- A 32-bit glue packed with the 64-bit module.
+- A 32-bit glue packed with the 64-bit module. Tested on real bundles on
+  29 December 2026: every Deno check the publish job runs passes such a bundle;
+  only the score-verified replay, which runs on pull requests, breaks on it. The
+  Rust check refuses it by name.
 
 ## When the Deno checks go
 
