@@ -127,10 +127,12 @@ see
 | `.github/workflows/family-dry.yml` | Weekly run of the three ownership checks and `check-family-script-copies.sh` against every sibling's `Develop` (Issue #1104). Fails when a sibling keeps or regains its own copy of shared code. Read-only. |
 | `.github/workflows/deno-outdated.yml` | Weekly JSR/Deno dependency-update PR (Issue #646) — `deno outdated --update --latest` under the `deno.json` quarantine, verified against the frozen lockfile before the PR is opened. The Deno counterpart of `upgrade-dependencies.yml`. |
 | `.github/actions/semgrep/` | The family's one Semgrep scan and version (Issue #1106). Each repository's `semgrep.yml` runs it, pinned to a commit here, so raising the version is one change in this file. |
+| `.github/actions/gitleaks/` | The family's one scan for leaked secrets, and its one gitleaks version (Issue #1116). Each repository's workflow runs it, pinned to a commit here. The allow-list stays in the repository and must keep `useDefault = true` under `[extend]`: without it gitleaks has no rules, and the action fails. |
 | `deno.lock` | Committed integrity pin for every JSR dependency the `.ts` gates import. Frozen: `deno check`/`deno test` fail rather than re-resolve a floating range. |
 | `tests/scripts/` | `bats` suites for shell helpers (e.g. `bump-deps.sh`) and for the CI workflow contracts. Shared assertions live in `tests/scripts/helpers.bash` (loaded with `load helpers`, unit-tested by `helpers_shared.bats`) — put a new assertion there rather than copying it between suites (Issue #477). Any suite that parses YAML must `load helpers`, which is what makes `import yaml` work everywhere (next row). |
 | `tests/scripts/lib/yaml_fallback/` | Vendored YAML subset parser, used **only** when `import yaml` fails (Issue #642). The workflow-contract suites parse YAML with PyYAML, which the unattended worker container's python3 does not ship: 121 of 535 tests failed with `ModuleNotFoundError` instead of running, and `./quality.sh` never reached its later stages. `helpers.bash` puts this directory on `PYTHONPATH` when PyYAML is missing — loudly, on stderr — so the assertions are still *made* rather than skipped; where PyYAML is installed (CI included) it is still what parses. `yaml_fallback.bats` pins the parser against PyYAML — over every YAML file in the repository, and over a corpus of constructs the workflows here do not yet contain — so a divergence fails the suite; on CI, where PyYAML is the oracle, that sweep fails rather than skips if PyYAML ever goes missing. |
-| `LICENSE`, `.gitleaks.toml` | Inherited from NEAT-AI `Develop`. |
+| `.gitleaks.toml` | What this repository's secret scan lets through. |
+| `LICENSE` | Inherited from NEAT-AI `Develop`. |
 
 ## Build
 

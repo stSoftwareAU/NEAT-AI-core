@@ -9,7 +9,7 @@ name: Actionlint
 # already runs on the PR; re-running it on push to Develop would duplicate that
 # run, burning CI minutes for no new signal.
 #
-# Install pattern mirrors gitleaks.yml (Issue #99) and the wasm-pack pinned
+# Install pattern mirrors .github/actions/gitleaks (Issue #99) and the wasm-pack pinned
 # install (Issue #78): download a version-pinned release tarball and verify
 # its SHA-256 before executing the binary. Avoids the supply-chain risk of
 # floating Marketplace actions and keeps third-party `uses:` entries pinned
