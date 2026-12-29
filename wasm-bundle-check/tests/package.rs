@@ -2,16 +2,17 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use common::{Answers, GLUE_MODULE, Package, fixtures, package, write};
 use wasm_bundle_check::host::{Bundle, Callback, JsValue, coerce};
 use wasm_bundle_check::surface::Arch;
-use wasm_bundle_check::{check_bundles, glue};
+use wasm_bundle_check::{Report, check_bundles, glue};
 use wasmtime::{Engine, Module, ValType};
 
-/// Failures of a pair in which only the `arch` bundle was edited.
-fn failures_after(arch: Arch, edit: impl Fn(&mut Package)) -> Vec<String> {
+/// The outcome of a pair in which only the `arch` bundle was edited.
+fn outcome_after(arch: Arch, edit: impl Fn(&mut Package)) -> Result<Report, Vec<String>> {
     let build = |a: Arch| {
         let mut p = package(a, &Answers::default());
         if a == arch {
@@ -20,6 +21,19 @@ fn failures_after(arch: Arch, edit: impl Fn(&mut Package)) -> Vec<String> {
         write(&p)
     };
     let (d32, d64) = (build(Arch::Wasm32), build(Arch::Wasm64));
+    check_bundles(d32.path(), d64.path(), &fixtures())
+}
+
+/// Failures of a pair in which only the `arch` bundle was edited.
+fn failures_after(arch: Arch, edit: impl Fn(&mut Package)) -> Vec<String> {
+    outcome_after(arch, edit).expect_err("a broken pair is refused")
+}
+
+/// Failures of a pair whose wasm64 directory is damaged on disk after it is written.
+fn failures_after_damage(damage: impl Fn(&Path)) -> Vec<String> {
+    let d32 = write(&package(Arch::Wasm32, &Answers::default()));
+    let d64 = write(&package(Arch::Wasm64, &Answers::default()));
+    damage(d64.path());
     check_bundles(d32.path(), d64.path(), &fixtures()).expect_err("a broken pair is refused")
 }
 
@@ -58,6 +72,23 @@ fn a_missing_wasm_export_is_named() {
         &failures,
         "wasm64: surface: wasm module is missing exports: unsquash",
     );
+}
+
+#[test]
+fn a_module_that_exports_no_memory_is_refused() {
+    for arch in [Arch::Wasm32, Arch::Wasm64] {
+        let failures = failures_after(arch, |p| {
+            assert!(
+                p.wat.contains("(export \"memory\")"),
+                "the fixture exports memory"
+            );
+            p.wat = p.wat.replace("(export \"memory\")", "");
+        });
+        assert_reported(
+            &failures,
+            &format!("{arch}: surface: the module exports no linear memory"),
+        );
+    }
 }
 
 #[test]
@@ -140,15 +171,28 @@ fn a_prune_case_with_an_unknown_op_is_refused() {
 
 #[test]
 fn a_missing_parity_surface_is_named() {
-    let failures = failures_after(Arch::Wasm32, |p| {
-        p.wat = p
-            .wat
-            .replace("(export \"prune_neuron\")", "(export \"gone\")");
-    });
-    assert_reported(
-        &failures,
-        "wasm32: prune: the bundle exports no prune_neuron() — the pruning surface never reached wasm",
-    );
+    let table = [
+        (
+            "prune_neuron",
+            "wasm32: prune: the bundle exports no prune_neuron() — the pruning surface never reached wasm",
+        ),
+        (
+            "compact_creature",
+            "wasm32: compact: the bundle exports no compact_creature() — the compaction surface never reached wasm",
+        ),
+        (
+            "score_verified_prune",
+            "wasm32: score verified: the bundle exports no score_verified_prune() — the score-verified surface never reached wasm",
+        ),
+    ];
+    for (export, expected) in table {
+        let failures = failures_after(Arch::Wasm32, |p| {
+            let from = format!("(export \"{export}\")");
+            assert!(p.wat.contains(&from), "the fixture exports {export}");
+            p.wat = p.wat.replace(&from, "(export \"gone\")");
+        });
+        assert_reported(&failures, expected);
+    }
 }
 
 #[test]
@@ -251,6 +295,49 @@ fn the_wasm32_glue_packed_with_the_wasm64_module_is_refused() {
     let failures = failures_after(Arch::Wasm64, |p| p.glue.clone_from(&wasm32));
     assert_eq!(failures.len(), 1, "{failures:#?}");
     assert_reported(&failures, "malloc(…) >>> 0 truncates a 64-bit pointer");
+}
+
+#[test]
+fn a_realloc_that_truncates_a_64_bit_pointer_is_refused() {
+    let grow = "function grow(ptr, n) {\n    const p = realloc(ptr, n, n, 1)";
+    // The same call without the cut passes, so only the `>>> 0` refuses it.
+    let clean = outcome_after(Arch::Wasm64, |p| p.glue.push_str(&format!("{grow};\n}}\n")));
+    assert!(clean.is_ok(), "{clean:#?}");
+
+    let failures = failures_after(Arch::Wasm64, |p| {
+        p.glue.push_str(&format!("{grow} >>> 0;\n}}\n"));
+    });
+    assert_eq!(failures.len(), 1, "{failures:#?}");
+    assert_reported(&failures, "realloc(…) >>> 0 truncates a 64-bit pointer");
+}
+
+#[test]
+fn a_wasm64_module_file_that_is_missing_is_named() {
+    let failures = failures_after_damage(|d| {
+        std::fs::remove_file(d.join("wasm_activation_bg.wasm")).expect("removed");
+    });
+    assert!(
+        failures.iter().any(|f| {
+            f.starts_with("wasm64: load: cannot read ") && f.contains("wasm_activation_bg.wasm: ")
+        }),
+        "{failures:#?}"
+    );
+}
+
+#[test]
+fn a_wasm64_module_file_that_is_not_webassembly_is_refused() {
+    let failures = failures_after_damage(|d| {
+        std::fs::write(d.join("wasm_activation_bg.wasm"), b"not webassembly").expect("written");
+    });
+    assert_reported(&failures, "wasm64: load: the module does not validate");
+}
+
+#[test]
+fn a_wasm64_glue_file_that_is_missing_is_named() {
+    let failures = failures_after_damage(|d| {
+        std::fs::remove_file(d.join("wasm_activation.js")).expect("removed");
+    });
+    assert_reported(&failures, "wasm64: glue: cannot read wasm_activation.js: ");
 }
 
 fn bundle(wat: &str) -> Bundle {

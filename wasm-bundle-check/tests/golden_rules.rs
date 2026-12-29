@@ -308,6 +308,37 @@ fn an_empty_parity_fixture_is_refused() {
 }
 
 #[test]
+fn a_parity_fixture_with_a_wrong_size_is_refused() {
+    type Edit = fn(&mut Value);
+    let table: [(Edit, &str); 4] = [
+        (
+            |f| f["records"][0]["input"] = json!([1.0]),
+            "\"input\" has 1 values, not 2",
+        ),
+        (
+            |f| f["records"][0]["targets"] = json!([3.0, 4.0]),
+            "\"targets\" has 2 values, not 1",
+        ),
+        (
+            |f| f["numInputs"] = json!(0),
+            "numInputs and numOutputs must be at least 1",
+        ),
+        (
+            |f| f["numOutputs"] = json!(0),
+            "numInputs and numOutputs must be at least 1",
+        ),
+    ];
+    // The unmodified fixture is the control: only the edit refuses it.
+    Fixture::parse(&small_fixture().to_string(), "f").expect("the base fixture parses");
+    for (edit, expected) in table {
+        let mut fixture = small_fixture();
+        edit(&mut fixture);
+        let error = Fixture::parse(&fixture.to_string(), "f").expect_err(expected);
+        assert_eq!(error, format!("f: {expected}"));
+    }
+}
+
+#[test]
 fn observations_that_differ_in_shape_are_reported() {
     let side = |entries: &[(&str, &[&str])]| -> Observations {
         entries

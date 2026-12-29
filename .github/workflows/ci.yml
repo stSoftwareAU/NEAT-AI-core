@@ -770,10 +770,10 @@ jobs:
   # export or a wasm64 callback-binding defect would first be found there, after
   # the merge decision. This job builds the real wasm32 and wasm64 (Memory64)
   # bundles from the PR's merge candidate and replays the golden record through
-  # each one. The publish job no longer carries this behavioural check; it keeps
-  # the identity, integrity and delivery gates. The tool pins below are the
-  # publish job's own: tests/scripts/wasm_bundle_score_verified_parity.bats
-  # fails if they drift apart.
+  # each one. The publish job does not run this Deno replay; its wasmtime check
+  # (Issue #1090) replays the same record. The tool pins below are the publish
+  # job's own: tests/scripts/wasm_bundle_score_verified_parity.bats fails if
+  # they drift apart.
   #
   # Issue #1090 — the job also tests the Deno-free checker (wasm-bundle-check/)
   # and runs it on the same two bundles. The job id and name are unchanged.
@@ -893,9 +893,9 @@ jobs:
 
       # Issue #1090 — the checker is outside the root workspace, so no other job
       # lints or tests it. Tested before the slow bundle builds. `+stable`
-      # because the nightly install above is now the rustup default. Keep both
-      # commands free of redirects: the fleet's pre-push gate re-runs them and
-      # refuses shell syntax it cannot reproduce.
+      # because the nightly install above is now the rustup default. Keep the
+      # clippy and test commands free of redirects: the fleet's pre-push gate
+      # re-runs them and refuses shell syntax it cannot reproduce.
       - name: Test the Deno-free bundle checker
         run: |
           set -euo pipefail

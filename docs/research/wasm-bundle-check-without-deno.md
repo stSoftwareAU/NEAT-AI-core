@@ -90,6 +90,8 @@ The `.d.ts` files are checked by neither.
 - **Other ways to cut a pointer.** `| 0`, `>>>= 0`, a `>>> 0` applied later to
   a saved pointer, one on a call not named `malloc` or `realloc`, and typed-array
   or `DataView` 32-bit reads of a pointer all pass the glue check.
+- **An export reached as `wasm["name"]`.** The glue check reads only
+  `wasm.<name>`.
 - **Real JavaScript values.** The score callback, thrown errors and throwing
   accessors are a Rust model of them.
 - **A V8 or Deno upgrade that breaks the bundle**

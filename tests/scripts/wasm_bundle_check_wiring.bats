@@ -55,6 +55,10 @@ check_checker_runs() {
 pattern = re.compile(os.environ["RUN_RE"], re.M)
 found = [(i, m) for i, r in enumerate(runs) for m in pattern.finditer(r)]
 assert found, "no step runs the bundle checker on two packages"
+for _, command in found:
+    assert re.match(r"cargo\s+\+stable\s", command.group(0).strip()), (
+        "the checker does not run on +stable"
+    )
 index, match = found[0]
 for arg, arch in zip(match.groups(), ("wasm32", "wasm64")):
     assert arg.strip('"').endswith(f"/{arch}/pkg"), f"expected the {arch} package, got {arg}"
@@ -102,14 +106,24 @@ check_crate_tested() {
 pattern = re.compile(os.environ["CRATE_RE"], re.M)
 runner = re.compile(os.environ["RUN_RE"], re.M)
 first_run = next((i for i, r in enumerate(runs) if runner.search(r)), len(runs))
-done = {
-    m.group(1)
-    for step, r in zip(steps[:first_run], runs)
-    if "if" not in step and "continue-on-error" not in step
-    for m in pattern.finditer(r)
-}
+done = set()
+unstable = set()
+redirected = set()
+for step, r in zip(steps[:first_run], runs):
+    if "if" in step or "continue-on-error" in step:
+        continue
+    for m in pattern.finditer(r):
+        done.add(m.group(1))
+        if not re.match(r"cargo\s+\+stable\s", m.group(0).strip()):
+            unstable.add(m.group(1))
+        if m.group(1) in ("clippy", "test") and re.search(r"[<>]", m.group(0)):
+            redirected.add(m.group(1))
 missing = {"fmt", "clippy", "test"} - done
 assert not missing, f"the pull-request job does not run cargo {sorted(missing)} on the crate"
+assert not unstable, f"the crate check does not run on +stable: cargo {sorted(unstable)}"
+assert not redirected, "; ".join(
+    f"cargo {sub} has a redirect, which the pre-push gate refuses" for sub in sorted(redirected)
+)
 PY
   } | python3 - "$1" "$PR_JOB"
 }
@@ -153,6 +167,9 @@ if mutation == "remove":
 elif mutation == "drop-wasm64":
     step["run"], count = re.subn(r'[ \t]"?[^\s"]*/wasm64/pkg"?', "", step["run"])
     assert count == 1, f"expected to drop one argument, dropped {count}"
+elif mutation == "drop-stable":
+    step["run"], count = re.subn(r"cargo \+stable run", "cargo run", step["run"])
+    assert count == 1, f"expected to drop +stable once, dropped {count}"
 elif mutation == "move-last":
     steps.append(steps.pop(index))
 elif mutation == "move-first":
@@ -212,6 +229,11 @@ assert_checker_refused() {
   assert_checker_refused "$CI" "$PR_JOB" if "sets if"
 }
 
+@test "the checker check fails when the checker does not run on +stable" {
+  assert_checker_refused "$WF" publish drop-stable "does not run on +stable"
+  assert_checker_refused "$CI" "$PR_JOB" drop-stable "does not run on +stable"
+}
+
 # The decision on Issue #1090: both sets of checks run until the bundle retires.
 @test "the publish job still runs the Deno checks" {
   run check_deno_checks_remain "$WF"
@@ -238,6 +260,40 @@ assert_checker_refused() {
   run check_crate_tested "${BATS_TEST_TMPDIR}/ci.yml"
   [ "$status" -ne 0 ]
   [[ "$output" == *"does not run cargo ['test']"* ]]
+}
+
+@test "the CI crate check fails when the crate commands drop +stable" {
+  sed -e 's/cargo +stable fmt /cargo fmt /' \
+    -e 's/cargo +stable clippy /cargo clippy /' \
+    -e 's/cargo +stable test /cargo test /' "$CI" >"${BATS_TEST_TMPDIR}/ci.yml"
+  run cmp -s "$CI" "${BATS_TEST_TMPDIR}/ci.yml"
+  [ "$status" -ne 0 ]
+  run check_crate_tested "${BATS_TEST_TMPDIR}/ci.yml"
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"does not run on +stable"* ]]
+}
+
+@test "the CI crate check fails when the test command has a redirect" {
+  sed 's/^\( *cargo +stable test --locked --manifest-path wasm-bundle-check\/Cargo\.toml\)$/\1 > \/dev\/null/' \
+    "$CI" >"${BATS_TEST_TMPDIR}/ci.yml"
+  run cmp -s "$CI" "${BATS_TEST_TMPDIR}/ci.yml"
+  [ "$status" -ne 0 ]
+  run check_crate_tested "${BATS_TEST_TMPDIR}/ci.yml"
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cargo test has a redirect, which the pre-push gate refuses"* ]]
+}
+
+@test "the CI crate check fails when the clippy command has a redirect on its continuation line" {
+  sed 's/^\( *--all-targets -- -D warnings\)$/\1 > \/dev\/null/' "$CI" \
+    >"${BATS_TEST_TMPDIR}/ci.yml"
+  run cmp -s "$CI" "${BATS_TEST_TMPDIR}/ci.yml"
+  [ "$status" -ne 0 ]
+  run check_crate_tested "${BATS_TEST_TMPDIR}/ci.yml"
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cargo clippy has a redirect, which the pre-push gate refuses"* ]]
 }
 
 @test "quality.sh formats, lints and tests the checker crate" {
