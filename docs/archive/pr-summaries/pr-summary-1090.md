@@ -132,7 +132,8 @@ The reviewer did not see the fixes, or the later `.codespellrc` and
     `tests/scripts/bot_push_action.bats`, one each in
     `tests/scripts/check_downstream_consumers.bats` and
     `tests/scripts/family_pins.bats`). This change touches none of the three.
-- Every gate step after bats was then run directly, on the final code: all pass.
+- On the final code, bats was run again in full (987 passed, those 19 failed)
+  and every later gate step was run directly: all pass.
 - Existing tests changed:
   - `tests/scripts/quiet_cargo_test.bats` — counts workspace test commands only.
     The new crate's command cannot run on the suite's probe crate. The count of
@@ -154,8 +155,8 @@ at 13:55 UTC on 29 December 2026.
   has not seen a bundle built the way CI builds one.
 - `cargo audit` is not installed here, so the new lockfile's audit step has not
   run. `cargo deny` found no advisories.
-- The full bats suite was not repeated after the two fixes; only the two
-  affected suites were.
+- `./quality.sh` cannot finish in one run here, because of the 19 push tests.
+  Hosted CI is the first place they will run.
 - wasmtime adds about four minutes to a cold build, in CI and in `quality.sh`.
 - The glue check catches a pointer cut to 32 bits only as `>>> 0` straight after
   a `malloc` or `realloc` call. The record lists the forms it misses.
