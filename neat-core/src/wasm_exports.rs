@@ -35,6 +35,7 @@ use crate::frozen_json::{check_frozen_structure_json, refit_frozen_json};
 use crate::fused_error::apply_fused_error_distribution;
 use crate::genetic_distance::genetic_compatibility_json;
 use crate::gradient_depth::gradient_depth_json;
+use crate::memetic_json::{memetic_history_json, restore_memetic_json};
 use crate::mutate_turn_json::mutate_turn_json;
 use crate::parent_choice::{
     AdvantageOptions, AdvantageShaping, FitnessRanking, ParentChoiceError, TournamentBounds,
@@ -574,6 +575,26 @@ pub fn wasm_breed(
             Err(thrown) => Err(thrown_text(&thrown)),
         },
     ))
+}
+
+// ---------------------------------------------------------------------------
+// What a creature remembers of its changes (NEAT-AI#4490). Breeding and mutating
+// keep the record themselves; these are the two uses of it outside them. The
+// requests and responses are in `memetic_json`.
+// ---------------------------------------------------------------------------
+
+/// JS `restore_memetic(request: string) -> string`: the creature a memetic record
+/// describes.
+#[wasm_bindgen(js_name = restore_memetic)]
+pub fn wasm_restore_memetic(request: &str) -> String {
+    restore_memetic_json(request)
+}
+
+/// JS `memetic_history(record: string) -> string`: where a record's biases and
+/// weights have been heading, and the ancestry of the generation after it.
+#[wasm_bindgen(js_name = memetic_history)]
+pub fn wasm_memetic_history(record: &str) -> String {
+    memetic_history_json(record)
 }
 
 // ---------------------------------------------------------------------------

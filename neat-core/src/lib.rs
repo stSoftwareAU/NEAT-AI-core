@@ -107,6 +107,8 @@ pub mod js_json;
 pub mod loss;
 pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
+pub mod memetic;
+pub mod memetic_json;
 pub mod mutate;
 pub mod mutate_turn_json;
 pub mod network;
@@ -189,6 +191,9 @@ pub use training_config::{
 pub use father_alignment::father_renames;
 // NEAT-AI#4477 — how alike two parents are.
 pub use genetic_distance::genetic_compatibility;
+// NEAT-AI#4490 — what a creature remembers of the changes that made it better.
+pub use memetic::{MemeticMomentum, Momentum, RestoreError, memetic_momentum, next_ancestry};
+pub use memetic_json::{memetic_history_json, restore_memetic_json};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
     FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,

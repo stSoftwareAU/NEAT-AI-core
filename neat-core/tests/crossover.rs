@@ -48,7 +48,7 @@ fn breed(case: &Value) -> (Option<Value>, usize) {
 }
 
 /// Every child, and every random answer, is the one that NEAT-AI's TypeScript
-/// recorded. The memetic record is NEAT-AI's to make.
+/// recorded. The memetic record comes with [`breed_json`].
 #[test]
 fn makes_the_recorded_children() {
     let recorded: Value = serde_json::from_str(RECORDED).unwrap();
@@ -88,7 +88,17 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Synapses go in and out as numbers without a change to the child.
+/// `answer` with the weights that its child remembers in one order, as the order
+/// says nothing.
+fn sorted(mut answer: Value) -> Value {
+    if let Some(Value::Array(rows)) = answer.pointer_mut("/creature/memetic/weights") {
+        rows.sort_by_key(|row| (row["fromUUID"].to_string(), row["toUUID"].to_string()));
+    }
+    answer
+}
+
+/// Synapses go in and out as numbers without a change to the child, and the child
+/// has the memetic record that NEAT-AI's TypeScript gave it.
 #[test]
 fn makes_the_recorded_children_from_numbers() {
     let recorded: Value = serde_json::from_str(RECORDED).unwrap();
@@ -111,11 +121,9 @@ fn makes_the_recorded_children_from_numbers() {
         );
         let mut expected = json!({ "ok": true });
         if let Some(child) = case["expected"].as_object() {
-            let mut child = child.clone();
-            child.remove("memetic");
-            expected["creature"] = child.into();
+            expected["creature"] = child.clone().into();
         }
-        let answer = whole(&answer);
+        let (answer, expected) = (sorted(whole(&answer)), sorted(expected));
         assert!(
             same(&answer, &expected),
             "{}:\n  made {answer}\n  not  {expected}",
