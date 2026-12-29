@@ -222,3 +222,141 @@ fn test_weight_fallback_nan_weight() {
     assert!((shares[0]).abs() < 1e-5, "share0={}", shares[0]);
     assert!((shares[1] - 10.0).abs() < 1e-5, "share1={}", shares[1]);
 }
+
+/// The scenarios NEAT-AI's TypeScript wrapper was tested with
+/// (NEAT-AI#4488), each share worked out by hand.
+#[test]
+fn every_way_of_sharing_an_error_gives_the_answer_worked_out_by_hand() {
+    /// What is shared, over which links, and the shares expected.
+    type Row<'a> = (&'a str, f32, &'a [f32], &'a [f32], &'a [f32], &'a [f32]);
+    let thirds = [10.0 / 3.0; 3];
+    let rows: [Row; 14] = [
+        // 3² : 4² = 9 : 16, so -5 splits as -1.8 and -3.2.
+        (
+            "a negative error keeps its sign",
+            -5.0,
+            &[3.0, 4.0],
+            &[1.0; 2],
+            &[1.0; 2],
+            &[-1.8, -3.2],
+        ),
+        (
+            "only the size of an activation counts",
+            10.0,
+            &[-2.0, 1.0],
+            &[1.0; 2],
+            &[1.0; 2],
+            &[8.0, 2.0],
+        ),
+        (
+            "equal activations share equally",
+            10.0,
+            &[1.5; 3],
+            &[1.0; 3],
+            &[1.0; 3],
+            &thirds,
+        ),
+        // 1 × 0.25 against 1 × 1.
+        (
+            "a low safe zone takes less",
+            10.0,
+            &[1.0; 2],
+            &[0.25, 1.0],
+            &[1.0; 2],
+            &[2.0, 8.0],
+        ),
+        (
+            "a negative safe zone counts as none",
+            10.0,
+            &[1.0; 2],
+            &[-1.0, 1.0],
+            &[1.0; 2],
+            &[0.0, 10.0],
+        ),
+        (
+            "a safe zone that is not a number counts as none",
+            10.0,
+            &[1.0; 2],
+            &[f32::NAN, 1.0],
+            &[1.0; 2],
+            &[0.0, 10.0],
+        ),
+        (
+            "an endless activation counts as none",
+            10.0,
+            &[f32::INFINITY, 1.0],
+            &[1.0; 2],
+            &[1.0; 2],
+            &[0.0, 10.0],
+        ),
+        // Every link is blocked, so the weights decide: 1² : 3².
+        (
+            "all blocked links share by weight",
+            10.0,
+            &[1.0; 2],
+            &[0.0; 2],
+            &[1.0, 3.0],
+            &[1.0, 9.0],
+        ),
+        (
+            "all blocked links without weights share equally",
+            10.0,
+            &[1.0; 2],
+            &[0.0; 2],
+            &[0.0; 2],
+            &[5.0, 5.0],
+        ),
+        (
+            "equal weights share equally",
+            9.0,
+            &[0.0; 3],
+            &[1.0; 3],
+            &[2.0; 3],
+            &[3.0; 3],
+        ),
+        // 1e-7² = 1e-14 is below the smallest score that counts (1e-12).
+        (
+            "activations too small to count share by weight",
+            10.0,
+            &[1e-7; 2],
+            &[1.0; 2],
+            &[1.0, 2.0],
+            &[2.0, 8.0],
+        ),
+        (
+            "activations count before weights",
+            10.0,
+            &[2.0, 1.0],
+            &[1.0; 2],
+            &[1.0, 100.0],
+            &[8.0, 2.0],
+        ),
+        (
+            "one link takes it all",
+            -7.0,
+            &[0.3],
+            &[0.5],
+            &[2.0],
+            &[-7.0],
+        ),
+        (
+            "minus infinity is not shared",
+            f32::NEG_INFINITY,
+            &[1.0; 2],
+            &[1.0; 2],
+            &[1.0; 2],
+            &[0.0; 2],
+        ),
+    ];
+    for (what, error, activations, safe_zones, weights, expected) in rows {
+        let shares =
+            apply_distribute_elastic_error(error, activations, safe_zones, weights, PLANK_CONSTANT);
+        assert_eq!(shares.len(), expected.len(), "{what}: {shares:?}");
+        for (share, wanted) in shares.iter().zip(expected) {
+            assert!(
+                (share - wanted).abs() < 1e-5,
+                "{what}: {shares:?}, expected {expected:?}"
+            );
+        }
+    }
+}

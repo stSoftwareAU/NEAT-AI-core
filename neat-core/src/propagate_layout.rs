@@ -966,4 +966,83 @@ mod tests {
         };
         select_sparse(&creature, &layout, &cfg, |i| i + 1);
     }
+
+    #[test]
+    fn select_sparse_takes_the_asked_share_rounded_up_and_never_none() {
+        let creature = parse_creature_json(FOUR_ELIGIBLE).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        for (sparse_ratio, expected) in [
+            (-1.0, 1),
+            (0.0, 1),
+            (0.05, 1),
+            (0.25, 1),
+            (0.26, 2),
+            (0.5, 2),
+            (0.75, 3),
+            (0.76, 4),
+            (1.0, 4),
+            (2.0, 4),
+        ] {
+            let cfg = BackpropConfig {
+                sparse_ratio,
+                ..BackpropConfig::default()
+            };
+            let sparse = select_sparse(&creature, &layout, &cfg, |i| i);
+            assert_eq!(sparse.update_needed.len(), expected, "{sparse_ratio}");
+            assert!(sparse.update_needed.is_subset(&sparse.propagate_needed));
+            assert!(!sparse.propagate_needed.contains(&0), "input chosen");
+        }
+    }
+
+    /// Two chains that never meet, `a` → `b` → `o1` and `c` → `o2`, and `d`,
+    /// which leads nowhere.
+    const TWO_CHAINS: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 1,
+      "output": 2,
+      "neurons": [
+        {"type":"hidden","uuid":"a","bias":0.0,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"b","bias":0.0,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"c","bias":0.0,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"d","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o2","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"a","weight":1.0},
+        {"fromUUID":"input-0","toUUID":"c","weight":1.0},
+        {"fromUUID":"input-0","toUUID":"d","weight":1.0},
+        {"fromUUID":"a","toUUID":"b","weight":1.0},
+        {"fromUUID":"b","toUUID":"o1","weight":1.0},
+        {"fromUUID":"c","toUUID":"o2","weight":1.0}
+      ]
+    }"#;
+
+    #[test]
+    fn select_sparse_follows_each_path_to_its_own_output_only() {
+        // Propagate indices: input-0 = 0, a = 1, b = 2, c = 3, d = 4, o1 = 5,
+        // o2 = 6. One of six is taken: the neuron that ends up first in the
+        // pool. Answering `chosen` once, at i = chosen, swaps it to the front
+        // because every other answer leaves its position alone.
+        let creature = parse_creature_json(TWO_CHAINS).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        let cfg = BackpropConfig {
+            sparse_ratio: 0.1,
+            ..BackpropConfig::default()
+        };
+        for (chosen, reached) in [
+            (1, vec![1, 2, 5]),
+            (2, vec![2, 5]),
+            (3, vec![3, 6]),
+            (4, vec![4]),
+            (5, vec![5]),
+            (6, vec![6]),
+        ] {
+            let at = chosen - 1;
+            let sparse = select_sparse(&creature, &layout, &cfg, |i| if i == at { 0 } else { i });
+            assert_eq!(sparse.update_needed, HashSet::from([chosen]));
+            assert_eq!(sparse.propagate_needed, reached.into_iter().collect());
+        }
+    }
 }
