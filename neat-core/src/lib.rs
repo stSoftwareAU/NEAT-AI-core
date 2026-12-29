@@ -64,6 +64,7 @@ pub mod compact_traced_constants;
 pub mod compact_unity_constant;
 pub mod compact_unused_choice;
 pub mod compact_unused_tags;
+mod compact_whole;
 pub mod compact_zero_weight;
 pub mod condition_quantise;
 // Issue #996 — the family corpus identity and streaming reader; file IO, so native only.
@@ -107,6 +108,8 @@ pub mod js_json;
 pub mod loss;
 pub mod magnitude_outlier_repair;
 pub mod magnitude_penalty;
+pub mod memetic;
+pub mod memetic_json;
 pub mod mutate;
 pub mod mutate_turn_json;
 pub mod network;
@@ -189,6 +192,9 @@ pub use training_config::{
 pub use father_alignment::father_renames;
 // NEAT-AI#4477 — how alike two parents are.
 pub use genetic_distance::genetic_compatibility;
+// NEAT-AI#4490 — what a creature remembers of the changes that made it better.
+pub use memetic::{MemeticMomentum, Momentum, RestoreError, memetic_momentum, next_ancestry};
+pub use memetic_json::{memetic_history_json, restore_memetic_json};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
     FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,
@@ -290,6 +296,8 @@ pub use compact_zero_weight::{
 // Issue #967 — the narrow exact-zero finalisation mode behind the `exactZero`
 // compact ABI mode (NEAT-AI #4266).
 pub use compact_exact_zero::{ExactZeroFinalise, finalise_exact_zero};
+// NEAT-AI#4491 — both of the above on a whole creature.
+pub use compact_whole::SmallerCreatures;
 // Issue #777 — exact COMPLEMENT bypass from the safe compact pass.
 pub use compact_complement_bypass::{ComplementBypass, bypass_complement};
 // Issue #777 — exact transitive constant folding from the safe compact pass.

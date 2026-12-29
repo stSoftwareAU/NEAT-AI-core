@@ -2393,12 +2393,37 @@ The answer is `None` when the parents have no child this time: it would be a cop
 one of them, no neuron order fits both, or something frozen would be lost. The
 caller gives the random numbers and the UUIDs of new neurons. A `legacy-neuron-…`
 name in both parents is two neurons, and when both reach the child one gets a new
-UUID. The child has no memetic record, which stays the caller's to make.
+UUID. The child has no memetic record: see [What a creature remembers](#what-a-creature-remembers-neat-ai4490).
 
 Over the WASM boundary `breed` (`breed_json.rs`) makes a child in one call. The
 creatures go in and out as JSON, and their many plain synapses as numbers beside it,
 which halves the time for large parents. `neat-core/tests/crossover.rs` replays
 the TypeScript's 90 recorded children, draw for draw.
+
+### What a creature remembers (NEAT-AI#4490)
+
+A memetic record holds the biases and weights that a creature had before they were
+changed, and the score it had with them. `neat-core/src/memetic.rs` has what is done
+with one:
+
+```rust
+// A creature that was just made from `parent` takes up its record, or starts one.
+if !child.inherit_memetic(&parent) {
+    child.start_memetic(&parent, parent_score);
+}
+// The creature that a record describes. `source` stays as it is.
+let whole = source.restored(&record, source_score)?;
+```
+
+Neither gives a record to a creature of another shape than its parent, nor
+`restored` a creature that lacks a neuron the record names. `memetic_momentum` says
+where each bias and weight has been heading, and `next_ancestry` is what the next
+generation's record keeps of this one, for fine-tuning.
+
+Over the WASM boundary `breed` and `mutate_creature_turn` keep the record
+themselves. A mutation does it when the request has `remember`. `restore_memetic` and
+`memetic_history` (`memetic_json.rs`) are the other two. `neat-core/tests/memetic.rs`
+replays the TypeScript's recorded answers.
 
 ### Choosing the parents (NEAT-AI#4480)
 
