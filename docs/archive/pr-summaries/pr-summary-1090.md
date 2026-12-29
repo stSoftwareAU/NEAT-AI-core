@@ -44,12 +44,12 @@ Closes #1090
 - The repository has no `CODING-STANDARDS.md`; the Standards review used the
   fleet's, from stSoftwareAU/VibeCoder.
 - The published bundles could not be downloaded, so the real bundles were built
-  from source at `b5dda65` with plain cargo and `wasm-bindgen`. CI uses wasm-pack
-  for wasm32 and nightly for wasm64.
-- The fleet's pre-push gate reproduces CI's `cargo clippy` and `cargo test` lines
-  and refuses one with a redirect (`ci_cargo_checks.ts` in stSoftwareAU/VibeCoder).
-  So the crate's lines in `ci.yml` have no `< /dev/null`, and the wiring suite
-  keeps it that way.
+  from source at `b5dda65` with plain cargo and `wasm-bindgen`. CI uses
+  wasm-pack for wasm32 and nightly for wasm64.
+- The fleet's pre-push gate reproduces CI's `cargo clippy` and `cargo test`
+  lines and refuses one with a redirect (`ci_cargo_checks.ts` in
+  stSoftwareAU/VibeCoder). So the crate's lines in `ci.yml` have no
+  `< /dev/null`, and the wiring suite keeps it that way.
 
 ## Evidence
 
@@ -108,46 +108,47 @@ Issues this diff cites as its reason:
 - **unrequested** — Audit, deny, Dependabot, `SECURITY.md` and `.oss-scanner`
   entries for the new lockfile — reviewer: unrequested — reason: `SECURITY.md`
   requires them for a crate outside the workspace.
-- **unrequested** — Export lists and the architecture fixture moved to JSON, with
-  a Deno test for the fixture and one for the tolerance — reviewer: unrequested —
-  reason: without it the Rust check would hold a second copy.
+- **unrequested** — Export lists and the architecture fixture moved to JSON,
+  with a Deno test for the fixture and one for the tolerance — reviewer:
+  unrequested — reason: without it the Rust check would hold a second copy.
 - **unrequested** — `.codespellrc`, `.gitignore` and
-  `tests/scripts/quiet_cargo_test.bats` — reviewer: unrequested — reason: the new
-  crate's build output, one crate name and its test command would fail those
+  `tests/scripts/quiet_cargo_test.bats` — reviewer: unrequested — reason: the
+  new crate's build output, one crate name and its test command would fail those
   checks.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-These are from the last review. Its fixes came after both reviews, and change only
-tests, comments and one line of the record.
+These are from the last review. Its fixes came after both reviews, and change
+only tests, comments and one line of the record.
 
 - **violation** — The `+stable` and no-redirect rules were written down but not
   checked — evidence: `tests/scripts/wasm_bundle_check_wiring.bats:24` — reason:
   fixed in this diff
 - **violation** — A comment still said the publish job does not replay the
-  score-verified record — evidence: `.github/workflows/ci.yml:773` — reason: fixed
-  in this diff
+  score-verified record — evidence: `.github/workflows/ci.yml:773` — reason:
+  fixed in this diff
 - **violation** — Several refusals had no test that reaches them — evidence:
   `wasm-bundle-check/src/glue.rs:366` — reason: fixed in this diff
 - **clean** — Dummy and "how" tests, shared `/tmp` use, skipped tests, twinned
-  rules, failing loud, supply chain, commit safety, secrets, Australian spelling.
-  Each edited existing test still fails without the code it is named for.
+  rules, failing loud, supply chain, commit safety, secrets, Australian
+  spelling. Each edited existing test still fails without the code it is named
+  for.
 
 ## Test Plan
 
 - `cargo test --locked` in `wasm-bundle-check`: 37 passed
   (`wasm-bundle-check/tests/changed_result.rs` 5,
   `wasm-bundle-check/tests/golden_rules.rs` 12,
-  `wasm-bundle-check/tests/package.rs` 20). Its fmt, clippy with `-D warnings` and
-  `cargo deny` pass.
+  `wasm-bundle-check/tests/package.rs` 20). Its fmt, clippy with `-D warnings`
+  and `cargo deny` pass.
 - `tests/scripts/wasm_bundle_check_wiring.bats`: 17 passed. Its `+stable` and
   redirect tests were seen to fail before the checks they cover were written.
-- `./quality.sh` stopped at its bats step: 991 passed, 19 failed. Every later step
-  was then run directly, and all pass.
-  - The 19 fail in this container only. Its `[PRE_PUSH_BLOCKED]` hook refuses the
-    pushes those tests make to throwaway local repositories: 17 in
+- `./quality.sh` stopped at its bats step: 991 passed, 19 failed. Every later
+  step was then run directly, and all pass.
+  - The 19 fail in this container only. Its `[PRE_PUSH_BLOCKED]` hook refuses
+    the pushes those tests make to throwaway local repositories: 17 in
     `tests/scripts/bot_push_action.bats`, one each in
     `tests/scripts/check_downstream_consumers.bats` and
     `tests/scripts/family_pins.bats`. This change touches none of the three.
@@ -167,8 +168,8 @@ tests, comments and one line of the record.
 ## Merge verification
 
 Hosted CI is pending: it has not run this change or the edited workflows.
-`origin/Develop` was still at `b5dda65`, this branch's base, when last fetched at
-17:14 UTC on 29 December 2026.
+`origin/Develop` was still at `b5dda65`, this branch's base, when last fetched
+at 17:14 UTC on 29 December 2026.
 
 ## Not done, and remaining risk
 
@@ -178,5 +179,5 @@ Hosted CI is pending: it has not run this change or the edited workflows.
 - The 19 push tests run for the first time in hosted CI.
 - wasmtime adds minutes to a cold build, in CI and in `quality.sh`.
 - The glue check catches a pointer cut to 32 bits only as `>>> 0` straight after
-  a `malloc` or `realloc` call, and does not read `wasm["name"]`. The record lists
-  what it misses.
+  a `malloc` or `realloc` call, and does not read `wasm["name"]`. The record
+  lists what it misses.
