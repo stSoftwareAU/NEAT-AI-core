@@ -205,6 +205,8 @@ fn weights_must_be_positive_and_finite() {
         assert!(err.to_string().contains("output weight 1"), "{err}");
     }
     assert!(validate_output_weights(&[0.5, 1.0, 1e6], OUTPUTS).is_ok());
+    // The smallest and the largest number an `f32` can hold are weights too.
+    assert!(validate_output_weights(&[f32::from_bits(1), 1.0, f32::MAX], OUTPUTS).is_ok());
 }
 
 /// The JSON twin NEAT-AI reads through WASM (NEAT-AI#4339) answers with the
