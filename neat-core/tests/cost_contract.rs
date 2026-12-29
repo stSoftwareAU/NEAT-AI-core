@@ -292,3 +292,81 @@ fn mape_charges_nothing_for_a_perfect_answer() {
         0.0
     );
 }
+
+/// Worked out by hand, so a wrong recording cannot hide a wrong cost.
+#[test]
+fn every_cost_gives_the_answer_worked_out_by_hand() {
+    type Row = (CostKind, &'static [f32], &'static [f32], f64);
+    use CostKind::{CrossEntropy, Hinge, Mae, Mape, Mse, Msle, Rmse};
+    let worked: [Row; 19] = [
+        (Mse, &[1.0, 2.0, 3.0], &[0.5, 2.5, 3.5], 0.25),
+        (Mse, &[5.0], &[3.0], 4.0),
+        (Rmse, &[1.0, 2.0, 3.0], &[0.5, 2.5, 3.5], 0.5),
+        (Rmse, &[5.0], &[3.0], 2.0),
+        (Mae, &[1.0, 2.0, 3.0], &[0.5, 2.5, 3.5], 0.5),
+        (Mae, &[5.0], &[3.0], 2.0),
+        (Mae, &[-1.0, -2.0], &[1.0, 2.0], 3.0),
+        (Mape, &[1.0, 2.0, 3.0], &[0.9, 2.1, 2.85], 0.2 / 3.0),
+        // The same share of a small and a large target costs the same.
+        (Mape, &[10.0], &[9.0], 0.1),
+        (Mape, &[1000.0], &[900.0], 0.1),
+        (
+            Msle,
+            &[1.0, 1.0],
+            &[2.0, 2.0],
+            -2.0 * std::f64::consts::LN_2,
+        ),
+        (Msle, &[10.0], &[1.0], std::f64::consts::LN_10),
+        (Msle, &[0.001], &[0.001], 0.0),
+        (Hinge, &[1.0, -1.0], &[0.5, -0.3], 1.2),
+        (Hinge, &[1.0], &[0.0], 1.0),
+        (Hinge, &[1.0], &[-1.0], 2.0),
+        // Past the margin there is nothing left to charge, and nothing to pay
+        // back.
+        (Hinge, &[1.0, -1.0, 1.0], &[100.0, -100.0, 50.0], 0.0),
+        (CrossEntropy, &[1.0], &[0.5], std::f64::consts::LN_2),
+        (
+            CrossEntropy,
+            &[1.0, 0.0],
+            &[0.25, 0.25],
+            (4.0f64 * 4.0 / 3.0).ln() / 2.0,
+        ),
+    ];
+    for (kind, targets, outputs, expected) in worked {
+        let actual = kind.record_error(targets, outputs).unwrap();
+        assert_close(actual, expected, 1e-6, &format!("{kind} {targets:?}"));
+    }
+}
+
+/// Cross entropy charges for being unsure, and far more for being sure and
+/// wrong.
+#[test]
+fn cross_entropy_rises_with_the_mistake() {
+    let cost = |targets: &[f32], outputs: &[f32]| {
+        CostKind::CrossEntropy
+            .record_error(targets, outputs)
+            .unwrap()
+    };
+    let sure = cost(&[1.0, 0.0, 1.0], &[0.99, 0.01, 0.99]);
+    assert!(sure > 0.0 && sure < 0.1, "{sure}");
+    assert!(cost(&[1.0, 0.0], &[0.1, 0.9]) > cost(&[1.0, 0.0], &[0.9, 0.1]));
+    // Next to 0 and 1 the logarithms stay finite.
+    let edge = cost(&[0.0, 1.0], &[0.0000001, 0.9999999]);
+    assert!(edge.is_finite() && edge >= 0.0, "{edge}");
+}
+
+/// Only RMSE takes a root, and it takes it once, over the whole dataset.
+#[test]
+fn a_dataset_of_one_record_or_no_error_is_finalised_like_any_other() {
+    for (name, sum, records, expected) in [
+        ("MSE", 8.0, 2.0, 4.0),
+        ("RMSE", 8.0, 2.0, 2.0),
+        ("RMSE", 0.0, 5.0, 0.0),
+        ("MSE", 0.0, 5.0, 0.0),
+        ("RMSE", 0.25, 1.0, 0.5),
+        ("MSE", 0.25, 1.0, 0.25),
+        ("my-cost", 9.0, 3.0, 3.0),
+    ] {
+        assert_eq!(finalise_mean(name, sum, records), expected, "{name} {sum}");
+    }
+}

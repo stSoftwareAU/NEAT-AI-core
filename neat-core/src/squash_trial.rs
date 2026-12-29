@@ -12,6 +12,7 @@ use crate::compact_tags::CompactionTags;
 use crate::creature::{
     CreatureError, CreatureExport, parse_squash_name, parse_synapse_type, validate_creature_width,
 };
+use crate::creature_type::Creature;
 use crate::prune_cleanup::CleanupError;
 use crate::squash::SquashType;
 use crate::topology_invariants::{IfFault, IfRoles, if_neuron_fault};
@@ -246,6 +247,34 @@ pub fn squash_trial(
         cleared_rows,
         source_rows,
     })
+}
+
+impl Creature {
+    /// Give the neuron called `uuid` another squash, by the rules of
+    /// [`squash_trial`], and answer with the one it had.
+    ///
+    /// Everything else the creature holds stays. Where synapses of the same source
+    /// become one, that one keeps the tags of them all.
+    ///
+    /// # Errors
+    /// See [`SquashTrialError`]. The creature is then as it was.
+    pub fn substitute_squash(
+        &mut self,
+        uuid: &str,
+        next_squash: &str,
+    ) -> Result<String, SquashTrialError> {
+        // The frozen marks are on the neurons and the synapses themselves.
+        let trial = squash_trial(
+            self.structure(),
+            uuid,
+            next_squash,
+            &CompactionTags::default(),
+        )?;
+        self.replace_synapse_rows(trial.creature.synapses, &trial.source_rows);
+        let place = self.structure().neurons.iter().position(|n| n.uuid == uuid);
+        self.set_squash(place.expect("the trial found it"), next_squash);
+        Ok(trial.previous_squash)
+    }
 }
 
 /// Everything that must match for two scored errors to be comparable.
