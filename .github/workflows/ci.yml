@@ -893,14 +893,16 @@ jobs:
 
       # Issue #1090 — the checker is outside the root workspace, so no other job
       # lints or tests it. Tested before the slow bundle builds. `+stable`
-      # because the nightly install above is now the rustup default.
+      # because the nightly install above is now the rustup default. Keep both
+      # commands free of redirects: the fleet's pre-push gate re-runs them and
+      # refuses shell syntax it cannot reproduce.
       - name: Test the Deno-free bundle checker
         run: |
           set -euo pipefail
           cargo +stable fmt --manifest-path wasm-bundle-check/Cargo.toml -- --check
           cargo +stable clippy --locked --manifest-path wasm-bundle-check/Cargo.toml \
-            --all-targets -- -D warnings < /dev/null
-          cargo +stable test --locked --manifest-path wasm-bundle-check/Cargo.toml < /dev/null
+            --all-targets -- -D warnings
+          cargo +stable test --locked --manifest-path wasm-bundle-check/Cargo.toml
 
       - name: Build the wasm32 and wasm64 bundles from the merge candidate
         run: |
