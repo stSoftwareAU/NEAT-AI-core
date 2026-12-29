@@ -331,7 +331,8 @@ suspect is `prune_neuron` with `PruneStats::mean(measured_mean)` — no second
 pruning path. NEAT-AI's `makeModifiedCreatureWithPrevious` /
 `squashSubstitutionBlockedReason` / `clearStaleSynapseRoles` remain
 compatibility adapters until the NEAT-AI cutover.
-`neat-core/tests/squash_trial.rs` is the gate.
+`Creature::substitute_squash` does the same to a whole creature and keeps the
+rest of what it holds. `neat-core/tests/squash_trial.rs` is the gate.
 
 ## One frozen-topology rule (Issue #964)
 
