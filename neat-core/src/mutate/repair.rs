@@ -7,8 +7,9 @@ use super::squash::squash_of;
 use crate::compact_exact_zero::finalise_exact_zero;
 use crate::compact_remove_neuron::remove_with_orphan_cascade;
 use crate::compact_tags::CompactionTags;
-use crate::creature::parse_synapse_type;
+use crate::creature::{SynapseExport, canonical_input_index, parse_synapse_type};
 use crate::creature_type::Creature;
+use crate::creature_validate::{ValidationFailure, reason};
 use crate::frozen_topology::{FrozenCheck, check_frozen_structure};
 use crate::if_graft::canonical_synapse_keys;
 use crate::prune_cleanup::CleanupError;
@@ -34,8 +35,9 @@ impl Creature {
     /// [`Creature::mutate`].
     ///
     /// # Errors
-    /// See [`MutationError`]; a frozen neuron that would have to go is one.
-    /// The creature is then unchanged.
+    /// See [`MutationError`]; a frozen neuron that would have to go is one, and
+    /// a connection that leads to an input is another, unless `forward_only`
+    /// drops it. The creature is then unchanged.
     pub fn repair(
         &mut self,
         forward_only: bool,
@@ -45,6 +47,7 @@ impl Creature {
         whole.structure.forward_only |= forward_only;
         whole.sort_synapses();
         whole.drop_backward(forward_only)?;
+        whole.refuse_hearing_inputs()?;
         whole.drop_unused()?;
         whole.hear_enough(random)?;
         let finish = || {
@@ -98,13 +101,33 @@ impl Creature {
         Ok(true)
     }
 
+    /// Refuse a creature with a connection that leads to an input, which has
+    /// nothing to hear it with.
+    pub(super) fn refuse_hearing_inputs(&self) -> Result<(), MutationError> {
+        let structure = self.structure();
+        let is_input = |uuid: &str| {
+            canonical_input_index(uuid).is_some_and(|index| index < structure.input)
+                && !structure.neurons.iter().any(|neuron| neuron.uuid == uuid)
+        };
+        match structure.synapses.iter().find(|s| is_input(&s.to_uuid)) {
+            None => Ok(()),
+            Some(SynapseExport {
+                from_uuid, to_uuid, ..
+            }) => Err(MutationError::Refused(ValidationFailure::topology(
+                reason::INVALID_CONNECTION,
+                format!("The connection from '{from_uuid}' leads to an input, '{to_uuid}'"),
+            ))),
+        }
+    }
+
     /// Drop what an aggregate hears of itself, and with `all` every connection
     /// that does not run from an earlier neuron to a later one.
     fn drop_backward(&mut self, all: bool) -> Result<(), MutationError> {
         let graph = Graph::new(self.structure());
         let mut backward = Vec::new();
         for &(from, to) in graph.edges.iter().filter(|(from, to)| from >= to) {
-            if all || (from == to && !hears_itself(squash_of(graph.neuron(to))?)) {
+            let to_input = to < graph.structure.input;
+            if all || (from == to && !to_input && !hears_itself(squash_of(graph.neuron(to))?)) {
                 let uuid = |index| Self::wire_uuid(self.structure(), index);
                 backward.push((uuid(from), uuid(to)));
             }

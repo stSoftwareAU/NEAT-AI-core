@@ -1416,3 +1416,38 @@ fn a_value_brought_into_range_is_a_change_though_no_mutation_was() {
     let bias = &got["creature"]["neurons"][0]["bias"];
     assert_eq!(bias.as_f64(), Some(9_007_199_254_740_991.0), "{got}");
 }
+
+#[test]
+fn a_connection_that_leads_to_an_input_is_an_error_and_changes_nothing() {
+    for (from, to) in [("b", 0), ("input-0", 1), ("input-0", 0)] {
+        let mut broken = chain();
+        broken["input"] = json!(2);
+        let synapses = broken["synapses"].as_array_mut().unwrap();
+        synapses.push(json!({ "weight": 0.25, "fromUUID": from, "toUUID": format!("input-{to}") }));
+        let refuses = |what: &mut dyn FnMut(&mut Creature) -> Option<MutationError>| {
+            let mut creature = load(&broken);
+            let before = creature.to_json().unwrap();
+            let error = what(&mut creature).unwrap();
+            assert_eq!(creature.to_json().unwrap(), before);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "TopologyError(INVALID_CONNECTION): \
+                     The connection from '{from}' leads to an input, 'input-{to}'"
+                ),
+            );
+        };
+        refuses(&mut |creature| creature.repair(false, &mut || 0.5).err());
+        for operator in [SubSelfConnection, AddSkipConnection, SubNeuron] {
+            refuses(&mut |creature| creature.mutate(operator, None, &mut || FIRST).err());
+        }
+        if to == 1 {
+            refuses(&mut |creature| creature.repair(true, &mut || 0.5).err());
+        } else {
+            // It runs back, so a creature made forward-only loses it.
+            let mut creature = load(&broken);
+            assert!(creature.repair(true, &mut || 0.5).unwrap());
+            assert_eq!(edges(&creature), edges(&load(&chain())));
+        }
+    }
+}

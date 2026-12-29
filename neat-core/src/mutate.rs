@@ -353,6 +353,7 @@ impl Creature {
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<Mutation>, MutationError> {
         options.check()?;
+        self.refuse_hearing_inputs()?;
         let narrow = focus.is_some();
         match operator {
             MutationOperator::SubSelfConnection => self.remove_self_connection(focus, random),
