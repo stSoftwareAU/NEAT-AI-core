@@ -2,8 +2,8 @@
 # Tests for quiet `cargo test` output on the green path (Issue #735).
 #
 # A green gate should be quiet and a red one fully informative. These are
-# "what" tests: each takes the live `cargo test` commands — the `cargo test`
-# lines of quality.sh and the `run:` of ci.yml's "Run tests" / "Run doctests"
+# "what" tests: each takes the live workspace cargo test commands — the
+# `cargo test --workspace` lines of quality.sh and the `run:` of ci.yml's "Run tests" / "Run doctests"
 # steps — runs them against a throwaway crate, and asserts on the output:
 #   - a passing suite prints no per-test `test <name> ... ok` line;
 #   - a failing test still prints its name, assertion message and panic site.
@@ -19,10 +19,10 @@ setup() {
     return 1
   fi
 
-  # quality.sh's cargo test commands, in order.
-  grep -E '^cargo test ' "${REPO_ROOT}/quality.sh" >"${WORK}/quality.cmds"
+  # quality.sh's workspace cargo test commands, in order.
+  grep -E '^cargo test --workspace ' "${REPO_ROOT}/quality.sh" >"${WORK}/quality.cmds"
   if [ "$(wc -l <"${WORK}/quality.cmds")" -ne 2 ]; then
-    echo "expected quality.sh to hold exactly two cargo test commands" >&2
+    echo "expected quality.sh to hold exactly two workspace cargo test commands" >&2
     cat "${WORK}/quality.cmds" >&2
     return 1
   fi
