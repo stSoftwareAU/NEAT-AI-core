@@ -7,7 +7,7 @@
 #   - it actually runs the `actionlint` binary,
 #   - third-party actions are SHA-pinned (consistent with Issue #77),
 #   - the install step pins both version and SHA-256 (supply-chain hygiene
-#     mirroring gitleaks.yml from Issue #99 and wasm-pack from Issue #78),
+#     mirroring .github/actions/gitleaks from Issue #99 and wasm-pack from Issue #78),
 #   - if `actionlint` is installed locally, it passes against the current
 #     workflows on disk (behavioural sanity check).
 #

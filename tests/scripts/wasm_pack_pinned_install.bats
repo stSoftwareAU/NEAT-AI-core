@@ -14,7 +14,7 @@
 # execute, not on commentary or surrounding prose.
 #
 # The pinned-install assertions and the comment stripper are shared with
-# gitleaks_pinned_install.bats via helpers.bash (Issue #477).
+# gitleaks_workflow.bats via helpers.bash (Issue #477).
 
 load helpers
 

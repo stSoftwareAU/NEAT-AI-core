@@ -1,3 +1,7 @@
+# Without this gitleaks has no rules, and finds nothing (Issue #1116).
+[extend]
+  useDefault = true
+
 [allowlist]
   description = "Allowlist for known false positives"
 
