@@ -32,6 +32,9 @@ Closes #1090
   `Quality Checks`. The latter checks out `github.head_ref` ahead of a cache,
   and CodeQL refused the new step there as cache poisoning (one high alert).
   Both jobs are required checks on `Develop`, so the step still blocks a merge.
+- The new lockfile honours the release-age quarantine in `SECURITY.md`.
+  `bitflags` is held at 2.13.2, the version the root lockfile uses, because
+  2.13.3 (published 2026-12-29T01:50:32Z) was inside the 24-hour window.
 - The export lists and the architecture fixture moved to JSON
   (`scripts/wasm_bundle_exports.json`, `tests/wasm_arch_parity_fixture.json`),
   read by both the Deno and the Rust checks. Neither has its own copy.
@@ -69,10 +72,11 @@ flowchart LR
     R --> P
 ```
 
-- **Real bundles pass.** Hosted CI ran the checker at `744dcfa` on bundles built
+- **Real bundles pass.** Hosted CI ran the checker at `254b6e2` on bundles built
   the way CI builds them (wasm-pack for wasm32, nightly for wasm64). On each of
   the two: 57 exports, 41 glue bindings, 27 pruning, 122 + 15 compaction and 15
-  score-verified cases. The two agree bit for bit on 485 values.
+  score-verified cases. The two agree bit for bit on 485 values. That run had
+  `bitflags` 2.13.3 in the checker's lockfile.
 - **One changed result is refused.** One constant changed in the real wasm64
   bundle gave exit 1, naming the three loss results it moved. This was an
   earlier local run, before the review fixes, which did not touch how results
@@ -124,7 +128,8 @@ Issues this diff cites as its reason:
 
 These are from the last review. Its fixes came after both reviews, and change
 only tests, comments and one line of the record. The later CodeQL fix moves one
-`ci.yml` step and adds one test.
+`ci.yml` step and adds one test. The `bitflags` change after that touches only
+the checker's lockfile.
 
 - **violation** — The `+stable` and no-redirect rules were written down but not
   checked — evidence: `tests/scripts/wasm_bundle_check_wiring.bats:24` — reason:
@@ -148,21 +153,38 @@ only tests, comments and one line of the record. The later CodeQL fix moves one
   and `cargo deny` pass.
 - `tests/scripts/wasm_bundle_check_wiring.bats`: 17 passed. Its `+stable` and
   redirect tests were seen to fail before the checks they cover were written.
-- `./quality.sh` stopped at its bats step. Every later step was then run
-  directly, and all passed. That was before the CodeQL fix, which changes only
-  `ci.yml`, one bats file and this summary.
-- `bats tests/scripts` after that fix: 992 passed, 19 failed.
+- `./quality.sh`, run with `bitflags` 2.13.2, stopped at its bats step. Every
+  later step was then run directly, and all passed.
+- `bats tests/scripts`, in that run: 992 passed, 19 failed.
   - The 19 fail in this container only. Its `[PRE_PUSH_BLOCKED]` hook refuses
     the pushes those tests make to throwaway local repositories: 17 in
     `tests/scripts/bot_push_action.bats`, one each in
     `tests/scripts/check_downstream_consumers.bats` and
     `tests/scripts/family_pins.bats`. This change touches none of the three.
+- Publish times of all 124 registry crates in `wasm-bundle-check/Cargo.lock`,
+  read from the crates.io index: none under 24 hours old, none yanked.
+- `cargo audit` is not installed here; `security / security` runs it in CI.
 - The pre-push gate's own scanner refused two lines of `ci.yml` before the
   redirects were removed, and none after.
 - Existing tests changed:
-  - `tests/scripts/quiet_cargo_test.bats` — counts workspace test commands only.
-    The new crate's command cannot run on the suite's probe crate. The count of
-    two and every test are unchanged.
+  - `tests/scripts/quiet_cargo_test.bats` — base behaviour now obsolete: every
+    `cargo test` line in `quality.sh` was a workspace command, so the setup took
+    them all. Remaining: the two workspace commands match `ci.yml`, print no
+    per-test `ok` line when green and name the failure when red. Covered by
+    `tests/scripts/quiet_cargo_test.bats::quality.sh and ci.yml run the same cargo test commands`
+    and the four tests after it, all unchanged. The new crate's command cannot
+    run on that suite's probe crate, so it is outside the suite;
+    `tests/scripts/wasm_bundle_check_wiring.bats::quality.sh formats, lints and tests the checker crate`
+    checks that it is there.
+  - `tests/wasm_arch_parity_fixture.ts` — base behaviour now obsolete: the
+    weights, records, loss entry points and squash sweep were written or
+    generated in TypeScript. Remaining: the same values, read from
+    `tests/wasm_arch_parity_fixture.json`. The base and new network, record and
+    input buffers were compared here and are byte-identical; the two lists
+    match. Covered by
+    `tests/wasm_arch_parity_test.ts::each record has a distinct input vector`
+    and
+    `tests/wasm_arch_parity_test.ts::the fixture names every loss entry point and a two-tier squash sweep`.
   - `tests/scripts/wasm_bench_supply_chain.bats` — no existing test changes.
     Three are added for the new lockfile: its audit, its `quality.sh` deny run,
     and its CI deny run in a required check with no `head_ref` checkout. The
@@ -172,17 +194,13 @@ only tests, comments and one line of the record. The later CodeQL fix moves one
 
 ## Merge verification
 
-Hosted CI ran `744dcfa`. The parity job, `Quality Checks`, `Scripts & spelling`
-(which runs all of `tests/scripts`, the 19 push tests included) and
-`security / security` (which audits the new lockfile) passed. The CodeQL results
-check failed on the alert above. CI has not yet run the fix for it.
-`origin/Develop` was still at `b5dda65`, this branch's base, when last checked
-at 17:36 UTC on 29 December 2026.
+Hosted CI ran `254b6e2`, the head before the `bitflags` change. No check
+failed, CodeQL included; `Lint & Compile Gates` was skipped. CI has not yet run
+the lockfile change. `origin/Develop` was still at `b5dda65`, this branch's
+base, when last checked at 18:15 UTC on 29 December 2026.
 
 ## Not done, and remaining risk
 
-- CodeQL is not installed here, so only the next hosted run can show the alert
-  is gone.
 - `wasm-bundle.yml` runs on push to `Develop` only, so its publish job has not
   run with the new step.
 - wasmtime adds minutes to a cold build, in CI and in `quality.sh`.
