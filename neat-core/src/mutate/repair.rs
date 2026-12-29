@@ -79,13 +79,14 @@ impl Creature {
             }
         }
         let mut last = None;
-        for (key, synapse) in canonical_synapse_keys(structure)
+        for ((from, to, _), synapse) in canonical_synapse_keys(structure)
             .into_iter()
             .zip(&structure.synapses)
         {
-            let (from, to, _) = key;
+            let ends = (from, to);
+            // An `IF` can hear one neuron twice, in two roles that may be one.
             if from >= to
-                || last.replace(key) >= Some(key)
+                || last.replace(ends) >= Some(ends)
                 || synapse.weight as f32 == 0.0
                 || !carried(synapse.weight)
                 || (synapse.synapse_type.is_some()
