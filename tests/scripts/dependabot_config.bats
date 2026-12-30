@@ -153,3 +153,19 @@ for u in cargo:
 PY
   [ "$status" -eq 0 ]
 }
+
+@test "bundle checker keeps routine wasmtime updates within its LTS major" {
+  run python3 - "$DEPENDABOT_FILE" <<'PYTHON'
+import sys, yaml
+with open(sys.argv[1]) as fh:
+    data = yaml.safe_load(fh)
+checker, = [u for u in data["updates"]
+            if u["package-ecosystem"] == "cargo"
+            and u["directory"] == "/wasm-bundle-check"]
+assert checker.get("ignore") == [{
+    "dependency-name": "wasmtime",
+    "update-types": ["version-update:semver-major"],
+}], "ignore only routine wasmtime major updates; keep patch updates available"
+PYTHON
+  [ "$status" -eq 0 ]
+}

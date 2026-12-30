@@ -16,7 +16,7 @@ publish = false
 
 [dependencies]
 # 48 is a long-term support line. `gc` + `gc-drc` are what `externref` needs.
-wasmtime = { version = "52.0.1", default-features = false, features = [
+wasmtime = { version = "48.0.12", default-features = false, features = [
     "cranelift",
     "gc",
     "gc-drc",

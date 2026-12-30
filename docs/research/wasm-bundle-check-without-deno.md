@@ -8,7 +8,9 @@ Rust program that loads both bundles in wasmtime and checks them again, so the
 bundle keeps a check if it outlives Deno.
 
 It is excluded from the root workspace, has its own `Cargo.lock` and is never
-shipped.
+shipped. It uses Wasmtime 48, a long-term support line. Dependabot ignores
+routine Wasmtime major updates for this crate; patch updates remain eligible,
+and a move to another major needs an explicit support-policy review.
 
 ## How to run
 

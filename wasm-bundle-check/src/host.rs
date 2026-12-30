@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use wasmtime::error::Context as _;
 use wasmtime::{
     AsContextMut, Caller, Config, Engine, Extern, ExternRef, ExternType, Func, FuncType, Instance,
-    MaybeRooted, Module, Ref, Result, RootScope, Store, Val, ValType, bail, format_err,
+    Module, Ref, Result, RootScope, Store, Val, ValType, bail, format_err,
 };
 
 /// A callback handed to the bundle: `Err` is a thrown value.
@@ -277,17 +277,16 @@ pub(crate) fn first(values: &[f64], name: &str) -> Result<f64> {
         .ok_or_else(|| format_err!("{name} answered nothing"))
 }
 
-fn js_of(store: impl AsContextMut, r: &MaybeRooted<ExternRef>) -> Result<JsValue> {
+fn js_of(store: impl AsContextMut, r: &wasmtime::Rooted<ExternRef>) -> Result<JsValue> {
     let context = store.as_context();
-    r.to_unrooted(&context)?
-        .data(&context)?
+    r.data(&context)?
         .and_then(|d| d.downcast_ref::<JsValue>())
         .cloned()
         .ok_or_else(|| format_err!("an externref holds no host value"))
 }
 
 fn new_ref(store: impl AsContextMut, value: JsValue) -> Result<Val> {
-    Ok(Val::ExternRef(Some(ExternRef::new(store, value)?.into())))
+    Ok(Val::ExternRef(Some(ExternRef::new(store, value)?)))
 }
 
 fn call_export<S: AsContextMut>(
@@ -413,7 +412,7 @@ fn store_thrown(caller: &mut Caller<'_, State>, thrown: JsValue) -> Result<()> {
     let index = scalar(arg(&out, 0)?)?;
     let table = table_of(caller)?;
     let value = ExternRef::new(&mut *caller, thrown)?;
-    table.set(&mut *caller, index as u64, Ref::Extern(Some(value.into())))?;
+    table.set(&mut *caller, index as u64, Ref::Extern(Some(value)))?;
     let exn = export_of(caller, "__wbindgen_exn_store")?;
     invoke(caller, &exn, "__wbindgen_exn_store", &[Arg::Num(index)])?;
     Ok(())
@@ -549,7 +548,7 @@ fn run_import(
                 (1027, JsValue::Bool(false)),
             ] {
                 let value = ExternRef::new(&mut *caller, value)?;
-                table.set(&mut *caller, slot, Ref::Extern(Some(value.into())))?;
+                table.set(&mut *caller, slot, Ref::Extern(Some(value)))?;
             }
             Ok(())
         }
