@@ -1045,4 +1045,68 @@ mod tests {
             assert_eq!(sparse.propagate_needed, reached.into_iter().collect());
         }
     }
+
+    /// `a` leads to `b`, `c` and `o1`, and `b` to both outputs. The constant `k`
+    /// stands between the hidden neurons.
+    const BRANCHES_AND_CONSTANT: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 1,
+      "output": 2,
+      "neurons": [
+        {"type":"hidden","uuid":"a","bias":0.0,"squash":"IDENTITY"},
+        {"type":"constant","uuid":"k","bias":1.0},
+        {"type":"hidden","uuid":"b","bias":0.0,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"c","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o2","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"a","weight":1.0},
+        {"fromUUID":"a","toUUID":"b","weight":1.0},
+        {"fromUUID":"a","toUUID":"c","weight":1.0},
+        {"fromUUID":"a","toUUID":"o1","weight":1.0},
+        {"fromUUID":"k","toUUID":"c","weight":1.0},
+        {"fromUUID":"b","toUUID":"o1","weight":1.0},
+        {"fromUUID":"b","toUUID":"o2","weight":1.0},
+        {"fromUUID":"c","toUUID":"o2","weight":1.0}
+      ]
+    }"#;
+
+    #[test]
+    fn select_sparse_follows_every_branch_of_a_path() {
+        // Propagate indices: input-0 = 0, a = 1, k = 2, b = 3, c = 4, o1 = 5,
+        // o2 = 6. The pool is [1, 3, 4, 5, 6], and `at` is the place in it of
+        // the one neuron that is taken.
+        let creature = parse_creature_json(BRANCHES_AND_CONSTANT).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        let cfg = BackpropConfig {
+            sparse_ratio: 0.1,
+            ..BackpropConfig::default()
+        };
+        for (at, chosen, reached) in [
+            (0, 1, vec![1, 3, 4, 5, 6]),
+            (1, 3, vec![3, 5, 6]),
+            (2, 4, vec![4, 6]),
+        ] {
+            let sparse = select_sparse(&creature, &layout, &cfg, |i| if i == at { 0 } else { i });
+            assert_eq!(sparse.update_needed, HashSet::from([chosen]));
+            assert_eq!(sparse.propagate_needed, reached.into_iter().collect());
+        }
+    }
+
+    #[test]
+    fn select_sparse_never_takes_a_constant() {
+        let creature = parse_creature_json(BRANCHES_AND_CONSTANT).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        for sparse_ratio in [0.99, 1.0] {
+            let cfg = BackpropConfig {
+                sparse_ratio,
+                ..BackpropConfig::default()
+            };
+            let sparse = select_sparse(&creature, &layout, &cfg, |i| i);
+            assert_eq!(sparse.update_needed, HashSet::from([1, 3, 4, 5, 6]));
+            assert_eq!(sparse.propagate_needed, HashSet::from([1, 3, 4, 5, 6]));
+        }
+    }
 }
