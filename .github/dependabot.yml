@@ -48,6 +48,10 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    # Stay on the checker's Wasmtime LTS line; review major moves explicitly.
+    ignore:
+      - dependency-name: "wasmtime"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
