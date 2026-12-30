@@ -211,6 +211,7 @@ expressible, and the synthetic tests catch header-overrun and undercover cases.
 - **`target_removal`** (`neat-core/src/target_removal.rs`, Issue #1000) — the one edit-then-finalise for Ockham's two removals, which NEAT-AI-Ockham (producer) and NEAT-AI-Rebase (replayer) each still finish with their own copy until they move their pin and call it: `remove_by_mean_ablation` (`ablate_mean_target`, `bias_j += mean · w_ij`; refuses an invalid declared width first, `TargetRemovalError::InvalidWidth`, because the zero-weight prune walks the declared input count) and `remove_by_identity_collapse` (`collapse_identity_target`, `x → y → z` to `x → z`), each followed by core's exact zero-weight prune and, only when the edited creature has dead or orphaned structure (anywhere, not only what the edit left), `CompactMode::PostPrune` cleanup, reporting the removed neurons in order. Candidate selection, replay refusals, idempotence by UUID and support-UUID bookkeeping stay in the callers.
 - **`neat-cli/`** (Issues #998, #999) — the one copy of the Ctrl-C/SIGTERM cancel handling and the coloured stderr run logger NEAT-AI-Forests, NEAT-AI-Ockham and NEAT-AI-Lamarck each still carry (`cancel.rs`, `log.rs`) until they add a `neat-cli` pin and import it: `cancel` (`CancelToken`, `install_cancel_signals`, `FORCE_QUIT_EXIT_CODE` = 130; the first signal only sets the flag, a second force-quits) and `log` (`init(app_no_color_var)`, `info`/`ok`/`warn`/`detail`/`progress`/`progress_done`/`flush`, `Spinner`; stderr only). Plus `scorer` (`neat-cli/src/scorer.rs`, Issue #999) — the `rust_scorer` directory-mode runner and fail-closed parsing: `ScoreResult`, `ScorerMode` (`Full`, `Cohort`, `Sample { rate, phase }`; only `Full` is authoritative), `ScorerError`, `parse_scorer_output` (refuses missing `baseline`, malformed JSON, duplicate stems, trailing data, non-finite numbers), `check_finite`, `BASELINE_STEM` and `ExternalScorer` (stdin null; a non-zero exit is `Failed` with the last 2000 characters of stderr; `score_directory` returns `ScorerRun { results, stderr }`). The `DirectoryScorer` trait, reserved-flag and cohort policy, `validate_scores` and the scorer identity stay in each consumer. Gate: `neat-cli/tests/scorer.rs`. Native-only and a separate crate, not a `neat-core` module, so the wasm bundle and `neat-core`'s dependency graph are unchanged: `signal-hook` lives in `neat-cli` alone, its `serde` / `serde_json` (with `float_roundtrip`) are the crates `neat-core` already uses, and it still does not depend on `neat-core`. Plus `readme_contract` (`neat-cli/src/readme_contract.rs`, Issue #1001) — the shared README flag-contract helper (`long_flags`, `section`, `SELF_FLAGS`, `undocumented_flags`, `unknown_flags`, `help_text`, which fails loud on a non-zero `--help`); consumers keep their own foreign-flag and subcommand lists. Gate: `neat-cli/tests/readme_contract.rs`. `scripts/check-cancel-log-ownership.sh --workspace ..` (Issue #1017) names every family checkout that still defines `install_cancel_signals`, `CancelToken` or `FORCE_QUIT_EXIT_CODE`, or still has a trainer `cancel.rs` / `log.rs`; it is a by-hand evidence run, not a CI gate, until the three trainers switch over. Contract: [`docs/research/cancel-log-ownership-gate.md`](docs/research/cancel-log-ownership-gate.md), gate `tests/scripts/cancel_log_ownership.bats`.
 - Root **`Cargo.toml`** is a **virtual workspace**; **`[workspace.package].version`** is what the PR **auto-bump** job edits; **`neat-core`** uses `version.workspace = true`.
+- **`wasm-bundle-check/`** (Issue #1090) — the check of the built bundles that needs no Deno: it loads both in wasmtime, reads the generated glue without running it, and replays the golden records and the parity fixture. Excluded from the workspace, with its own lockfile; never shipped. It runs beside the Deno checks, not instead of them. Contract: [`docs/research/wasm-bundle-check-without-deno.md`](docs/research/wasm-bundle-check-without-deno.md), gates `wasm-bundle-check/tests/changed_result.rs` and `tests/scripts/wasm_bundle_check_wiring.bats`.
 - **`scripts/lib/rust-ownership.sh`** (Issue #1014) — the one Rust-definition matcher for the family ownership checks: the definition pattern (`rust_definition_ere`), the comment stripper, the per-checkout scan, the retired-path scan (Issue #1017) and the shared CLI. A check script only names its owned-symbol list, and any retired `<checkout>/<path>` files after `--retired`, and calls `rust_ownership_main`; a check for another symbol set reuses this helper and never copies the pattern. Its checkout scope is `scripts/check-compaction-ownership.sh --list-checkouts` minus `NEAT-AI-core`.
 - **`scripts/runlib.sh`** (Issue #680) — the canonical build → install → clean helper the NEAT-AI Rust siblings run. It lives **here** and is copied byte-for-byte downstream: change behaviour on `Develop` in this repository and re-copy outward, never edit a sibling's copy. Contract and gate: [README "Canonical `runlib.sh`"](README.md#canonical-runlibsh-issue-680), `tests/scripts/runlib.bats`.
 - **`scripts/lockfile-freshness.sh`** (Issue #695) — the lockfile-freshness gate and re-lock. The version bump edits `[workspace.package].version`, which every lockfile **outside** the root workspace records for the `neat-core` path dependency it resolves, so a root-only re-lock stales the siblings by one bump per merge. `--check` (the `quality` CI job and `quality.sh`) fails while any committed `Cargo.lock` no longer resolves against the manifest beside it; `--update` (the `version-increment` job, after the bump and before the commit) re-locks them with `cargo update --workspace`, which moves local path packages only and leaves the quarantine's remote choices intact. Both modes sweep `find . -name Cargo.lock`, so a third lockfile needs no wiring. Gate: `tests/scripts/lockfile_freshness.bats`.
@@ -1126,7 +1127,7 @@ The shipped bundle is **dual-ship**, built and gated by
   permanent gap, and the workflow now fails loud if the pinned CLI version and
   the `Cargo.lock` crate version disagree.
 
-Three gates stand between a build and a published asset, and each exists
+Four gates stand between a build and a published asset, and each exists
 because the corresponding failure is otherwise silent:
 
 1. `scripts/check_wasm64_bundle.ts` — the module's memory index type must match
@@ -1135,10 +1136,13 @@ because the corresponding failure is otherwise silent:
    activation/backprop surface must survive into **both** the `_bg.wasm` and
    the generated glue. A byte-size threshold cannot see a stripped glue.
 2. `scripts/check_wasm_arch_parity.ts` — the two bundles share every kernel, so
-   the committed fixture (`tests/wasm_arch_parity_fixture.ts`) must produce
+   the committed fixture (`tests/wasm_arch_parity_fixture.json`) must produce
    **bit-identical** `f32`/`f64` results across both. No tolerance: a tolerance
    would hide exactly the pointer-width slip this gate is for.
-3. `verify-wasm-bundle.sh` — re-downloads each published asset and re-checks it.
+3. `wasm-bundle-check/` (Issue #1090) — the two bundles again, in wasmtime, so
+   the bundle keeps a check once Deno stops getting fixes. It runs before the
+   Release, beside the Deno checks; either can refuse the bundle.
+4. `verify-wasm-bundle.sh` — re-downloads each published asset and re-checks it.
 
 This issue does **not** claim to fix V8 exit-133 JS-heap aborts; that ceiling is
 the JS heap, and `--max-old-space-size` remains its lever (lane (a), #296).
@@ -1151,7 +1155,8 @@ flowchart TD
     A --> G1["check_wasm64_bundle.ts<br/>memory type + export surface"]
     C --> G1
     G1 --> G2["check_wasm_arch_parity.ts<br/>bit-identical f32/f64"]
-    G2 --> R["per-commit Release<br/>wasm64 = the pin, wasm32 = rollback"]
+    G2 --> G3["wasm-bundle-check<br/>wasmtime, no Deno"]
+    G3 --> R["per-commit Release<br/>wasm64 = the pin, wasm32 = rollback"]
 ```
 
 ## CI / secrets

@@ -52,6 +52,7 @@ export interface GoldenCase {
  * last-ulp difference). A one-ulp f32 difference in a folded squash value
  * (about 6e-8 to 1.2e-7 between 0.5 and 2) exceeds it and fails the gate.
  */
+// Twin of `FLOAT_TOLERANCE` in `wasm-bundle-check/src/golden.rs`.
 export const FLOAT_TOLERANCE = 1e-9;
 
 /** Where the golden record lives, relative to the repository root. */

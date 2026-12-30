@@ -6,6 +6,9 @@
 # carried a single `directory: "/"` entry. An advisory or a banned source
 # reaching a crate only the harness depends on was therefore invisible.
 #
+# Issue #1090 added `wasm-bundle-check`, excluded in the same way, so it is held
+# to the same rules.
+#
 # These are "what" tests: each one reads the commands the committed pipeline
 # would actually **execute** — a workflow's `run:` bodies, not its step names —
 # and the SECURITY.md scope statement is checked against that same wiring
@@ -42,6 +45,8 @@ setup() {
 
   WASM_BENCH_LOCK="wasm-bench/Cargo.lock"
   WASM_BENCH_MANIFEST="wasm-bench/Cargo.toml"
+  BUNDLE_CHECK_LOCK="wasm-bundle-check/Cargo.lock"
+  BUNDLE_CHECK_MANIFEST="wasm-bundle-check/Cargo.toml"
 }
 
 # The shell commands file $1 would actually execute, written to stdout: the
@@ -142,6 +147,12 @@ PY
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_LOCK"
 }
 
+@test "security.yml audits the wasm-bundle-check lockfile" {
+  run audited_lockfiles "$SECURITY_WORKFLOW"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_LOCK"
+}
+
 @test "security.yml still audits the root lockfile" {
   run audited_lockfiles "$SECURITY_WORKFLOW"
   [ "$status" -eq 0 ]
@@ -176,6 +187,12 @@ PY
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_MANIFEST"
 }
 
+@test "quality.sh runs cargo deny over the wasm-bundle-check manifest" {
+  run denied_manifests "$QUALITY"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -Fxq "$BUNDLE_CHECK_MANIFEST"
+}
+
 @test "quality.sh still runs cargo deny over the root manifest" {
   run denied_manifests "$QUALITY"
   [ "$status" -eq 0 ]
@@ -190,6 +207,47 @@ PY
   [ "$status" -eq 0 ]
   printf '%s\n' "$output" | grep -Fxq "$WASM_BENCH_MANIFEST"
   printf '%s\n' "$output" | grep -Fxq "Cargo.toml"
+}
+
+# Issue #1090 — the bundle checker's graph is denied outside the `quality` job.
+# That job checks out `github.head_ref` ahead of a cache shared with the default
+# branch, where CodeQL refuses a new command as cache poisoning. The deny must
+# still block a merge, so it sits in a check the ruleset requires.
+@test "a required check with no head_ref checkout denies the wasm-bundle-check manifest" {
+  run python3 - "$CI_WORKFLOW" "${REPO_ROOT}/.github/rulesets/develop.json" \
+    "$BUNDLE_CHECK_MANIFEST" <<'PY'
+import json
+import os
+import re
+import sys
+
+import yaml
+
+workflow, ruleset, manifest = sys.argv[1:]
+deny = re.compile(os.environ["DENY_MANIFEST_RE"])
+required = {
+    check["context"]
+    for rule in json.load(open(ruleset))["rules"]
+    if rule["type"] == "required_status_checks"
+    for check in rule["parameters"]["required_status_checks"]
+}
+found = [
+    (job, step)
+    for job in yaml.safe_load(open(workflow))["jobs"].values()
+    for step in job.get("steps") or []
+    if manifest in deny.findall(str(step.get("run", "")))
+]
+assert found, f"no step runs cargo deny over {manifest}"
+for job, step in found:
+    name = job["name"]
+    assert name in required, f"{name!r} is not a required check"
+    assert "head_ref" not in yaml.safe_dump(job), f"{name!r} checks out head_ref"
+    assert "continue-on-error" not in job, f"{name!r} may fail"
+    for key in ("if", "continue-on-error"):
+        assert key not in step, f"the deny step sets {key}"
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
 }
 
 @test "the deny patterns accept the live commands and reject their near misses" {

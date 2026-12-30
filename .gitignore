@@ -9,6 +9,7 @@
 !.oss-scanner
 
 /target/
+/wasm-bundle-check/target/
 **/*.rs.bk
 .DS_Store
 

@@ -41,13 +41,15 @@ RUN rustup target add wasm32-unknown-unknown \
 COPY . /src
 WORKDIR /src
 
-# Fetch every crate for every target against the committed lockfile (the
-# wasm-bench harness is outside the workspace and has its own), then build the
+# Fetch every crate for every target against the committed lockfiles (the
+# wasm-bench harness and the wasm-bundle-check crate are outside the workspace
+# and each has its own), then build the
 # library, every test target and the wasm32 crate with debug info, so the
 # offline audit can `cargo test` without the network. A failure here fails the
 # build.
 RUN cargo fetch --locked \
     && cargo fetch --locked --manifest-path wasm-bench/Cargo.toml \
+    && cargo fetch --locked --manifest-path wasm-bundle-check/Cargo.toml \
     && cargo build --workspace --all-features --locked \
     && cargo test --workspace --all-features --locked --no-run \
     && cargo build -p neat-core --target wasm32-unknown-unknown --locked \

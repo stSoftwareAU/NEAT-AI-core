@@ -217,7 +217,8 @@ the *native* ABI gives it.
 
 `neat-core/tests/prune_json.rs` grades the native side against the record and
 `scripts/check_wasm_prune_parity.ts` drives the published bundle of both arches
-through the same requests in `wasm-bundle.yml`. Regenerate the record with
+through the same requests in `wasm-bundle.yml`; `wasm-bundle-check/` drives them
+again without Deno. Regenerate the record with
 `UPDATE_PRUNE_GOLDEN=1 cargo test -p neat-core --test prune_json`.
 
 ## Not captured here

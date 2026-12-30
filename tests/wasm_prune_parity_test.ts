@@ -244,6 +244,15 @@ Deno.test("the comparator allows a last-ulp f64 difference and nothing wider", (
   assertEquals(compareAnswer({ w: 0 }, { w: 1e-3 }).length, 1);
 });
 
+Deno.test("the comparator allows 1e-9, absolute up to magnitude 1 and relative above", () => {
+  // The same cases as `wasm-bundle-check/tests/golden_rules.rs`.
+  const table = [[0.5, 0.9e-9, 1.1e-9], [1000, 0.9e-6, 1.1e-6]];
+  for (const [w, within, beyond] of table) {
+    assertEquals(compareAnswer({ w }, { w: w + within }), []);
+    assertEquals(compareAnswer({ w }, { w: w + beyond }).length, 1);
+  }
+});
+
 /** The next f32 above a positive f32 value, by bit increment, widened to f64. */
 function nextF32Up(v: number): number {
   const f = new Float32Array(1);
