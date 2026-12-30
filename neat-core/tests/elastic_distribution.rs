@@ -159,9 +159,10 @@ fn test_nan_activation_treated_as_zero() {
 
 #[test]
 fn test_safe_zone_clamped() {
-    // safeZoneFactor > 1 should be clamped to 1
+    // safeZoneFactor > 1 should be clamped to 1. The two differ, because equal
+    // factors share equally with or without the clamp.
     let shares_clamped =
-        apply_distribute_elastic_error(10.0, &[1.0, 1.0], &[2.0, 2.0], &[1.0, 1.0], PLANK_CONSTANT);
+        apply_distribute_elastic_error(10.0, &[1.0, 1.0], &[5.0, 1.0], &[1.0, 1.0], PLANK_CONSTANT);
     let shares_normal =
         apply_distribute_elastic_error(10.0, &[1.0, 1.0], &[1.0, 1.0], &[1.0, 1.0], PLANK_CONSTANT);
     for i in 0..2 {
