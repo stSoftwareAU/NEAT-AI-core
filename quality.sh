@@ -165,6 +165,8 @@ cargo deny check
 # so its own dependency graph needs its own pass under this same deny.toml —
 # the licence allow-list and unknown-registry = "deny" included.
 cargo deny --manifest-path wasm-bench/Cargo.toml check
+# The same for the Deno-free bundle checker (Issue #1090).
+cargo deny --manifest-path wasm-bundle-check/Cargo.toml check
 
 # Use workspace for faster builds
 echo "🏗️ Building (debug) for quick feedback..."
@@ -190,6 +192,14 @@ cargo test --workspace --lib --tests --all-features -- --test-threads=2 -q
 # the gate rather than pass unrun.
 echo "🧪 Running doctests..."
 cargo test --workspace --doc --all-features -q
+
+# Issue #1090 — the Deno-free bundle checker is outside the root workspace, so
+# the commands above never see it. CI runs the same three, then runs the checker
+# on built bundles, in the `wasm-score-verified-parity` job.
+echo "🧪 Checking the Deno-free bundle checker..."
+cargo fmt --manifest-path wasm-bundle-check/Cargo.toml -- --check </dev/null
+cargo clippy --locked --manifest-path wasm-bundle-check/Cargo.toml --all-targets -- -D warnings </dev/null
+cargo test --locked --manifest-path wasm-bundle-check/Cargo.toml -q </dev/null
 
 # Preserve consumers' JSON parser behaviour across the dependency boundary.
 ./scripts/check-f32-rewrite-isolation.sh

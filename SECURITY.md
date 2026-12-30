@@ -178,30 +178,35 @@ flowchart TD
 
 ## Supply-chain audit scope
 
-Two Cargo lockfiles live in this repository, and **both** are audited. The root
-`Cargo.toml` is a virtual workspace that `exclude`s `wasm-bench`, so the
-research harness resolves its own dependency graph — packages the root
-lockfile never names, and which a root-only audit therefore never reads
-(Issue #607).
+Three Cargo lockfiles live in this repository, and **all** are audited. The root
+`Cargo.toml` is a virtual workspace that `exclude`s `wasm-bench` (the research
+harness, Issue #607) and `wasm-bundle-check` (the bundle checker, Issue #1090),
+so each resolves its own dependency graph — packages the root lockfile never
+names, and which a root-only audit therefore never reads.
 
 | Lockfile | Crates | Audit | Licence / source policy | Version bumps |
 | --- | --- | --- | --- | --- |
 | `Cargo.lock` | the `neat-core` workspace | `cargo audit` (`security.yml`) | `cargo deny check` | Dependabot `directory: "/"` |
 | `wasm-bench/Cargo.lock` | the Issue #509 wasm A/B harness | `cargo audit --file wasm-bench/Cargo.lock` (`security.yml`) | `cargo deny --manifest-path wasm-bench/Cargo.toml check` | Dependabot `directory: "/wasm-bench"` |
+| `wasm-bundle-check/Cargo.lock` | the Issue #1090 CI bundle checker (embeds wasmtime; never shipped) | `cargo audit --file wasm-bundle-check/Cargo.lock` (`security.yml`) | `cargo deny --manifest-path wasm-bundle-check/Cargo.toml check` | Dependabot `directory: "/wasm-bundle-check"` |
 
-Both `cargo deny` passes read the one root `deny.toml`, so the licence
+All `cargo deny` passes read the one root `deny.toml`, so the licence
 allow-list and `unknown-registry = "deny"` apply identically to each graph.
 
 ```mermaid
 flowchart LR
     R["Cargo.lock<br/>neat-core workspace"] --> A["cargo audit"]
     W["wasm-bench/Cargo.lock<br/>research harness"] --> AW["cargo audit --file"]
+    C["wasm-bundle-check/Cargo.lock<br/>bundle checker"] --> AC["cargo audit --file"]
     R --> D["cargo deny check"]
     W --> DW["cargo deny --manifest-path"]
     D --> P["deny.toml — one policy"]
     DW --> P
+    C --> DC["cargo deny --manifest-path"]
+    DC --> P
     R --> B["Dependabot /"]
     W --> BW["Dependabot /wasm-bench"]
+    C --> BC["Dependabot /wasm-bundle-check"]
 ```
 
 Freshness is the fourth concern, and it needs no per-lockfile wiring: a
@@ -214,7 +219,7 @@ inside `version-increment`, after the bump and before the commit (Issue #695).
 The re-lock moves local path packages only, so the release-age quarantine's
 remote choices survive it.
 
-A crate kept out of the root workspace brings a third lockfile with it: wire it
+A new crate kept out of the root workspace brings its own lockfile: wire it
 into all three channels and add it to the table above in the same change.
 `tests/scripts/wasm_bench_supply_chain.bats` fails while a lockfile in the tree
 is missing from this table, or while the table names a lockfile `security.yml`

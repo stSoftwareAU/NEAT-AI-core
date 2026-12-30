@@ -112,7 +112,8 @@ malformed-request answer quotes serde's byte column into the request, and
 answer with the record: structure exactly, floats within the pruning gate's
 `FLOAT_TOLERANCE` (`1e-9` relative), and `crateVersion` must be present before
 it is dropped. `wasm-bundle.yml` runs it against the wasm32 and wasm64 bundles
-before the Release is created, on push to `Develop`; the native tests
+before the Release is created, on push to `Develop` (`wasm-bundle-check/`
+replays the same records without Deno); the native tests
 `compact_creature_json` and `compact_legacy_unused` fail when the native answer drifts from the
 record. Regenerate with
 `UPDATE_COMPACT_GOLDEN=1 cargo test -p neat-core --test compact_creature_json --test compact_legacy_unused`.
@@ -648,8 +649,9 @@ a deterministic scorer spec and native's answers (pinned natively by
 `neat-core/tests/score_verified_wasm_parity.rs`).
 `scripts/check_wasm_score_verified_parity.ts` replays it against freshly built
 wasm32 and wasm64 bundles in the `wasm-score-verified-parity` job of `ci.yml`,
-on every pull request and so before merge. `wasm-bundle.yml` does not replay it:
-its publish job keeps the identity, integrity and delivery checks.
+on every pull request and so before merge. `wasm-bundle.yml` does not run that
+script; its publish job replays the record only through `wasm-bundle-check/`,
+which does so without Deno.
 `tests/wasm_score_verified_parity_test.ts` (also run by `ci.yml`) pins the
 record and comparator.
 

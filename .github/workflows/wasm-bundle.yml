@@ -50,7 +50,7 @@ jobs:
   publish:
     name: Build and publish wasm_activation bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # two wasm-pack/cargo release builds + bundle publish
+    timeout-minutes: 60 # two wasm release builds, Deno and wasmtime checks, publish
     # Issue #1069 — run in the `production` Environment, which admits only
     # `Develop`. This job only runs on push to `Develop`, so the policy fits the
     # trigger. tests/scripts/workflow_production_environment.bats holds every
@@ -237,9 +237,24 @@ jobs:
           deno run --allow-read scripts/check_wasm_compact_parity.ts compact-parity/wasm64/pkg
           rm -rf compact-parity
 
-      # Issue #895 — the score-verified pruning parity replay is qualification,
-      # so it runs on the pull request (ci.yml `wasm-score-verified-parity`),
-      # not here after the merge decision.
+      # Issue #895 — the Deno score-verified replay is qualification, so it runs
+      # on the pull request (ci.yml `wasm-score-verified-parity`), not here. The
+      # Rust check below does replay that record, because it checks everything
+      # on the exact bytes being published.
+      #
+      # Issue #1090 — the published tarballs again, loaded by wasmtime instead
+      # of Deno. The Deno checks above stay until the bundle is retired; either
+      # one can refuse the bundle. `+stable` because the nightly install above
+      # is now the rustup default (dtolnay/rust-toolchain runs `rustup default`).
+      - name: Check both bundles without Deno (wasmtime)
+        run: |
+          set -euo pipefail
+          rm -rf rust-parity && mkdir -p rust-parity/wasm32 rust-parity/wasm64
+          tar -xzf wasm_activation-pkg.tar.gz -C rust-parity/wasm32
+          tar -xzf wasm_activation-wasm64-pkg.tar.gz -C rust-parity/wasm64
+          cargo +stable run --locked --manifest-path wasm-bundle-check/Cargo.toml -- \
+            rust-parity/wasm32/pkg rust-parity/wasm64/pkg
+          rm -rf rust-parity
 
       # Issue #438 — publish a per-revision SHA-256 anchor next to each tarball.
       # NEAT-AI's build.sh verifies the downloaded bundle against this sidecar;

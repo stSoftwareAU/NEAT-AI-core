@@ -5,14 +5,15 @@ members = ["neat-core", "neat-compact-f32", "neat-cli"]
 # Issue #509 - research-only WASM benchmark harness; excluded so the shipped
 # crate set (and therefore `quality.sh`, the version bump and `cargo deny`)
 # is unchanged.
-exclude = ["wasm-bench"]
+# Issue #1090 - embedded-runtime bundle checker, never shipped; excluded for the same reason.
+exclude = ["wasm-bench", "wasm-bundle-check"]
 resolver = "2"
 
 [workspace.package]
 # Issue #251: retro-bumped 0.1.46 -> 0.2.0 to signal the #177 breaking change
 # (SynapseData::from_index u32 -> u16). Pre-1.0, a breaking change is a
 # major-equivalent (minor) bump. See RELEASING.md.
-version = "0.50.22"
+version = "0.50.23"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/stSoftwareAU/NEAT-AI-core"

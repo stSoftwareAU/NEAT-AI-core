@@ -32,8 +32,9 @@ sound (`network.rs`, `creature_validate*.rs`); the packed
 decoders; `batch_scoring.rs` and `loss.rs`.
 
 Lower priority: `prune_fixtures.rs` (test fixtures), `benches/`,
-`neat-core/examples/`, and `wasm-bench/` (a research-only harness outside the
-workspace). `scripts/` and `tests/*.ts` are repository tooling.
+`neat-core/examples/`, `wasm-bench/` (a research-only harness outside the
+workspace) and `wasm-bundle-check/` (the CI check of the built bundles, also
+outside the workspace). `scripts/` and `tests/*.ts` are repository tooling.
 
 ## How to exercise it
 

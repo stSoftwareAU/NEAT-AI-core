@@ -17,11 +17,13 @@ import {
   buildParityInput,
   buildParityNetwork,
   buildParityRecords,
+  LOSS_ENTRY_POINTS,
   NUM_INPUTS,
   NUM_OUTPUTS,
   NUM_RECORDS,
   scalarBitPattern,
   SQUASH,
+  SQUASH_SWEEP,
 } from "./wasm_arch_parity_fixture.ts";
 
 /** Decode the fixture buffer back into the shape `CompiledNetwork::new` reads. */
@@ -158,6 +160,32 @@ Deno.test("each record has a distinct input vector", () => {
     ),
   );
   assertEquals(seen.size, NUM_RECORDS);
+});
+
+Deno.test("the fixture names every loss entry point and a two-tier squash sweep", () => {
+  assertEquals(LOSS_ENTRY_POINTS, [
+    "mse_sum_batch_packed",
+    "mae_sum_batch_packed",
+    "msle_sum_batch_packed",
+    "hinge_sum_batch_packed",
+    "cross_entropy_sum_batch_packed",
+    "categorical_error_sum_batch_packed",
+  ]);
+  const inline: number[] = [
+    SQUASH.IDENTITY,
+    SQUASH.RELU,
+    SQUASH.LOGISTIC,
+    SQUASH.TANH,
+  ];
+  const { squashTypes, values } = SQUASH_SWEEP;
+  assert(squashTypes.some((t) => inline.includes(t)), "no inline squash swept");
+  assert(
+    squashTypes.some((t) => !inline.includes(t)),
+    "no squash outside the inline set swept",
+  );
+  assert(values.some((v) => v > 0), "no positive value swept");
+  assert(values.some((v) => v === 0), "zero is not swept");
+  assert(values.some((v) => v < 0), "no negative value swept");
 });
 
 Deno.test("bitPatterns separates values a tolerance comparison would merge", () => {

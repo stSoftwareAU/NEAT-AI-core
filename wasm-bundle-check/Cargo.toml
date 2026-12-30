@@ -1,0 +1,43 @@
+# Issue #1090 - checks the built wasm32 and wasm64 bundles with an embedded
+# runtime, without Deno.
+#
+# Outside the root workspace (`exclude`d there, and an empty `[workspace]` table
+# here) so wasmtime stays out of the shipped crates' dependency graph, the
+# workspace build and the version bump. Its lockfile's supply-chain wiring is in
+# SECURITY.md "Supply-chain audit scope".
+[package]
+name = "wasm-bundle-check"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+# 48 is a long-term support line. `gc` + `gc-drc` are what `externref` needs.
+wasmtime = { version = "48.0.12", default-features = false, features = [
+    "cranelift",
+    "gc",
+    "gc-drc",
+    "parallel-compilation",
+    "runtime",
+    "std",
+] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tempfile = "3"
+wat = "1"
+
+# One profile for `cargo test` and `cargo run`, so wasmtime compiles once.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"

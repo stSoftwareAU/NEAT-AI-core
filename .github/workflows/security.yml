@@ -59,6 +59,11 @@ jobs:
       - name: Run cargo audit (wasm-bench lockfile)
         run: cargo audit --file wasm-bench/Cargo.lock
 
+      # Issue #1090 — the bundle checker has its own lockfile for the same
+      # reason.
+      - name: Run cargo audit (wasm-bundle-check lockfile)
+        run: cargo audit --file wasm-bundle-check/Cargo.lock
+
       - name: Dependency review (GitHub Advisory / license diff on PR)
         if: ${{ inputs.include-dependency-review && github.event_name == 'pull_request' }}
         # actions/dependency-review-action@v5.0.0
