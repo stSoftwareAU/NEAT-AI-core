@@ -441,6 +441,13 @@ impl<'a> Choices<'a> {
     }
 }
 
+/// The name of a squash from NEAT-AI's own mix.
+pub(crate) fn random_squash(random: &mut dyn FnMut() -> f64) -> Result<String, MutationError> {
+    let options = MutationOptions::default();
+    let choice = Choices::new(&options)?.draw(None, None, random)?;
+    Ok(choice.expect("the mix is not empty").name.to_owned())
+}
+
 /// One of `choices`, each as likely as it weighs. `None`, without a draw, when
 /// there are none, or their weights add up to more than can be counted.
 fn weighted<'a>(

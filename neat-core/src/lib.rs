@@ -91,6 +91,7 @@ pub mod error;
 // stSoftwareAU/NEAT-AI#4296 — exact value-space error past the minimum of Swish, Mish and GELU.
 mod falling_branch;
 pub mod father_alignment;
+pub mod first_creature;
 pub mod float_format;
 // Issue #999 — shared creature-JSON test builders, behind `test-fixtures`.
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -195,6 +196,8 @@ pub use genetic_distance::genetic_compatibility;
 // NEAT-AI#4490 — what a creature remembers of the changes that made it better.
 pub use memetic::{MemeticMomentum, Momentum, RestoreError, memetic_momentum, next_ancestry};
 pub use memetic_json::{memetic_history_json, restore_memetic_json};
+// Issue #1148 — the first creature of a run, with the caller's random numbers.
+pub use first_creature::{Layer, Layers, ProblemHints};
 // NEAT-AI#4453 — one random change to a creature, with the caller's random numbers.
 pub use mutate::{
     FanIn, Mutation, MutationError, MutationOperator, MutationOptions, NeuronRole, Regularisation,
@@ -397,6 +400,7 @@ pub use synapse_type::SynapseType;
 pub use training_data::{
     SeekingRecordReader, TrainingDataConfig, TrainingDataError, TrainingDataIterator,
     TrainingRecord, find_bin_files, read_dir as read_training_dir, read_file as read_training_file,
+    write_dir as write_training_dir,
 };
 
 // Re-export core functions

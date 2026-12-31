@@ -95,6 +95,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use crate::compact_creature::CompactError;
 use crate::creature::{CreatureError, parse_synapse_type};
 use crate::creature_type::Creature;
 use crate::creature_validate::ValidationFailure;
@@ -106,6 +107,8 @@ use crate::prune_synapse::prune_synapse;
 
 pub(crate) use connect::random_weight;
 use graph::Graph;
+pub(crate) use neurons::random_uuid;
+pub(crate) use squash::random_squash;
 
 pub use crate::depth::LayerBucket;
 pub use squash::{FanIn, NeuronRole, RoleEffect, SquashEffect};
@@ -287,6 +290,8 @@ pub enum MutationError {
     Repair(CleanupError),
     /// What was left without a connection could not be made whole.
     Prune(PruneError),
+    /// A new creature could not be compacted.
+    Compact(CompactError),
 }
 
 impl fmt::Display for MutationError {
@@ -301,6 +306,7 @@ impl fmt::Display for MutationError {
             Self::Refused(failure) => failure.fmt(f),
             Self::Repair(error) => error.fmt(f),
             Self::Prune(error) => error.fmt(f),
+            Self::Compact(error) => error.fmt(f),
         }
     }
 }
@@ -312,6 +318,7 @@ impl std::error::Error for MutationError {
             Self::Refused(failure) => Some(failure),
             Self::Repair(error) => Some(error),
             Self::Prune(error) => Some(error),
+            Self::Compact(error) => Some(error),
             Self::BadDraw(_) | Self::UnknownFocus(_) | Self::BadOption(_) => None,
         }
     }
