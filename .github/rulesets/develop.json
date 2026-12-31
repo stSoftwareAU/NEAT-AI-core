@@ -48,7 +48,8 @@
           { "context": "security / security", "integration_id": 15368 },
           { "context": "semgrep", "integration_id": 15368 },
           { "context": "actionlint", "integration_id": 15368 },
-          { "context": "Downstream consumers", "integration_id": 15368 }
+          { "context": "Downstream consumers", "integration_id": 15368 },
+          { "context": "native/WASM score-verified parity (wasm32 + wasm64 bundles)", "integration_id": 15368 }
         ]
       }
     }

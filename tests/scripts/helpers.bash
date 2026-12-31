@@ -180,6 +180,29 @@ assert writes == allowed, (
 PY
 }
 
+# assert_required_on_develop <workflow> <job> <ruleset> — the job must be listed
+# among the ruleset's required status checks. The job's `name:` is read from the
+# workflow, so renaming the job without updating the ruleset fails too.
+assert_required_on_develop() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+import yaml
+
+workflow, job, ruleset_path = sys.argv[1:4]
+name = yaml.safe_load(open(workflow))["jobs"][job]["name"]
+ruleset = json.load(open(ruleset_path))
+contexts = {
+    c["context"]
+    for rule in ruleset["rules"]
+    if rule["type"] == "required_status_checks"
+    for c in rule["parameters"]["required_status_checks"]
+}
+assert name in contexts, f"{name!r} is not a required check; required: {sorted(contexts)}"
+PY
+}
+
 # extract_step <workflow> <name-substring> <outdir> — write the run: body of the
 # first step whose name contains <name-substring> to <outdir>/step.sh, and the
 # argv GitHub would launch it with to <outdir>/shell.cmd, so a test can execute
