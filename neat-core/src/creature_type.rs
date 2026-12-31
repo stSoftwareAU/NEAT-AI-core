@@ -40,8 +40,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::compact_tags::deserialize_wire_tags;
 use crate::creature::{
-    CreatureExport, MemeticExport, NeuronExport, SynapseExport, canonical_input_index,
-    input_wire_uuid, is_if_squash, parse_synapse_type,
+    CreatureError, CreatureExport, MemeticExport, NeuronExport, SynapseExport,
+    canonical_input_index, compile_creature, input_wire_uuid, is_if_squash, parse_synapse_type,
 };
 use crate::creature_load::NUMBERED;
 use crate::creature_validate::{
@@ -213,6 +213,26 @@ impl Creature {
             serde_json::from_value(serde_json::Value::Object(record.to_serde()))
                 .expect("a record in the canonical wire shape has the typed shape")
         })
+    }
+
+    /// The outputs that this creature gives for one record of `inputs`.
+    ///
+    /// It compiles the creature each time. For many records, call [`compile_creature`]
+    /// once and [`activate`](crate::CompiledNetwork::activate) the result. That is also
+    /// how a creature with feedback remembers earlier records: here it starts afresh.
+    ///
+    /// # Errors
+    /// [`CreatureError::WrongRecordWidth`] when there are more or fewer `inputs` than
+    /// the creature has, and what [`compile_creature`] refuses.
+    pub fn activate(&self, inputs: &[f32]) -> Result<Vec<f32>, CreatureError> {
+        let creature = self.structure();
+        if inputs.len() != creature.input {
+            return Err(CreatureError::WrongRecordWidth {
+                expected: creature.input,
+                found: inputs.len(),
+            });
+        }
+        Ok(compile_creature(creature)?.activate(inputs, creature.output))
     }
 
     /// Check every rule [`creature_validate`] checks.

@@ -230,6 +230,19 @@ Each major-equivalent bump is recorded here so downstream consumers can see what
 changed without diffing the API. The generated `v<version>` GitHub release notes
 point back at this file.
 
+### `0.51.0` — `CreatureError::WrongRecordWidth` (NEAT-AI#4653)
+
+- **`CreatureError` gains a variant**, which the new `Creature::activate`
+  answers for a record with another number of values than the creature has
+  inputs. The enum is not `#[non_exhaustive]`, so a downstream exhaustive
+  `match` on it stops compiling until it handles
+  `WrongRecordWidth { expected, found }`.
+
+No function that existed before answers the new variant. Every registered
+consumer compiles against it (the `downstream-consumers` job).
+
+**Migration** — add an arm, or a `_ =>` catch-all, for the new variant.
+
 ### `0.50.0` — Mish has its true slope (Issue #1103)
 
 - **`apply_derivative` answers the slope of core's own Mish**, negative part

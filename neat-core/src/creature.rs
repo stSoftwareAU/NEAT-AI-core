@@ -572,6 +572,13 @@ pub enum CreatureError {
         /// The UUID that was already in use.
         uuid: String,
     },
+    /// A creature was asked about a record with another number of inputs than it has.
+    WrongRecordWidth {
+        /// How many inputs the creature has.
+        expected: usize,
+        /// How many values the record has.
+        found: usize,
+    },
 }
 
 impl std::fmt::Display for CreatureError {
@@ -617,6 +624,12 @@ impl std::fmt::Display for CreatureError {
             }
             CreatureError::DuplicateNeuronUuid { uuid } => {
                 write!(f, "Duplicate neuron UUID: {uuid}")
+            }
+            CreatureError::WrongRecordWidth { expected, found } => {
+                write!(
+                    f,
+                    "The creature has {expected} inputs, and the record {found}"
+                )
             }
         }
     }

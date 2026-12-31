@@ -2,7 +2,8 @@
 
 use neat_core::prune_cleanup::cleanup_orphaned_neurons;
 use neat_core::{
-    Creature, CreatureLoadError, JsonValue, LoadOptions, SynapseType, ValidateOptions,
+    Creature, CreatureError, CreatureLoadError, JsonValue, LoadOptions, SynapseType,
+    ValidateOptions,
 };
 
 /// One of everything: tags at every level, frozen parts, traces, a memetic
@@ -53,6 +54,44 @@ fn a_change_touches_nothing_else() {
         creature.to_json().unwrap(),
         edited(r#""weight":0.4,"#, r#""weight":1e-7,"#)
     );
+}
+
+#[test]
+fn a_creature_answers_a_record() {
+    let creature = Creature::from_json(concat!(
+        r#"{"input":2,"output":2,"neurons":["#,
+        r#"{"type":"output","uuid":"output-0","bias":0.5,"squash":"IDENTITY"},"#,
+        r#"{"type":"output","uuid":"output-1","bias":0,"squash":"ReLU"}],"synapses":["#,
+        r#"{"weight":2,"fromUUID":"input-0","toUUID":"output-0"},"#,
+        r#"{"weight":-1,"fromUUID":"input-1","toUUID":"output-0"},"#,
+        r#"{"weight":1,"fromUUID":"input-1","toUUID":"output-1"}]}"#,
+    ))
+    .unwrap();
+    assert_eq!(creature.activate(&[1.0, -4.0]).unwrap(), [6.5, 0.0]);
+    assert_eq!(creature.activate(&[0.25, 3.0]).unwrap(), [-2.0, 3.0]);
+
+    for inputs in [&[1.0][..], &[1.0, 2.0, 3.0]] {
+        let refused = creature.activate(inputs).unwrap_err();
+        let expected = format!("The creature has 2 inputs, and the record {}", inputs.len());
+        assert_eq!(refused.to_string(), expected);
+        assert!(matches!(
+            refused,
+            CreatureError::WrongRecordWidth { expected: 2, found } if found == inputs.len()
+        ));
+    }
+}
+
+#[test]
+fn a_creature_with_feedback_starts_afresh_for_each_record() {
+    let creature = Creature::from_json(concat!(
+        r#"{"input":1,"output":1,"neurons":["#,
+        r#"{"type":"output","uuid":"output-0","bias":0,"squash":"IDENTITY"}],"synapses":["#,
+        r#"{"weight":1,"fromUUID":"input-0","toUUID":"output-0"},"#,
+        r#"{"weight":1,"fromUUID":"output-0","toUUID":"output-0"}]}"#,
+    ))
+    .unwrap();
+    assert_eq!(creature.activate(&[1.0]).unwrap(), [1.0]);
+    assert_eq!(creature.activate(&[1.0]).unwrap(), [1.0]);
 }
 
 #[test]
