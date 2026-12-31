@@ -2284,6 +2284,24 @@ it was refused out. `neat-core/tests/creature_round_trip.rs` replays recorded
 TypeScript answers, and NEAT-AI's parity gate runs both languages over its own
 fixtures.
 
+### The first creature of a run (Issue #1148)
+
+`Creature::new` (`neat-core/src/first_creature.rs`) makes a random creature with
+every input connected to every output. `Creature::with_layers` puts hidden layers
+between them, `Creature::for_problem` chooses the layer and the squashes from what
+is known about the problem, and `Creature::for_dataset` also looks at the records.
+
+```rust
+let hints = ProblemHints { cost: Some("MSE".into()), ..Default::default() };
+let creature = Creature::for_dataset(&records, &hints, &mut || rng.random())?;
+write_training_dir(dir, &TrainingDataConfig::new(2, 1), &records, 1_000)?;
+```
+
+`write_training_dir` writes records as the files that the training readers read.
+`neat-core/tests/first_creature.rs` holds these to creatures that NEAT-AI's
+TypeScript made of the same random numbers. Where they differ on purpose is listed
+at the top of `first_creature.rs`.
+
 ### One random change (NEAT-AI#4453)
 
 `Creature::mutate` (`neat-core/src/mutate.rs`) makes one of NEAT-AI's random

@@ -131,28 +131,33 @@ impl Creature {
         Ok(())
     }
 
-    /// A version 4 UUID that no neuron here has.
+    /// A UUID that no neuron here has.
     fn new_uuid(&self, random: &mut dyn FnMut() -> f64) -> Result<String, MutationError> {
         loop {
-            let mut bits = 0_u128;
-            for _ in 0..4 {
-                let word = (draw(random)? * 2_f64.powi(32)) as u32;
-                bits = bits << 32 | u128::from(word);
-            }
-            bits = bits & !(0xf << 76) | 0x4 << 76;
-            bits = bits & !(0x3 << 62) | 0x2 << 62;
-            let hex = format!("{bits:032x}");
-            let parts = [
-                &hex[..8],
-                &hex[8..12],
-                &hex[12..16],
-                &hex[16..20],
-                &hex[20..],
-            ];
-            let uuid = parts.join("-");
+            let uuid = random_uuid(random)?;
             if !self.structure().neurons.iter().any(|n| n.uuid == uuid) {
                 return Ok(uuid);
             }
         }
     }
+}
+
+/// A version 4 UUID.
+pub(crate) fn random_uuid(random: &mut dyn FnMut() -> f64) -> Result<String, MutationError> {
+    let mut bits = 0_u128;
+    for _ in 0..4 {
+        let word = (draw(random)? * 2_f64.powi(32)) as u32;
+        bits = bits << 32 | u128::from(word);
+    }
+    bits = bits & !(0xf << 76) | 0x4 << 76;
+    bits = bits & !(0x3 << 62) | 0x2 << 62;
+    let hex = format!("{bits:032x}");
+    let parts = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ];
+    Ok(parts.join("-"))
 }
