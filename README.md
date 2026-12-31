@@ -2266,6 +2266,7 @@ creature.validate(&ValidateOptions::default())?;         // the same rules as cr
 let pruned = cleanup_orphaned_neurons(creature.structure())?;
 creature.replace_structure(pruned.creature);             // tags, traces and memetic follow their neurons
 let text = creature.to_json()?;                          // or to_trace_json, with the training trace
+let outputs = creature.activate(&[0.25, 1.0])?;          // one record; compile_creature is for many
 ```
 
 - **Neurons are named by UUID** in every call and everything saved. No index and
