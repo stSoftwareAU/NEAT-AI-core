@@ -1,4 +1,4 @@
-//! Binary training data reader for NEAT-AI.
+//! Reader and writer of NEAT-AI's binary training data.
 //!
 //! Reads packed `f32` binary files (`.bin`) produced by the TypeScript `DataSet`
 //! module. Each record contains `num_inputs + num_outputs` little-endian `f32`
@@ -13,8 +13,8 @@
 //!
 //! Issue #1966 – Implement binary training data reader in Rust.
 
-use std::fs;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// A single training record with separate input and output slices.
@@ -302,6 +302,63 @@ pub fn read_dir(
     }
 
     Ok(all_records)
+}
+
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
+
+/// Write `records` to `dir` as the files that the readers here read: `0.bin`,
+/// `1.bin` and so on, each with `records_per_file` records but the last, which has
+/// what is left. The folder is made when it isn't there.
+///
+/// # Errors
+/// - [`TrainingDataError::InvalidConfig`]: there are no records, `records_per_file`
+///   is 0, or a record has other numbers of inputs and outputs than `config` says.
+///   Nothing is written then.
+/// - [`TrainingDataError::Io`]: a file can't be written, or `dir` already has
+///   training files, which would be read together with these.
+pub fn write_dir(
+    dir: &Path,
+    config: &TrainingDataConfig,
+    records: &[TrainingRecord],
+    records_per_file: usize,
+) -> Result<(), TrainingDataError> {
+    validate_config(config)?;
+    let refuse = |message: String| Err(TrainingDataError::InvalidConfig { message });
+    if records.is_empty() {
+        return refuse("there are no records to write".to_owned());
+    }
+    if records_per_file == 0 {
+        return refuse("a file must hold at least one record".to_owned());
+    }
+    let wanted = (config.num_inputs, config.num_outputs);
+    for (place, record) in records.iter().enumerate() {
+        let found = (record.inputs.len(), record.outputs.len());
+        if found != wanted {
+            return refuse(format!(
+                "record {place} has {} inputs and {} outputs, not {} and {}",
+                found.0, found.1, wanted.0, wanted.1
+            ));
+        }
+    }
+
+    fs::create_dir_all(dir)?;
+    if let Some(path) = find_bin_files(dir)?.first() {
+        let message = format!("there already is a training file: {}", path.display());
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, message).into());
+    }
+    for (number, records) in records.chunks(records_per_file).enumerate() {
+        let mut file = BufWriter::new(File::create_new(dir.join(format!("{number}.bin")))?);
+        for value in records
+            .iter()
+            .flat_map(|r| r.inputs.iter().chain(&r.outputs))
+        {
+            file.write_all(&value.to_le_bytes())?;
+        }
+        file.flush()?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,5 +1113,48 @@ mod tests {
         };
         let msg2 = format!("{err2}");
         assert!(msg2.contains("test error"));
+    }
+
+    #[test]
+    fn records_that_are_written_are_read_back_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("new/folder");
+        let config = TrainingDataConfig::new(2, 1);
+        let records: Vec<_> = (0_u8..23)
+            .map(|i| TrainingRecord {
+                inputs: vec![f32::from(i) / 7.0, -0.0],
+                outputs: vec![f32::MIN_POSITIVE * f32::from(i)],
+            })
+            .collect();
+        write_dir(&dir, &config, &records, 2).unwrap();
+
+        // Twelve files: `10.bin` comes after `9.bin` and not after `1.bin`.
+        assert_eq!(find_bin_files(&dir).unwrap().len(), 12);
+        assert_eq!(read_dir(&dir, &config).unwrap(), records);
+        assert_eq!(read_file(&dir.join("11.bin"), &config).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn records_that_do_not_fit_are_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = TrainingDataConfig::new(1, 1);
+        let record = |inputs: &[f32]| TrainingRecord {
+            inputs: inputs.to_vec(),
+            outputs: vec![1.0],
+        };
+        let write = |records: &[TrainingRecord], per_file| {
+            let written = write_dir(dir.path(), &config, records, per_file);
+            written.unwrap_err().to_string()
+        };
+        assert!(write(&[], 5).contains("no records"));
+        assert!(write(&[record(&[1.0])], 0).contains("at least one record"));
+        let uneven = [record(&[1.0]), record(&[1.0, 2.0])];
+        assert!(write(&uneven, 5).contains("record 1 has 2 inputs"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        write_dir(dir.path(), &config, &[record(&[1.0])], 5).unwrap();
+        assert!(write(&[record(&[2.0])], 5).contains("already is a training file"));
+        let kept = read_dir(dir.path(), &config).unwrap();
+        assert_eq!(kept, [record(&[1.0])]);
     }
 }
