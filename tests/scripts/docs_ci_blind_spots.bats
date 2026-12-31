@@ -2,10 +2,10 @@
 # Regression assertions for Issue #502 (BP-4d74b443d1bd) — two CI blind spots
 # lived only in the PR-summary archive:
 #
-#   1. no PR gate builds `wasm32-unknown-unknown`, so an orphaned
-#      `use core::arch::wasm32::{…}` behind `#[cfg(target_arch = "wasm32")]` is
-#      green on every host gate and only fails at bundle-build time, after
-#      merge (Issues #422, #423, #448);
+#   1. only the bundle job of a non-draft pull request (Issue #895) builds for
+#      wasm, so an orphaned `use core::arch::wasm32::{…}` behind
+#      `#[cfg(target_arch = "wasm32")]` is green in `quality.sh` and on every
+#      host gate (Issues #422, #423, #448, #1144);
 #   2. a gate conditioned on a file another repo owns self-skips forever, and
 #      GitHub rejects `timeout-minutes:` on a reusable-workflow caller job
 #      (Issues #379, #333).
@@ -47,11 +47,12 @@ print("\n".join(lines[start:end]))
 PY
 }
 
-# --- 1. wasm32 is ungated on PRs -------------------------------------------
+# --- 1. one PR job builds for wasm -------------------------------------------
 
-@test "no pull_request workflow and no quality.sh step builds for wasm32" {
+@test "only the bundle job of a pull request builds for wasm, and quality.sh never does" {
   # The premise the doc assertions rest on. `rustup target add` alone does not
-  # count as a build, so only the compile invocations are searched for.
+  # count as a build, so only the compile invocations are searched for: a direct
+  # cargo or wasm-pack one, and the script that wraps them.
   run python3 - "$WORKFLOWS" <<'PY'
 import pathlib
 import re
@@ -59,23 +60,30 @@ import sys
 
 import yaml
 
-build = re.compile(
-    r"cargo\s+(build|check|clippy|test|rustc)\b[^\n]*wasm32-unknown-unknown"
+direct = re.compile(
+    r"cargo\s+(?:\+\S+\s+)?(?:build|check|clippy|test|rustc)\b[^\n]*"
+    r"(wasm32|wasm64)-unknown-unknown"
 )
-offenders = []
+bundle = re.compile(r"build-wasm-bundle\.sh\b[^\n]*--arch[= ](wasm32|wasm64)")
+builds = {}
 for path in sorted(pathlib.Path(sys.argv[1]).glob("*.yml")):
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     triggers = data.get("on") or data.get(True) or {}
     names = triggers if isinstance(triggers, (dict, list)) else [triggers]
     if "pull_request" not in names:
         continue
-    for job in (data.get("jobs") or {}).values():
+    for job_id, job in (data.get("jobs") or {}).items():
         for step in job.get("steps") or []:
-            if build.search(step.get("run") or ""):
-                offenders.append(f"{path.name}: {step.get('name')}")
-if offenders:
-    sys.exit("a PR workflow already builds wasm32 — update AGENTS.md:\n"
-             + "\n".join(offenders))
+            script = (step.get("run") or "").replace("\\\n", " ")
+            found = direct.findall(script) + bundle.findall(script)
+            if "wasm-pack build" in script:
+                found.append("wasm32")
+            if found:
+                builds.setdefault(f"{path.name}:{job_id}", set()).update(found)
+expected = {"ci.yml:wasm-score-verified-parity": {"wasm32", "wasm64"}}
+if builds != expected:
+    sys.exit("the pull-request jobs that build for wasm changed — update "
+             f"AGENTS.md and this test:\n{builds}")
 PY
   [ "$status" -eq 0 ]
 
@@ -98,16 +106,22 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "AGENTS.md CI section says wasm32 is ungated on PRs and names the manual check" {
+@test "AGENTS.md CI section names the PR job that builds wasm32 and the manual check" {
   run ci_secrets_section
   [ "$status" -eq 0 ]
   local section="$output"
 
   printf '%s\n' "$section" | grep -q -- "$WASM_CHECK"
   printf '%s\n' "$section" | grep -q 'wasm-bundle\.yml'
-  # The negative claim itself — an agent must be told the gate is absent, not
+  # An agent must be told where the gate is and that `quality.sh` has none, not
   # merely handed a command.
-  printf '%s\n' "$section" | grep -Eqi 'wasm32.{0,3} is not gated on PRs'
+  printf '%s\n' "$section" | grep -q 'wasm-score-verified-parity'
+  printf '%s\n' "$section" | grep -Fq '`quality.sh` never builds for wasm'
+}
+
+@test "AGENTS.md no longer says that pull requests do not build for wasm" {
+  # Issue #1144 — these claims outlived the job that made them false.
+  ! grep -Eiq 'no PR gate compiles|not\*\* compiled by any PR gate|(not gated|ungated) on PRs' "$AGENTS"
 }
 
 @test "AGENTS.md records the WASI bit-diff method for numeric wasm changes" {
