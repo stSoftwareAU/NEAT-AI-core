@@ -372,7 +372,8 @@ The workflows in [`.github/workflows/`](.github/workflows/) are privileged:
 `wasm-bundle.yml` runs with `id-token: write` (OIDC keyless Sigstore signing),
 and `ci.yml` and `upgrade-dependencies.yml` use the `ACTIONS_PUSH` PAT. An
 unreviewed edit to any of them is a secret-exfiltration / artefact-signing
-attack path, so changes there require a designated owner's review.
+attack path, so those paths have designated owners, who are asked to review every
+change to them.
 
 `ACTIONS_PUSH` resolves from the **organisation** (this repository defines no
 Actions secrets of its own), so a leak of it is an org-wide, not repo-wide,
@@ -386,7 +387,7 @@ checkout would write it into `.git/config`, where PR-authored code could read it
 for the whole job — the credential-theft pattern behind the 2025–2026 CI
 attacks. `tests/scripts/ci_push_credential_persistence.bats` pins that rule.
 
-Two controls enforce the owner-review requirement:
+Two files hold the review rules:
 
 - **[`.github/CODEOWNERS`](.github/CODEOWNERS)** assigns the repo admins
   `@Green-Beret` and `@nleck` as owners of the privileged CI paths
@@ -394,16 +395,25 @@ Two controls enforce the owner-review requirement:
   `.github/rulesets/`, and the CODEOWNERS file itself). Concrete accounts are used rather than a team
   because no team holds write access to this repository, so a team owner would
   be silently ignored by GitHub. GitHub auto-requests an owner review on any
-  matching change.
+  matching change, but the merge does not wait for it.
 - **[`.github/rulesets/develop.json`](.github/rulesets/develop.json)** is a
   settings-as-code mirror of the live branch-protection ruleset on the default
-  branch (`Develop`). It sets `require_code_owner_review: true` (so the
-  CODEOWNERS rules are enforced at merge), keeps the existing ≥1-approval
-  requirement and required status checks, blocks force-pushes
-  (`non_fast_forward`), and requires linear history. A push dismisses earlier
-  approvals, every review thread must be resolved, a change GitHub marks as
-  unattributed needs one more approval, and a branch must be up to date with
-  `Develop` to merge.
+  branch (`Develop`). It requires at least one approval and the listed status
+  checks, blocks force-pushes (`non_fast_forward`), and requires linear history.
+  A push dismisses earlier approvals, every review thread must be resolved, a
+  change GitHub marks as unattributed needs one more approval, and a branch must
+  be up to date with `Develop` to merge. Repository admins can bypass the
+  ruleset.
+
+**Code-owner review is off** (`require_code_owner_review: false`), as on every
+fleet repository except VibeCoder. The fleet's reviewer is a GitHub App, and an
+App can never be a code owner, so requiring one would stop its approval from
+merging any change to these paths. The accepted risk is that a change to a
+privileged workflow can merge on that reviewer's approval alone. The decision and
+the controls that remain are in VibeCoder's
+[threat model](https://github.com/stSoftwareAU/VibeCoder/blob/main/docs/THREAT-MODEL.md),
+risk R14. VibeCoder's setup switches the setting off again wherever it finds it
+on, so turning it back on here needs an exception there first.
 
 Two settings follow the live ruleset rather than the file's earlier values
 (Issue #1146): there is no Copilot review rule, and the required checks are not
@@ -417,8 +427,8 @@ Code* and *Auto-increment Versions* CI jobs push unsigned commits with the
 flowchart LR
     A[PR edits .github/workflows/] --> B{CODEOWNERS match}
     B -->|"@Green-Beret / @nleck"| C[Owner review requested]
-    C --> D{Ruleset on Develop}
-    D -->|require_code_owner_review| E[Owner approval required]
+    C -.->|does not block the merge| D{Ruleset on Develop}
+    D -->|required_approving_review_count| E[One approval required]
     D -->|non_fast_forward| F[Force-push blocked]
     D -->|required_linear_history| G[Linear history]
     E --> H[Merge allowed]

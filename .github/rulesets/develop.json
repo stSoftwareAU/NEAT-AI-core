@@ -1,5 +1,5 @@
 {
-  "_comment": "Issue #208 — settings-as-code mirror of the live GitHub ruleset that protects the default branch (Develop): require_code_owner_review, a required 1-approval review, required status checks, non_fast_forward, and required linear history. Edits here are NOT auto-applied — a repo admin must apply this payload to the live ruleset. The governance rationale (CODEOWNERS owners, why require_code_owner_review is enabled, why signed commits are deliberately NOT required) and the ruleset-apply procedure with its hard-coded ruleset id are documented authoritatively in SECURITY.md, 'Review governance (CODEOWNERS + branch protection)'. Keep this file in sync with the live ruleset.",
+  "_comment": "Issue #208 — settings-as-code mirror of the live GitHub ruleset that protects the default branch (Develop): a required 1-approval review, required status checks, non_fast_forward, and required linear history. Edits here are NOT auto-applied — a repo admin must apply this payload to the live ruleset. The governance rationale (CODEOWNERS owners, why require_code_owner_review is off, why signed commits are deliberately NOT required) and the ruleset-apply procedure with its hard-coded ruleset id are documented authoritatively in SECURITY.md, 'Review governance (CODEOWNERS + branch protection)'. Keep this file in sync with the live ruleset.",
   "name": "Develop",
   "target": "branch",
   "enforcement": "active",
@@ -19,7 +19,7 @@
         "required_approving_review_count": 1,
         "dismiss_stale_reviews_on_push": true,
         "required_reviewers": [],
-        "require_code_owner_review": true,
+        "require_code_owner_review": false,
         "require_last_push_approval": false,
         "required_review_thread_resolution": true,
         "require_extra_approval_for_unattributed_changes": true,
@@ -48,5 +48,7 @@
       }
     }
   ],
-  "bypass_actors": []
+  "bypass_actors": [
+    { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }
+  ]
 }

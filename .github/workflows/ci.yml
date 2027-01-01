@@ -8,10 +8,10 @@ name: CI
 
 # Issue #580 — CI is a test/lint gate, so it gates the pull request and nothing
 # else. The default branch is PR-only (`.github/rulesets/develop.json` requires
-# a reviewed PR and lists no bypass actors), so every `push` to `Develop` is the
-# merge of a PR this workflow already gated: re-running there duplicated the
-# gating run, burnt CI minutes and could redden the default branch for a check
-# that had already passed.
+# a reviewed PR, which only a repository admin can bypass), so a `push` to
+# `Develop` is the merge of a PR this workflow already gated: re-running there
+# duplicated the gating run, burnt CI minutes and could redden the default
+# branch for a check that had already passed.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
