@@ -44,8 +44,8 @@ setup() {
 
 # Issue #580 — CI is a test/lint/scan workflow, so it gates the pull request.
 # The default branch is PR-only (`.github/rulesets/develop.json` requires a
-# reviewed PR with no bypass actors), so the only `push` events Develop ever
-# sees are the merges of PRs this workflow already gated. Re-running on that
+# reviewed PR, which only a repository admin can bypass), so the `push` events
+# Develop sees are the merges of PRs this workflow already gated. Re-running on that
 # push duplicates the gating run for no new signal. The PR and
 # `workflow_dispatch` triggers stay.
 @test "ci workflow gates PRs only and does not re-run on push to Develop" {

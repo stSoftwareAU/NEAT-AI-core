@@ -4,11 +4,10 @@
 # Rationale: this repo ships privileged workflows — `id-token: write` for
 # keyless Sigstore signing (wasm-bundle.yml) and non-GITHUB_TOKEN secrets
 # ACTIONS_PUSH (ci.yml, upgrade-dependencies.yml) and SEMGREP_APP_TOKEN
-# (semgrep.yml). Without a CODEOWNERS rule covering `.github/workflows/` a
-# pull request can quietly edit one of those workflows and, once required
-# code-owner review is enabled on the branch, merge on a single
-# self-approval — the exact path used to exfiltrate secrets or mint a
-# signed artefact. A CODEOWNERS rule forces review from a designated owner.
+# (semgrep.yml). A pull request that edits one of those workflows could
+# exfiltrate secrets or mint a signed artefact, so a CODEOWNERS rule asks a
+# designated owner to look at it. The request does not block the merge: see
+# SECURITY.md, "Review governance".
 #
 # These are "what" tests: they parse the CODEOWNERS file and assert on the
 # observable outcome (which paths are covered and that every rule names an

@@ -1,12 +1,10 @@
 #!/usr/bin/env bats
 # Tests for the settings-as-code branch-protection ruleset (Issue #208).
 #
-# Rationale: the CODEOWNERS rules on privileged CI paths only enforce a
-# review at merge time once the default-branch ruleset sets
-# `require_code_owner_review: true`. This file mirrors the live GitHub
-# ruleset (id 15236989) so the intended controls are reviewable in git and a
-# repo admin can re-apply them. These tests parse the JSON and assert on the
-# observable controls (which rules the ruleset enforces), not on source text.
+# Rationale: the file mirrors the live GitHub ruleset (id 15236989) so the
+# intended controls are reviewable in git and a repo admin can re-apply them.
+# These tests parse the JSON and assert on the observable controls (which rules
+# the ruleset enforces), not on source text.
 
 setup() {
   REPO_ROOT="${BATS_TEST_DIRNAME}/../.."
@@ -30,15 +28,31 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "the ruleset requires code-owner review and at least one approval" {
+@test "the ruleset requires an approval and leaves code-owner review off" {
+  # Off across the fleet: the reviewer is a GitHub App, which can't be a code
+  # owner. SECURITY.md, "Review governance", records the decision.
   run python3 - "$RULESET" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 pr = next(r for r in d["rules"] if r["type"] == "pull_request")
 p = pr["parameters"]
-assert p["require_code_owner_review"] is True, p
+assert p["require_code_owner_review"] is False, p
 assert p["required_approving_review_count"] >= 1, p
 PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "only repository admins can bypass the ruleset" {
+  # RepositoryRole 5 is GitHub's built-in admin role.
+  run python3 - "$RULESET" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["bypass_actors"] == [
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+], d["bypass_actors"]
+PY
+  echo "$output"
   [ "$status" -eq 0 ]
 }
 
