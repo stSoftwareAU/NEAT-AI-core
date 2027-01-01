@@ -45,6 +45,7 @@ SHIM
   export PATH="${SHIM_DIR}:${PATH}"
 
   make_remote NEAT-AI-core v0.15.9 v0.15.10 v0.16.0 v0.17.0-rc1
+  make_remote NEAT-AI v9.1.214 v9.1.217
   make_remote NEAT-AI-Rebase v1.0.0 v1.2.0
   # v0.9.0 sorts *after* v0.10.0 lexically and before it numerically: the
   # version comparison is what this remote exists to pin down.
@@ -217,6 +218,28 @@ TOML
   grep -q '^tag = "v0.16.0"$' "${CONSUMER}/Cargo.toml"
   grep -q '^default-features = false$' "${CONSUMER}/Cargo.toml"
   grep -q '^update --workspace$' "$FAMILY_PINS_SHIM_LOG"
+}
+
+@test "a pin on NEAT-AI itself moves too" {
+  write_consumer <<'TOML'
+[dependencies]
+neat-ai = { git = "https://github.com/stSoftwareAU/NEAT-AI", tag = "v9.1.214" }
+TOML
+  run_pins
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"neat-ai v9.1.214 → v9.1.217"* ]]
+  grep -q 'NEAT-AI", tag = "v9.1.217"' "${CONSUMER}/Cargo.toml"
+  grep -q '^update --workspace$' "$FAMILY_PINS_SHIM_LOG"
+}
+
+@test "a repository whose name only begins like NEAT-AI is not touched" {
+  write_consumer <<'TOML'
+[dependencies]
+other = { git = "https://github.com/stSoftwareAU/NEAT-AIR", tag = "v1.0.0" }
+TOML
+  run_pins
+  [ "$status" -eq 0 ]
+  grep -q 'NEAT-AIR", tag = "v1.0.0"' "${CONSUMER}/Cargo.toml"
 }
 
 @test "a commented-out pin is left exactly as it is" {

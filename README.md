@@ -457,11 +457,11 @@ on current versions:
 
 It reads the root manifest and every `[workspace] members` manifest (or the
 manifests named with `--manifest`), finds each dependency declared as
-`{ git = "https://github.com/stSoftwareAU/NEAT-AI-<x>", tag = "v<semver>" }` —
-the inline form and the `[dependencies.<name>]` table form both — resolves
-that repository's newest **released** `v<major>.<minor>.<patch>` tag with
-`git ls-remote --tags` (the family repositories are public, so no credential is
-needed), rewrites the pin when the remote carries a newer release, and runs
+`{ git = "https://github.com/stSoftwareAU/NEAT-AI-<x>", tag = "v<semver>" }`,
+or on `NEAT-AI` itself — the inline form and the `[dependencies.<name>]` table
+form both — resolves that repository's newest **released**
+`v<major>.<minor>.<patch>` tag with `git ls-remote --tags` (the family
+repositories are public, so no credential is needed), rewrites the pin when the remote carries a newer release, and runs
 `cargo update --workspace` once so `Cargo.lock` follows and every other package
 stays where it is. One stderr line is printed per pin moved and nothing is
 written to stdout.
