@@ -84,6 +84,12 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "CODEOWNERS covers .github/scripts/ with an owner" {
+  # Jobs that hold a write token run these scripts.
+  [ -n "$CODEOWNERS" ]
+  grep -qE '^/?\.github/scripts/[[:space:]]+@' "$CODEOWNERS"
+}
+
 @test "every CODEOWNERS rule names at least one owner" {
   [ -n "$CODEOWNERS" ]
   run python3 - "$CODEOWNERS" <<'PY'

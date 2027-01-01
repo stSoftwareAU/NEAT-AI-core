@@ -24,6 +24,12 @@ jobs:
           ref: ${{ github.head_ref }}
           fetch-depth: 0
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Pull latest (after version/dependency bot commits)
         env:
           HEAD_REF: ${{ github.head_ref }}

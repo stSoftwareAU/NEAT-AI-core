@@ -1,0 +1,117 @@
+# Deno Security Audit (Issue #1151)
+#
+# Checks the packages that `deno.lock` pins against the published advisories.
+# Cargo.lock has its own audit in security.yml.
+#   * `audit` fails a pull request while any pinned package has an advisory.
+#   * `track` keeps one open issue per advisory and package, and closes it once
+#     the advisory no longer applies. An advisory published after the last merge
+#     is found here, when no pull request is open.
+name: Deno Audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [Develop, main, milestone/*]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Deno advisories
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # reads the lockfile and asks the registry; no build
+    steps:
+      - name: Checkout
+        # actions/checkout@v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Install Deno
+        # denoland/setup-deno@v2.0.5
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version-file: .deno-version
+
+      - name: Cache Deno modules
+        # actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/deno
+          key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-deno-
+
+      - name: Audit the lockfile
+        # A registry that does not answer fails the audit:
+        # --ignore-registry-errors is deliberately not passed.
+        run: deno audit --frozen
+
+  track:
+    name: Track Deno advisories
+    # A run by hand from another branch would track that branch's lockfile.
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # one scan and a few issue calls; no build
+    permissions:
+      contents: read
+      issues: write # the tracking issues
+    steps:
+      - name: Checkout
+        # actions/checkout@v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
+      # The fleet's tracker, from one reviewed commit of a public repository.
+      - name: Checkout the advisory tracker
+        # actions/checkout@v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: stSoftwareAU/VibeCoder
+          ref: 127b2f7daa9443a93753da9e7109a63c486cbcec
+          persist-credentials: false
+          path: vibecoder
+
+      - name: Install Deno
+        # denoland/setup-deno@v2.0.5
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version-file: .deno-version
+
+      - name: Cache Deno modules
+        # actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/deno
+          key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-deno-
+
+      - name: Track advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          deno run --frozen --config vibecoder/worker/deno/deno.json \
+            --lock=vibecoder/worker/deno/deno.lock \
+            --allow-net=api.osv.dev,registry.npmjs.org,raw.githubusercontent.com \
+            --allow-run=gh --allow-read --allow-env \
+            vibecoder/worker/deno/mod.ts advisory-track \
+            --repo "$REPO" --locks deno.lock

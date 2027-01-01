@@ -133,6 +133,8 @@ see
 | `deno.json` | Deno/JSR supply-chain config (Issue #603): a 24h `minimumDependencyAge` release-age quarantine for external JSR/npm specifiers (internal `@stsoftware/*` scopes excluded, they bump at 0h), a **frozen** `deno.lock`, and the `imports` map holding the pinned version of every JSR dependency the `.ts` gates use (Issue #646) — see [JSR (Deno) dependencies](#jsr-deno-dependencies). |
 | `.github/workflows/family-dry.yml` | Weekly run of the three ownership checks and `check-family-script-copies.sh` against every sibling's `Develop` (Issue #1104). Fails when a sibling keeps or regains its own copy of shared code. Read-only. |
 | `.github/workflows/deno-outdated.yml` | Weekly JSR/Deno dependency-update PR (Issue #646) — `deno outdated --update --latest` under the `deno.json` quarantine, verified against the frozen lockfile before the PR is opened. The Deno counterpart of `upgrade-dependencies.yml`. |
+| `.github/workflows/cargo-advisory-tracking.yml`, `.github/workflows/deno-audit.yml` | Weekly, each keeps one open issue per known advisory in the committed `Cargo.lock` files and in `deno.lock`, and closes it once the advisory no longer applies. `deno-audit.yml` also audits `deno.lock` on every pull request. |
+| `.github/scripts/ensure-ubuntu-security-floors.sh` | Brings a runner's Ubuntu packages up to their security fixes before a job that holds a write token does anything else. Copied unchanged from stSoftwareAU/VibeCoder, which raises an issue here when it has a newer one. |
 | `.github/actions/semgrep/` | The family's one Semgrep scan and version (Issue #1106). Each repository's `semgrep.yml` runs it, pinned to a commit here, so raising the version is one change in this file. |
 | `.github/actions/gitleaks/` | The family's one scan for leaked secrets, and its one gitleaks version (Issue #1116). Each repository's workflow runs it, pinned to a commit here. The allow-list stays in the repository and must keep `useDefault = true` under `[extend]`: without it gitleaks has no rules, and the action fails. |
 | `deno.lock` | Committed integrity pin for every JSR dependency the `.ts` gates import. Frozen: `deno check`/`deno test` fail rather than re-resolve a floating range. |
@@ -359,7 +361,16 @@ and retries the build **once**, then tells you which `rust-version` to
 declare. A second `E0658` exits non-zero. An exact pin, a gate override or a
 nightly toolchain is never moved. Those exit non-zero naming the bump, which
 is a `rust-toolchain.toml` `channel` plus a matching `rust-version`. Any other
-build failure keeps cargo's own exit status.
+build failure keeps cargo's own exit status, apart from the one retry below.
+
+**A lost crate source is retried once (NEAT-AI#4674).** Cargo's
+`could not parse/generate dep info` error names a `.d` file that is usually
+still there. What vanished is a directory cargo resolves beside it, in practice
+the crate's own source under `$CARGO_HOME`, deleted while the build was
+compiling it. The script runs the same build once more in the same target
+directory, so the sources are fetched again and finished crates are reused.
+There is one retry per run. If it fails too, the script exits with cargo's own
+status. Other failures do not get this retry.
 
 | Active `rustc` vs the requirement | What happens |
 |------|------|
@@ -409,7 +420,7 @@ flowchart TD
     Q -- "no" --> F
     P --> S
     S -- "--toolchain-only" --> X["print the override name or an<br/>empty line; build and install nothing"]
-    S -- "install" --> E["cargo build --release"]
+    S -- "install" --> E["cargo build --release,<br/>retried once after E0658<br/>or a lost crate source"]
     E -- "fails or an artefact is missing" --> F["reclaim owned scratch, keep the old<br/>artefact and stamp, exit non-zero"]
     E -- "succeeds" --> G["stage every artefact,<br/>then move them all into CARGO_HOME"]
     G --> H["write the version stamps last"]

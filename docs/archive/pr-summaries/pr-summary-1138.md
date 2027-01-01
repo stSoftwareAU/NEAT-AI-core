@@ -39,15 +39,17 @@ Part of #1138
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed Develop@a8c33603ba8f — since
-  2026-12-29T17:55:02Z (issue opened). Checked by hand: the only later commit to
-  `ci.yml` or `develop.json` is #1137, which keeps the job's id and name. There
-  is no `INTENT.md`. Classification: **actionable**.
-- Live ruleset compared with the committed file on 2026-12-31. Live lacks two
+  2026-12-29T17:55:02Z (issue opened). Checked by hand: the later commits to
+  `ci.yml` or `develop.json` are #1137, which keeps the job's id and name, and
+  #1158, which adds a package check to two other jobs. There is no `INTENT.md`.
+  Classification: **actionable**.
+- Live ruleset compared with the committed file on 2027-01-01. Live lacks two
   required checks: `Downstream consumers` and this job.
 - Live is stricter on stale-review dismissal, review-thread resolution,
   up-to-date branches and extra approval for unattributed changes. It also skips
-  the checks when a branch is created, and it has no Copilot review rule, which
-  the file does have.
+  the checks when a branch is created.
+- The file is stricter in two places: it requires code-owner review and has a
+  Copilot review rule. Live has neither.
 - This run's token has push access but not admin, so it could not update the
   live ruleset.
 
@@ -86,8 +88,9 @@ Issues cited in the diff:
 
 - `#1138: The wasm bundle parity job is not a required check, so a red run does not block a merge`
 
-Filed separately: #1144, because `AGENTS.md` still says no pull-request check
-builds the wasm code. That has been untrue since #895.
+Filed separately: #1144, because `AGENTS.md` said no pull-request check builds
+the wasm code, which had been untrue since #895. #1147 has since fixed it on
+`Develop`.
 
 ## Acceptance Criteria
 
@@ -107,14 +110,12 @@ builds the wasm code. That has been untrue since #895.
 - `tests/scripts/check_downstream_consumers.bats`: "the Develop ruleset requires
   the downstream gate" now calls the shared helper. It makes the same assertion
   with the same message, so no coverage was removed.
-- `./quality.sh` failed at its bats stage: 1012 of 1014 tests passed. The two
-  failures are "a consumer that locks two core releases is re-locked onto the
-  candidate for both" and "Cargo.lock follows when a sibling's release still
-  pins an older neat-core".
-  - Both stop at `[PRE_PUSH_BLOCKED] cannot read dependency origin`, from this
-    worker's git push guard, and both fail the same way on an unmodified
-    `Develop`.
-- The gate stops at its first failing stage, so its Deno and Cargo stages did
-  not run. No Rust or TypeScript file changed.
-- Run separately and passed: `actionlint` on `ci.yml`, `codespell`,
-  `markdownlint-cli2` and `scripts/check_mermaid.py`.
+  - 23 of 24 passed. "a consumer that locks two core releases is re-locked onto
+    the candidate for both" stops at `[PRE_PUSH_BLOCKED]`, from this worker's
+    git push guard. This PR does not change that test.
+- The full `./quality.sh` was not run on the merged tree. No Rust or TypeScript
+  file is changed by this PR.
+- Run separately and passed: `cargo fmt --all --check`,
+  `cargo check --workspace --locked`, `scripts/lockfile-freshness.sh --check`,
+  `shellcheck` on `tests/scripts/helpers.bash`, `actionlint` on `ci.yml`,
+  `codespell`, `markdownlint-cli2` and `scripts/check_mermaid.py`.
