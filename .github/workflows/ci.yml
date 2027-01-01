@@ -60,6 +60,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Configure Git
         run: |
           set -euo pipefail
@@ -298,6 +304,12 @@ jobs:
           ref: ${{ github.head_ref }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
 
       - name: Ensure bash scripts are executable
         run: |

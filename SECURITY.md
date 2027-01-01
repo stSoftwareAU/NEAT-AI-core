@@ -209,6 +209,12 @@ flowchart LR
     C --> BC["Dependabot /wasm-bundle-check"]
 ```
 
+These audits run on pull requests. `cargo-advisory-tracking.yml` covers the time
+between them: each week it reads every `Cargo.lock` in the tree and keeps one
+open issue per advisory and crate, which it closes once the advisory no longer
+applies. `deno-audit.yml` does both for `deno.lock`. Advisory feeds do not cover
+JSR packages, so only npm packages can be found there.
+
 Freshness is the fourth concern, and it needs no per-lockfile wiring: a
 lockfile outside the root workspace records the workspace version for the
 `neat-core` path dependency it resolves, so the CI version bump stales it unless
