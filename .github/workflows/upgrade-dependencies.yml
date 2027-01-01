@@ -31,6 +31,12 @@ jobs:
           ref: Develop
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Install Rust
         # dtolnay/rust-toolchain@stable
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
