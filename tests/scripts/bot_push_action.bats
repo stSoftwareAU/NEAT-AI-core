@@ -266,6 +266,21 @@ PY
   [ "$(git -C "$REPO" log -1 --format=%s)" = base ]
 }
 
+# A GITHUB_TOKEN push would leave the pull request on a commit whose checks wait
+# for someone to approve them, in place of Dependabot's commit that has passed.
+@test "Dependabot's branch is never pushed with GITHUB_TOKEN, only with a push credential" {
+  echo changed >"$REPO/tracked.txt"
+  run push PUSH_TOKEN= FALLBACK_TOKEN=github GITHUB_ACTOR="dependabot[bot]"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"::warning title=Change not pushed::"* ]]
+  [ "$(subject)" = base ]
+  [ "$(outcome)" = "pushed=false" ]
+  run push FALLBACK_TOKEN=github GITHUB_ACTOR="dependabot[bot]"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(content tracked.txt)" = changed ]
+  [ "$(outcome)" = "pushed=true" ]
+}
+
 @test "the token chain is App, then ACTIONS_PUSH, then GITHUB_TOKEN" {
   run python3 - "$ACTION" <<'PY'
 import re
