@@ -2,8 +2,9 @@
 # Tests that the native/WASM score-verified pruning parity gate qualifies the
 # change BEFORE merge — Issue #895. The replay against the real wasm32 and
 # wasm64 bundles runs in a ci.yml job on the pull request, and the post-merge
-# publish job no longer first-executes it. They assert on the YAML the runner
-# will execute, never on prose.
+# publish job no longer first-executes it. The job is listed as a required check
+# in .github/rulesets/develop.json. They assert on the YAML the runner will
+# execute, never on prose.
 
 load helpers
 
@@ -14,6 +15,8 @@ setup() {
   CI="${REPO_ROOT}/.github/workflows/ci.yml"
   [ -f "$WF" ]
   [ -f "$CI" ]
+  RULESET="${REPO_ROOT}/.github/rulesets/develop.json"
+  [ -f "$RULESET" ]
   # The one name of the pre-merge qualification job, read by every check below.
   JOB="wasm-score-verified-parity"
   export REPO_ROOT WF CI JOB
@@ -132,6 +135,38 @@ PY
 
 @test "the qualification job runs on pull requests, not only after a push" {
   run check_runs_on_pull_request "$CI"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the Develop ruleset requires the qualification job (Issue #1138)" {
+  run assert_required_on_develop "$CI" "$JOB" "$RULESET"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the required-check assertion fails when the ruleset omits the qualification job" {
+  python3 - "$RULESET" "${BATS_TEST_TMPDIR}/develop.json" <<'PY'
+import json
+import sys
+
+drop = "native/WASM score-verified parity (wasm32 + wasm64 bundles)"
+ruleset = json.load(open(sys.argv[1]))
+removed = 0
+for rule in ruleset["rules"]:
+    if rule["type"] == "required_status_checks":
+        checks = rule["parameters"]["required_status_checks"]
+        kept = [c for c in checks if c["context"] != drop]
+        removed += len(checks) - len(kept)
+        rule["parameters"]["required_status_checks"] = kept
+assert removed == 1, f"expected to remove exactly one entry, removed {removed}"
+json.dump(ruleset, open(sys.argv[2], "w"))
+PY
+  run assert_required_on_develop "$CI" "$JOB" "${BATS_TEST_TMPDIR}/develop.json"
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not a required check"* ]]
+  run assert_required_on_develop "$CI" downstream-consumers "${BATS_TEST_TMPDIR}/develop.json"
   echo "$output"
   [ "$status" -eq 0 ]
 }

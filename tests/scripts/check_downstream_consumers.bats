@@ -205,22 +205,7 @@ PY
 
 @test "the Develop ruleset requires the downstream gate" {
   require_python3
-  run python3 - "$WORKFLOW" "$RULESET" <<'PY'
-import json
-import sys
-
-import yaml
-
-name = yaml.safe_load(open(sys.argv[1]))["jobs"]["downstream-consumers"]["name"]
-ruleset = json.load(open(sys.argv[2]))
-contexts = {
-    c["context"]
-    for rule in ruleset["rules"]
-    if rule["type"] == "required_status_checks"
-    for c in rule["parameters"]["required_status_checks"]
-}
-assert name in contexts, f"{name!r} is not a required check; required: {sorted(contexts)}"
-PY
+  run assert_required_on_develop "$WORKFLOW" downstream-consumers "$RULESET"
   [ "$status" -eq 0 ]
 }
 

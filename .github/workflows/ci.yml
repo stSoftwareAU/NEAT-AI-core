@@ -798,6 +798,9 @@ jobs:
   #
   # Issue #1090 — the job also tests the Deno-free checker (wasm-bundle-check/)
   # and runs it on the same two bundles. The job id and name are unchanged.
+  #
+  # Issue #1138 — the job name is a required check in
+  # .github/rulesets/develop.json; rename both together.
   wasm-score-verified-parity:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     name: native/WASM score-verified parity (wasm32 + wasm64 bundles)

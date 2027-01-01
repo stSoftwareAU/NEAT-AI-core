@@ -427,7 +427,30 @@ flowchart LR
 ```
 
 **Applying the ruleset is an admin action.** Editing `develop.json` does not
-change the live ruleset. A repository admin must `PUT` the payload to
-`/repos/stSoftwareAU/NEAT-AI-core/rulesets/15236989` (GET the current ruleset
-first to confirm the id) — or apply the equivalent settings via
-*Settings → Rules → Rulesets* in the GitHub UI.
+change the live ruleset. A `PUT` to
+`/repos/stSoftwareAU/NEAT-AI-core/rulesets/15236989` replaces the whole `rules`
+list, so sending `develop.json` as it stands would undo any live setting that is
+stricter than the file. Compare the two first. To add the required checks the
+live ruleset lacks and leave every other setting alone, a repository admin runs,
+from the repository root:
+
+```bash
+(
+  set -euo pipefail
+  ruleset=repos/stSoftwareAU/NEAT-AI-core/rulesets/15236989
+  payload="$(mktemp)"
+  gh api "$ruleset" | jq --slurpfile want .github/rulesets/develop.json '
+    def checks: .rules[]
+      | select(.type == "required_status_checks")
+      | .parameters.required_status_checks;
+    ($want[0] | checks) as $file
+    | {rules: (.rules | map(
+        if .type == "required_status_checks"
+        then .parameters.required_status_checks |= . + ($file - .)
+        else . end))}' > "$payload"
+  gh api -X PUT "$ruleset" --input "$payload"
+)
+```
+
+The equivalent settings are under *Settings → Rules → Rulesets* in the GitHub
+UI.
