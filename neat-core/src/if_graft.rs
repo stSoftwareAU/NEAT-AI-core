@@ -1265,10 +1265,16 @@ pub(crate) fn canonical_synapse_keys(creature: &CreatureExport) -> Vec<(usize, u
         })
     };
     let role = |synapse: &SynapseExport| parse_synapse_type(synapse.synapse_type.as_deref()) as u8;
+    // In order, the synapses of one neuron follow each other.
+    let mut last: Option<(&str, usize)> = None;
+    let mut from = |uuid| match last {
+        Some((known, index)) if known == uuid => index,
+        _ => last.insert((uuid, resolve(uuid))).1,
+    };
     creature
         .synapses
         .iter()
-        .map(|s| (resolve(&s.from_uuid), resolve(&s.to_uuid), role(s)))
+        .map(|s| (from(&s.from_uuid), resolve(&s.to_uuid), role(s)))
         .collect()
 }
 
