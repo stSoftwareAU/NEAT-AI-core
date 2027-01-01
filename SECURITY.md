@@ -390,8 +390,8 @@ Two controls enforce the owner-review requirement:
 
 - **[`.github/CODEOWNERS`](.github/CODEOWNERS)** assigns the repo admins
   `@Green-Beret` and `@nleck` as owners of the privileged CI paths
-  (`.github/workflows/`, `.github/actions/`, `.github/rulesets/`, and the
-  CODEOWNERS file itself). Concrete accounts are used rather than a team
+  (`.github/workflows/`, `.github/actions/`, `.github/scripts/`,
+  `.github/rulesets/`, and the CODEOWNERS file itself). Concrete accounts are used rather than a team
   because no team holds write access to this repository, so a team owner would
   be silently ignored by GitHub. GitHub auto-requests an owner review on any
   matching change.
