@@ -70,8 +70,8 @@ inputs:
   allow-github-token:
     description: >-
       "true" falls back to GITHUB_TOKEN, whose pushes start no new workflow run.
-      "false" fails instead, except on a run Dependabot started: GitHub withholds
-      Actions secrets there, so the change is left out with a warning.
+      "false" fails instead. A run Dependabot started does neither: GitHub
+      withholds Actions secrets there, so the change is left out with a warning.
     required: false
     default: "true"
 
@@ -140,6 +140,12 @@ runs:
         fi
 
         token="$PUSH_TOKEN"
+        # Never the fallback on Dependabot's branch. The checks on that commit
+        # would wait for a person to approve them, and hold up a pull request
+        # that had passed.
+        if [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then
+          FALLBACK_TOKEN=""
+        fi
         if [ -z "$token" ] && [ -n "$FALLBACK_TOKEN" ]; then
           echo "::warning::this push uses GITHUB_TOKEN, which starts no new workflow run; the branch's next push checks it"
           token="$FALLBACK_TOKEN"
