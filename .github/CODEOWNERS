@@ -9,9 +9,11 @@
 # (require_code_owner_review: true), which a repo admin applies. See also
 # docs/archive/pr-summaries/pr-summary-208.md for the branch-protection steps.
 
-# Privileged CI: workflows and any composite/local actions.
+# Privileged CI: workflows, any composite/local actions, and the scripts that
+# jobs holding a write token run.
 /.github/workflows/   @Green-Beret @nleck
 /.github/actions/     @Green-Beret @nleck
+/.github/scripts/     @Green-Beret @nleck
 
 # The settings-as-code branch-protection ruleset (the controls themselves).
 /.github/rulesets/    @Green-Beret @nleck
