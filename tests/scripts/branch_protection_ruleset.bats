@@ -42,6 +42,22 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "the ruleset keeps the live review and up-to-date rules" {
+  # Applying a file without these would weaken Develop (Issue #1146).
+  run python3 - "$RULESET" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+rules = {r["type"]: r.get("parameters", {}) for r in d["rules"]}
+pr, checks = rules["pull_request"], rules["required_status_checks"]
+assert pr["dismiss_stale_reviews_on_push"] is True, pr
+assert pr["required_review_thread_resolution"] is True, pr
+assert pr["require_extra_approval_for_unattributed_changes"] is True, pr
+assert checks["strict_required_status_checks_policy"] is True, checks
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
 @test "the ruleset blocks force-pushes and non-linear history" {
   run python3 - "$RULESET" <<'PY'
 import json, sys
