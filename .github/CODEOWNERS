@@ -1,13 +1,11 @@
-# CODEOWNERS — required review for privileged CI configuration (Issue #208)
+# CODEOWNERS — owners of the privileged CI configuration (Issue #208)
 #
 # The governance rationale is documented authoritatively in SECURITY.md,
 # "Review governance (CODEOWNERS + branch protection)": why the privileged CI
-# paths need a designated owner, why owners are named as concrete org members
-# (repo admins) rather than a non-existent team, and how these rules take
-# effect once the default branch (Develop) enables "Require review from Code
-# Owners" — codified as settings-as-code in .github/rulesets/develop.json
-# (require_code_owner_review: true), which a repo admin applies. See also
-# docs/archive/pr-summaries/pr-summary-208.md for the branch-protection steps.
+# paths need a designated owner, and why owners are named as concrete org
+# members (repo admins) rather than a non-existent team. These rules ask an
+# owner for a review; they do not block the merge, because the Develop ruleset
+# (.github/rulesets/develop.json) leaves "Require review from Code Owners" off.
 
 # Privileged CI: workflows, any composite/local actions, and the scripts that
 # jobs holding a write token run.
