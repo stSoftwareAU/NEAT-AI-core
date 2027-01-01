@@ -17,6 +17,10 @@
 //! Both modes invoke the same `on_chunk` callback and produce byte-identical output
 //! for a given corpus, so callers can A/B the two without any code changes.
 //!
+//! A corpus that fits in one buffer is read without the thread in either mode, and
+//! no buffer is larger than the largest file. With a few kilobytes of records, a
+//! thread and two large buffers would take longer than the work on them.
+//!
 //! ## Env-driven tuning
 //!
 //! [`training_read_tuning_from_env`] lets downstream tools (e.g. NEAT-AI-scorer)
@@ -184,6 +188,7 @@ where
 
     #[cfg(not(target_family = "wasm"))]
     {
+        let (read_buf_len, mode) = suited(bin_files, read_buf_len, mode);
         match mode {
             TrainingReadMode::PipelinedDoubleBuffer => {
                 for_each_read_chunk_native_double(bin_files, read_buf_len, on_chunk)
@@ -199,6 +204,35 @@ where
         let _ = mode;
         for_each_read_chunk_sequential(bin_files, read_buf_len, on_chunk)
     }
+}
+
+/// The buffer and the mode for files of these sizes. Every chunk stays the same.
+///
+/// Files that cannot be looked at change nothing: opening them says why.
+#[cfg(not(target_family = "wasm"))]
+fn suited(
+    bin_files: &[PathBuf],
+    read_buf_len: usize,
+    mode: TrainingReadMode,
+) -> (usize, TrainingReadMode) {
+    let (mut largest, mut total) = (0_u64, 0_u64);
+    for path in bin_files {
+        let Ok(file) = std::fs::metadata(path) else {
+            return (read_buf_len, mode);
+        };
+        largest = largest.max(file.len());
+        total = total.saturating_add(file.len());
+    }
+    let fits = total <= read_buf_len as u64;
+    let largest = usize::try_from(largest).unwrap_or(usize::MAX);
+    (
+        read_buf_len.min(largest.max(1)),
+        if fits {
+            TrainingReadMode::SingleBufferSequential
+        } else {
+            mode
+        },
+    )
 }
 
 /// Returns true if the legacy sequential escape hatch is selected via env var.
@@ -453,6 +487,38 @@ mod tests {
             "double- and single-buffer output must match"
         );
         Ok(())
+    }
+
+    /// The chunks are those that the buffer and the files ask for, however small the
+    /// buffer that is really used.
+    #[test]
+    fn a_small_corpus_comes_in_the_same_chunks_without_a_thread() {
+        use TrainingReadMode::{PipelinedDoubleBuffer as Double, SingleBufferSequential as Single};
+        let dir = TempDir::new().unwrap();
+        let files = write_bins(dir.path(), &[vec![1; 5], vec![2; 9], vec![3; 4]]);
+        for (asked, used) in [
+            (4, (4, Double)),
+            (9, (9, Double)),
+            (17, (9, Double)),
+            (18, (9, Single)),
+            (usize::MAX, (9, Single)),
+        ] {
+            assert_eq!(suited(&files, asked, Double), used, "{asked}");
+            let mut chunks = Vec::new();
+            for_each_read_chunk_with_mode(&files, asked, Double, |chunk| {
+                chunks.push(chunk.to_vec());
+                Ok(())
+            })
+            .unwrap();
+            let expected: Vec<Vec<u8>> = [vec![1; 5], vec![2; 9], vec![3; 4]]
+                .iter()
+                .flat_map(|file: &Vec<u8>| file.chunks(asked).map(<[u8]>::to_vec))
+                .collect();
+            assert_eq!(chunks, expected, "{asked}");
+        }
+        let missing = [dir.path().join("none.bin")];
+        assert_eq!(suited(&missing, 8, Double), (8, Double));
+        assert_eq!(suited(&[], 8, Double), (1, Single));
     }
 
     #[test]

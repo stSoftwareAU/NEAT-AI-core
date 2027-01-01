@@ -388,6 +388,12 @@ fn even_last_digit(value: f64, text: String) -> String {
     if count < SHORTEST_TIE || digit % 2 == 0 {
         return text;
     }
+    // A decimal halfway ends one place further on, and so does the number itself
+    // then. That settles all but a few in no time.
+    let decimals = decimals(value);
+    if decimals > 0 && decimals != places(&text) + 1 {
+        return text;
+    }
     // Halfway between two decimals means exactly one more digit, a 5. No `f64`
     // has more than 767 digits, so the second look is exact.
     let halfway = |precision: usize| {
@@ -409,6 +415,31 @@ fn even_last_digit(value: f64, text: String) -> String {
     } else {
         text
     }
+}
+
+/// How many decimals `value` has when it is written out in full.
+fn decimals(value: f64) -> i32 {
+    const MANTISSA: u32 = f64::MANTISSA_DIGITS - 1;
+    let bits = value.to_bits();
+    let exponent = (bits >> MANTISSA & 0x7ff) as i32;
+    let mantissa = bits & ((1 << MANTISSA) - 1);
+    // A number too small for the full exponent has no leading one.
+    let (mantissa, exponent) = if exponent == 0 {
+        (mantissa, 1)
+    } else {
+        (mantissa | 1 << MANTISSA, exponent)
+    };
+    // It is a whole number over two to this power, and each halving takes one
+    // more decimal.
+    (1075 - exponent - mantissa.trailing_zeros() as i32).max(0)
+}
+
+/// How many decimals `text` has, a number with or without an exponent.
+fn places(text: &str) -> i32 {
+    let (digits, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let exponent: i32 = exponent.parse().expect("Rust writes a whole exponent");
+    let after_point = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    after_point as i32 - exponent
 }
 
 impl<'de> Deserialize<'de> for JsonValue {
@@ -471,5 +502,65 @@ impl<'de> Visitor<'de> for ValueVisitor {
             return Err(A::Error::custom("an object has too many keys"));
         }
         Ok(JsonValue::Object(JsonObject::from_pairs(pairs)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(value: f64) -> String {
+        let mut text = String::new();
+        write_number(value, &mut text);
+        text
+    }
+
+    #[test]
+    fn a_tie_ends_in_an_even_digit() {
+        // As `String(value)` gives them in V8.
+        for (value, expected) in [
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (5e-324, "5e-324"),
+            (f64::MIN_POSITIVE, "2.2250738585072014e-308"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            // Each of these is exactly halfway between two decimals.
+            (2_703_327_484_454_053.0 / 4.0, "675831871113513.2"),
+            (1_260_544_083_365.0 / 128.0, "9848000651.289062"),
+            (318_500_689.0 / 4096.0, "77758.95727539062"),
+            (69_385.0 / 131_072.0, "0.5293655395507812"),
+            (-37.0 / 4_194_304.0, "-0.000008821487426757812"),
+            // So is this, but the lower decimal belongs to the number before it.
+            (2_f64.powi(-24), "5.960464477539063e-8"),
+        ] {
+            assert_eq!(written(value), expected);
+        }
+    }
+
+    /// The quick look at a number may only spare the slow one where that finds no tie.
+    #[test]
+    fn a_number_has_one_more_decimal_than_a_text_halfway() {
+        let mut ties = 0;
+        for power in 1..=80 {
+            for odd in (1_u32..2000).step_by(2) {
+                let value = f64::from(odd) * 2_f64.powi(-power);
+                assert_eq!(decimals(value), power, "{value}");
+                let text = format!("{value:e}");
+                let exact = format!("{value:.766e}");
+                let (digits, _) = exact.split_once('e').unwrap();
+                let digits = digits.trim_end_matches('0').trim_end_matches('.').len();
+                let (short, _) = text.split_once('e').unwrap();
+                if digits == short.len() + 1 {
+                    ties += 1;
+                    assert_eq!(places(&text) + 1, power, "{value}");
+                    assert_eq!(places(&value.to_string()) + 1, power, "{value}");
+                }
+            }
+        }
+        assert!(ties > 50, "{ties}");
+        assert_eq!(decimals(3.0), 0);
+        assert_eq!(decimals(f64::MAX), 0);
+        assert_eq!(decimals(f64::from_bits(1)), 1074);
+        assert_eq!(decimals(f64::from_bits(6)), 1073);
     }
 }
