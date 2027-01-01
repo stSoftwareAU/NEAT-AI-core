@@ -359,7 +359,16 @@ and retries the build **once**, then tells you which `rust-version` to
 declare. A second `E0658` exits non-zero. An exact pin, a gate override or a
 nightly toolchain is never moved. Those exit non-zero naming the bump, which
 is a `rust-toolchain.toml` `channel` plus a matching `rust-version`. Any other
-build failure keeps cargo's own exit status.
+build failure keeps cargo's own exit status, apart from the one retry below.
+
+**A lost crate source is retried once (NEAT-AI#4674).** Cargo's
+`could not parse/generate dep info` error names a `.d` file that is usually
+still there. What vanished is a directory cargo resolves beside it, in practice
+the crate's own source under `$CARGO_HOME`, deleted while the build was
+compiling it. The script runs the same build once more in the same target
+directory, so the sources are fetched again and finished crates are reused.
+There is one retry per run. If it fails too, the script exits with cargo's own
+status. Other failures do not get this retry.
 
 | Active `rustc` vs the requirement | What happens |
 |------|------|
@@ -409,7 +418,7 @@ flowchart TD
     Q -- "no" --> F
     P --> S
     S -- "--toolchain-only" --> X["print the override name or an<br/>empty line; build and install nothing"]
-    S -- "install" --> E["cargo build --release"]
+    S -- "install" --> E["cargo build --release,<br/>retried once after E0658<br/>or a lost crate source"]
     E -- "fails or an artefact is missing" --> F["reclaim owned scratch, keep the old<br/>artefact and stamp, exit non-zero"]
     E -- "succeeds" --> G["stage every artefact,<br/>then move them all into CARGO_HOME"]
     G --> H["write the version stamps last"]

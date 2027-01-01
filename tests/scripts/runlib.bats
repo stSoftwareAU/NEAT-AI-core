@@ -104,6 +104,40 @@ case "${1:-}" in
         fi
         ;;
     esac
+    # NEAT-AI#4674: one outcome per `cargo build` call, in order. This call is
+    # already in the log, so its number is the count of build lines.
+    if [ -n "${RUNLIB_SHIM_BUILD_SEQUENCE:-}" ]; then
+      call="$(grep -c '^build' "$RUNLIB_SHIM_LOG")"
+      read -r -a outcomes <<<"$RUNLIB_SHIM_BUILD_SEQUENCE"
+      deps="${CARGO_TARGET_DIR:-$PWD/target}/release/deps"
+      case "${outcomes[$((call - 1))]:-}" in
+        dep-info)
+          mkdir -p "$deps"
+          : > "${deps}/finished-${call}.rlib"
+          echo "error: could not parse/generate dep info at: ${deps}/arrow_cast-65540dfc9b67531e.d" >&2
+          echo "" >&2
+          echo "Caused by:" >&2
+          echo "  No such file or directory (os error 2)" >&2
+          exit 101
+          ;;
+        e0658)
+          echo "error[E0658]: use of unstable library feature \`atomic_try_update\`" >&2
+          echo "error: could not compile \`demo_app\` (lib) due to 1 previous error" >&2
+          exit 101
+          ;;
+        other)
+          echo "error: could not compile \`demo_app\` (lib) due to 1 previous error" >&2
+          exit 23
+          ;;
+        ok)
+          (cd "$deps" 2>/dev/null && ls finished-*.rlib) > "$RUNLIB_SHIM_LOG.reused" 2>/dev/null || true
+          ;;
+        *)
+          echo "shim: no outcome listed for cargo build call ${call}" >&2
+          exit 99
+          ;;
+      esac
+    fi
     while IFS= read -r artefact; do
       [ -n "$artefact" ] || continue
       original_target=$(jq -r .target_directory "$RUNLIB_SHIM_METADATA")
@@ -2244,6 +2278,90 @@ SHIM
   [ "$status" -eq 1 ]
   [ "$(cargo_build_invocations)" -eq 1 ]
   [ "$(rustup_invocations)" -eq 0 ]
+}
+
+# --- dep-info: a source directory vanished mid-build (NEAT-AI#4674) ---------
+
+# An unpinned crate whose `cargo build` calls end as $1 lists them.
+dep_info_fixture() {
+  make_crate "demo_app" "1.2.3" bin
+  write_graph_metadata "1.90.0"
+  export RUNLIB_SHIM_BUILD_SEQUENCE="$1"
+}
+
+# The toolchain an E0658 in the sequence is healed from and to.
+dep_info_old_toolchain() {
+  export RUNLIB_SHIM_RUSTC_VERSION="1.94.0"
+  export RUNLIB_SHIM_RUSTC_AFTER_UPDATE="1.99.0"
+}
+
+@test "a build that loses a crate's dep info is retried once in the same target and installs" {
+  dep_info_fixture "dep-info ok"
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cargo_build_invocations)" -eq 2 ]
+  [ "$(rustup_invocations)" -eq 0 ]
+  [ "$(grep -c 'retrying the build once' "$ERR")" -eq 1 ]
+  grep -qx 'finished-1.rlib' "$RUNLIB_SHIM_LOG.reused"
+  [ -x "${CARGO_HOME}/bin/demo_app" ]
+  [ "$(cat "${CARGO_HOME}/bin/.demo_app.version")" = "1.2.3" ]
+  [ "$(cat "$OUT")" = "${CARGO_HOME}/bin/demo_app" ]
+}
+
+@test "dep info lost twice keeps cargo's status and reports both failures" {
+  dep_info_fixture "dep-info dep-info ok"
+  run invoke
+  [ "$status" -eq 101 ]
+  [ "$(cargo_build_invocations)" -eq 2 ]
+  [ "$(grep -c 'error: could not parse/generate dep info at:' "$ERR")" -eq 2 ]
+  [ "$(grep -c 'retrying the build once' "$ERR")" -eq 1 ]
+  [ "$(grep -c 'the retried build failed the same way' "$ERR")" -eq 1 ]
+  [ ! -e "${CARGO_HOME}/bin/demo_app" ]
+  [ ! -e "${CARGO_HOME}/bin/.demo_app.version" ]
+}
+
+@test "a dep-info retry that fails another way keeps that failure's status" {
+  dep_info_fixture "dep-info other ok"
+  run invoke
+  [ "$status" -eq 23 ]
+  [ "$(cargo_build_invocations)" -eq 2 ]
+  [ "$(grep -c 'failed the same way' "$ERR")" -eq 0 ]
+  [ ! -e "${CARGO_HOME}/bin/demo_app" ]
+}
+
+@test "a dep-info retry that meets E0658 is still healed by rustup update" {
+  dep_info_fixture "dep-info e0658 ok"
+  dep_info_old_toolchain
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cargo_build_invocations)" -eq 3 ]
+  [ "$(grep -cx 'update stable' "$RUNLIB_SHIM_RUSTUP_LOG")" -eq 1 ]
+}
+
+@test "the dep-info retry is spent once per run, across the E0658 retry" {
+  dep_info_fixture "dep-info e0658 dep-info ok"
+  dep_info_old_toolchain
+  run invoke
+  [ "$status" -eq 101 ]
+  [ "$(cargo_build_invocations)" -eq 3 ]
+  [ ! -e "${CARGO_HOME}/bin/demo_app" ]
+}
+
+@test "dep info lost by the E0658 rebuild is retried once" {
+  dep_info_fixture "e0658 dep-info ok"
+  dep_info_old_toolchain
+  run invoke
+  [ "$status" -eq 0 ]
+  [ "$(cargo_build_invocations)" -eq 3 ]
+  [ -x "${CARGO_HOME}/bin/demo_app" ]
+}
+
+@test "a build failure that is not lost dep info is not retried" {
+  dep_info_fixture "other ok"
+  run invoke
+  [ "$status" -eq 23 ]
+  [ "$(cargo_build_invocations)" -eq 1 ]
+  [ "$(grep -c 'retrying the build once' "$ERR")" -eq 0 ]
 }
 
 @test "owned lifecycle preserves pre-existing operator output in the default target" {
