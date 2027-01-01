@@ -400,7 +400,14 @@ Two controls enforce the owner-review requirement:
   branch (`Develop`). It sets `require_code_owner_review: true` (so the
   CODEOWNERS rules are enforced at merge), keeps the existing ≥1-approval
   requirement and required status checks, blocks force-pushes
-  (`non_fast_forward`), and requires linear history.
+  (`non_fast_forward`), and requires linear history. A push dismisses earlier
+  approvals, every review thread must be resolved, a change GitHub marks as
+  unattributed needs one more approval, and a branch must be up to date with
+  `Develop` to merge.
+
+Two settings follow the live ruleset rather than the file's earlier values
+(Issue #1146): there is no Copilot review rule, and the required checks are not
+enforced when a branch is created (`do_not_enforce_on_create`).
 
 Required **signed commits** are deliberately *not* enabled: the *Auto-format
 Code* and *Auto-increment Versions* CI jobs push unsigned commits with the
