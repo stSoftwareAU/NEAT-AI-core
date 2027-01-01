@@ -100,7 +100,7 @@ fn renamed(creature: &Creature) -> Creature {
 #[test]
 fn the_same_random_numbers_make_the_creature_that_typescript_made() {
     let cases: Vec<Value> = serde_json::from_str(RECORDED).unwrap();
-    assert_eq!(cases.len(), 13);
+    assert_eq!(cases.len(), 12);
     for case in &cases {
         let mut draws = case["draws"].as_array().unwrap().iter();
         // The draws for the UUIDs come after the recorded ones.
@@ -147,6 +147,20 @@ fn every_creature_can_be_used_whatever_squashes_are_drawn() {
     for squash in ["IF", "MINIMUM", "MAXIMUM", "TANH", "IDENTITY"] {
         assert!(seen.contains(squash), "{squash} was never drawn");
     }
+}
+
+#[test]
+fn without_hidden_layers_as_many_weights_are_negative_as_positive() {
+    let creature = Creature::new(50, 20, &mut numbers(7)).unwrap();
+    let synapses = creature.structure().synapses.iter();
+    let weights: Vec<f64> = synapses.map(|synapse| synapse.weight).collect();
+    assert_eq!(weights.len(), 1_000);
+    let negative = weights.iter().filter(|&&weight| weight < 0.0).count();
+    assert!((450..=550).contains(&negative), "{negative} are negative");
+    let largest = weights
+        .iter()
+        .fold(0.0, |most: f64, weight| most.max(weight.abs()));
+    assert!((9.0..=10.0).contains(&largest), "{largest}");
 }
 
 #[test]

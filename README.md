@@ -2300,7 +2300,8 @@ fixtures.
 
 `Creature::new` (`neat-core/src/first_creature.rs`) makes a random creature with
 every input connected to every output. `Creature::with_layers` puts hidden layers
-between them, `Creature::for_problem` chooses the layer and the squashes from what
+between them. Its weights are as often negative as positive, with hidden layers or
+without. `Creature::for_problem` chooses the layer and the squashes from what
 is known about the problem, and `Creature::for_dataset` also looks at the records.
 
 ```rust

@@ -11,6 +11,8 @@
 //! - A squash that nobody chose is drawn from [`Creature::mutate`]'s own list. The
 //!   TypeScript has the same squashes, as often, in another order.
 //! - No squash is drawn for an output that was given one.
+//! - Without hidden layers, a weight is as often negative as positive. All those of
+//!   the TypeScript were positive (Issue #1164).
 //! - An output's squash also counts when there are no hidden layers. The TypeScript
 //!   left it out.
 //! - The draws for the UUIDs of hidden neurons come last. The TypeScript has other
@@ -292,10 +294,9 @@ impl Draft {
         }
         let squash = layers.output_squash.as_deref();
         if layers.hidden.is_empty() {
-            let inputs = inputs as f64;
-            let scale = (2.0 / inputs).sqrt();
+            let largest = (2.0 * inputs as f64).sqrt();
             let to = draft.add_neurons(outputs, squash, before.len(), random)?;
-            draft.connect(before, to, || Ok(draw(random)? * inputs * scale))?;
+            draft.connect(before, to, || random_weight(2.0 * largest, random))?;
         } else {
             draft.add_layer(outputs, squash, before, random)?;
         }
