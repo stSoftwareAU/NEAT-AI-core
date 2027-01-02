@@ -2,10 +2,11 @@
 # Tests for CODEOWNERS coverage of privileged CI paths (Issue #208).
 #
 # Rationale: this repo ships privileged workflows — `id-token: write` for
-# keyless Sigstore signing (wasm-bundle.yml) and non-GITHUB_TOKEN secrets
-# ACTIONS_PUSH (ci.yml, upgrade-dependencies.yml) and SEMGREP_APP_TOKEN
-# (semgrep.yml). A pull request that edits one of those workflows could
-# exfiltrate secrets or mint a signed artefact, so a CODEOWNERS rule asks a
+# keyless Sigstore signing (wasm-bundle.yml) and non-GITHUB_TOKEN secrets:
+# the push App's key (ci.yml, deno-outdated.yml, upgrade-dependencies.yml,
+# deno-pin-sync.yml) and SEMGREP_APP_TOKEN (semgrep.yml). A pull request that
+# edits one of those workflows could exfiltrate secrets or mint a signed
+# artefact, so a CODEOWNERS rule asks a
 # designated owner to look at it. The request does not block the merge: see
 # SECURITY.md, "Review governance".
 #

@@ -8,7 +8,16 @@
 #       commit-message: "chore: apply rustfmt fixes"
 #       app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 #       app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-#       push-pat: ${{ secrets.ACTIONS_PUSH }}
+#
+# The one credential is a short-lived token minted from the push App on every
+# run, for the calling repository alone, with `contents: write` only. GitHub
+# expires it within the hour and the mint action revokes it when the job ends.
+# A push made with it starts the branch's checks on the new commit. GITHUB_TOKEN
+# does not, and a shared personal token is wider than the job, so neither is
+# accepted (Issue #1161). A caller's job needs `contents: read` only. A caller
+# that still passes `push-pat` or `allow-github-token` gets GitHub's
+# unexpected-input warning and no fallback: drop those lines when moving the pin
+# here.
 #
 # Callers pin a core commit SHA, as they do for `markdown-lint` (Issue #1079).
 # Core runs it from its own checkout. A composite action cannot read `secrets`,
@@ -18,6 +27,8 @@
 # What it keeps true, so no caller has to:
 #   - git runs from its absolute path, every git call disables hooks, and
 #     no repository script runs while the token is in the environment;
+#   - no App token, or a refused one, is a failed step: nothing is pushed with
+#     another credential;
 #   - the token reaches git only through a per-command credential helper, over a
 #     pipe: never in git's arguments, on disk or in the log (NEAT-AI#4400);
 #   - a caller that ran scripts can hand its change over as a patch from a job
@@ -32,7 +43,7 @@
 name: NEAT-AI family bot push
 description: >-
   Commit a bot job's changes and push them to a pull request's branch, with the
-  push App's token, else ACTIONS_PUSH, else GITHUB_TOKEN.
+  push App's token.
 
 inputs:
   branch:
@@ -56,24 +67,16 @@ inputs:
     required: false
     default: ""
   app-client-id:
-    description: The push App's client id. Empty skips the App token.
+    description: >-
+      The push App's client id. Empty fails the push, except on a run Dependabot
+      started: GitHub withholds Actions secrets there, so the change is left out
+      with a warning.
     required: false
     default: ""
   app-private-key:
-    description: The push App's private key. Empty skips the App token.
+    description: The push App's private key. Empty is treated as for the client id.
     required: false
     default: ""
-  push-pat:
-    description: The ACTIONS_PUSH token, used when no App token was minted.
-    required: false
-    default: ""
-  allow-github-token:
-    description: >-
-      "true" falls back to GITHUB_TOKEN, whose pushes start no new workflow run.
-      "false" fails instead. A run Dependabot started does neither: GitHub
-      withholds Actions secrets there, so the change is left out with a warning.
-    required: false
-    default: "true"
 
 outputs:
   pushed:
@@ -93,7 +96,7 @@ runs:
     - name: Mint repo-scoped push token
       id: push-token
       if: inputs.app-client-id != '' && inputs.app-private-key != ''
-      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3.2.0
       with:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
@@ -108,8 +111,7 @@ runs:
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         ADD_PATHS: ${{ inputs.add-paths }}
         PATCH_FILE: ${{ inputs.patch-artifact != '' && format('{0}/{1}/change.patch', runner.temp, inputs.patch-artifact) || '' }}
-        PUSH_TOKEN: ${{ steps.push-token.outputs.token || inputs.push-pat }}
-        FALLBACK_TOKEN: ${{ inputs.allow-github-token == 'true' && github.token || '' }}
+        PUSH_TOKEN: ${{ steps.push-token.outputs.token }}
       run: |
         set -euo pipefail
         # Every git call runs with repository hooks off, so nothing the branch
@@ -139,24 +141,13 @@ runs:
           exit 0
         fi
 
-        token="$PUSH_TOKEN"
-        # Never the fallback on Dependabot's branch. The checks on that commit
-        # would wait for a person to approve them, and hold up a pull request
-        # that had passed.
-        if [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then
-          FALLBACK_TOKEN=""
-        fi
-        if [ -z "$token" ] && [ -n "$FALLBACK_TOKEN" ]; then
-          echo "::warning::this push uses GITHUB_TOKEN, which starts no new workflow run; the branch's next push checks it"
-          token="$FALLBACK_TOKEN"
-        fi
-        if [ -z "$token" ]; then
+        if [ -z "$PUSH_TOKEN" ]; then
           git_c diff --cached --stat
           if [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then
             echo "::warning title=Change not pushed::GitHub withholds Actions secrets from runs Dependabot starts, so the change above cannot be pushed. The checks that follow see the branch as Dependabot wrote it."
             exit 0
           fi
-          echo "::error title=No push credential::no App token and no ACTIONS_PUSH for '$GITHUB_ACTOR', so the change above cannot be pushed"
+          echo "::error title=No push credential::no App token for '$GITHUB_ACTOR', because app-client-id or app-private-key is empty, so the change above cannot be pushed; see \"Bot push credential\" in NEAT-AI-core's SECURITY.md"
           exit 1
         fi
         # git asks this helper for the token over a pipe, so it is never in git's
@@ -164,7 +155,7 @@ runs:
         # helper drops any already configured, which could store the token.
         # shellcheck disable=SC2016  # the helper expands the variable, not this script
         remote_c() {
-          BOT_PUSH_TOKEN="$token" git_c -c credential.helper= \
+          BOT_PUSH_TOKEN="$PUSH_TOKEN" git_c -c credential.helper= \
             -c credential.https://github.com/.helper='!f() { test "$1" = get || return 0; echo username=x-access-token; echo "password=$BOT_PUSH_TOKEN"; }; f' \
             "$@"
         }

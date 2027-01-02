@@ -5,7 +5,8 @@
 #
 # It also carries Issue #745's contract, which ci.yml relies on: on a run
 # Dependabot started GitHub withholds the secrets, so the change is left out
-# with a warning, and for anyone else a missing secret fails.
+# with a warning, and for anyone else a missing secret fails. Issue #1161 adds
+# that the push App's token is the only credential the action ever pushes with.
 
 load helpers
 
@@ -45,7 +46,7 @@ PY
 push() {
   : >"$WORK/outputs"
   (cd "$REPO" && env BRANCH=feature COMMIT_MESSAGE="chore: bot change" \
-    ADD_PATHS="" PATCH_FILE="" PUSH_TOKEN=tok FALLBACK_TOKEN="" \
+    ADD_PATHS="" PATCH_FILE="" PUSH_TOKEN=tok \
     GITHUB_ACTOR=nleck GITHUB_OUTPUT="$WORK/outputs" "$@" \
     bash --noprofile --norc -eo pipefail "$WORK/push.sh")
 }
@@ -242,65 +243,106 @@ PY
   [ ! -e "$WORK/swapped" ]
 }
 
-@test "GITHUB_TOKEN is the last resort, and says it starts no checks" {
-  echo changed >"$REPO/tracked.txt"
-  run push PUSH_TOKEN= FALLBACK_TOKEN=github
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [[ "$output" == *"::warning::this push uses GITHUB_TOKEN"* ]]
-  [ "$(content tracked.txt)" = changed ]
-  echo again >"$REPO/tracked.txt"
-  run push FALLBACK_TOKEN=github
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [[ "$output" != *"GITHUB_TOKEN"* ]]
-}
-
 @test "with no credential a person's run fails and Dependabot's leaves the change out" {
   echo changed >"$REPO/tracked.txt"
   run push PUSH_TOKEN=
   [ "$status" -ne 0 ]
   [[ "$output" == *"::error title=No push credential::"* ]]
+  [ "$(outcome)" = "pushed=false" ]
   run push PUSH_TOKEN= GITHUB_ACTOR="dependabot[bot]"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [[ "$output" == *"::warning title=Change not pushed::"* ]]
   [ "$(subject)" = base ]
   [ "$(git -C "$REPO" log -1 --format=%s)" = base ]
+  [ "$(outcome)" = "pushed=false" ]
 }
 
-# A GITHUB_TOKEN push would leave the pull request on a commit whose checks wait
-# for someone to approve them, in place of Dependabot's commit that has passed.
-@test "Dependabot's branch is never pushed with GITHUB_TOKEN, only with a push credential" {
+@test "a Dependabot run with an App token pushes the change" {
   echo changed >"$REPO/tracked.txt"
-  run push PUSH_TOKEN= FALLBACK_TOKEN=github GITHUB_ACTOR="dependabot[bot]"
-  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [[ "$output" == *"::warning title=Change not pushed::"* ]]
-  [ "$(subject)" = base ]
-  [ "$(outcome)" = "pushed=false" ]
-  run push FALLBACK_TOKEN=github GITHUB_ACTOR="dependabot[bot]"
+  run push GITHUB_ACTOR="dependabot[bot]"
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [ "$(content tracked.txt)" = changed ]
   [ "$(outcome)" = "pushed=true" ]
 }
 
-@test "the token chain is App, then ACTIONS_PUSH, then GITHUB_TOKEN" {
+@test "another token in the environment is never used in place of the App's" {
+  echo changed >"$REPO/tracked.txt"
+  run push PUSH_TOKEN= GITHUB_TOKEN=ambient GH_TOKEN=ambient \
+    FALLBACK_TOKEN=ambient BOT_PUSH_TOKEN=ambient
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::error title=No push credential::"* ]]
+  [ "$(subject)" = base ]
+  [ "$(outcome)" = "pushed=false" ]
+  # Positive control: the same run with an App token goes through.
+  run push PUSH_TOKEN=tok GITHUB_TOKEN=ambient GH_TOKEN=ambient \
+    FALLBACK_TOKEN=ambient BOT_PUSH_TOKEN=ambient
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(content tracked.txt)" = changed ]
+  [ "$(outcome)" = "pushed=true" ]
+}
+
+# GitHub starts the pull request's checks on this SHA, so it must be the
+# branch's head and not an orphan (Issue #1161).
+@test "the branch's new head is exactly the commit the bot wrote, on top of what was there" {
+  another_push theirs.txt theirs
+  parent="$(git -C "$ORIGIN" rev-parse feature)"
+  echo changed >"$REPO/tracked.txt"
+  run push
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  head="$(git -C "$ORIGIN" rev-parse feature)"
+  [ "$head" = "$(git -C "$REPO" rev-parse HEAD)" ]
+  [ "$head" != "$parent" ]
+  [ "$(git -C "$ORIGIN" rev-parse 'feature^')" = "$parent" ]
+}
+
+@test "the only credential is the App token, minted for this repository with contents: write" {
   run python3 - "$ACTION" <<'PY'
 import re
 import sys
 
 import yaml
 
-steps = yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]
+action = yaml.safe_load(open(sys.argv[1]))
+steps = action["runs"]["steps"]
 for step in steps:
     if "uses" in step:
         assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
+
 (mint,) = [s for s in steps if "create-github-app-token" in s.get("uses", "")]
-assert mint["with"]["repositories"] == "${{ github.event.repository.name }}", mint
-scopes = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+options = mint["with"]
+assert options["repositories"] == "${{ github.event.repository.name }}", mint
+for name in ("owner", "enterprise", "skip-token-revoke"):
+    assert name not in options, mint
+scopes = {k: v for k, v in options.items() if k.startswith("permission-")}
 assert scopes == {"permission-contents": "write"}, scopes
-env = next(s for s in steps if "run" in s)["env"]
-assert env["PUSH_TOKEN"] == "${{ steps.%s.outputs.token || inputs.push-pat }}" % mint["id"], env
-assert env["FALLBACK_TOKEN"] == (
-    "${{ inputs.allow-github-token == 'true' && github.token || '' }}"
-), env
+assert "continue-on-error" not in mint, mint
+
+# A refused token has to fail the job.
+(run,) = [s for s in steps if "run" in s]
+assert run["env"]["PUSH_TOKEN"] == "${{ steps.%s.outputs.token }}" % mint["id"], run["env"]
+assert "if" not in run and "continue-on-error" not in run, run
+
+assert set(action["inputs"]) == {
+    "branch", "commit-message", "add-paths", "patch-artifact",
+    "app-client-id", "app-private-key",
+}, sorted(action["inputs"])
+
+
+def strings(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from strings(value)
+    elif isinstance(node, str):
+        yield node
+
+
+for text in strings(action):
+    for expression in re.findall(r"\$\{\{(.*?)\}\}", text, re.S):
+        assert "github.token" not in expression, text
+        assert "secrets." not in expression, text
 PY
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
 }

@@ -20,15 +20,18 @@ setup() {
   CALLED="${REPO_ROOT}/.github/workflows/security.yml"
 }
 
-# Read-only jobs: checkout plus read-only checks, no push, so no write scope at
+# Read-only jobs: no GITHUB_TOKEN write, so no write scope at
 # all. quality (#309), rust-gates (#310), scripts-and-spelling (#311),
-# validation (#313), wasm64-memory64-smoke (#331).
+# validation (#313), wasm64-memory64-smoke (#331). auto-format and
+# version-increment push with an App token, not GITHUB_TOKEN (#1161).
 READ_ONLY_JOBS=(
+  auto-format
   downstream-consumers
   quality
   rust-gates
   scripts-and-spelling
   validation
+  version-increment
   wasm64-memory64-smoke
 )
 

@@ -85,7 +85,7 @@ PY
 
 @test "the ruleset does not require signed commits (would reject CI bot pushes)" {
   # The Auto-format / Auto-increment CI jobs push unsigned commits with the
-  # ACTIONS_PUSH PAT. A required_signatures rule would reject them, so the
+  # push App's token. A required_signatures rule would reject them, so the
   # settings-as-code file must not carry one.
   run python3 - "$RULESET" <<'PY'
 import json, sys

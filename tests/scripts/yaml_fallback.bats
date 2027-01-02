@@ -521,13 +521,13 @@ import yaml
 
 step = {
     "name": "Push",
-    "env": {"TOKEN": "${{ secrets.ACTIONS_PUSH }}"},
+    "env": {"TOKEN": "${{ secrets.EXAMPLE_TOKEN }}"},
     "run": 'set -euo pipefail\ngit push "https://x-access-token:${TOKEN}@github.com/o/r"\n',
 }
 blob = yaml.safe_dump(step, default_flow_style=False)
-# `assert_just_in_time_push_credential` searches the dump of a step for the
-# secret expression, so it must survive serialisation unwrapped and unescaped.
-assert re.search(r"\$\{\{[^}]*\bsecrets\.ACTIONS_PUSH\b", blob), blob
+# A text search of a dumped step must still find an expression, so it has to
+# survive serialisation unwrapped and unescaped.
+assert re.search(r"\$\{\{[^}]*\bsecrets\.EXAMPLE_TOKEN\b", blob), blob
 assert "git push \"https://" in blob, blob
 assert yaml.safe_load(blob)["run"] == step["run"], blob
 PY

@@ -11,9 +11,8 @@
 # which meant every job added afterwards was silently unguarded. The sweep
 # *derives* the exemption instead of listing it: a checkout may keep the
 # credential only when its job actually uses the remote (a git push/pull/fetch/
-# ls-remote/clone in a `run:` block, or an action that pushes on the job's
-# behalf). Every other checkout, in every workflow, present or future, must drop
-# it.
+# ls-remote/clone in a `run:` block). Every other checkout, in every workflow,
+# present or future, must drop it.
 #
 # These are "what" tests: they parse the YAML and assert on the observable
 # checkout configuration the runner will execute.
@@ -35,17 +34,13 @@ import sys
 import yaml
 
 workflows_dir = "$WORKFLOWS_DIR"
-# A job needs the persisted credential only if it reaches the remote itself…
+# A job needs the persisted credential only if it reaches the remote itself.
 GIT_REMOTE_OPS = ("git push", "git pull", "git fetch", "git ls-remote", "git clone")
-# …or delegates that push to an action.
-PUSHING_ACTIONS = ("peter-evans/create-pull-request",)
 
 
 def uses_remote(job):
     for step in job.get("steps") or []:
         if any(op in str(step.get("run", "")) for op in GIT_REMOTE_OPS):
-            return True
-        if any(action in str(step.get("uses", "")) for action in PUSHING_ACTIONS):
             return True
     return False
 
@@ -95,6 +90,8 @@ HARDENED = {
     "wasm64-memory64-smoke": "ci.yml",
     "markdownlint": "markdown-lint.yml",
     "release": "release.yml",
+    "deno-outdated": "deno-outdated.yml",
+    "upgrade": "upgrade-dependencies.yml",
 }
 for job_name, filename in HARDENED.items():
     data = yaml.safe_load(open(os.path.join(workflows_dir, filename)))

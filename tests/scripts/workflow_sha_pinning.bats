@@ -4,7 +4,7 @@
 # Rationale: floating tags such as `@v4`, `@v2`, or branch refs like `@stable`
 # are mutable. A compromised maintainer account or supply-chain attack on the
 # action's release pipeline can re-point them at malicious code, which would
-# then execute with our workflow secrets (ACTIONS_PUSH, GITHUB_TOKEN,
+# then execute with our workflow secrets (the push App's key, GITHUB_TOKEN,
 # GITLEAKS_LICENSE, SEMGREP_APP_TOKEN). Pinning every `uses:` to a 40-char
 # commit SHA — the pattern already used in markdown-lint.yml — removes that
 # attack surface.

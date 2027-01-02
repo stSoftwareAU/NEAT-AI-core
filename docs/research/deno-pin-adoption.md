@@ -57,9 +57,12 @@ For each migration, exercise the real sync/checker entry points with successful
 copying, absent canonical files, download failure, stale local copies, workflow
 and composite-action fixtures, and unrelated files that must survive. Extend
 that repository's workflow validator for new sync paths, staging and checker
-invocation. Validate refreshed copies in the sync job: a `GITHUB_TOKEN` push
-does not start a second CI run. Run targeted tests and that repository's bounded
-foreground quality gate before recording adoption.
+invocation. Each caller passes `ACTIONS_PUSH_APP_CLIENT_ID` and
+`ACTIONS_PUSH_APP_PRIVATE_KEY` by name, no longer `ACTIONS_PUSH`, and needs the
+[push App](../../SECURITY.md#bot-push-credential) installed on its repository.
+Validate refreshed copies in the sync job, before they are pushed. The App's
+push then starts the PR's checks on the new commit. Run targeted tests and that
+repository's bounded foreground quality gate before recording adoption.
 
 NEAT-AI-Lamarck needs none of this any more: it removed its Deno tooling in
 NEAT-AI-Lamarck#362, so the copy check no longer expects the pair there.

@@ -127,7 +127,7 @@ see
 | `scripts/lockfile-freshness.sh` | Lockfile-freshness gate and re-lock (Issue #695). `--check` fails when any committed `Cargo.lock` no longer resolves against the manifest beside it; `--update` re-locks them, which is what the CI `version-increment` job runs after its version bump so the lockfiles outside the root workspace stop naming a superseded `neat-core`. Both modes sweep every `Cargo.lock` in the tree, so a third lockfile is covered without being wired in by hand. Gated by `tests/scripts/lockfile_freshness.bats`. |
 | `quality.sh` | Local gate (fmt, clippy, tests, doc, deny, bats). `bats` is required, not optional: it is the only gate that *runs* the shell scripts (`bash -n` and shellcheck only read them), so a missing binary — or a missing/empty `tests/scripts` suite — fails the run rather than warning and continuing (Issue #631). Install with `brew install bats-core` or `sudo apt-get install -y bats`. |
 | `.github/workflows/ci.yml` | CI gate. Runs on **pull requests** and `workflow_dispatch` only — `Develop` is PR-only, so a push to it is the merge of an already-gated PR and re-running there duplicated the gating run (Issue #580). On pull requests the `quality` job — the full PR pipeline — runs the lint gate (`cargo clippy -D warnings`), which compiles the workspace; the `rust-gates` job carries the same lint gate plus the explicit compile/syntax gate (`cargo check --all-targets`) and is skipped on PRs rather than compiling the workspace twice (Issue #337), leaving `workflow_dispatch` as its on-demand lane. |
-| `.github/actions/` | The composite actions the whole family runs, each pinned by its callers to a commit here: `markdown-lint` (Issue #1060) and `bot-push`, which commits a bot job's changes and pushes them to a pull request's branch (Issue #1105). |
+| `.github/actions/` | The composite actions the whole family runs, each pinned by its callers to a commit here: `markdown-lint` (Issue #1060) and `bot-push`, which commits a bot job's changes and pushes them to a pull request's branch with the [push App's short-lived token](SECURITY.md#bot-push-credential) (Issue #1105). |
 | `bump-deps.sh` | Cargo dep refresh + advisory scan (`cargo deny check advisories`, falling back to `cargo audit`) + native/WASM build ([Vibe Coder](#glossary-vibe-coder) hook). Exits non-zero only when the tree it produced must not be kept — see [Dependency updates](#dependency-updates-two-channels). |
 | `.github/dependabot.yml` | Weekly Cargo **version-updates** channel for all three lockfiles (7-day `cooldown`, 10-PR limit) — see [Dependency updates](#dependency-updates-two-channels). |
 | `deno.json` | Deno/JSR supply-chain config (Issue #603): a 24h `minimumDependencyAge` release-age quarantine for external JSR/npm specifiers (internal `@stsoftware/*` scopes excluded, they bump at 0h), a **frozen** `deno.lock`, and the `imports` map holding the pinned version of every JSR dependency the `.ts` gates use (Issue #646) — see [JSR (Deno) dependencies](#jsr-deno-dependencies). |
@@ -2648,8 +2648,10 @@ bump:
   runs `bump-deps.sh` every Monday (`cron "0 6 * * 1"`), applying the
   `VIBE_BUMP_QUARANTINE_HOURS` release-age quarantine, the advisory scan
   (`cargo deny check advisories`, falling back to `cargo audit`), and
-  dual native/WASM builds before raising a general upgrade PR. The same script
-  runs on every PR from the `ci.yml` `version-increment` job.
+  dual native/WASM builds before raising a general upgrade PR. A second job opens
+  that PR with the [push App's token](SECURITY.md#bot-push-credential), so its
+  checks start by themselves. The same script runs on every PR from the `ci.yml`
+  `version-increment` job.
 
   `bump-deps.sh` is deliberately resilient (Issue #621), because a run that
   exits non-zero has its whole bump reverted by the caller and, repeated,
@@ -2761,7 +2763,9 @@ deno install --frozen=true        # the refreshed lockfile must satisfy the gate
 update rewrites `deno.json` and then refuses to write `deno.lock`, leaving a
 tree whose every Deno gate fails while the step still exits 0. The workflow
 verifies the refreshed lockfile before opening its PR, and commits `deno.json`
-and `deno.lock` only. Run the same two commands by hand for an out-of-band bump.
+and `deno.lock` only. A second job opens that PR with the
+[push App's token](SECURITY.md#bot-push-credential), so its checks start by
+themselves. Run the same two commands by hand for an out-of-band bump.
 
 `tests/deno_supply_chain_test.ts` is the gate — run by `quality.sh` and by the
 CI `typescript-gate` job, it fails if the quarantine, the frozen lockfile or the

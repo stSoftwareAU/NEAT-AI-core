@@ -48,6 +48,10 @@ print(yaml.safe_load(open(sys.argv[1]))["env"]["CANONICAL_PATHS"])' "$WF")"
   run python3 - "$WF" <<'PY'
 import re, sys, yaml
 data = yaml.safe_load(open(sys.argv[1]))
+assert data["jobs"]["push"]["permissions"] == {"contents": "read"}, data["jobs"]["push"]["permissions"]
+# YAML reads the bare key `on` as True.
+secrets = data.get("on", data.get(True))["workflow_call"]["secrets"]
+assert set(secrets) == {"ACTIONS_PUSH_APP_CLIENT_ID", "ACTIONS_PUSH_APP_PRIVATE_KEY"}, secrets
 steps = data["jobs"]["push"]["steps"]
 push = next(s for s in steps if "bot-push" in s.get("uses", ""))
 # `./` would be looked up in the calling repository's checkout.

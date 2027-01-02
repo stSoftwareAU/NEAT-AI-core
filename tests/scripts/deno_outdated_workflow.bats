@@ -121,7 +121,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "the job holds only the write scopes opening a PR needs" {
+@test "no job holds a write scope; the App token opens the pull request" {
   require_python3
   run python3 - "$WORKFLOW" <<'PY'
 import sys
@@ -130,14 +130,11 @@ import yaml
 
 data = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
 jobs = data.get("jobs") or {}
-assert len(jobs) == 1, f"expected a single job, got {sorted(jobs)}"
-(job,) = jobs.values()
-perms = job.get("permissions") or data.get("permissions")
-assert perms is not None, "no permissions block at job or workflow level"
-writes = sorted(scope for scope, level in perms.items() if level == "write")
-assert writes == ["contents", "pull-requests"], (
-    f"expected exactly contents+pull-requests write, got {writes}"
-)
+assert sorted(jobs) == ["deno-outdated", "open-pull-request"], sorted(jobs)
+for name, job in jobs.items():
+    perms = job.get("permissions")
+    assert perms == {"contents": "read"}, f"{name}: {perms}"
+assert data.get("permissions") == {"contents": "read"}, data.get("permissions")
 PY
   [ "$status" -eq 0 ]
 }
@@ -206,33 +203,6 @@ esac')"
   run run_refresh_step "$stub"
   echo "$output"
   [ "$status" -ne 0 ]
-}
-
-@test "create-pull-request authenticates with ACTIONS_PUSH and falls back to GITHUB_TOKEN" {
-  require_python3
-  run python3 - "$WORKFLOW" <<'PY'
-import re
-import sys
-
-import yaml
-
-data = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-steps = [
-    step
-    for job in (data.get("jobs") or {}).values()
-    for step in job.get("steps") or []
-    if "peter-evans/create-pull-request" in str(step.get("uses", ""))
-]
-assert len(steps) == 1, f"expected one create-pull-request step, got {len(steps)}"
-token = (steps[0].get("with") or {}).get("token", "")
-# A bare GITHUB_TOKEN makes GitHub suppress the created PR's own workflow
-# triggers, so CI never fires on the bump (Issue #168 / #1636).
-assert re.fullmatch(
-    r"\$\{\{\s*secrets\.ACTIONS_PUSH\s*\|\|\s*secrets\.GITHUB_TOKEN\s*\}\}",
-    token.strip(),
-), f"token must prefer ACTIONS_PUSH and fall back to GITHUB_TOKEN, got {token!r}"
-PY
-  [ "$status" -eq 0 ]
 }
 
 @test "the pull request commits the dependency files only, never the update log" {

@@ -1,9 +1,9 @@
 # NEAT-AI-Discovery–style PR pipeline: auto patch version + rustfmt push, then strict checks.
-# Requires the org-level secret ACTIONS_PUSH (PAT with contents:write) so bots can push to PR
-# branches; default GITHUB_TOKEN alone is often insufficient. Issue #483 — this repository holds
-# no Actions secrets of its own, so ACTIONS_PUSH resolves from the organisation and its blast
-# radius is org-wide. It is therefore handed only to the single step that pushes, never persisted
-# into .git/config while PR-authored code (bump-deps.sh, cargo fmt) runs.
+# Bots push to PR branches with a short-lived GitHub App token that `.github/actions/bot-push`
+# mints for this repository on each run (Issue #1161). The App's id and key
+# (ACTIONS_PUSH_APP_CLIENT_ID / ACTIONS_PUSH_APP_PRIVATE_KEY) go only to that step, and no
+# credential is written to .git/config while PR-authored code runs (Issue #483). Without them
+# a job with something to push fails. See SECURITY.md "Bot push credential".
 name: CI
 
 # Issue #580 — CI is a test/lint gate, so it gates the pull request and nothing
@@ -41,19 +41,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15 # version bump + push
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # The push uses the App token that bot-push mints, so GITHUB_TOKEN only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - name: Checkout code
         # actions/checkout@v6.0.2
-        # Issue #483 — no PAT here and `persist-credentials: false`, so nothing
-        # writes ACTIONS_PUSH into .git/config. This job later executes
-        # `./bump-deps.sh` from the PR head; a persisted credential would be
-        # readable by that PR-authored code for the whole job. The repo is
-        # public, so the default GITHUB_TOKEN clones and `git pull` works
-        # anonymously — only the final push needs the PAT.
+        # Issue #483 — `persist-credentials: false`, so no credential is written
+        # into .git/config. This job later executes `./bump-deps.sh` from the PR
+        # head; a persisted credential would be readable by that PR-authored
+        # code for the whole job. The repo is public, so `git pull` works
+        # anonymously — only the final push needs the App token.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: ${{ github.head_ref }}
@@ -205,7 +204,7 @@ jobs:
           ./scripts/lockfile-freshness.sh --update
           cargo outdated -R || true
 
-      # Issue #483 — the PAT reaches this step alone and never touches disk.
+      # Issue #483 — the App's key reaches this step alone and never touches disk.
       # Issue #745 — GitHub withholds Actions secrets from a run Dependabot
       # starts. There the bump is left out with a warning, and the gates below
       # check the PR head as Dependabot wrote it: the version gate accepts an
@@ -217,8 +216,8 @@ jobs:
           branch: ${{ github.head_ref }}
           commit-message: "chore: auto-increment versions for changed projects"
           add-paths: "."
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
-          allow-github-token: "false"
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
 
   # Issue #251 — fail a PR whose breaking change ships on a patch-only bump.
   # Runs after version-increment so it validates the final (post auto-bump)
@@ -288,17 +287,16 @@ jobs:
     timeout-minutes: 20 # cargo fmt + push
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     needs: [version-increment]
+    # The push uses the App token that bot-push mints, so GITHUB_TOKEN only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - name: Checkout code
         # actions/checkout@v6.0.2
-        # Issue #483 — same rule as version-increment: no PAT on the checkout
-        # and no persisted credential, because the steps in between run
-        # PR-authored content (`cargo fmt` over the PR head). The PAT is
-        # supplied only to the push step below.
+        # Issue #483 — same rule as version-increment: no persisted credential,
+        # because the steps in between run PR-authored content (`cargo fmt` over
+        # the PR head). The App's key is supplied only to the push step below.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: ${{ github.head_ref }}
@@ -340,8 +338,8 @@ jobs:
           branch: ${{ github.head_ref }}
           commit-message: "chore: apply rustfmt fixes"
           add-paths: "."
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
-          allow-github-token: "false"
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
 
   quality:
     name: Quality Checks
