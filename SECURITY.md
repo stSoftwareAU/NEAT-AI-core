@@ -366,26 +366,79 @@ the quarantine window. Routine bumps must continue to honour the default
 window. For the routine (non-urgent) refresh channels, see
 [`README.md`](README.md#dependency-updates-two-channels).
 
+## Bot push credential
+
+Bot jobs push, and open pull requests, only with a short-lived GitHub App token
+(Issue #1161). There is no `ACTIONS_PUSH` or `GITHUB_TOKEN` fallback. GitHub
+starts no workflow run for a `GITHUB_TOKEN` push, or holds the run for a
+person's approval, so the new head would have no checks. An App's push raises
+`pull_request: synchronize`, and the required checks run on that commit.
+
+A new token is minted on every run, for the calling repository alone. The
+[`bot-push`](.github/actions/bot-push/action.yml) action asks for
+`contents: write`. The two weekly update workflows also ask for
+`pull-requests: write`, in a second job on a fresh runner that applies only the
+dependency files from the first job's patch. GitHub expires the token within an
+hour, and the mint action revokes it when the job ends. The mint retries a
+network error or a GitHub 5xx three times. A refusal is not retried.
+
+**Setup.** Install the App on the repository with **Contents: read and write**.
+This repository's weekly workflows also need **Pull requests: read and write**.
+Set `ACTIONS_PUSH_APP_CLIENT_ID` and `ACTIONS_PUSH_APP_PRIVATE_KEY` as
+repository or organisation Actions secrets. As of 2 January 2027 neither is set
+for this repository.
+
+| Case | Outcome |
+|------|---------|
+| `bot-push`: secrets missing, something to push | Job fails with "No push credential". Nothing is pushed. |
+| `bot-push`: secrets missing, nothing to push | Job passes. |
+| `bot-push`: App refused | Mint step fails, even with nothing to push. Nothing is pushed. |
+| Weekly workflow has a change: secrets missing or App refused | Mint step fails. No pull request is opened. |
+| Run started by Dependabot | No Actions secrets: the change is left out with a warning and the job passes (Issue #745). |
+
+```mermaid
+flowchart TD
+    Bot[Bot job has a change] --> Keys{App secrets set?}
+    Keys -->|yes| Mint{App grants a token?}
+    Keys -->|no| Fail[Job fails, nothing pushed]
+    Mint -->|yes| Push[Push with the App token]
+    Mint -->|no| Fail
+    Push --> Checks[Required checks run on the new commit]
+```
+
+**Recovery without the App.** *Auto-increment Versions* and *Auto-format Code*
+are required checks on `Develop`, so a pull request that needs a bot commit
+cannot merge until the App is set up. To leave the bot nothing to commit, put
+the change in your own push:
+
+1. Set the workspace version in `Cargo.toml` to what
+   `scripts/next-version.sh <Develop's version> <true|false>` prints (`true` for
+   a breaking change).
+2. Run `./bump-deps.sh --skip-build`.
+3. Run `./scripts/lockfile-freshness.sh --update`.
+4. Run `cargo fmt --all`, then commit and push.
+
+This covers unset secrets. A refused App still fails the job, so fix the App.
+
 ## Review governance (CODEOWNERS + branch protection)
 
 The workflows in [`.github/workflows/`](.github/workflows/) are privileged:
 `wasm-bundle.yml` runs with `id-token: write` (OIDC keyless Sigstore signing),
-and `ci.yml` and `upgrade-dependencies.yml` use the `ACTIONS_PUSH` PAT. An
-unreviewed edit to any of them is a secret-exfiltration / artefact-signing
-attack path, so those paths have designated owners, who are asked to review every
-change to them.
+and `ci.yml`, `deno-outdated.yml` and `upgrade-dependencies.yml` use the push
+App's private key ([Bot push credential](#bot-push-credential)). An unreviewed
+edit to any of them is a secret-exfiltration / artefact-signing attack path, so
+those paths have designated owners, who are asked to review every change to
+them.
 
-`ACTIONS_PUSH` resolves from the **organisation** (this repository defines no
-Actions secrets of its own), so a leak of it is an org-wide, not repo-wide,
-event. The two `ci.yml` jobs that push — *Auto-increment Versions* and
-*Auto-format Code* — check out the **PR head** and then execute code from it
-(`./bump-deps.sh`, `cargo fmt`). They therefore run with
-`persist-credentials: false` and no `token:` on the checkout, and the PAT is
-handed only to the single pushing step through an explicit
-`https://x-access-token:…` remote URL (Issue #483). Handing the PAT to a
-checkout would write it into `.git/config`, where PR-authored code could read it
-for the whole job — the credential-theft pattern behind the 2025–2026 CI
-attacks. `tests/scripts/ci_push_credential_persistence.bats` pins that rule.
+A leaked App private key reaches every repository the App is installed on, so
+it is still wider than a one-repository event. The two `ci.yml` jobs that push,
+*Auto-increment Versions* and *Auto-format Code*, check out the **PR head** and
+then execute code from it (`./bump-deps.sh`, `cargo fmt`). They therefore run
+with `persist-credentials: false` on the checkout. The key reaches only the
+pushing step, and neither it nor the token is ever written to `.git/config`
+(Issue #483), where PR-authored code could read it for the whole job.
+`tests/scripts/push_credentials.bats`, `tests/scripts/bot_push_action.bats` and
+`tests/scripts/dependency_update_hand_over.bats` pin these rules.
 
 Two files hold the review rules:
 
@@ -420,8 +473,8 @@ Two settings follow the live ruleset rather than the file's earlier values
 enforced when a branch is created (`do_not_enforce_on_create`).
 
 Required **signed commits** are deliberately *not* enabled: the *Auto-format
-Code* and *Auto-increment Versions* CI jobs push unsigned commits with the
-`ACTIONS_PUSH` PAT, and a signed-commit rule would reject them.
+Code* and *Auto-increment Versions* CI jobs push unsigned commits with the push
+App's token, and a signed-commit rule would reject them.
 
 ```mermaid
 flowchart LR

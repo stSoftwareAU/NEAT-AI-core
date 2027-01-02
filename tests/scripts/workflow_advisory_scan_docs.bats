@@ -104,10 +104,11 @@ PY
   read -r -a shell_argv <"${WORK}/shell.cmd"
   (
     cd "$WORK" || exit 1
+    git init -q .
     printf '  audit tool: cargo deny check advisories\naudit: ok\n' >upgrade.log
-    GITHUB_OUTPUT="${WORK}/github_output" "${shell_argv[@]}" step.sh
+    RUNNER_TEMP="$WORK" "${shell_argv[@]}" step.sh
   )
-  body="$(cat "${WORK}/github_output")"
+  body="$(cat "${WORK}/pull-request/body.md")"
   # The scan is a contract, so the body must claim it …
   [[ "$body" == *"advisory scan"* ]]
   # … but must not tell the reader cargo audit is what passed, when the log it
