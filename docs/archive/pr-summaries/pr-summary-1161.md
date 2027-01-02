@@ -16,6 +16,9 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
   applies only the dependency files and opens the pull request.
 - **Docs:** `SECURITY.md` has a new "Bot push credential" section covering
   set-up, what each failure looks like, and how to merge while the App is down.
+- **Dependencies:** `Cargo.lock` is bumped by `bump-deps.sh`, and the
+  `wasm-bindgen` CLI pin in `ci.yml`, `wasm-bundle.yml` and
+  `.oss-scanner/Dockerfile` moves to 0.2.132 with it.
 
 > [!WARNING]
 > **The App is not set up for this repository yet.** Until it is, a pull request
@@ -27,6 +30,25 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
 > `ACTIONS_PUSH_APP_CLIENT_ID` and `ACTIONS_PUSH_APP_PRIVATE_KEY` Actions
 > secrets. Until then, authors can include the bump in their own push, as
 > `SECURITY.md` describes.
+
+### Owner approval needed for the new secret reads
+
+These jobs now read `ACTIONS_PUSH_APP_CLIENT_ID` and
+`ACTIONS_PUSH_APP_PRIVATE_KEY`. Review holds each new secret read until the
+owner approves it; a further push cannot clear that.
+
+| Workflow                   | Job                 | What needs the App token              |
+| -------------------------- | ------------------- | ------------------------------------- |
+| `ci.yml`                   | `version-increment` | Pushes the version and dependency bump |
+| `ci.yml`                   | `auto-format`       | Pushes the formatting fixes           |
+| `deno-outdated.yml`        | `open-pull-request` | Opens the weekly Deno update          |
+| `upgrade-dependencies.yml` | `open-pull-request` | Opens the weekly Cargo update         |
+
+**Why `GITHUB_TOKEN` will not do:** GitHub runs no checks on what it writes, or
+holds them for approval, so required checks would not run by themselves. Issue
+#1161 asks for a repository-scoped, short-lived App credential in that case. The
+reads replace the shared `ACTIONS_PUSH` token that the same writers read on
+`Develop`. `deno-pin-sync.yml` already reads both App secrets there.
 
 Closes #1161
 
@@ -95,7 +117,7 @@ flowchart LR
 | `tests/scripts/dependency_update_hand_over.bats`   | 4 of 4 failed                                          |
 | `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed                                          |
 
-**Quality gate.** `./quality.sh` stopped at its bats step: 1,035 of 1,037 tests
+**Quality gate.** `./quality.sh` stopped at its bats step: 1,036 of 1,038 tests
 passed. The other two fail the same way on `Develop@abb24d3`, because this
 sandbox's own pre-push hook refuses their pushes to a temporary repository:
 
@@ -105,15 +127,24 @@ sandbox's own pre-push hook refuses their pushes to a temporary repository:
   still pins an older neat-core"
 
 The steps after bats were then run on their own and all passed, including
-clippy, the Rust tests, the Deno checks and `cargo deny`. The fleet's workflow
-file checks report no findings on the four changed workflows.
+clippy, the Rust tests, the Deno checks and `cargo deny`. The downstream
+consumers step is opt-in locally and was left to CI. `actionlint` reports no
+warning or error on any workflow.
+
+**The required-check rules can fail.** Each of these was switched off in turn in
+a copy of `push_credentials.bats`, and each time a test went red: the
+`pull_request`, `synchronize`, path, `branches`, `branches-ignore`, job `if:`,
+checkout `ref`, missing-ruleset, unreported-check and skip-marker rules, plus the
+workflow-level App secret and checkout `token` rules.
 
 ## Test Plan
 
 - `tests/scripts/push_credentials.bats` (new) checks every workflow and
   composite action, including ones added later. It also checks that every
-  required check in `.github/rulesets/develop.json` starts on a bot's commit and
-  checks out that commit. Each rule has a case that breaks it.
+  required check in `.github/rulesets/develop.json` starts on a bot's commit.
+  The job that reports the check must check this repository out with no `ref`
+  (the merge candidate) or at the pull request's head. Each rule has a case that
+  breaks it.
 - `tests/scripts/bot_push_action.bats` runs the real push step against a
   temporary repository. New cases: a token left in the environment is never
   used, and the branch's new head is exactly the commit the bot wrote.

@@ -303,6 +303,8 @@ PY
   rejects $CI 'run: git pull origin "$HEAD_REF"' \
     'run: echo "${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}"' \
     "$V: hands an App secret to something other than bot-push or the mint step"
+  rejects $CI 'CARGO_TERM_COLOR: always' 'X: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}' \
+    "$CI: workflow: exposes an App secret outside a step that uses it"
 }
 
 @test "a writer job holds no write scope, stored credential or way to hide a failure" {
@@ -317,6 +319,9 @@ PY
     $'    timeout-minutes: 15\n    continue-on-error: true\n' "$ignored"
   rejects $CI "$step" "$step"$'\n        if: always()' "$V: bot-push step is conditional"
   rejects $CI '  persist-credentials: false' '  persist-credentials: true' \
+    "$V: checkout leaves a credential on disk"
+  rejects $CI '  persist-credentials: false' \
+    $'  persist-credentials: false\n          token: ${{ github.token }}' \
     "$V: checkout leaves a credential on disk"
   rejects $CI 'run: git pull origin "$HEAD_REF"' 'run: git push origin "$HEAD_REF"' \
     "$V: a run step pushes by itself; use bot-push"
@@ -383,21 +388,39 @@ def chain(jobs, job_id):
         yield from chain(jobs, need)
 
 
+HEADS = {None, "\${{ github.head_ref }}", "\${{ github.event.pull_request.head.ref }}",
+         "\${{ github.event.pull_request.head.sha }}"}
+
+
+def other_refs(job):
+    """Refs a job checks this repository out at that are not the bot's commit.
+    With no ref, a pull_request run checks out its merge candidate."""
+    for step in job.get("steps") or []:
+        with_ = step.get("with") or {}
+        if not str(step.get("uses", "")).startswith("actions/checkout@"):
+            continue
+        if with_.get("repository", "\${{ github.repository }}") != "\${{ github.repository }}":
+            continue
+        if with_.get("ref") not in HEADS:
+            yield with_["ref"]
+
+
 def reports(data):
-    """Each context a workflow reports, with the jobs that decide it runs."""
+    """Each context a workflow reports, the job that reports it and the jobs
+    that decide it runs."""
     jobs = data.get("jobs") or {}
     for job_id, job in jobs.items():
         name = job.get("name") or job_id
         used = str(job.get("uses", ""))
         if not used.startswith("./.github/workflows/"):
-            yield name, list(chain(jobs, job_id))
+            yield name, job, list(chain(jobs, job_id))
             continue
         called = flows[used.rsplit("/", 1)[1]]["jobs"]
         for inner_id, inner in called.items():
-            yield f"{name} / {inner.get('name') or inner_id}", [*chain(jobs, job_id), *chain(called, inner_id)]
+            yield f"{name} / {inner.get('name') or inner_id}", inner, [*chain(jobs, job_id), *chain(called, inner_id)]
 
 
-def blockers(data, jobs):
+def blockers(data, job, jobs):
     on = data.get("on", data.get(True))
     if not isinstance(on, dict) or "pull_request" not in on:
         return ["does not run on pull_request"]
@@ -413,12 +436,13 @@ def blockers(data, jobs):
         found.append("ignores Develop")
     if any(re.search(SKIPS, str(j.get("if", "")), re.I) for j in jobs):
         found.append("can skip a bot's commit")
+    found.extend(f"checks out {ref}, not the bot's commit" for ref in other_refs(job))
     return found
 
 
 problems = [] if required else ["no required check found"]
 for context in required:
-    found = [blockers(d, jobs) for d in flows.values() for c, jobs in reports(d) if c == context]
+    found = [blockers(d, job, jobs) for d in flows.values() for c, job, jobs in reports(d) if c == context]
     if not found:
         problems.append(f"{context}: no workflow reports it")
     elif all(found):
@@ -462,6 +486,24 @@ stops() {
   stops $CI 'chore: apply rustfmt fixes' 'chore: apply rustfmt fixes [skip ci]' \
     "ci.yml: commit message carries [skip ci]"
   stops $CI 'name: Quality Checks' 'name: Quality' "Quality Checks: no workflow reports it"
+  stops $CI $'on:\n  pull_request:\n' $'on:\n  pull_request_target:\n' \
+    "Quality Checks: does not run on pull_request"
+  stops $CI $'    branches:\n' $'    paths-ignore: [docs/**]\n    branches:\n' \
+    "Quality Checks: is filtered by path"
+  stops $CI $'      - Develop\n' $'      - main\n' "Quality Checks: does not run for Develop"
+  stops $CI $'    branches:\n' $'    branches-ignore:\n' "Quality Checks: ignores Develop"
+  stops rulesets/develop.json '"type": "required_status_checks"' '"type": "off"' \
+    "no required check found"
+}
+
+@test "a required check that tests something other than the bot's commit is caught" {
+  require_python3
+  local quality=$'ref: ${{ github.head_ref }}\n          fetch-depth: 0\n          token:'
+  stops $CI "$quality" "${quality/'${{ github.head_ref }}'/Develop}" \
+    "Quality Checks: checks out Develop, not the bot's commit"
+  stops workflows/security.yml 'ref: ${{ github.head_ref }}' \
+    'ref: ${{ github.event.pull_request.base.sha }}' \
+    "security / security: checks out \${{ github.event.pull_request.base.sha }}, not the bot's commit"
 }
 
 @test "the weekly updaters start by themselves" {
