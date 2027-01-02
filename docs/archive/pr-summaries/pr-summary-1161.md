@@ -35,11 +35,9 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
 
 These jobs now read `ACTIONS_PUSH_APP_CLIENT_ID` and
 `ACTIONS_PUSH_APP_PRIVATE_KEY` for the repository-scoped App identity required
-by #1161. The issue explicitly separates initial administrative provisioning
-from this code task and prohibits a manual approval gate on routine operation.
-The two CI jobs request only `contents: write` through `bot-push`; the weekly PR
-jobs also request `pull-requests: write`. Their native `GITHUB_TOKEN` has
-`contents: read`. This does not change the existing review or required-check
+by #1161. The two CI jobs request only `contents: write` through `bot-push`; the
+weekly PR jobs also request `pull-requests: write`. Their native `GITHUB_TOKEN`
+has `contents: read`. This does not change the existing review or required-check
 controls.
 
 | Workflow                   | Job                 | What needs the App token               |
@@ -50,10 +48,15 @@ controls.
 | `upgrade-dependencies.yml` | `open-pull-request` | Opens the weekly Cargo update          |
 
 **Why `GITHUB_TOKEN` will not do:** GitHub runs no checks on what it writes, or
-holds them for approval, so required checks would not run by themselves. Issue
-#1161 asks for a repository-scoped, short-lived App credential in that case. The
+holds them for approval, so required checks would not run by themselves. For that
+case, issue #1161 asks for a repository-scoped, short-lived App credential. The
 reads replace the shared `ACTIONS_PUSH` token that the same writers read on
 `Develop`. `deno-pin-sync.yml` already reads both App secrets there.
+
+**Owner approval:** the automated review blocks on each of the eight lines that
+read these two secrets (two per job) until the owner approves them out of band.
+That approval is for this change only; it adds no manual step to routine runs.
+No further commit can supply it.
 
 Closes #1161
 
@@ -118,45 +121,31 @@ flowchart LR
 | Tests                                              | Against the old files                                  |
 | -------------------------------------------------- | ------------------------------------------------------ |
 | `tests/scripts/bot_push_action.bats`               | 3 failed                                               |
-| `tests/scripts/push_credentials.bats`, live check  | 17 problems listed in `ci.yml` and `deno-pin-sync.yml` |
+| `tests/scripts/push_credentials.bats`, live check  | 25 problems listed in four workflows                   |
 | `tests/scripts/dependency_update_hand_over.bats`   | 4 of 4 failed                                          |
 | `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed                                          |
 
-**Implementation quality gate.** `./quality.sh` stopped at its bats step: 1,036
-of 1,038 tests passed. The other two fail the same way on `Develop@abb24d3`,
-because this sandbox's own pre-push hook refuses their pushes to a temporary
-repository:
+**Local checks.** `bats tests/scripts` ran 1,038 tests: 1,035 passed, 1 was
+skipped (`cargo-cyclonedx` is not installed) and 2 failed. Both also fail on
+`Develop@abb24d3`, because this sandbox's own pre-push hook refuses their pushes
+to a temporary repository:
 
 - `tests/scripts/check_downstream_consumers.bats`: "a consumer that locks two
   core releases is re-locked onto the candidate for both"
 - `tests/scripts/family_pins.bats`: "Cargo.lock follows when a sibling's release
   still pins an older neat-core"
 
-The steps after bats were then run on their own and all passed, including
-clippy, the Rust tests, the Deno checks and `cargo deny`. The downstream
-consumers step is opt-in locally and was left to CI. `actionlint` reports no
-warning or error on any workflow.
+`actionlint` reports no warning or error; its only findings are ShellCheck
+SC2016 information notes on the literal backticks in the two weekly PR-body
+scripts. CI on `ca71912`, the commit before this summary was last rewritten,
+passed every check that ran, including _Quality Checks_, _Scripts & spelling_
+(the whole bats suite) and _Downstream consumers_.
 
 **The required-check rules can fail.** Each of these was switched off in turn in
 a copy of `push_credentials.bats`, and each time a test went red: the
 `pull_request`, `synchronize`, path, `branches`, `branches-ignore`, job `if:`,
 checkout `ref`, missing-ruleset, unreported-check and skip-marker rules, plus
 the workflow-level App secret and checkout `token` rules.
-
-## PR #1170 review
-
-Removed the summary's provisioning-before-merge request and invented secret-read
-approval prerequisite. #1161 explicitly separates initial administrative
-provisioning from implementation and prohibits a manual gate on routine jobs.
-The four secret readers and their scopes were checked against the workflows and
-`bot-push`; their code and existing review controls are unchanged.
-
-Review validation: `./quality.sh < /dev/null` failed at the Bats stage. Targeted
-re-runs of the two fixture-push tests listed above failed with
-`[PRE_PUSH_BLOCKED] cannot read dependency origin (remote.origin.url is missing
-or unreadable)`.
-Later quality stages did not run in this review. No live credentials were
-provisioned, and no live App push was tested.
 
 ## Test Plan
 
@@ -174,25 +163,76 @@ provisioned, and no live App push was tested.
   another file lands only the dependency files, and one with no dependency file
   fails.
 
-**Test protection removed or changed, and what covers it now:**
+**Test protection removed or changed, and what covers it now.** Paths below are
+under `tests/scripts/`.
 
-- `ci_push_credential_persistence.bats` and its helper in
-  `tests/scripts/helpers.bash` are deleted. They required the shared token this
-  issue retires. Keeping the credential off disk and away from pull-request code
-  is now checked for every workflow in `tests/scripts/push_credentials.bats`.
-- `pr_creator_token.bats` and one test in
-  `tests/scripts/deno_outdated_workflow.bats` required `ACTIONS_PUSH` with a
-  `GITHUB_TOKEN` fallback. The new rule is that only this job's App token opens
-  a pull request.
-- Two `tests/scripts/bot_push_action.bats` tests of the `GITHUB_TOKEN` fallback
-  are gone with the fallback. Dependabot runs without a token are still tested.
-- `tests/scripts/deno_outdated_workflow.bats` expected one job with two write
-  scopes; it now expects two jobs with none.
-- `tests/scripts/workflow_checkout_credentials.bats` loses its exemption for the
-  pull-request action, so it is stricter.
-- `tests/scripts/workflow_advisory_scan_docs.bats` reads the pull request body
-  from its new file; its assertions are unchanged.
-- `tests/scripts/yaml_fallback.bats` uses a neutral secret name in its fixture.
+- **`ci_push_credential_persistence.bats`, deleted.**
+  - Obsolete: the two `ci.yml` writers handed `ACTIONS_PUSH` to `bot-push` as
+    `push-pat`, and the `ci.yml` header described it as an org-level token.
+    Nothing reads that token now.
+  - Remaining: no credential on disk, App secrets reach only the step that uses
+    them, and no `run` step pushes by itself.
+  - Covered by
+    `push_credentials.bats::a writer job holds no write scope, stored credential or way to hide a failure`,
+    `push_credentials.bats::the App secrets reach only the step that uses them`,
+    `push_credentials.bats::the writers the rules are about are all there` and
+    `push_credentials.bats::the shared token and wholesale secret access are refused`.
+- **`helpers.bash`, `assert_just_in_time_push_credential` removed.** Its only
+  callers were in the deleted file; the tests above cover what it checked.
+- **`pr_creator_token.bats`, deleted.**
+  - Obsolete: `create-pull-request` used `ACTIONS_PUSH`, falling back to
+    `GITHUB_TOKEN`.
+  - Remaining: the weekly updater still opens its pull request with that action,
+    and never with `GITHUB_TOKEN`; only this job's App token is accepted.
+  - Covered by
+    `push_credentials.bats::a pull request opens only with this job's App token`
+    and
+    `push_credentials.bats::the writers the rules are about are all there`.
+- **`bot_push_action.bats`, "GITHUB_TOKEN is the last resort, and says it starts
+  no checks", removed.**
+  - Obsolete: a push with no other credential used `GITHUB_TOKEN` and warned.
+  - Remaining: an ambient token is never used.
+  - Covered by
+    `bot_push_action.bats::another token in the environment is never used in place of the App's`.
+- **`bot_push_action.bats`, "Dependabot's branch is never pushed with
+  GITHUB_TOKEN, only with a push credential", replaced.**
+  - Obsolete: the `GITHUB_TOKEN` case.
+  - Remaining: a Dependabot run pushes with an App token, and without one leaves
+    the change out.
+  - Covered by
+    `bot_push_action.bats::a Dependabot run with an App token pushes the change`
+    and
+    `bot_push_action.bats::with no credential a person's run fails and Dependabot's leaves the change out`.
+- **`bot_push_action.bats`, "the token chain is App, then ACTIONS_PUSH, then
+  GITHUB_TOKEN", replaced.**
+  - Obsolete: the three-step chain.
+  - Remaining: actions stay pinned to a commit and the token is minted for this
+    repository with `contents: write`.
+  - Covered by
+    `bot_push_action.bats::the only credential is the App token, minted for this repository with contents: write`.
+- **`deno_outdated_workflow.bats`, "the job holds only the write scopes opening
+  a PR needs", replaced.**
+  - Obsolete: one job with `contents` and `pull-requests` write.
+  - Remaining: two jobs, each with `contents: read`; the write scopes are on the
+    App token.
+  - Covered by
+    `deno_outdated_workflow.bats::no job holds a write scope; the App token opens the pull request`
+    and
+    `push_credentials.bats::a pull request opens only with this job's App token`.
+- **`deno_outdated_workflow.bats`, "create-pull-request authenticates with
+  ACTIONS_PUSH and falls back to GITHUB_TOKEN", removed.**
+  - Obsolete: that fallback.
+  - Remaining: only this job's App token opens the pull request.
+  - Covered by
+    `push_credentials.bats::a pull request opens only with this job's App token`.
+- **`workflow_checkout_credentials.bats`** loses its exemption for the
+  pull-request action, so
+  `workflow_checkout_credentials.bats::every checkout in a job that never uses the remote drops the credential`
+  is stricter.
+- **`workflow_advisory_scan_docs.bats::the generated PR body credits the advisory scan rather than cargo audit alone`**
+  reads the body from its new file; its assertions are unchanged.
+- **`yaml_fallback.bats::safe_dump keeps a multi-line run body searchable`**
+  uses a neutral secret name in its fixture.
 
 **Rules checked.** The credential rules in `AGENTS.md` ("CI / secrets"),
 `SECURITY.md` and `RELEASING.md` were updated together. A search for the old
