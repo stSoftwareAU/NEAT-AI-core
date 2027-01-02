@@ -37,21 +37,21 @@ These jobs now read `ACTIONS_PUSH_APP_CLIENT_ID` and
 `ACTIONS_PUSH_APP_PRIVATE_KEY` for the repository-scoped App identity required
 by #1161. The issue explicitly separates initial administrative provisioning
 from this code task and prohibits a manual approval gate on routine operation.
-The two CI jobs request only `contents: write` through `bot-push`; the weekly
-PR jobs also request `pull-requests: write`. Their native `GITHUB_TOKEN` has
+The two CI jobs request only `contents: write` through `bot-push`; the weekly PR
+jobs also request `pull-requests: write`. Their native `GITHUB_TOKEN` has
 `contents: read`. This does not change the existing review or required-check
 controls.
 
-| Workflow                   | Job                 | What needs the App token              |
-| -------------------------- | ------------------- | ------------------------------------- |
+| Workflow                   | Job                 | What needs the App token               |
+| -------------------------- | ------------------- | -------------------------------------- |
 | `ci.yml`                   | `version-increment` | Pushes the version and dependency bump |
-| `ci.yml`                   | `auto-format`       | Pushes the formatting fixes           |
-| `deno-outdated.yml`        | `open-pull-request` | Opens the weekly Deno update          |
-| `upgrade-dependencies.yml` | `open-pull-request` | Opens the weekly Cargo update         |
+| `ci.yml`                   | `auto-format`       | Pushes the formatting fixes            |
+| `deno-outdated.yml`        | `open-pull-request` | Opens the weekly Deno update           |
+| `upgrade-dependencies.yml` | `open-pull-request` | Opens the weekly Cargo update          |
 
 **Why `GITHUB_TOKEN` will not do:** GitHub runs no checks on what it writes, or
-holds them for approval, so required checks would not run by themselves.
-Issue #1161 asks for a repository-scoped, short-lived App credential in that case. The
+holds them for approval, so required checks would not run by themselves. Issue
+#1161 asks for a repository-scoped, short-lived App credential in that case. The
 reads replace the shared `ACTIONS_PUSH` token that the same writers read on
 `Develop`. `deno-pin-sync.yml` already reads both App secrets there.
 
@@ -122,9 +122,10 @@ flowchart LR
 | `tests/scripts/dependency_update_hand_over.bats`   | 4 of 4 failed                                          |
 | `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed                                          |
 
-**Implementation quality gate.** `./quality.sh` stopped at its bats step: 1,036 of 1,038 tests
-passed. The other two fail the same way on `Develop@abb24d3`, because this
-sandbox's own pre-push hook refuses their pushes to a temporary repository:
+**Implementation quality gate.** `./quality.sh` stopped at its bats step: 1,036
+of 1,038 tests passed. The other two fail the same way on `Develop@abb24d3`,
+because this sandbox's own pre-push hook refuses their pushes to a temporary
+repository:
 
 - `tests/scripts/check_downstream_consumers.bats`: "a consumer that locks two
   core releases is re-locked onto the candidate for both"
@@ -139,22 +140,23 @@ warning or error on any workflow.
 **The required-check rules can fail.** Each of these was switched off in turn in
 a copy of `push_credentials.bats`, and each time a test went red: the
 `pull_request`, `synchronize`, path, `branches`, `branches-ignore`, job `if:`,
-checkout `ref`, missing-ruleset, unreported-check and skip-marker rules, plus the
-workflow-level App secret and checkout `token` rules.
+checkout `ref`, missing-ruleset, unreported-check and skip-marker rules, plus
+the workflow-level App secret and checkout `token` rules.
 
 ## PR #1170 review
 
 Removed the summary's provisioning-before-merge request and invented secret-read
 approval prerequisite. #1161 explicitly separates initial administrative
 provisioning from implementation and prohibits a manual gate on routine jobs.
-The four secret readers and their scopes were checked against the workflows
-and `bot-push`; their code and existing review controls are unchanged.
+The four secret readers and their scopes were checked against the workflows and
+`bot-push`; their code and existing review controls are unchanged.
 
 Review validation: `./quality.sh < /dev/null` failed at the Bats stage. Targeted
 re-runs of the two fixture-push tests listed above failed with
 `[PRE_PUSH_BLOCKED] cannot read dependency origin (remote.origin.url is missing
-or unreadable)`. Later quality stages did not run in this review. No live
-credentials were provisioned, and no live App push was tested.
+or unreadable)`.
+Later quality stages did not run in this review. No live credentials were
+provisioned, and no live App push was tested.
 
 ## Test Plan
 
