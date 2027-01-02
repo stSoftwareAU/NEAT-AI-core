@@ -891,10 +891,10 @@ jobs:
       # together with the crate.
       - name: Install wasm-bindgen CLI
         env:
-          WASM_BINDGEN_VERSION: "0.2.130"
-          # sha256 of wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
-          # from https://github.com/wasm-bindgen/wasm-bindgen/releases/tag/0.2.130
-          WASM_BINDGEN_SHA256: "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f"
+          WASM_BINDGEN_VERSION: "0.2.132"
+          # sha256 of wasm-bindgen-0.2.132-x86_64-unknown-linux-musl.tar.gz
+          # from https://github.com/wasm-bindgen/wasm-bindgen/releases/tag/0.2.132
+          WASM_BINDGEN_SHA256: "b541dbefbab6f8aa68dd86bc0f52a3877bd5ef042bc851639616536ead9bc630"
         run: |
           set -euo pipefail
           locked="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[" ]/, ""); sub(/^version=/, ""); print; exit }' Cargo.lock)"

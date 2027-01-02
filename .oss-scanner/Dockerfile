@@ -21,8 +21,8 @@ COPY --from=denoland/deno:bin-2.9.3 /deno /usr/local/bin/deno
 # by version and SHA-256 exactly as .github/workflows/wasm-bundle.yml pins them.
 ARG WASM_PACK_VERSION=0.15.0
 ARG WASM_PACK_SHA256=c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
-ARG WASM_BINDGEN_VERSION=0.2.130
-ARG WASM_BINDGEN_SHA256=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+ARG WASM_BINDGEN_VERSION=0.2.132
+ARG WASM_BINDGEN_SHA256=b541dbefbab6f8aa68dd86bc0f52a3877bd5ef042bc851639616536ead9bc630
 RUN rustup target add wasm32-unknown-unknown \
     && cd /tmp \
     && asset="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl" \
