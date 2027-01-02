@@ -7,7 +7,7 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
 
 - **`bot-push` action:** the `push-pat` and `allow-github-token` inputs are
   gone, and no other credential takes their place.
-- **`ci.yml`:** *Auto-increment Versions* and *Auto-format Code* drop
+- **`ci.yml`:** _Auto-increment Versions_ and _Auto-format Code_ drop
   `contents: write`. Their names, triggers and order are unchanged.
 - **`deno-pin-sync.yml`:** no longer accepts `ACTIONS_PUSH`; its push job drops
   `contents: write`.
@@ -18,9 +18,9 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
   set-up, what each failure looks like, and how to merge while the App is down.
 
 > [!WARNING]
-> **The App is not set up for this repository yet.** Until it is, a pull
-> request that needs a version-bump or formatting commit fails a required check,
-> and the weekly update workflows open nothing.
+> **The App is not set up for this repository yet.** Until it is, a pull request
+> that needs a version-bump or formatting commit fails a required check, and the
+> weekly update workflows open nothing.
 >
 > Owner step: before merging if possible, install the push App on NEAT-AI-core
 > with **Contents** and **Pull requests** read and write, and set the
@@ -60,8 +60,8 @@ Closes #1161
   `GITLEAKS_LICENSE` with this repository, and it has no secrets of its own.
   Only names were listed; no value was read.
 - NEAT-AI and NEAT-AI-Examples call `deno-pin-sync.yml` at an older commit and
-  pass `ACTIONS_PUSH`. They must stop passing it when they move that pin, because
-  GitHub rejects a secret the workflow does not declare.
+  pass `ACTIONS_PUSH`. They must stop passing it when they move that pin,
+  because GitHub rejects a secret the workflow does not declare.
 - `deno-pin-sync.yml` uses `bot-push` at v0.51.10, which still has the
   `GITHUB_TOKEN` fallback, so it passes `allow-github-token: "false"`. Drop that
   line when the pin moves past this change.
@@ -88,12 +88,12 @@ flowchart LR
 
 **Failing before the change, passing after:**
 
-| Tests | Against the old files |
-|-------|-----------------------|
-| `tests/scripts/bot_push_action.bats` | 3 failed |
-| `tests/scripts/push_credentials.bats`, live check | 17 problems listed in `ci.yml` and `deno-pin-sync.yml` |
-| `tests/scripts/dependency_update_hand_over.bats` | 4 of 4 failed |
-| `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed |
+| Tests                                              | Against the old files                                  |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| `tests/scripts/bot_push_action.bats`               | 3 failed                                               |
+| `tests/scripts/push_credentials.bats`, live check  | 17 problems listed in `ci.yml` and `deno-pin-sync.yml` |
+| `tests/scripts/dependency_update_hand_over.bats`   | 4 of 4 failed                                          |
+| `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed                                          |
 
 **Quality gate.** `./quality.sh` stopped at its bats step: 1,035 of 1,037 tests
 passed. The other two fail the same way on `Develop@abb24d3`, because this
@@ -130,8 +130,8 @@ file checks report no findings on the four changed workflows.
   is now checked for every workflow in `tests/scripts/push_credentials.bats`.
 - `pr_creator_token.bats` and one test in
   `tests/scripts/deno_outdated_workflow.bats` required `ACTIONS_PUSH` with a
-  `GITHUB_TOKEN` fallback. The new rule is that only this job's App token opens a
-  pull request.
+  `GITHUB_TOKEN` fallback. The new rule is that only this job's App token opens
+  a pull request.
 - Two `tests/scripts/bot_push_action.bats` tests of the `GITHUB_TOKEN` fallback
   are gone with the fallback. Dependabot runs without a token are still tested.
 - `tests/scripts/deno_outdated_workflow.bats` expected one job with two write
