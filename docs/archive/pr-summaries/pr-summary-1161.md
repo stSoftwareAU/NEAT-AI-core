@@ -25,17 +25,22 @@ hour. If it cannot be minted, the job fails and nothing is pushed.
 > that needs a version-bump or formatting commit fails a required check, and the
 > weekly update workflows open nothing.
 >
-> Owner step: before merging if possible, install the push App on NEAT-AI-core
-> with **Contents** and **Pull requests** read and write, and set the
-> `ACTIONS_PUSH_APP_CLIENT_ID` and `ACTIONS_PUSH_APP_PRIVATE_KEY` Actions
-> secrets. Until then, authors can include the bump in their own push, as
-> `SECURITY.md` describes.
+> Initial App installation and Actions-secret provisioning are separate from
+> this implementation, as #1161 specifies. `SECURITY.md` documents the required
+> configuration and optional recovery. Missing credentials remain a visible
+> failure when a writer has a change to push; no fallback or check bypass is
+> introduced.
 
-### Owner approval needed for the new secret reads
+### Scoped credential use
 
 These jobs now read `ACTIONS_PUSH_APP_CLIENT_ID` and
-`ACTIONS_PUSH_APP_PRIVATE_KEY`. Review holds each new secret read until the
-owner approves it; a further push cannot clear that.
+`ACTIONS_PUSH_APP_PRIVATE_KEY` for the repository-scoped App identity required
+by #1161. The issue explicitly separates initial administrative provisioning
+from this code task and prohibits a manual approval gate on routine operation.
+The two CI jobs request only `contents: write` through `bot-push`; the weekly
+PR jobs also request `pull-requests: write`. Their native `GITHUB_TOKEN` has
+`contents: read`. This does not change the existing review or required-check
+controls.
 
 | Workflow                   | Job                 | What needs the App token              |
 | -------------------------- | ------------------- | ------------------------------------- |
@@ -45,8 +50,8 @@ owner approves it; a further push cannot clear that.
 | `upgrade-dependencies.yml` | `open-pull-request` | Opens the weekly Cargo update         |
 
 **Why `GITHUB_TOKEN` will not do:** GitHub runs no checks on what it writes, or
-holds them for approval, so required checks would not run by themselves. Issue
-#1161 asks for a repository-scoped, short-lived App credential in that case. The
+holds them for approval, so required checks would not run by themselves.
+Issue #1161 asks for a repository-scoped, short-lived App credential in that case. The
 reads replace the shared `ACTIONS_PUSH` token that the same writers read on
 `Develop`. `deno-pin-sync.yml` already reads both App secrets there.
 
@@ -117,7 +122,7 @@ flowchart LR
 | `tests/scripts/dependency_update_hand_over.bats`   | 4 of 4 failed                                          |
 | `tests/scripts/workflow_checkout_credentials.bats` | 2 of 2 failed                                          |
 
-**Quality gate.** `./quality.sh` stopped at its bats step: 1,036 of 1,038 tests
+**Implementation quality gate.** `./quality.sh` stopped at its bats step: 1,036 of 1,038 tests
 passed. The other two fail the same way on `Develop@abb24d3`, because this
 sandbox's own pre-push hook refuses their pushes to a temporary repository:
 
@@ -136,6 +141,20 @@ a copy of `push_credentials.bats`, and each time a test went red: the
 `pull_request`, `synchronize`, path, `branches`, `branches-ignore`, job `if:`,
 checkout `ref`, missing-ruleset, unreported-check and skip-marker rules, plus the
 workflow-level App secret and checkout `token` rules.
+
+## PR #1170 review
+
+Removed the summary's provisioning-before-merge request and invented secret-read
+approval prerequisite. #1161 explicitly separates initial administrative
+provisioning from implementation and prohibits a manual gate on routine jobs.
+The four secret readers and their scopes were checked against the workflows
+and `bot-push`; their code and existing review controls are unchanged.
+
+Review validation: `./quality.sh < /dev/null` failed at the Bats stage. Targeted
+re-runs of the two fixture-push tests listed above failed with
+`[PRE_PUSH_BLOCKED] cannot read dependency origin (remote.origin.url is missing
+or unreadable)`. Later quality stages did not run in this review. No live
+credentials were provisioned, and no live App push was tested.
 
 ## Test Plan
 
@@ -178,7 +197,7 @@ workflow-level App secret and checkout `token` rules.
 names outside `docs/archive` finds only text that says they are gone, the older
 `bot-push` pin described above, and the tests that refuse them.
 
-**Not checked**
+### Not checked
 
 - A live App push, and required checks starting on a real bot commit. The App is
   not set up here, so this rests on GitHub's documented behaviour and the tests
